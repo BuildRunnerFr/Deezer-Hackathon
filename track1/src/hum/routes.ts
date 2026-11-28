@@ -16,7 +16,7 @@ import {decodeWav} from './wav.ts';
 import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
 import {refine, parseHints, FOUND_THRESHOLD, type RefineDeps} from './refine.ts';
 import * as contracts from './contracts.ts';
-import type {Candidate, Deezer} from './contracts.ts';
+import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
 
 // Confiance à partir de laquelle on dit « trouvé » (la voix annonce le titre) ; en dessous, la voix dit « je ne trouve pas »
 // et invite à préciser. 0.75 : au-dessus des fredonnements approximatifs, en dessous d'une reconnaissance ACRCloud nette.
@@ -128,6 +128,49 @@ export async function withPreviews<T extends Reply>(reply: T, deezer: Deezer): P
   return {...reply, candidates};
 }
 
+// Version de référence : ACRCloud renvoie parfois la fiche d'une reprise (« Papaoutai » de Popin Seal au lieu de Stromae) et
+// l'original n'est pas toujours parmi les candidats. Pour les premiers candidats, on cherche chez Deezer le même titre
+// normalisé et, si une version est nettement plus écoutée (rank), on la met à la place en gardant la confiance.
+export const REFERENCE_TOP = 3;             // candidats examinés
+export const REFERENCE_RATIO = 3;           // « nettement » : rank au moins 3 fois plus grand…
+export const REFERENCE_LOW = 100_000;       // …ou candidat sous 100 000…
+export const REFERENCE_HIGH = 500_000;      // …et référence au-dessus de 500 000
+export const REFERENCE_HUGE_RATIO = 20;     // titre générique : seulement si l'écart est énorme (20 fois et au-dessus de 500 000)
+const GENERIC_TITLES = new Set(['hello', 'intro', 'outro', 'love', 'interlude', 'home', 'stay', 'alone', 'forever', 'baby', 'freedom', 'dreams', 'tonight', 'sorry', 'angel', 'paradise', 'run', 'fire', 'smile', 'happy', 'mama', 'papa', 'amor', 'amour', 'toi', 'moi', 'skit', 'untitled']);
+const plainName = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+export function isGenericTitle(key: string): boolean {
+  const words = key.split(' ').filter(Boolean);
+  return words.length === 1 && (words[0].length < 4 || GENERIC_TITLES.has(words[0]));
+}
+
+export async function preferReference(list: Candidate[], deezer: Deezer): Promise<Candidate[]> {
+  const out = [...list];
+  for (let i = 0; i < Math.min(REFERENCE_TOP, out.length); i++) {
+    const c = out[i];
+    if (c.source === 'local') continue; // le moteur local connaît déjà les originaux de la galaxie
+    const key = workKey(c.title);
+    if (!key) continue;
+    const info = await deezer.track(c.trackId).catch(() => null);
+    if (c.isrc && info?.isrc && c.isrc.toUpperCase() === info.isrc.toUpperCase()) continue; // enregistrement confirmé par son ISRC
+    const results = [
+      ...await deezer.search(`track:"${key}"`, 25).catch(() => [] as TrackInfo[]),
+      ...await deezer.search(key, 25).catch(() => [] as TrackInfo[]),
+    ].filter(r => workKey(r.title) === key && !hasVersionSuffix(r.title) && typeof r.rank === 'number');
+    if (!results.length) continue;
+    const best = results.reduce((a, b) => (b.rank! > a.rank! ? b : a));
+    if (best.trackId === c.trackId || plainName(best.artist) === plainName(c.artist)) continue; // déjà l'artiste le plus écouté
+    const own = info?.rank ?? results.find(r => r.trackId === c.trackId)?.rank ?? 0;
+    const clear = best.rank! >= REFERENCE_RATIO * own || (own < REFERENCE_LOW && best.rank! > REFERENCE_HIGH);
+    const huge = best.rank! >= REFERENCE_HUGE_RATIO * own && best.rank! > REFERENCE_HIGH;
+    if (!clear || (isGenericTitle(key) && !huge)) continue;
+    out[i] = {
+      ...c, trackId: best.trackId, title: best.title, artist: best.artist, artistId: best.artistId, cover: best.cover,
+      preview: best.preview, isrc: best.isrc, originalOf: c.trackId,
+    };
+  }
+  return out;
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   if (Number(req.headers['content-length']) > MAX_BODY) throw new BadRequest('body_too_large', 413);
   const chunks: Buffer[] = []; let size = 0;
@@ -194,7 +237,8 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
           deps.transcribe(audio, demoTranscript).catch(() => ''),
         ]);
-        const candidates = await keepOriginals(await complete(mergeCandidates([acr, local]).slice(0, MAX_CANDIDATES * 2), deps.deezer), deps.deezer);
+        const merged = await complete(mergeCandidates([acr, local]).slice(0, MAX_CANDIDATES * 2), deps.deezer);
+        const candidates = await keepOriginals(await preferReference(merged, deps.deezer), deps.deezer);
         const top = candidates.slice(0, MAX_CANDIDATES);
         const found = (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD;
         const lyrics = isSpeech(transcript) ? transcript : '';
