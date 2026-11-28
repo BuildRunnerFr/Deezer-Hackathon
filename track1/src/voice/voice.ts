@@ -3,7 +3,8 @@
 //
 //   POST /api/voice/say      {text, voice?}  → audio/wav   (chaque phrase est gardée sur disque : rejouable sans réseau)
 //   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
-//   GET  /api/voice/status                   → {configured, voice, voices}
+//   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
+//   GET  /api/voice/status                   → {configured, brain, voice, voices}
 //   GET  /api/fiche/:artistId                → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
@@ -13,6 +14,7 @@ import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import type {Gradium} from './gradium.ts';
 import type {Fiche} from '../fiche/fiche.ts';
+import type {Understanding, Tastes, Context} from './brain.ts';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -29,6 +31,7 @@ export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes:
 export type VoiceOptions = {
   gradium?: Gradium; // absent : pas de clé, seules les phrases déjà en cache se jouent
   fiches?: {fiche(artistId: string): Promise<Fiche | null>};
+  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>}; // absent : pas de clé de modèle
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -107,7 +110,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           res.setHeader('Permissions-Policy', 'microphone=(self)');
           return res.end(await readFile(join(root, page[0])));
         }
-        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), voice: DEFAULT_VOICE, voices: Object.keys(VOICES)});
+        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: DEFAULT_VOICE, voices: Object.keys(VOICES)});
         const match = /^\/api\/fiche\/(\d{1,12})$/.exec(path);
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
@@ -135,6 +138,17 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         res.setHeader('Content-Length', String(audio.length));
         res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss');
         return res.end(audio);
+      }
+      if (path === '/api/voice/understand') {
+        if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
+        if (!options.brain) throw new HttpError(503, 'brain_not_configured');
+        let body: any;
+        try { body = JSON.parse((await readBody(req, LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
+        if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
+        const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
+        try { return send(200, await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined})); }
+        catch (error) { log('cerveau : aucun modèle ne répond', error); throw new HttpError(503, 'brain_unavailable'); } // l'appelant garde son analyse locale
       }
       if (path === '/api/voice/listen') {
         if (!type.startsWith('audio/wav')) throw new HttpError(415, 'unsupported_content_type');
@@ -169,11 +183,22 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   const {createGradium} = await import('./gradium.ts');
   const {createFiches} = await import('../fiche/fiche.ts');
   const data = fileURLToPath(new URL('../../../data/', import.meta.url));
+  const {createBrain} = await import('./brain.ts');
   const key = (env.GRADIUM_API_KEY || '').trim();
+  const fiches = createFiches({cacheDir: join(data, 'fiches')});
+  const log = (message: string, error?: unknown) => console.error(message, error instanceof Error ? error.message : '');
+  // Clé Gemini dans GEMINI_API_KEY ; GEMINI_MODELS (noms séparés par des virgules) change l'ordre des modèles essayés.
+  const gemini = (env.GEMINI_API_KEY || '').trim();
+  const models = (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean);
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
-    fiches: createFiches({cacheDir: join(data, 'fiches')}),
+    fiches,
+    brain: gemini ? createBrain({
+      apiKey: gemini, models, log,
+      ficheById: id => fiches.fiche(id),
+      lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? fiches.fiche(id) : null; },
+    }) : undefined,
     cacheDir: join(data, 'voix'),
-    log: (message, error) => console.error(message, error instanceof Error ? error.message : ''),
+    log,
   });
 }

@@ -5,6 +5,7 @@
 //   voice.stop()                                   termine l'écoute en cours (ou coupe la phrase en cours)
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
 //   await voice.openFiche(artistId, { why? })      lit la fiche à voix haute et émet `fiche:open` / `fiche:close`
+//   await voice.understand(texte, { tastes?, context? })  le modèle de langage choisit l'outil → { intent, say, model }, ou null s'il est indisponible
 //   voice.mount(zone)                              pose la barre de voix (bouton maintenu) et la transcription dans une zone
 //
 // Événements sur `document` : `voice:state` { state: 'idle' | 'listening' | 'thinking' | 'speaking' },
@@ -155,6 +156,18 @@ async function openFiche(artistId, { why } = {}) {
   return found;
 }
 
+/**
+ * Demande au modèle de langage ce que veut dire la phrase. Rend `{ intent, say, model }` (intention au format de l'agent du
+ * lot trajet), ou `null` si le modèle est absent ou ne répond pas : l'appelant garde alors son analyse locale.
+ * tastes = { artists: [noms], genres: [noms] } ; context = { current: { title, artist, artistId } }.
+ */
+async function understand(text, { tastes, context } = {}) {
+  try {
+    const response = await fetch('/api/voice/understand', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, tastes, context }) });
+    return response.ok ? await response.json() : null;
+  } catch { return null; }
+}
+
 const MIC = '<svg width="22" height="28" viewBox="0 0 24 30" aria-hidden="true"><rect x="6" y="1" width="12" height="19" rx="6" fill="#fff"/><path d="M2 14 a10 10 0 0 0 20 0 M12 24 v5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>';
 const LABELS = { idle: 'Maintiens pour parler', listening: 'Je t’écoute', thinking: 'Je réfléchis…', speaking: 'Je te réponds' };
 
@@ -206,5 +219,5 @@ function mount(zone, { onHeard } = {}) {
   return { transcript, bar, showSaid(text) { const words = text.split(/\s+/).filter(Boolean); return (index) => show(words, index); } };
 }
 
-export const voice = { say, listen, stop, fiche, openFiche, mount, get state() { return state; } };
+export const voice = { say, listen, stop, fiche, openFiche, understand, mount, get state() { return state; } };
 window.voice = voice;

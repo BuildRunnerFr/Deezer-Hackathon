@@ -174,5 +174,14 @@ export function createFiches(options: FicheOptions = {}) {
     return found;
   }
 
-  return {fiche};
+  /** L'identifiant Deezer de l'artiste qui porte ce nom (premier résultat de la recherche du catalogue), ou `null`. */
+  async function findArtist(name: string): Promise<string | null> {
+    const query = name.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!query) return null;
+    const found = await getJson('https://api.deezer.com/search/artist?limit=1&q=' + encodeURIComponent(query)).catch(() => null);
+    const id = found?.data?.[0]?.id;
+    return Number.isInteger(id) && id > 0 ? String(id) : null;
+  }
+
+  return {fiche, findArtist};
 }
