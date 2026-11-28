@@ -82,7 +82,7 @@
    (is-intro) et ses parties entrent par la Web Animations API. */
 .tr-overlay.is-intro .tr { transition: none; opacity: 1; transform: none; }
 .tr-overlay.is-intro .tr-backdrop { transition-duration: .3s; } /* le voile prend le relais de la carte d'écoute sans laisser voir la page */
-.trc-seed { position: fixed; z-index: 72; display: grid; place-items: center; border-radius: 8px; background: var(--n170); box-shadow: 0 0 0 1px var(--n140), 0 24px 60px rgba(0,0,0,.6); pointer-events: none; }
+.trc-seed { position: fixed; z-index: 72; display: grid; place-items: center; border-radius: 8px; background: var(--n150); box-shadow: 0 0 0 1px var(--n140), 0 24px 60px rgba(0,0,0,.6); pointer-events: none; }
 .trc-seed img { width: 34%; height: auto; animation: trc-lueur .5s ease-in-out infinite alternate; }
 @keyframes trc-lueur { from { opacity: .45; } to { opacity: .9; } }
 
