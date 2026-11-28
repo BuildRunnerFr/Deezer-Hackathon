@@ -1,8 +1,8 @@
-// Filtres de « Ma galaxie » (#/galaxie) : une rangée de pastilles en haut à gauche de la carte, les mêmes que les
-// filtres de la page Playlists du socle (.chips / .chip, « Tous » actif par défaut). Un filtre garde nettes les
+// Filtres de « Ma galaxie » (#/galaxie et ?moi=1) : des onglets soulignés en haut de la carte, « Tout » actif par
+// défaut. Un filtre garde nettes les
 // pochettes retenues (un peu plus grandes, halo violet) et descend tout le reste à 20 % en 300 ms (map.setFilter) ;
 // les noms des quartiers restent, et seules les pochettes retenues se survolent et se jouent.
-//  - Underground : les artistes de 1 000 à 5 000 fans sur Deezer, sans homonyme célèbre (à 50 000 il en resterait 3 500, la moitié de la carte), un par quartier (celui dont le titre phare est le
+//  - Pépites : les artistes de 1 000 à 5 000 fans sur Deezer, sans homonyme célèbre (à 50 000 il en resterait 3 500, la moitié de la carte), un par quartier (celui dont le titre phare est le
 //    mieux classé) : une pépite dans chaque coin de la galaxie plutôt que des centaines au même endroit.
 //  - Mes artistes : ceux de mon profil (map.tastes()).
 // Pas de « Nouveautés » : la carte n'a aucune date de sortie, on n'invente rien.
@@ -43,57 +43,57 @@ export function undergroundPicks(data, maxFans = UNDERGROUND_FANS, minFans = UND
 }
 
 /**
- * Pose la rangée de filtres sur la carte.
- * Variante (#/galaxie?filtres=…, à l'essai, Nicolas choisit) : par défaut, les pastilles .chip du socle ;
- * 'A' : contrôle segmenté ancré en haut à gauche (« Tout · Pépites · Mes artistes », compteurs gris) ;
- * 'D' : légende cliquable en bas à gauche, chaque filtre montre la marque qu'il pose sur les pochettes
- * (point jaune des pépites, liseré blanc de mes artistes). Notes : notes/revue-ui.md, section 1.1.
+ * Pose les filtres sur la carte : des onglets soulignés sur un voile noir en haut de la carte (choix de Nicolas,
+ * variante B de notes/revue-ui-canevas/Main.dc.html), « Tout · Pépites · Mes artistes », compteurs petits en gris,
+ * soulignement violet sous l'onglet actif. Flèches gauche et droite pour passer d'un onglet à l'autre au clavier.
  * @param {any} map API de createMap (setFilter, tastes)
- * @param {{ parent: HTMLElement, onPick?: (key: string) => any, variant?: string }} o conteneur de la carte ;
- *   onPick avant d'appliquer un filtre
+ * @param {{ parent: HTMLElement, onPick?: (key: string) => any }} o conteneur de la carte ; onPick avant d'appliquer un filtre
  */
 export async function mountFiltres(map, o) {
   // mêmes données que la carte (même adresse, donc déjà dans le cache du navigateur) : mêmes indices de nœuds
   const data = await (await fetch(new URL('data/map.json', import.meta.url))).json();
   data.byId = new Map(data.nodes.map((n, i) => [n.id, i]));
   const mine = await map.tastes().then((t) => (t.artists || []).map((a) => data.byId.get(Number(a.id))).filter((i) => i !== undefined)).catch(() => []);
-  const variant = ['A', 'D'].includes(String(o.variant || '').toUpperCase()) ? String(o.variant).toUpperCase() : '';
-  const named = Boolean(variant); // libellés de produit dans les variantes
   const filters = [
-    { key: 'tous', label: named ? 'Tout' : 'Tous', idxs: null, n: data.nodes.length, mark: null },
-    { key: 'underground', label: named ? 'Pépites' : 'Underground', idxs: undergroundPicks(data), mark: 'pep' },
-    { key: 'mes-artistes', label: 'Mes artistes', idxs: mine, mark: 'ring' },
+    { key: 'tous', label: 'Tout', idxs: null },
+    { key: 'underground', label: 'Pépites', idxs: undergroundPicks(data) },
+    { key: 'mes-artistes', label: 'Mes artistes', idxs: mine },
   ].filter((f) => !f.idxs || f.idxs.length);
   const bar = document.createElement('div');
-  bar.className = variant ? `map-filtres map-filtres--${variant.toLowerCase()}` : 'chips map-filtres';
-  bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Filtrer la galaxie');
+  bar.className = 'map-filtres';
+  const scrim = document.createElement('div'); scrim.className = 'map-filtres__voile'; scrim.setAttribute('aria-hidden', 'true');
+  const tabs = document.createElement('div');
+  tabs.className = 'map-filtres__onglets';
+  tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Filtrer la galaxie');
   const fmt = new Intl.NumberFormat('fr-FR');
   const buttons = [];
+  const pick = async (b, f) => {
+    await o.onPick?.(f.key);
+    for (const x of buttons) {
+      const on = x === b;
+      x.classList.toggle('is-on', on); x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1;
+    }
+    map.setFilter(f.idxs);
+  };
   for (const f of filters) {
     const b = document.createElement('button');
-    b.type = 'button'; b.dataset.filtre = f.key;
+    b.type = 'button'; b.dataset.filtre = f.key; b.setAttribute('role', 'tab');
     const on0 = f.key === 'tous';
-    b.setAttribute('aria-pressed', String(on0));
-    if (!variant) {
-      b.className = on0 ? 'chip is-active' : 'chip';
-      b.textContent = f.idxs ? `${f.label} · ${f.idxs.length}` : f.label;
-    } else {
-      b.className = on0 ? 'map-filtre is-on' : 'map-filtre';
-      if (variant === 'D') { const mk = document.createElement('span'); mk.className = `map-mk map-mk--${f.mark || 'all'}`; mk.setAttribute('aria-hidden', 'true'); b.append(mk); }
-      const l = document.createElement('span'); l.className = 'map-filtre__l'; l.textContent = f.label;
-      const n = document.createElement('span'); n.className = 'map-filtre__n'; n.textContent = fmt.format(f.idxs ? f.idxs.length : f.n);
-      b.append(l, n);
-    }
-    b.addEventListener('click', async () => {
-      await o.onPick?.(f.key);
-      for (const x of buttons) {
-        const on = x === b;
-        x.classList.toggle(variant ? 'is-on' : 'is-active', on); x.setAttribute('aria-pressed', String(on));
-      }
-      map.setFilter(f.idxs, { mark: variant === 'D' ? f.mark : null });
+    b.className = on0 ? 'map-filtre is-on' : 'map-filtre';
+    b.setAttribute('aria-selected', String(on0)); b.tabIndex = on0 ? 0 : -1;
+    b.append(f.label);
+    if (f.idxs) { const n = document.createElement('span'); n.className = 'map-filtre__n'; n.textContent = fmt.format(f.idxs.length); b.append(n); }
+    b.addEventListener('click', () => pick(b, f));
+    b.addEventListener('keydown', (e) => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      const j = (buttons.indexOf(b) + d + buttons.length) % buttons.length;
+      buttons[j].focus(); pick(buttons[j], filters[j]);
     });
-    buttons.push(b); bar.append(b);
+    buttons.push(b); tabs.append(b);
   }
+  bar.append(scrim, tabs);
   o.parent.append(bar);
   return { unmount: () => { map.setFilter(null); bar.remove(); }, filters };
 }
