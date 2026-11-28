@@ -8,8 +8,10 @@
 // Lecture : dz.play(track) dans la réplique Deezer (/socle/), sinon window.player.play(trackId), sinon l'extrait Deezer de 30 s.
 import { levelsFromMedia, levelsFake } from '/brand/kit/beat.js';
 import { encodeWav } from './audio.js';
+import { fullPlayerStatus, pauseFull, duckFull } from './sdk.js';
 
 export const DEMO_TRACK = '3045191821';
+export { fullPlayerStatus, pauseFull };
 const here = (f) => new URL(f, import.meta.url).href;
 
 /** Élément audio unique, débloqué pendant le geste de l'utilisateur, et ses niveaux réels pour le beat. */
@@ -65,7 +67,8 @@ export async function speakText(text, speaker, opts = {}) {
   const dz = opts.dz;
   const vol = dz?.audio ? dz.audio.volume : null;
   if (dz?.audio && !dz.audio.paused) dz.audio.volume = 0.25; // la musique baisse pendant la phrase
-  try { return await speakInner(text, speaker, opts); } finally { if (dz?.audio && vol != null) dz.audio.volume = 1; }
+  duckFull(true);
+  try { return await speakInner(text, speaker, opts); } finally { if (dz?.audio && vol != null) dz.audio.volume = 1; duckFull(false); }
 }
 async function speakInner(text, speaker, { say, fallbackFile, onLevels } = {}) {
   try { if (say) { await say(text); return 'injected'; } } catch (e) { console.error(e); }
@@ -135,6 +138,17 @@ const fullSeek = (dz) => (typeof window.player?.play === 'function' && typeof wi
   : (typeof dz?.seekMs === 'function' ? 'dz' : null);
 
 export async function playCandidate(c, speaker, { dz } = {}) {
+  // 1. Lecteur complet du SDK Deezer (connecté, SDK installé) : titre entier, saut au passage fredonné
+  const full = (await fullPlayerStatus()).player;
+  if (full) {
+    try {
+      try { dz?.pause?.(); } catch {} // un seul lecteur à la fois
+      try { speaker?.audio.pause(); } catch {}
+      const { jumped } = await full.play(c.trackId, c.startMs);
+      return { source: 'full', startMs: jumped ? c.startMs : undefined, levels: levelsFake(),
+        stop() { full.pause(); }, toggle() { full.toggle(); }, get paused() { return full.paused; } };
+    } catch (e) { console.warn('lecteur complet', e); }
+  }
   const jump = c.startMs > 0 ? fullSeek(dz) : null;
   if (jump === 'player') { // lecteur complet du SDK : titre entier, au passage fredonné
     try {

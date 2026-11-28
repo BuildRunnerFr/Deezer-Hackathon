@@ -109,3 +109,11 @@
 .hum-socle .hum-carte__pochette { width: min(100%, max(140px, calc(100vh - 760px))); }
 .hum-socle .hum-legende { display: none; }
 .hum-socle .hum-pied { justify-content: flex-end; }
+
+/* Source de la lecture : morceau complet (SDK Deezer) ou extrait, et connexion si besoin */
+.hum-source { display: flex; align-items: center; flex-wrap: wrap; gap: var(--dz-space-2); min-height: 0; }
+.hum-source:empty { display: none; }
+.hum-source__tag { padding: 3px 10px; border-radius: var(--dz-radius-pill); box-shadow: inset 0 0 0 1px var(--dz-line); color: var(--dz-mute); }
+.hum-source__tag.is-full { box-shadow: inset 0 0 0 1px var(--dz-purple-300); color: var(--dz-purple-300); }
+.hum-connexion { margin: 0; }
+.hum-connexion .hum-lien { padding: 4px 0; font-size: 0.875rem; }

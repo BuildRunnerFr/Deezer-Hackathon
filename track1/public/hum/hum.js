@@ -20,7 +20,7 @@ import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
 import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition } from './audio.js';
-import { createSpeaker, speakText, playCandidate, DEMO_TRACK } from './lecture.js';
+import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
 const ASK_HELP = 'Je ne trouve pas… dis-moi un style, une époque, une voix.';
@@ -48,6 +48,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     try { dz?.pause?.(); } catch {}
     try { if (!speaker.audio.paused) speaker.audio.pause(); } catch {}
     try { window.player?.pause?.(); } catch {}
+    pauseFull();
   }
 
   async function capture(hint, { listen = false } = {}) {
@@ -200,6 +201,8 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg>';
 
 function mountUi(mount, panelHost, dz) {
+  let fullStatus = null;
+  fullPlayerStatus().then((st) => { fullStatus = st; syncSource(); });
   mount.querySelector(':scope > .hum')?.remove();
   const root = el('div', 'hum');
   const agent = el('div', 'hum-agent');
@@ -248,8 +251,9 @@ function mountUi(mount, panelHost, dz) {
     const nowTitle = el('span', 'dz-module__title', mode === 'auto' ? 'Ça arrive…' : 'Écouter'), nowSub = el('span', 'dz-module__artist', mode === 'auto' ? 'La musique part juste après' : top.title);
     nowText.append(nowTitle, nowSub);
     now.append(play, nowText);
-    big.append(cover, name, row, now);
-    view.player = { play, playBeat, nowTitle, nowSub, top, beat: null };
+    const src = el('div', 'hum-source'); // « Morceau complet » ou « Extrait 30 s », et la connexion à Deezer si besoin
+    big.append(cover, name, row, now, src);
+    view.player = { play, playBeat, nowTitle, nowSub, top, beat: null, src };
     play.addEventListener('click', () => {
       if (current?.c === top && current.ctl) { current.ctl.toggle(); syncPlay(); } else emit({ type: 'pick', candidate: top });
     });
@@ -284,13 +288,32 @@ function mountUi(mount, panelHost, dz) {
     syncPlay();
   }
 
+  function syncSource() {
+    const p = view.player; if (!p?.src) return;
+    const playingTop = current?.c === p.top && current.ctl;
+    p.src.replaceChildren();
+    if (playingTop && current.ctl.source !== 'none') {
+      const full = current.ctl.source === 'full' || current.ctl.source === 'player';
+      p.src.append(el('span', `dz-caption hum-source__tag${full ? ' is-full' : ''}`, full ? 'Morceau complet' : 'Extrait 30 s'));
+      if (current.ctl.startMs) p.src.append(el('span', 'dz-caption', `depuis ${formatPosition(current.ctl.startMs)}`));
+    }
+    if (fullStatus?.reason === 'login' && fullStatus.configured) {
+      // connexion OAuth par la route du kit (POST /login avec le jeton anti-CSRF) ; le retour se fait sur l'accueil du kit
+      const form = el('form', 'hum-connexion'); form.method = 'post'; form.action = '/login';
+      const csrf = el('input'); csrf.type = 'hidden'; csrf.name = 'csrf'; csrf.value = fullStatus.csrf;
+      const go = el('button', 'hum-lien', 'Se connecter à Deezer'); go.type = 'submit';
+      form.append(csrf, go); p.src.append(form);
+    }
+  }
+
   function syncPlay() {
+    syncSource();
     const p = view.player; if (!p) return;
     p.beat?.stop(); p.beat = null;
     if (current?.c === p.top && current.ctl) {
       const paused = current.ctl.paused === true;
       p.nowTitle.textContent = current.ctl.source === 'none' ? 'Extrait indisponible' : paused ? 'En pause' : 'En lecture';
-      p.nowSub.textContent = current.ctl.startMs ? `depuis ${formatPosition(current.ctl.startMs)}` : current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
+      p.nowSub.textContent = current.ctl.source === 'full' ? 'Titre complet, Deezer' : current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
       if (paused || current.ctl.source === 'none') { p.play.innerHTML = PLAY; p.play.setAttribute('aria-label', 'Lecture'); }
       else {
         p.play.replaceChildren(p.playBeat); p.play.setAttribute('aria-label', 'Pause');

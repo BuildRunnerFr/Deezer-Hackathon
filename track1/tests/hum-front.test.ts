@@ -86,3 +86,30 @@ test('demo-response.json : Menina de Vermelho en tête, trois candidats Deezer',
   assert.deepEqual([r.candidates[0].trackId, r.candidates[0].artistId, r.candidates[0].confidence], ['3045191821', '286253401', 0.93]);
   assert.ok(r.candidates.every((c: any) => c.cover?.startsWith('https://cdn-images.dzcdn.net/')));
 });
+
+test('lecteur complet : saut au passage fredonné sur un faux Player du SDK', async () => {
+  const S: any = await import(new URL('../public/hum/sdk.js', import.meta.url).href);
+  class Id {type: any; id: string; constructor(type: any, id: string) {this.type = type; this.id = id;}}
+  class Ctx {id: string; type: string; constructor(id: string, type: string) {this.id = id; this.type = type;}}
+  const G = {Playable: {withDefault: (id: any, ctx: any, l: any) => ({id, ctx, l})}, PlayableIdentifier: Id, StreamContext: Ctx, PlayableType: {TRACK: {name: 'TRACK'}}, ListenType: {MOD: 'MOD'}};
+  const fake = (method: string | null, duration: number) => {
+    const calls: any[] = [];
+    const p: any = {queueList: {setQueue: (q: any) => calls.push(['queue', q[0].id.id])}, play: async () => calls.push(['play']),
+      subscribeOnPlaybackProgress: (fn: any) => setTimeout(() => fn({position: 0, duration}), 1)};
+    if (method) p[method] = async (v: number) => calls.push([method, v]);
+    return {p, calls};
+  };
+  let f = fake('seek', 215);
+  assert.deepEqual(await S.playFull(f.p, 3045191821, 72000, {G}), {jumped: true});
+  assert.deepEqual(f.calls, [['queue', '3045191821'], ['play'], ['seek', 72]]);
+  f = fake('seekTo', 215000);
+  await S.playFull(f.p, 1, 72000, {G});
+  assert.deepEqual(f.calls.at(-1), ['seekTo', 72000]);
+  f = fake(null, 215);
+  assert.deepEqual(await S.playFull(f.p, 1, 72000, {G}), {jumped: false});
+  f = fake('seek', 60);
+  assert.deepEqual(await S.playFull(f.p, 1, 72000, {G}), {jumped: false}); // passage au-delà de la fin
+  f = fake('seek', 215);
+  assert.deepEqual(await S.playFull(f.p, 1, 0, {G}), {jumped: false});
+  assert.equal(S.pickSeek({setPosition() {}}), 'setPosition');
+});
