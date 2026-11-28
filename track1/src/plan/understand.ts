@@ -5,7 +5,7 @@ import {spawn} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {dataDir, type Graph} from './graph.ts';
-import {learn, normalize} from './zones.ts';
+import {learn, lowerName, normalize} from './zones.ts';
 
 export type Intent = {intent: 'plan'; from: string; via: string[]; to: string; minutes?: number; avoid: string[]} | {intent: 'fiche' | 'why' | 'inconnu'};
 export type Understand = (text: string) => Promise<Intent | null>;
@@ -84,7 +84,6 @@ export function validate(raw: string): Intent | null {
 // Les noms de zones de la carte passent en minuscules pour la phrase dite (« de la variété française à la
 // pause acoustique ») ; les sigles et noms composés restent tels quels (« drill UK », « K-pop »). La carte
 // les résout sans tenir compte de la casse.
-const lowerName = (name: string) => name.split(' ').map((w) => (w.includes('-') || w !== w[0] + w.slice(1).toLowerCase() ? w : w.toLowerCase())).join(' ');
 export function speakable(intent: Intent | null, graph: Graph): Intent | null {
   if (!intent || intent.intent !== 'plan') return intent;
   const names = new Set([...graph.data.districts.map((d) => normalize(d.name)), ...graph.data.genres.map(normalize)]);
