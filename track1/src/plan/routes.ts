@@ -1,5 +1,6 @@
 // Routes du lot trajet, montées par le chargeur générique de src/app.ts (lot carte #6) via serve() en bas du fichier :
-//   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=&end=  → le trajet (voir plan.ts ; end = titre d'arrivée)
+//   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=&start=&end=  → le trajet (voir plan.ts ; start, end = titres)
+//   GET /plan/api/track?q=<titre [de artiste]>&explicit=1  → { track } trouvé sur Deezer et vérifié, 404 sinon
 //   GET /plan/api/why?id=<trackId>                         → { id, why }
 //   GET /plan/api/known?q=<zone>&q=…                        → { known: [vrai/faux par zone] } (la carte la reconnaît-elle ?)
 //   POST /plan/api/understand {text}                        → { intent } compris par Claude Code en local (understand.ts), 503 sinon
@@ -10,25 +11,32 @@ import {loadGraph, type Graph} from './graph.ts';
 import {createVerifier, type Verifier} from './humans.ts';
 import {plan, why, PlanError} from './plan.ts';
 import {resolve} from './zones.ts';
-import {createOwnTrack, type OwnTrack} from './tracks.ts';
+import {createOwnTrack, createRelated, createTrackSearch, type OwnTrack, type Related, type TrackLookup, type TrackSearch} from './tracks.ts';
 import {createUnderstand, createZoneMapper, type Understand, type ZoneMapper} from './understand.ts';
 
 export type RouteReply = {status: number; data: unknown};
 
 // mapZone : une zone inconnue est traduite par Claude en local puis le calcul reprend (trois fois au plus).
-export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null} = {}) {
+export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; search?: TrackSearch; related?: Related; tracks?: TrackLookup} = {}) {
   const graph = options.graph || (() => loadGraph());
   let verify = options.verify;
   let mapZone = options.mapZone;
   const own = options.own === undefined ? createOwnTrack() : options.own ?? undefined;
+  const related = options.related || createRelated();
+  let search = options.search;
   return async (path: string, url: URL): Promise<RouteReply | null> => {
-    if (path !== '/plan/api/plan' && path !== '/plan/api/why' && path !== '/plan/api/known') return null;
+    if (!['/plan/api/plan', '/plan/api/why', '/plan/api/known', '/plan/api/track'].includes(path)) return null;
     let g: Graph;
     try { g = graph(); } catch { return {status: 503, data: {error: 'carte_absente'}}; }
     const q = url.searchParams;
     if (path === '/plan/api/known') {
       const zones = q.getAll('q').map((v) => v.trim().slice(0, 80)).slice(0, 6);
       return {status: 200, data: {known: zones.map((z) => Boolean(z && resolve(g, z)))}};
+    }
+    if (path === '/plan/api/track') {
+      search ||= createTrackSearch({onMap: (id) => graph().byArtist.has(id)});
+      const track = await search(String(q.get('q') || '').slice(0, 120), {explicit: q.get('explicit') === '1'});
+      return track ? {status: 200, data: {track}} : {status: 404, data: {error: 'titre_inconnu'}};
     }
     if (path === '/plan/api/why') {
       const id = Number(q.get('id'));
@@ -38,10 +46,10 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     const list = (name: string) => q.getAll(name).map((v) => v.trim()).filter(Boolean).slice(0, 6);
     verify ||= createVerifier();
     if (mapZone === undefined) mapZone = process.env.AGENT_CLAUDE === '0' ? null : createZoneMapper({graph});
-    const input = {from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), end: Number(q.get('end')) || undefined};
+    const input = {from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), start: Number(q.get('start')) || undefined, end: Number(q.get('end')) || undefined};
     for (let attempt = 0; ; attempt++) {
       try {
-        return {status: 200, data: await plan(input, {graph: g, verify, own})};
+        return {status: 200, data: await plan(input, {graph: g, verify, own, related, tracks: options.tracks})};
       } catch (error) {
         if (!(error instanceof PlanError)) throw error;
         const learned = error.message === 'zone_inconnue' && error.query && attempt < 3 && mapZone ? await mapZone(error.query) : null;

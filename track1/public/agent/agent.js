@@ -44,6 +44,7 @@ const MARKERS = [
       [
         `\\b(?:(?:je|on|tu|nous|vous|j')\\s*(?:pars|part|par|pare|parts|partons|partez|partirai|partira|vais partir|veux partir)|pars|partons|partant|partir)\\s+${prep("de la|de l'|de|du|des|d'|depuis")}`,
         `\\b(?:ca|sa|on|je|j')?\\s*(?:demarre|demarrer|demarrons|commence|commencer|commencons|debute|debuter)\\s+${prep("a|au|aux|par|avec|en|sur|de|du|des|d'|depuis")}`,
+        `\\bqui\\s+(?:part|parte)\\s+${prep("de la|de l'|de|du|des|d'|depuis")}`,
         `\\b(?:point de )?depart\\s*:?\\s*(?:${prep("de|du|des|d'|a|au|aux|depuis|en|sur")})?`,
       ].join('|'),
       'g',
@@ -66,7 +67,9 @@ const MARKERS = [
       [
         `\\b(?:(?:je|on|tu|nous|vous|j'|ca|sa|et)\\s+)?(?:finis|finit|fini|finie|finir|finirai|finira|finissons|finissez|termine|terminer|termines|terminons|terminera|termin)\\s+${prep("en|par|sur|avec|dans|a|au|aux|de|du|des|d'|chez")}`,
         `\\b(?:(?:j'|on|nous|et)\\s*)?(?:arrive|arrivee|arriver|arrivons|atterri|atterris|atterrit|atterrir|atterrissage)\\s*:?\\s*${prep("en|a|au|aux|sur|dans|par|chez")}`,
-        `\\bjusqu'\\s*(?:a la|a l'|a|au|aux|en|dans)(?:\\s+|(?<=')|$)`,
+        `\\bjusqu'\\s*(?:a la|a l'|a|au|aux|en|dans)(?:\\s+|(?<=')|(?![a-z0-9]))`,
+        `\\b(?:et\\s+)?(?:qui\\s+(?:aille|aillent|ailles|finisse|aboutisse)(?![a-z])\\s*(?:(?:a|au|aux|en)(?![a-z'])\\s*)?|qui\\s+va(?:\\s+(?:a|au|aux|en)(?![a-z'])\\s*|(?=\\s*[.!?…]*$)))`,
+        `\\bvers(?![a-z0-9])\\s*`,
         `\\bdestination\\s*:?\\s*`,
         `\\b(?:(?:je|on|nous|j')\\s+)?(?:rejoins|rejoint|rejoindre|rejoignons|retrouve|retrouver|retrouvons)\\s+(?:(?:mes|des|les|nos|ma|mon)\\s+(?:potes|pote|amis|ami|copains|copines|famille|cousins)\\s+)?${prep("a|au|aux|en|dans|chez")}`,
         `\\b(?:je|on|nous|j')\\s+(?:vais|va|allons|file)\\s+${prep("a|au|aux|en")}`,
@@ -149,6 +152,18 @@ function splitList(raw) {
 
 // ---------------------------------------------------------------------------
 
+function departure(norm, map, src, stop, hits) {
+  const from = Math.max(0, ...hits.filter((h) => h.role === 'minutes' && h.end <= stop).map((h) => h.end));
+  let start = from;
+  const head = norm.slice(start, stop);
+  const lead = head.match(/^.*(?:\bqui\s+(?:va|aille|commence)\s+|\b(?:playlist|voyage|trajet|parcours|chemin|mix)\b)/);
+  if (lead) start += lead[0].length;
+  const m = norm.slice(start, stop).match(/(?<!\b(?:envie|besoin|train)\s)(?:\b(?:de|du|des|depuis)\s+|\bd')/);
+  if (!m) return null;
+  const found = clean(src.slice(map[start + m.index + m[0].length], map[stop]));
+  return /^(?:aller|partir|voyager|ecouter|musique$|la musique$)/.test(fold(found.query)) || LEADING.has(fold(found.query)) ? null : found;
+}
+
 export function parse(text) {
   const { norm, map, src } = normalize(text);
   if (FICHE_RE.test(norm)) return { intent: 'fiche' };
@@ -187,12 +202,27 @@ export function parse(text) {
       }
     } else if (!out[h.role]) {
       const p = clean(raw);
-      if (p.query) {
+      if (p.query && !LEADING.has(fold(p.query))) {
         out[h.role] = p.query;
         if (p.article) articles[p.query] = p.article;
       }
     }
   });
+
+  // « de Bolide allemand de SDM jusqu'à … » : sans « je pars », le départ est ce qui précède « jusqu'à », « vers » ou
+  // « qui aille ». Et si rien ne suit, la destination manque : on la demandera.
+  const towards = kept.find((h) => h.role === 'to' && /^(?:jusqu'|vers|(?:et\s+)?qui\s)/.test(norm.slice(h.start, h.end)));
+  if (towards) {
+    if (!out.from && !out.via.length) {
+      const head = departure(norm, map, src, towards.start, kept);
+      // Un départ d'un seul mot (« emmène-moi de Lagos jusqu'en … ») reste au modèle, sauf si l'arrivée manque.
+      if (head?.query && (/\s/.test(head.query) || !out.to)) {
+        out.from = head.query;
+        if (head.article) articles[head.query] = head.article;
+      }
+    }
+    if (!out.to && !out.via.length) out.asksTo = true;
+  }
 
   // Repli « un voyage de Paris à la samba », « emmène-moi du jazz à la techno », seulement si aucun marqueur n'a servi.
   if (!out.from && !out.to && !out.via.length && TRAVEL_RE.test(norm)) {
@@ -214,7 +244,7 @@ export function parse(text) {
   }
 
   if (minutes !== undefined) out.minutes = minutes;
-  if (!out.from && !out.to && !out.via.length) return { intent: 'inconnu' };
+  if (!out.from && !out.to && !out.via.length && !out.asksTo) return { intent: 'inconnu' };
   out.articles = articles;
   return out;
 }
@@ -303,6 +333,72 @@ function arrival(context) {
 
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Un titre comme départ ou arrivée : « la musique qui joue » (titre en cours de l'appli), ou un titre nommé, cherché
+// sur Deezer par le serveur (/plan/api/track, qui vérifie le titre et l'artiste).
+const NOW_RE = /^(?:(?:la |le )?(?:musique|chanson|titre|son|morceau|zik) (?:qui (?:joue|passe|tourne)(?: (?:la|maintenant|en ce moment|actuellement))?|en cours(?: de lecture)?|actuel(?:le)?|que (?:je viens (?:de |d')(?:mettre|lancer)|j'(?:ecoute|ai mise?|ai lancee?)|tu joues)(?: (?:la|maintenant|en ce moment))?)|ce (?:titre|son|morceau)(?: (?:ci|la))?|cette (?:chanson|musique)(?: (?:ci|la))?|ce (?:qui (?:joue|passe)|que (?:j'ecoute|je viens (?:de |d')(?:mettre|lancer))))$/;
+export const isNowPlaying = (query) => NOW_RE.test(fold(query ?? '').trim());
+
+const NAMED_RE = /^(?:titre|son|chanson|morceau)\s+(?!qui\s|que\s|en cours|actuel)/iu;
+// Un titre sans « le titre … » devant n'est pas cherché pour un lieu, une envie ou une humeur (« chez moi », « un truc triste »).
+const NOT_A_TITLE = /^(?:chez|un|une|mon|ma|mes|ce|cette|truc|quelque|musique)(?![a-z])|\b(?:truc|triste|calme|enerve|joyeu|melancol|chill|energi|fete)\w*/;
+
+const playing = (context) => {
+  const c = context.current ?? context.loaded;
+  return c?.id != null && /^\d+$/.test(String(c.id)) && c.artist ? { id: Number(c.id), title: c.title || '', artist: c.artist, artistId: c.artistId } : null;
+};
+
+async function fetchOk(fetchFn, url, ms) {
+  const asked = Promise.resolve()
+    .then(() => fetchFn(url, { cache: 'no-store', credentials: 'same-origin' }))
+    .then((res) => (res.ok ? res.json() : null))
+    .catch(() => null);
+  return within(asked, ms);
+}
+
+// Remplace dans l'intention un départ ou une arrivée qui sont des titres : { startTrack } et { endTrack }.
+async function withTitles(intent, context, env) {
+  if (intent.intent !== 'plan') return intent;
+  const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
+  const out = { ...intent };
+  for (const [side, key] of [['from', 'startTrack'], ['to', 'endTrack']]) {
+    const query = out[side];
+    if (!query || out[key]) continue;
+    if (isNowPlaying(query)) {
+      const track = playing(context);
+      if (track) out[key] = track;
+      continue;
+    }
+    const explicit = NAMED_RE.test(query);
+    const wanted = query.replace(NAMED_RE, '');
+    if (!fetchFn || (!explicit && (PLACES.has(fold(wanted)) || NOT_A_TITLE.test(fold(wanted)) || !/\s/.test(wanted)))) continue;
+    if (!explicit) {
+      const body = await fetchOk(fetchFn, `/plan/api/known?q=${encodeURIComponent(wanted)}`, env.knownTimeoutMs ?? KNOWN_TIMEOUT_MS);
+      if (body?.known?.[0] !== false) continue; // sur la carte, ou carte muette : c'est un genre ou un artiste
+    }
+    const body = await fetchOk(fetchFn, `/plan/api/track?q=${encodeURIComponent(wanted)}${explicit ? '&explicit=1' : ''}`, env.trackTimeoutMs ?? TRACK_TIMEOUT_MS);
+    if (body?.track?.id) out[key] = body.track;
+  }
+  return out;
+}
+const hasTitle = (i) => Boolean(i.startTrack || i.endTrack || isNowPlaying(i.from) || isNowPlaying(i.to));
+
+// La réponse à « jusqu'où ? » : « de la samba », « jusqu'à Londres » ; le départ déjà dit est gardé.
+const PENDING_MAX_AGE_MS = 2 * 60 * 1000;
+export function answerTo(pending, text, now = Date.now()) {
+  if (!pending || now - pending.at > PENDING_MAX_AGE_MS) return null;
+  const said = parse(text);
+  if (said.intent === 'fiche' || said.intent === 'why' || said.from || /\b(?:annule|laisse tomber|rien|stop|non)\b/.test(fold(text))) return null;
+  let to = said.to ?? said.via?.[0];
+  let article = said.articles?.[to];
+  if (!to && said.intent === 'inconnu' && String(text).trim().split(/\s+/).length <= 8) {
+    ({ query: to, article } = clean(String(text).replace(/^\s*(?:jusqu['’]\s*(?:à|a|au|aux|en)|vers|à|au|aux|en)\s+/iu, '')));
+  }
+  if (!to || LEADING.has(fold(to))) return null;
+  const { asksTo, ...before } = pending.intent;
+  return { ...before, to, via: [...(before.via ?? []), ...(said.via ?? []).filter((v) => v !== to)], articles: { ...before.articles, ...said.articles, ...(article ? { [to]: article } : {}) } };
+}
+
 const SELECT_MAX_AGE_MS = 5 * 60 * 1000;
 
 function fresh(select, context) {
@@ -329,6 +425,7 @@ function undergroundTarget(context) {
 const UNDERSTAND_TIMEOUT_MS = 2500;
 const CLAUDE_TIMEOUT_MS = 25000;
 const KNOWN_TIMEOUT_MS = 800;
+const TRACK_TIMEOUT_MS = 6000;
 const complete = (i) => (i.intent === 'plan' && i.from && i.to) || i.intent === 'fiche' || i.intent === 'why';
 // Un trajet compris par la grammaire n'est sûr que si la carte reconnaît chaque étape (« chez moi », « sao polo »,
 // « un truc triste » passent la grammaire mais pas la carte) : sinon le modèle reprend la phrase. Si la carte ne
@@ -363,7 +460,10 @@ async function askClaude(text, env) {
 }
 
 export async function understand(text, context = {}, env = {}) {
-  const local = parse(text);
+  const answer = answerTo(context.pending, text);
+  const local = await withTitles(answer ?? parse(text), context, env);
+  // Un titre compris, ou une destination à demander : aucun modèle ne réécrit la phrase ni ne devine la destination.
+  if (local.intent === 'plan' && (hasTitle(local) || local.asksTo || answer)) return { intent: local, source: 'local' };
   const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
   if (demo || (complete(local) && (await onMap(local, env)))) return { intent: local, source: 'local' };
   const voice = env.voice ?? win()?.voice;
@@ -418,9 +518,22 @@ export function handle(input, context = {}) {
 
   if (intent.intent === 'plan') {
     const via = [...intent.via];
-    let { from, to } = intent;
+    let { from, to, startTrack, endTrack } = intent;
+    if (isNowPlaying(from)) startTrack ??= playing(context) ?? undefined;
+    if (isNowPlaying(to)) endTrack ??= playing(context) ?? undefined;
+    if ((isNowPlaying(from) && !startTrack) || (isNowPlaying(to) && !endTrack)) {
+      return { intent, say: 'Je n’entends aucun titre. Lance une musique, puis redis-moi ton voyage.', calls: [] };
+    }
+    // L'artiste du titre est l'étoile de départ ; le titre d'arrivée nomme la destination.
+    const articles = { ...intent.articles };
+    if (startTrack) from = startTrack.artist;
+    if (endTrack) { to = endTrack.title; delete articles[to]; }
     if (!from && context.current?.artist) from = context.current.artist;
     if (!to && via.length) to = via.pop();
+    if (!to && (from || intent.asksTo)) {
+      const start = startTrack ? ` On part de ${startTrack.title} de ${startTrack.artist}.` : '';
+      return { intent, say: `Jusqu’où ?${start} Dis-moi un style, un artiste ou un titre.`, calls: [], pending: { ...intent, startTrack, asksTo: true } };
+    }
     if (!from || !to) {
       return {
         intent,
@@ -428,9 +541,9 @@ export function handle(input, context = {}) {
         calls: [],
       };
     }
-    let end = null;
+    let end = endTrack ?? null;
     const dest = fold(to);
-    if (BRAZIL.has(dest) && /\bparis\b|rap parisien/.test(fold(from))) {
+    if (!end && BRAZIL.has(dest) && /\bparis\b|rap parisien/.test(fold(from))) {
       // Le voyage du pitch (Paris → Brésil) : un détour par la drill UK puis la samba si la phrase n'en donne pas, et l'arrivée sur le son retrouvé.
       if (!via.length) via.push(...DETOURS.filter((d) => fold(d) !== dest));
       else if (!dest.endsWith('samba') && !via.some((v) => fold(v).endsWith('samba'))) via.push('samba');
@@ -439,8 +552,11 @@ export function handle(input, context = {}) {
     const args = { from, via, to };
     if (intent.minutes) args.minutes = intent.minutes;
     if (intent.avoid.length) args.avoid = intent.avoid;
+    if (startTrack) args.start = startTrack.id;
     if (end) args.end = end.id;
-    const say = sayPlan(args, intent.articles) + (end ? ` On arrive sur ${end.title}.` : '');
+    const spoken = { ...args, ...(startTrack ? { from: startTrack.title } : {}) };
+    if (startTrack) articles[startTrack.title] = '';
+    const say = sayPlan(spoken, endTrack ? { ...articles, [to]: '' } : articles) + (end && !endTrack ? ` On arrive sur ${end.title}.` : '');
     return { intent, say, calls: [{ tool: 'plan', args }] };
   }
 
@@ -456,6 +572,7 @@ export function planUrl(args) {
   q.set('to', String(args.to));
   if (args.minutes) q.set('minutes', String(args.minutes));
   for (const a of args.avoid ?? []) q.append('avoid', a);
+  if (args.start) q.set('start', String(args.start));
   if (args.end) q.set('end', String(args.end));
   return `/plan/api/plan?${q}`;
 }
@@ -577,7 +694,7 @@ export async function run(result, env = {}) {
 // ---------------------------------------------------------------------------
 // Branchement navigateur : contexte (dernière sélection, titre en cours, dernier plan).
 
-export const state = { lastSelect: null, lastPlan: null, current: null, ficheAt: 0 };
+export const state = { lastSelect: null, lastPlan: null, current: null, loaded: null, pending: null, ficheAt: 0 };
 
 let generation = 0;
 
@@ -587,6 +704,7 @@ export function ask(text, env = {}) {
   return understand(text, state, env).then(({ intent, say, source }) => {
     const result = { ...handle({ text, intent, say }, state), source };
     if (stale()) return { ...result, outputs: [] };
+    if (result.intent.intent === 'plan') state.pending = result.pending ? { intent: result.pending, at: Date.now() } : null;
     return run(result, { state, stale, ...env }).then((outputs) => ({ ...result, outputs }));
   });
 }

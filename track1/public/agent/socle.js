@@ -153,6 +153,8 @@ export async function mount(root, dz) {
       const full = await tracks.all(list);
       clearTimeout(queueTimer);
       queueTimer = setTimeout(() => {
+        // Le voyage part du titre qui joue : il continue où il en est au lieu de repartir du début.
+        if (dz.isPlaying() && full.length && String(dz.current()?.id) === String(full[0].id)) return dz.play(full[0], full, 0, { startMs: dz.position() });
         dz.queue(full, { play: true, startIndex: 0 });
       }, QUEUE_DELAY_MS);
     },
@@ -315,7 +317,8 @@ export async function mount(root, dz) {
 
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
   const asCurrent = (t) => (t ? { id: t.id, title: t.title, artist: t.artist?.name, artistId: t.artist?.id } : null);
-  const syncCurrent = () => { state.current = dz.isPlaying() ? asCurrent(dz.current()) : null; };
+  // loaded : le titre posé dans le lecteur, même en pause (« la musique que je viens de mettre »).
+  const syncCurrent = () => { state.loaded = asCurrent(dz.current()); state.current = dz.isPlaying() ? state.loaded : null; };
   const offs = [
     dz.on('track', (t) => {
       if (dz.isPlaying()) state.current = asCurrent(t);
