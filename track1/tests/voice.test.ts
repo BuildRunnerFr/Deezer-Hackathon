@@ -438,3 +438,63 @@ test('route /api/fiche/:id/facts : fiche « catalogue » depuis les chiffres lus
   assert.equal((await json('/api/fiche/4346637/facts', {name: 'MA2X'})).status, 400);
   assert.equal((await json('/api/fiche/4346637/facts', {name: 'MA2X', facts}, {origin: 'https://ailleurs.example'})).status, 403);
 });
+
+test('forSpeech : noms à chiffres, sigles et symboles réécrits pour la voix (formes validées par la boucle voix → transcription)', async () => {
+  const {forSpeech} = await import('../src/voice/gradium.ts');
+  // Entendus après réécriture : « Ma2X », « PNL et SCH », « R'n'B », « rap et hip-hop ».
+  assert.equal(forSpeech('MA2X est classé en rap sur Deezer.'), 'Ma deux X est classé en rap sur Deezer.');
+  assert.equal(forSpeech('PNL et SCH, avec 13 Block.'), 'pé-ène-èl et èss-cé-ache, avec 13 Block.');
+  assert.equal(forSpeech('Du R&B : Damso feat. Hamza.'), 'Du ère-ène-bi : Damso avec Hamza.');
+  assert.equal(forSpeech('RnB, R’n’B'), 'ère-ène-bi, ère-ène-bi');
+  assert.equal(forSpeech('Classé en Rap/Hip Hop, avec plus de 85 000 fans.'), 'Classé en Rap et Hip Hop, avec plus de 85 000 fans.');
+  assert.equal(forSpeech('Bande Organisée (feat. SCH) ft. Jul, Featuring Naps'), 'Bande Organisée (avec èss-cé-ache) avec Jul, avec Naps');
+  assert.equal(forSpeech('U2, M83, 2Pac, MP3'), 'U deux, M quatre-vingt-trois, deux Pac, èm-pé trois');
+  assert.equal(forSpeech('Simon & Garfunkel'), 'Simon et Garfunkel');
+  assert.equal(forSpeech('NTM'), 'ène-té-èm');
+});
+
+test('forSpeech ne touche pas ce qui se lit déjà bien (contre-exemples)', async () => {
+  const {forSpeech} = await import('../src/voice/gradium.ts');
+  for (const same of [
+    "C'est qui cet artiste ?", 'Titres phares : Sweet Dreams et Menina de Vermelho.', 'Un peu de drill UK.', 'Rendez-vous à 20h, le 3e titre, le 1er album.',
+    'DJ Snake', 'AC/DC', 'le 12/05', 'Jul et Naps', 'IAM', 'Fifty, ft', 'defeat. Feather', 'Gims, Aya Nakamura', 'São Paulo', '',
+  ]) assert.equal(forSpeech(same), same, same);
+});
+
+test('frenchNumber : nombres en toutes lettres', async () => {
+  const {frenchNumber} = await import('../src/voice/gradium.ts');
+  assert.deepEqual([0, 2, 16, 17, 21, 70, 71, 77, 80, 81, 91, 99, 100, 101, 200, 280, 999].map(frenchNumber), [
+    'zéro', 'deux', 'seize', 'dix-sept', 'vingt-et-un', 'soixante-dix', 'soixante-et-onze', 'soixante-dix-sept', 'quatre-vingts', 'quatre-vingt-un',
+    'quatre-vingt-onze', 'quatre-vingt-dix-neuf', 'cent', 'cent-un', 'deux-cents', 'deux-cent-quatre-vingts', 'neuf-cent-quatre-vingt-dix-neuf',
+  ]);
+  assert.equal(frenchNumber(1234), 'un deux trois quatre');
+});
+
+test('say : la voix reçoit le texte réécrit, la clé de cache suit le texte dit, et une phrase ordinaire garde sa clé d\'avant', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const {gradium, calls} = fakeGradium();
+  const {json} = await serve(createVoice({gradium, cacheDir}), t);
+  assert.equal((await json('/api/voice/say', {text: 'MA2X  est sur Deezer.'})).headers['x-voice-cache'], 'miss');
+  assert.deepEqual(calls.tts, [['Ma deux X est sur Deezer.', VOICES.clemence]]);
+  // Même texte dit → même fichier : la forme déjà réécrite retombe sur le cache.
+  assert.equal((await json('/api/voice/say', {text: 'Ma deux X est sur Deezer.'})).headers['x-voice-cache'], 'hit');
+  assert.equal(calls.tts.length, 1);
+  // Une phrase que forSpeech ne change pas garde la clé calculée avant ce changement : les voix de la démo restent en cache.
+  await json('/api/voice/say', {text: "C'est qui cet artiste ?"});
+  assert.deepEqual((await readdir(cacheDir)).sort(), [cacheKey(VOICES.clemence, 'Ma deux X est sur Deezer.'), cacheKey(VOICES.clemence, "C'est qui cet artiste ?")].map(k => k + '.wav').sort());
+});
+
+test('transcription : corrections relevées par la boucle voix → transcription, et leurs contre-exemples', async () => {
+  const {fixHeard} = await import('../src/voice/gradium.ts');
+  assert.equal(fixHeard('Mets-moi Ménina de Vermelio'), 'Mets-moi Menina de Vermelho');
+  assert.equal(fixHeard('Titre phare, Sweet Dreams et Menina de Vermello'), 'Titre phare, Sweet Dreams et Menina de Vermelho');
+  assert.equal(fixHeard('Mets du damseau'), 'Mets du Damso');
+  assert.equal(fixHeard('Mekartola puis Elisette Cardozo.'), 'mets Cartola puis Elizeth Cardoso.');
+  assert.equal(fixHeard('un disque de kartola'), 'un disque de Cartola');
+  // Contre-exemples : des phrases légitimes restent intactes.
+  for (const same of ['Elle a vu un damoiseau', 'Le vermeil de Menina', 'Une menina en vermeil', 'Elisette chante', 'Fernando Cardozo marque', 'Mets du PNL', 'Mais du PNL',
+    "C'est qui lui", "C'est quoi cette musique déjà", 'Je pars de Paris et je finis en samba.', 'Un peu de drill UK', "De la bossa nova, s'il te plaît.", 'Mais Eduardo Gudin', 'Mékanique']) {
+    assert.equal(fixHeard(same), same, same);
+  }
+});
