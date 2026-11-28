@@ -15,6 +15,42 @@ const QUEUE_DELAY_MS = 1800;
 // Recadrage de la galaxie quand l'aperçu entre : le trajet se cale dans la partie restée visible.
 const REFRAME_MS = 650;
 const FOLLOW_IDLE_MS = 5000;
+// La position de chaque titre sur le trait (part de la longueur, 0 à 1), avec la géométrie même de la carte
+// (buildRoute de /map/core.js : courbe lissée, découpée par longueur d'arc). Un titre hors carte vaut 1.
+function routeStops(core, tracks) {
+  if (typeof core?.buildRoute !== 'function') return null;
+  const ctrl = [];
+  const at = tracks.map((t) => {
+    if (t.offMap || !Number.isFinite(Number(t.x)) || !Number.isFinite(Number(t.y))) return -1;
+    if (!ctrl.length || ctrl[ctrl.length - 1].id !== t.artistId) ctrl.push({ id: t.artistId, x: Number(t.x), y: Number(t.y) });
+    return ctrl.length - 1;
+  });
+  if (ctrl.length < 2) return null;
+  const route = core.buildRoute(ctrl, ctrl.map((_, k) => k));
+  return at.map((k) => (k < 0 ? 1 : route.stops[k].t));
+}
+
+// L'avance du trait en cours (0 à 1, null avant le dessin). La carte la donne par map.routeProgress() (demandé au
+// lot carte, #6) ; sinon on l'estime : avec la caméra B, la carte vole d'abord au départ (le zoom change), puis
+// dessine sans zoomer ; le dessin commence quand le zoom se fige. Sans vol visible, 1,2 s après l'appel.
+function traceProgress(map) {
+  const t0 = performance.now();
+  let start = null, lastZ = null, flying = false;
+  return (durationMs) => {
+    if (typeof map.routeProgress === 'function') return map.routeProgress();
+    const now = performance.now();
+    if (start == null) {
+      const z = map.camera().z;
+      if (lastZ != null && Math.abs(z - lastZ) > 1e-6) flying = true;
+      else if (flying && lastZ != null) start = now - 20;
+      lastZ = z;
+      if (start == null && now - t0 > 2200) start = t0 + 1200;
+      if (start == null) return null;
+    }
+    return Math.min(1, (now - start) / Math.max(1, durationMs));
+  };
+}
+
 const voyageTitle = (plan) => {
   const stops = plan?.stops ?? [];
   return stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
@@ -64,7 +100,7 @@ export async function mount(root, dz) {
   loadStyles();
   // Modules facultatifs chargés AVANT de poser #map : à son premier import, /map/map.js monte d'office
   // une carte dans tout élément #map présent, et on en aurait deux l'une sur l'autre.
-  const [mapModule, voiceModule] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js')]);
+  const [mapModule, voiceModule, mapCore] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js'), optional('/map/core.js')]);
   root.innerHTML = `
     <div class="voyage-page">
       <div class="voyage-page__stage">
@@ -224,7 +260,9 @@ export async function mount(root, dz) {
     tracks.all(list); // les extraits se chargent pendant le tracé
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
-    return voyageAnimate(plan, { ...env, camera, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
+    const stops = routeStops(mapCore, list);
+    const sync = stops && map?.camera ? { stops, progress: traceProgress(map) } : {};
+    return voyageAnimate(plan, { ...env, camera, ...sync, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
   };
 
   // « Voir la playlist », discret, dans l'en-tête de l'aperçu : le voyage devient une vraie playlist de la réplique
@@ -301,7 +339,7 @@ export async function mount(root, dz) {
     return pending;
   }
 
-  window.agentVoyage = { send, state };
+  window.agentVoyage = { send, state, map }; // map : pour les outils de mesure et les tests de bout en bout
   // Filet de sécurité (démo, parcours) : #/voyage?q=<phrase encodée> trace ce voyage à l'ouverture (?dire= aussi).
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const start = params.get('q') || params.get('dire');
