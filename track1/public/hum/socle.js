@@ -10,6 +10,50 @@ function ensureCss(href) {
   const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.append(l);
 }
 
+// Bouton « agent Deezer » : le lot voix écoute, puis émet `agent:hum` avec l'enregistrement. On prend la main
+// (preventDefault) pour afficher les pistes même quand rien n'est sûr, et demander laquelle.
+let wired = false;
+export function setup(dz = window.dz) {
+  if (wired || !dz?.agent?.on) return;
+  wired = true;
+  let run = 0;
+  dz.agent.on('close', () => { run++; });
+  window.addEventListener('agent:hum', (event) => {
+    if (!event.detail?.wav) return; // démo figée du socle : rien à reconnaître
+    event.preventDefault();
+    recognise(event.detail, dz, ++run, () => run);
+  });
+}
+
+async function recognise(heard, dz, mine, current) {
+  const say = (text) => window.voice?.say?.(text)?.catch?.(() => {});
+  try {
+    const [{ normalizeResponse, ASK_CHOICE }, { socleTrack }, { trimWav }] = await Promise.all([import('./audio.js'), import('./lecture.js'), import('/voice/voice.js')]);
+    const form = new FormData();
+    form.append('audio', heard.speechEnd ? await trimWav(heard.wav, heard.speechEnd) : heard.wav, 'fredonnement.wav');
+    const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
+    const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { candidates, found } = normalizeResponse(await response.json());
+    // `_hum` garde le candidat d'origine : le micro « Préciser » de la fiche (lot voix) le renvoie à /api/hum/refine.
+    const tracks = await Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
+    if (mine !== current()) return;
+    if (!tracks.length) { // plus rien à montrer : enregistrement muet, ou aucun moteur joignable
+      const sorry = 'Je n\'ai pas assez entendu. Rappuie, et chante-moi quelques mots ou dis-moi l\'artiste.';
+      dz.agent.state('parle', sorry);
+      return say(sorry);
+    }
+    const shown = tracks.length > 1 ? tracks : tracks[0];
+    const card = await dz.agent.found(shown);
+    if (!found) card?.update?.(tracks, { kicker: 'Peut-être l\'un de ceux-là ?' });
+    const first = tracks[0];
+    say(found ? `Je crois que c'est ${first.title}, de ${first.artist?.name}.` : ASK_CHOICE);
+  } catch (error) {
+    console.warn('agent:hum', error);
+    if (mine === current()) dz.agent.state('parle', 'La recherche par fredonnement ne répond pas.');
+  }
+}
+
 export async function mount(root, dz) {
   ensureCss(new URL('/brand/kit/deezer.css', location.href).href);
   ensureCss(here('./hum.css'));
