@@ -112,7 +112,14 @@ function shot(k, u, A) {
 function rawShot(k, u, A) {
   const n1 = A.n1, g = A.gview, tv = A.tview, al = A.all;
   switch (k) {
-    case 'open': return { x: al.cx, z: al.cz, dist: lerp(2500, 2100, u), pitch: 1.42, yaw: 0.2 + 0.12 * u, lookUp: 0 };
+    case 'open': {
+      const e = easeInOut(clamp01(u));
+      // essais d'ouverture (A, B, C) ; sans option, celle de la v6
+      if (A.opening === 'A') return { x: al.cx, z: al.cz, dist: lerp(1350, 1180, u), pitch: lerp(0.5, 0.42, u), yaw: 0.2 + 0.25 * u, lookUp: 130 };
+      if (A.opening === 'B') return { x: al.cx, z: al.cz, dist: Math.exp(lerp(Math.log(5200), Math.log(1500), e)), pitch: lerp(1.56, 0.62, e), yaw: 0.1 + 0.5 * e, lookUp: 0 };
+      if (A.opening === 'C') return { x: al.cx, z: al.cz, dist: lerp(1900, 1550, u), pitch: lerp(0.95, 0.7, e), yaw: -0.3 + 0.6 * u, lookUp: 0 };
+      return { x: al.cx, z: al.cz, dist: lerp(2500, 2100, u), pitch: 1.42, yaw: 0.2 + 0.12 * u, lookUp: 0 };
+    }
     case 'n1': return { x: n1.x, z: n1.z, dist: lerp(520, 410, easeInOut(clamp01(u))), pitch: lerp(0.42, 0.3, easeInOut(clamp01(u))), yaw: 0.45 + 0.25 * u, lookUp: 52 };
     case 'genres': {
       const lt = u * (BEATS[2].t1 - BEATS[2].t0), seg = Math.max(0, Math.min(A.cats.length - 1, Math.floor((lt - G_T0) / G_SEG)));
@@ -203,11 +210,32 @@ const TITLES = {
   gem: [['Mon artiste', 500, 118], ['le plus rare', 612, 118]],
   trip: [['Ma constellation', 500, 136], ['se dessine', 630, 136]],
 };
+// textes affichés : v6 (la vidéo validée) et v7 (réécriture, notes/recap-textes.md) ; recap-final.js garde les siens
+const TEXTS = {
+  v6: {
+    titles: TITLES,
+    open: (all, mine) => `${all} artistes. ${mine} sont les miens.`,
+    n1: 'titres aimés ou ajoutés à mes playlists',
+    genre: (g) => `de mes coups de cœur vont au ${g}`,
+    top5: 'classés par coups de cœur',
+    gem: "fans sur Deezer. J'en fais partie.",
+    trip: 'étoiles : mes artistes les plus aimés',
+  },
+  v7: {
+    titles: { ...TITLES, gem: [['Mon artiste', 500, 118], ['le moins suivi', 612, 118]], trip: [['Ma constellation', 500, 136]] },
+    open: (all, mine) => `${all} artistes, ${mine} dans mes favoris`,
+    n1: 'titres aimés ou ajoutés en playlist',
+    genre: (g) => `de mes favoris sont du ${g}`,
+    top5: 'classés par titres aimés',
+    gem: 'fans sur Deezer',
+    trip: 'artistes les plus aimés',
+  },
+};
 const T_IN = -220;
 // les sujets se lèvent 250 ms avant la coupe, pendant le déplacement de la caméra : ils sont là en même temps que le titre
 const S_IN = -250; // un titre commence à entrer 220 ms avant la coupe, pendant la sortie du précédent
-function drawTitle(c, B, at) {
-  (TITLES[B.k] || []).forEach(([s, y, fs, col], line) => text(c, s, MX, y, TITLE(fs), col === 'acc' ? B.acc : '#FFFFFF', at(line)));
+function drawTitle(c, B, at, titles = TITLES) {
+  (titles[B.k] || []).forEach(([s, y, fs, col], line) => text(c, s, MX, y, TITLE(fs), col === 'acc' ? B.acc : '#FFFFFF', at(line)));
 }
 function anim(t, tIn, tOut, line = 0) {
   const a = t - (tIn + line * 60), b = t - (tOut + line * 60);
@@ -243,7 +271,25 @@ function labelUnder(c, boxes, s, x, y, font, color, a) {
  * Prépare le récap pour un profil : scène WebGL, sol (atlas des pochettes aux positions de la carte), grandes pochettes,
  * polices, logo. Renvoie { frame(t) → canvas 1080 × 1920 }.
  */
-export async function createRecap(M, data) {
+/**
+ * Variante de l'ouverture à t (ms) : sol courbé (A), allumage en anneau depuis mon n°1 (C). null pour la v6 et B.
+ * Le centre de la courbure suit la cible de la caméra, pour que le sujet regardé reste à plat.
+ */
+function openingFx(opening, t, p, A) {
+  if (opening === 'A') {
+    const f = 1 - smooth01((t - 1900) / 1300); if (f <= 0) return null;
+    return { curve: { x: p.x, z: p.z, k: f / 620 }, disk: { x: p.x, z: p.z, r: 900 / f } };
+  }
+  if (opening === 'C') {
+    const r = 2400 * easeIn(clamp01((t - 500) / 2300)); if (r >= 2399) return null;
+    return { reveal: { x: A.n1.x, z: A.n1.z, r, on: 1 } };
+  }
+  return null;
+}
+const smooth01 = (x) => { const q = clamp01(x); return q * q * (3 - 2 * q); };
+
+export async function createRecap(M, data, opts = {}) {
+  const T = TEXTS[opts.texts] || TEXTS.v6;
   const scene = createScene(W, H);
   if (!scene) throw new Error('WebGL2 indisponible');
   const [aj, atlasImg, logo] = await Promise.all([
@@ -264,6 +310,7 @@ export async function createRecap(M, data) {
   }
   scene.setGround(gcv, [-R, -R, R, R]);
   const A = plan(M, data), N = data.nodes;
+  A.opening = opts.opening || null;
   fitShots(A);
   const want = new Set([A.n1.i, ...A.gcards.map((c) => c.i), ...A.top5.map((c) => c.i), A.gem.i, ...A.top.slice(0, 3)]);
   const imgs = new Map();
@@ -297,27 +344,27 @@ export async function createRecap(M, data) {
     const under = (p, size) => cam.project(p.x, 0, p.z);
     switch (B.k) {
       case 'open': {
-        drawTitle(c, B, (line) => L(-400, line));
+        drawTitle(c, B, (line) => L(-400, line), T.titles);
         // mes artistes s'allument dans la galaxie, pour que la phrase soit vraie à l'image
-        { const a = clamp01((lt - 1000) / 500) * (1 - clamp01((lt - 2700) / 300));
+        { const g0 = A.opening === 'C' ? 150 : 1000, a = clamp01((lt - g0) / 500) * (1 - clamp01((lt - 2700) / 300));
           if (a > 0) { c.save(); c.globalCompositeOperation = 'lighter';
-            for (const i of M.idxs) { const q = cam.project(N[i].x, 0, N[i].y); const g = c.createRadialGradient(q[0], q[1], 0, q[0], q[1], 26);
+            for (const i of M.idxs) { const q = cam.project(N[i].x, gy(N[i].x, N[i].y), N[i].y); const g = c.createRadialGradient(q[0], q[1], 0, q[0], q[1], 26);
               g.addColorStop(0, `rgba(208,154,255,${0.95 * a})`); g.addColorStop(0.25, `rgba(162,56,255,${0.6 * a})`); g.addColorStop(1, 'rgba(162,56,255,0)');
               c.fillStyle = g; c.fillRect(q[0] - 26, q[1] - 26, 52, 52); }
             c.restore(); } }
-        text(c, `${fr(N.length)} artistes. ${M.idxs.length} sont les miens.`, MX, 1500, UI(44), '#FFFFFF', L(700));
+        text(c, T.open(fr(N.length), M.idxs.length), MX, 1500, UI(44), '#FFFFFF', L(700));
         break;
       }
       case 'n1': {
-        drawTitle(c, B, (line) => L(T_IN, line));
+        drawTitle(c, B, (line) => L(T_IN, line), T.titles);
         const p = under(A.n1); labelUnder(c, boxes, N[A.n1.i].n, p[0], p[1] + 70, TITLE(72), '#FFFFFF', L(450));
         const v = M.w.get(A.n1.i) * easeOut(clamp01((lt - 800) / 900));
         text(c, fr(v), MX, NUM_Y, TITLE(220), acc, L(800));
-        text(c, 'titres aimés ou ajoutés à mes playlists', MX, LEG_Y, UI(42), '#FFFFFF', L(800, 1));
+        text(c, T.n1, MX, LEG_Y, UI(42), '#FFFFFF', L(800, 1));
         break;
       }
       case 'genres': {
-        drawTitle(c, B, (line) => L(T_IN, line));
+        drawTitle(c, B, (line) => L(T_IN, line), T.titles);
         A.cats.forEach((g, gi) => {
           // fondu croisé : le chiffre du genre suivant entre 200 ms après la sortie du précédent
           const tIn = gi ? G_T0 + gi * G_SEG + 100 : G_T0 + 450, segOut = gi < A.cats.length - 1 ? G_T0 + (gi + 1) * G_SEG - 100 : tOut;
@@ -329,12 +376,12 @@ export async function createRecap(M, data) {
           }
           const na = anim(lt, tIn, segOut), la = anim(lt, tIn, segOut, 1);
           text(c, `${Math.round(g.share * 100 * easeOut(clamp01((lt - tIn) / 800)))} %`, MX, NUM_Y, TITLE(220), acc, na);
-          text(c, `de mes coups de cœur vont au ${g.name.toLowerCase()}`, MX, LEG_Y, UI(44), '#FFFFFF', la);
+          text(c, T.genre(g.name.toLowerCase()), MX, LEG_Y, UI(44), '#FFFFFF', la);
         });
         break;
       }
       case 'top5': {
-        drawTitle(c, B, (line) => L(T_IN, line));
+        drawTitle(c, B, (line) => L(T_IN, line), T.titles);
         for (const p of [...A.top5].reverse()) {
           const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380); if (s.alpha < 0.2) continue;
           const size = TOP5[p.k], rise = Math.min(1, s.rise);
@@ -366,14 +413,14 @@ export async function createRecap(M, data) {
             }
           }
         }
-        text(c, 'classés par coups de cœur', MX, LEG_Y, UI(44), '#FFFFFF', L(700));
+        text(c, T.top5, MX, LEG_Y, UI(44), '#FFFFFF', L(700));
         break;
       }
       case 'gem': {
-        drawTitle(c, B, (line) => L(T_IN, line));
+        drawTitle(c, B, (line) => L(T_IN, line), T.titles);
         const f = under(A.gem); labelUnder(c, boxes, N[A.gem.i].n, f[0], f[1] + 60, TITLE(60), '#FFFFFF', L(650));
         text(c, fr(N[A.gem.i].f * easeOut(clamp01((lt - 800) / 1000))), MX, NUM_Y, TITLE(220), acc, L(800));
-        text(c, "fans sur Deezer. J'en fais partie.", MX, LEG_Y, UI(42), '#FFFFFF', L(800, 1));
+        text(c, T.gem, MX, LEG_Y, UI(42), '#FFFFFF', L(800, 1));
         break;
       }
       case 'trip': {
@@ -398,16 +445,16 @@ export async function createRecap(M, data) {
         c.globalAlpha = 1;
         c.restore();
         { const p = pj(A.stars[0]); labelUnder(c, boxes, N[A.stars[0]].n, p[0], p[1] + 52, UI(36), '#FFFFFF', L(300)); }
-        drawTitle(c, B, (line) => L(T_IN, line));
+        drawTitle(c, B, (line) => L(T_IN, line), T.titles);
         text(c, fr(A.stars.length * easeOut(clamp01((lt - 500) / 1500))), MX, NUM_Y, TITLE(220), acc, L(500));
-        text(c, 'étoiles : mes artistes les plus aimés', MX, LEG_Y, UI(42), '#FFFFFF', L(500, 1));
+        text(c, T.trip, MX, LEG_Y, UI(42), '#FFFFFF', L(500, 1));
         break;
       }
       default: break;
     }
     // le titre du temps suivant entre pendant que celui-ci sort (et que la caméra se déplace) : jamais d'écran sans titre
     const NB = BEATS[bi + 1], len = B.t1 - B.t0;
-    if (NB && TITLES[NB.k] && lt > len + T_IN) drawTitle(c, NB, (line) => anim(lt - len, T_IN, 1e9, line));
+    if (NB && T.titles[NB.k] && lt > len + T_IN) drawTitle(c, NB, (line) => anim(lt - len, T_IN, 1e9, line), T.titles);
   }
 
   function chrome(c, t) {
@@ -420,12 +467,14 @@ export async function createRecap(M, data) {
     if (logo) { const lh = 52; c.drawImage(logo, MX, 262, (logo.width / logo.height) * lh, lh); }
   }
 
+  let gy = () => 0; // hauteur du sol courbé (ouverture A), pour poser les lueurs dessus
   function frame(t) {
     t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
     const c = out.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
     const { p, base } = camAt(t, A), cam = orbitCamera(p, W, H);
-    const { cards, spots } = actors(t);
-    scene.render({ cam, bg: BG, fog: 1 / (p.dist * 2.8), blur: 2.0 / p.dist, base, spots, cards });
+    const { cards, spots } = actors(t), fx = openingFx(A.opening, t, p, A);
+    scene.render({ cam, bg: BG, fog: 1 / (p.dist * 2.8), blur: 2.0 / p.dist, base, spots, cards, ...fx });
+    gy = fx?.curve ? (x, z) => -0.5 * fx.curve.k * ((x - fx.curve.x) ** 2 + (z - fx.curve.z) ** 2) : () => 0;
     c.drawImage(scene.canvas, 0, 0);
     for (const [y0, y1, a] of [[0, 640, 0.9], [H, 1300, 0.82]]) {
       const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, `rgba(15,13,19,${a})`); g.addColorStop(1, 'rgba(15,13,19,0)');
