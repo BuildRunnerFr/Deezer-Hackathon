@@ -136,11 +136,15 @@ export function setup(dz = window.dz) {
   const link = el('link'); link.rel = 'stylesheet'; link.href = '/voice/socle.css'; document.head.append(link);
 
   // La musique baisse pendant que la voix écoute, réfléchit ou parle, puis revient à son volume.
-  let before = null;
+  // Par dz.duck quand le socle l'expose (il suit aussi le lecteur complet du SDK), sinon par le volume de l'extrait.
+  let before = null, ducked = false;
   document.addEventListener('voice:state', (event) => {
     const busy = event.detail.state !== 'idle';
-    if (busy && before === null) { before = dz.audio.volume; dz.audio.volume = Math.min(before, DUCKED); }
-    else if (!busy && before !== null) { dz.audio.volume = before; before = null; }
+    if (busy === ducked) return;
+    ducked = busy;
+    if (typeof dz.duck === 'function') return dz.duck(busy, DUCKED);
+    if (busy) { before = dz.audio.volume; dz.audio.volume = Math.min(before, DUCKED); }
+    else if (before !== null) { dz.audio.volume = before; before = null; }
   });
 
   document.body.append(fichePanel());
