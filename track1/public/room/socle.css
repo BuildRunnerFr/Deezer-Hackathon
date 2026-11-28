@@ -39,9 +39,14 @@
 .al-friend:hover { opacity: 0.85; }
 .al-friend.is-turn { opacity: 1; transform: scale(1.12); box-shadow: 0 0 0 2px #08070B, 0 0 0 4px var(--friend); }
 .al-friend--add { background: transparent; color: rgba(255, 255, 255, 0.55) !important; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.3); font-size: 17px; opacity: 1; }
-.al-search { flex: 1; min-width: 0; height: max(36px, calc(22px * var(--inv, 1))); border: 0; outline: none; border-radius: 999px; padding: 0 14px; background: transparent; color: #fff; font: 500 max(19px, calc(12px * var(--inv, 1))) var(--f-ui); transition: background 150ms; }
-.al-search::placeholder { color: rgba(255, 255, 255, 0.45); }
-.al-search:hover, .al-search:focus { background: rgba(255, 255, 255, 0.06); }
+/* Un vrai champ de recherche (recette du fil : le texte seul ne se lisait pas comme un champ), loupe à gauche. */
+.al-search { flex: 1; min-width: 0; height: max(46px, calc(30px * var(--inv, 1))); border: 1px solid rgba(255, 255, 255, 0.16); outline: none; border-radius: 999px;
+  padding: 0 18px 0 max(46px, calc(30px * var(--inv, 1))); color: #fff; font: 500 max(20px, calc(13px * var(--inv, 1))) var(--f-ui);
+  background: rgba(255, 255, 255, 0.07) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='.7' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m15.5 15.5 5 5'/%3E%3C/svg%3E") no-repeat max(16px, calc(10px * var(--inv, 1))) 50% / max(20px, calc(13px * var(--inv, 1)));
+  transition: background-color 150ms, border-color 150ms; }
+.al-search::placeholder { color: rgba(255, 255, 255, 0.55); }
+.al-search:hover { background-color: rgba(255, 255, 255, 0.1); }
+.al-search:focus { background-color: rgba(255, 255, 255, 0.1); border-color: var(--purple); }
 .al-menu { position: absolute; left: 0; top: 46px; width: 560px; padding: 8px; border-radius: 18px; background: rgba(27, 24, 32, 0.98); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 60px rgba(0, 0, 0, 0.7); display: grid; gap: 2px; }
 .al-menu__row { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 14px; padding: 6px; border: 0; border-radius: 12px; background: transparent; text-align: left; cursor: pointer; }
 .al-menu__row:hover { background: rgba(255, 255, 255, 0.08); }
@@ -103,9 +108,11 @@
 .al-panel { position: absolute; right: 20px; top: 16px; bottom: 16px; width: clamp(380px, 37%, 680px); container-type: inline-size;
   display: flex; flex-direction: column; padding: clamp(18px, 4.4cqw, 30px) clamp(16px, 4.4cqw, 30px) clamp(12px, 3cqw, 20px);
   border-radius: clamp(18px, 4cqw, 28px); background: rgba(14, 12, 18, 0.94); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); overflow: hidden; z-index: 30; }
-.al-panel__sub { font-family: var(--f-small); font-size: clamp(13px, 2.8cqw, 19px); color: var(--purple300); letter-spacing: 0.08em; text-transform: uppercase; padding-right: 110px; }
+/* « Nouvelle soirée » en bas, à côté d'« Enregistrer » : en haut, il chevauchait « PLAYLIST COLLABORATIVE · 6 TITRES ». */
+.al-panel__foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; min-height: 24px; }
+.al-panel__sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-small); font-size: clamp(13px, 2.8cqw, 19px); color: var(--purple300); letter-spacing: 0.08em; text-transform: uppercase; }
 .al-panel__title { font: 800 clamp(32px, 7.6cqw, 52px)/1 var(--f-title); color: #fff; margin: 6px 0 clamp(10px, 2.6cqw, 18px); }
-.al-reset { position: absolute; right: clamp(16px, 4.4cqw, 30px); top: clamp(18px, 4.4cqw, 30px); border: 0; padding: 0; background: transparent; color: rgba(255, 255, 255, 0.4) !important; font: 500 clamp(12px, 2.3cqw, 16px) var(--f-ui); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.al-reset { flex: none; margin-left: auto; border: 0; padding: 0; background: transparent; color: rgba(255, 255, 255, 0.4) !important; font: 500 clamp(12px, 2.3cqw, 16px) var(--f-ui); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .al-reset:hover { color: rgba(255, 255, 255, 0.85) !important; }
 .al-reset.is-armed { color: #FF673D !important; }
 .al-rows-wrap { flex: 1; min-height: 0; overflow: hidden; margin: 0 calc(-1 * clamp(4px, 1.4cqw, 10px)); -webkit-mask-image: linear-gradient(transparent 0, #000 14px, #000 calc(100% - 10px), transparent 100%); mask-image: linear-gradient(transparent 0, #000 14px, #000 calc(100% - 10px), transparent 100%); }
@@ -127,7 +134,7 @@
 .al-row__dur { font: 400 clamp(13px, 2.7cqw, 18px) var(--f-ui); color: var(--mute); font-variant-numeric: tabular-nums; }
 .al-eq { display: flex; align-items: center; gap: 3px; height: 26px; }
 .al-eq i { width: 5px; height: max(5px, calc(26px * var(--h, 0.22))); border-radius: 5px; background: var(--purple); }
-.al-save { flex: none; align-self: flex-start; margin-top: 12px; border: 0; border-radius: 999px; padding: 0 clamp(18px, 4cqw, 26px); height: clamp(40px, 7.6cqw, 48px); background: var(--purple); color: #fff; font: 700 clamp(14px, 2.8cqw, 17px) var(--f-ui); cursor: pointer; transition: background 150ms, transform 150ms; }
+.al-save { flex: none; border: 0; border-radius: 999px; padding: 0 clamp(18px, 4cqw, 26px); height: clamp(40px, 7.6cqw, 48px); background: var(--purple); color: #fff; font: 700 clamp(14px, 2.8cqw, 17px) var(--f-ui); cursor: pointer; transition: background 150ms, transform 150ms; }
 .al-save:hover:not(:disabled) { background: #B35CFF; transform: scale(1.03); }
 .al-save:disabled { cursor: default; opacity: 0.75; }
 .al-save.is-done { background: rgba(255, 255, 255, 0.12); }
