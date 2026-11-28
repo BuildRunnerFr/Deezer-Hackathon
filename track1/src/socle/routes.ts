@@ -2,8 +2,13 @@
 // - GET /socle/api/<chemin>?<requête> : relais en lecture vers l'API publique https://api.deezer.com (pas de CORS
 //   côté navigateur). Seuls des chemins de catalogue sont permis (search, artist, album, track, playlist, chart, genre, radio).
 // - GET /socle/img?u=<url> : relais d'image depuis le CDN de Deezer (*.dzcdn.net), car la CSP du kit n'accepte que
-//   les images servies par localhost. Les fichiers de track1/public/socle/ (la page) sont servis par app.ts.
+//   les images servies par localhost.
+// - GET /socle/data/<nom>.json : les JSON préparés de la réplique, lus dans data/socle/ à la racine du dépôt (ignoré
+//   par git, fabriqué par track1/scripts/socle/construire-donnees.py). Les fichiers de track1/public/socle/ (la page)
+//   sont servis par app.ts.
 import type {IncomingMessage, ServerResponse} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
 
 export type SocleRequest = {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string};
 export type Upstream = {status: number; type: string; body: Buffer};
@@ -48,7 +53,9 @@ export function imageUrl(value: string | null): string {
   } catch {return '';}
 }
 
-export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number} = {}) {
+const DATA_FILES = new Set(['home', 'artists', 'playlists', 'library', 'search']);
+
+export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number; dataDir?: string} = {}) {
   const transport = options.transport || fetchUpstream;
   const now = options.now || Date.now;
   const ttl = options.ttlMs ?? 5 * 60_000;
@@ -65,7 +72,19 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
     return value;
   };
 
-  return async function serve({path, url, req, res}: SocleRequest): Promise<boolean> {
+  return async function serve({path, url, req, res, root}: SocleRequest): Promise<boolean> {
+    const data = /^\/socle\/data\/([a-z]+)\.json$/.exec(path);
+    if (data) {
+      if (!DATA_FILES.has(data[1])) return false;
+      try {
+        const body = await readFile(join(options.dataDir || join(root, '..', 'data', 'socle'), `${data[1]}.json`));
+        res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store'); res.end(body);
+      } catch {
+        res.statusCode = 404; res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({error: 'missing_data', hint: 'python3 -I track1/scripts/socle/construire-donnees.py'}));
+      }
+      return true;
+    }
     if (!path.startsWith('/socle/api/') && path !== '/socle/img') return false;
     const fail = (status: number, error: string) => {res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({error})); return true;};
     if (req.method !== 'GET') return fail(405, 'method_not_allowed');

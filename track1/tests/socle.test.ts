@@ -52,3 +52,17 @@ test('relais image : type image exigé, erreurs amont en 502', async () => {
   const failing = createSocleRoutes({transport: async () => {throw new Error('réseau');}});
   assert.equal((await call(failing, '/socle/api/chart')).res.statusCode, 502);
 });
+
+test('données préparées : servies depuis data/socle, liste fermée, 404 explicite si absentes', async () => {
+  const {mkdtempSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'socle-'));
+  writeFileSync(join(dir, 'home.json'), '{"ok":1}');
+  const serve = createSocleRoutes({dataDir: dir, transport: async () => {throw new Error('pas de réseau');}});
+  const ok = await call(serve, '/socle/data/home.json');
+  assert.equal(ok.res.statusCode, 200); assert.equal(String(ok.res.body), '{"ok":1}');
+  assert.equal((await call(serve, '/socle/data/library.json')).res.statusCode, 404);
+  assert.equal((await call(serve, '/socle/data/secret.json')).handled, false);
+  assert.equal((await call(serve, '/socle/data/../.env.json')).handled, false);
+});
