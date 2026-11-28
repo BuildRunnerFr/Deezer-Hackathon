@@ -3,7 +3,8 @@
 //   #/galaxie?reveal=<id>      étape 1 : carte noire, l'étoile du son se pose, puis la galaxie apparaît (&variant=A|B|C)
 //   #/galaxie?essai=1          page d'essai : six boutons (apparitions et caméras du trajet) et « Recommencer »
 //   #/galaxie?arrivee=1        rejoue l'arrivée du son trouvé (l'astéroïde, arrivee.js) sans refaire le parcours (&trajet=A|B|C,
-//                              &zoom=12 zoom final, &plongee=1300 durée de la plongée en ms, &nom=droite|dessous)
+//                              &zoom=12 zoom final, &plongee=1600 durée de la plongée en ms, &nom=droite|dessous|auto ; par défaut 12, 1600, auto :
+//                              le nom se pose du côté où il ne cache pas de pochette voisine)
 // Arrivée de l'agent (socle, js/agent.js) : il joue le son trouvé, envoie dz:agent-found, ouvre #/galaxie puis appelle
 // map.flyTo(artistId). Si l'agent vient de trouver un son à l'ouverture (ou si dz:agent-found arrive page ouverte), la carte
 // attend noire et ce flyTo devient la naissance de l'étoile (map.reveal) ; sans flyTo dans les 3 s, elle naît quand même.

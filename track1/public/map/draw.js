@@ -625,6 +625,32 @@ export function createRenderer(o) {
     c.restore();
   }
 
+  /**
+   * Côté de la pochette de l'étoile du son où poser son nom : celui qui recouvre le moins de pochettes voisines (et de
+   * leurs noms), sans sortir de l'écran ; à égalité, droite, gauche, dessous, dessus. Le choix est gardé tant que le
+   * zoom ne change pas (il ne saute pas d'une image à l'autre pendant que les pochettes apparaissent).
+   */
+  function labelSide(S0, x, y, bw, bh, view) {
+    const z = view.cam.z;
+    if (S0.side && S0.sideN > 0 && Math.abs(z / S0.sideZ - 1) < 0.05) return S0.side;
+    const hc = S0.cover / 2;
+    const cands = [['right', x + hc + 10, y - bh / 2], ['left', x - hc - 10 - bw, y - bh / 2], ['below', x - bw / 2, y + hc + 8], ['above', x - bw / 2, y - hc - 10 - bh]];
+    const boxes = [];
+    for (const p of lastPlacements) if (p.idx !== S0.idx) boxes.push([p.sx - p.size / 2, p.sy - p.size / 2, p.sx + p.size / 2, p.sy + p.size / 2 + (p.size > 54 ? 24 : 0)]);
+    for (const p of lastSmall) if (p.idx !== S0.idx) boxes.push([p.sx - p.size / 2, p.sy - p.size / 2, p.sx + p.size / 2, p.sy + p.size / 2]);
+    let best = 'right', bestScore = Infinity;
+    for (const [name, bx, by] of cands) {
+      const x1 = bx + bw, y1 = by + bh;
+      let score = 0;
+      for (const b of boxes) score += Math.max(0, Math.min(x1, b[2]) - Math.max(bx, b[0])) * Math.max(0, Math.min(y1, b[3]) - Math.max(by, b[1]));
+      const inside = Math.max(0, Math.min(x1, view.W - 8) - Math.max(bx, 8)) * Math.max(0, Math.min(y1, view.H - 8) - Math.max(by, 8));
+      score += (bw * bh - inside) * 3; // hors de l'écran : pire qu'une pochette cachée
+      if (score < bestScore - 40) { best = name; bestScore = score; }
+    }
+    S0.side = best; S0.sideZ = z; S0.sideN = lastPlacements.length;
+    return best;
+  }
+
   /** L'étoile du son trouvé : halo violet, étoile blanche à quatre branches, nom et titre. */
   function drawSongStar(c, scene, view, now) {
     const S0 = scene.star;
@@ -660,14 +686,19 @@ export function createRenderer(o) {
     const n2 = N[S0.idx].t ? textSprite(N[S0.idx].t, `500 14px ${UI}`, colors.purple300, 8, view.dpr) : null;
     // pastille sombre sous le nom : il reste lisible par-dessus les pochettes d'un cadrage serré
     const bw = Math.max(n1.textW, n2 ? n2.textW : 0) + 24, bh = n2 ? 50 : 30;
-    // nom à droite de la pochette (aligné à gauche, centré en hauteur) ou dessous (centré)
-    const right = S0.cover && S0.label === 'right';
-    const bx = right ? x + S0.cover / 2 + 10 : x - bw / 2, by = right ? y - bh / 2 : y + off + 22;
+    // autour d'une pochette, le nom se pose du côté où il cache le moins de pochettes voisines (label 'auto'),
+    // ou à droite / dessous si on l'impose ; sans pochette, il reste sous l'étoile
+    let side = 'below';
+    if (S0.cover) side = S0.label === 'auto' ? labelSide(S0, x, y, bw, bh, view) : S0.label === 'right' ? 'right' : 'below';
+    const hc = S0.cover / 2;
+    const pos = { right: [x + hc + 10, y - bh / 2], left: [x - hc - 10 - bw, y - bh / 2], above: [x - bw / 2, y - hc - 10 - bh], below: [x - bw / 2, y + off + 22] }[side];
+    const right = side === 'right', left = side === 'left';
+    const bx = pos[0], by = pos[1];
     c.globalAlpha = a * 0.72; c.fillStyle = '#000000'; c.beginPath();
     if (c.roundRect) c.roundRect(bx, by, bw, bh, 10); else c.rect(bx, by, bw, bh);
     c.fill();
     c.globalAlpha = a;
-    const tx = (sp) => (right ? bx + 12 - sp.pad : x - sp.cx);
+    const tx = (sp) => (right || left ? bx + 12 - sp.pad : x - sp.cx);
     c.drawImage(n1.cv, tx(n1), by + 4 - n1.pad, n1.w, n1.h);
     if (n2) c.drawImage(n2.cv, tx(n2), by + 26 - n2.pad, n2.w, n2.h);
     c.globalAlpha = 1;

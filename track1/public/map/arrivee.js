@@ -21,7 +21,7 @@ const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) 
 const SPOT = { x: 0.46, y: 0.6, zoom: 12 };
 // hold : pause après l'impact avant la plongée ; zoom : durée de la plongée ; lead : l'étoile seule avant l'onde ;
 // keep : notre pochette reste ce temps après la naissance, le temps que celle de la carte apparaisse dessous
-const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380, zoom: 1300, lead: 150, keep: 900 };
+const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380, zoom: 1600, lead: 150, keep: 900 };
 
 /**
  * Prend le clone de la pochette en charge (à appeler tout de suite dans le gestionnaire de dz:agent-found).
@@ -37,7 +37,8 @@ export async function arrive(map, box, detail, opts = {}) {
   // réglages de rejeu (#/galaxie?arrivee=1&zoom=8&plongee=1600&nom=droite) : zoom final, durée de la plongée, place du nom
   const at = opts.zoom > 0 ? { ...SPOT, zoom: opts.zoom } : SPOT;
   const dive = opts.plongee > 0 ? opts.plongee : TIMING.zoom;
-  const label = opts.nom === 'droite' ? 'right' : 'below';
+  // nom de l'étoile : du côté où il ne cache pas de pochette voisine, sauf si on l'impose (&nom=droite ou dessous)
+  const label = opts.nom === 'dessous' ? 'below' : opts.nom === 'droite' ? 'right' : 'auto';
   if (clone) clone.dataset.taken = '1';
   const id = Number(detail.track?.artist?.id);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
