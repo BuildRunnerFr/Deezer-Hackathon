@@ -844,7 +844,7 @@ test('goûts : likes et playlists facultatifs, bornés, types vérifiés ; rien 
   assert.equal(tastesFromDemo({ likes: [], playlists: [] }), null);
 });
 
-test('goûts : likes et playlists vont jusqu’à voice.tastes() et au corps de voice.understand, réduits pour tenir sous 16 Kio', async () => {
+test('goûts : likes et playlists vont jusqu’à voice.tastes() et au corps de voice.understand, en entier (le serveur accepte 128 Ko)', async () => {
   const mod = await fresh('tastes-likes');
   const likes = Array.from({ length: 300 }, (_, i) => ({ title: `Un titre assez long numéro ${i}`, artist: `Un artiste au nom long ${i}`, genre: 'Rap français' }));
   const { fetcher, calls } = fakeFetch({ session: { authenticated: false }, demo: { artists: ['Damso'], genres: ['Rap'], likes, playlists: [{ title: 'Sport' }] } });
@@ -858,7 +858,7 @@ test('goûts : likes et playlists vont jusqu’à voice.tastes() et au corps de 
     const raw = calls.filter((c) => c.url === '/api/voice/understand').at(-1).init.body;
     assert.ok(new TextEncoder().encode(raw).length <= mod.UNDERSTAND_MAX_BYTES, `corps de ${raw.length} octets`);
     const body = JSON.parse(raw);
-    assert.ok(body.tastes.likes.length > 0 && body.tastes.likes.length < 300, `likes envoyés : ${body.tastes.likes.length}`);
+    assert.equal(body.tastes.likes.length, 300, `likes envoyés : ${body.tastes.likes.length}`); // le serveur accepte 128 Ko : tout passe
     assert.deepEqual(body.tastes.likes[0], likes[0]);
     assert.deepEqual(body.tastes.playlists, [{ title: 'Sport' }]);
     assert.deepEqual(body.tastes.artists, ['Damso']); assert.ok(!('source' in body.tastes));
@@ -866,4 +866,23 @@ test('goûts : likes et playlists vont jusqu’à voice.tastes() et au corps de 
     // Peu de titres : tout part, tel quel.
     assert.deepEqual(JSON.parse(mod.understandBody('x', { artists: [], genres: [], likes: likes.slice(0, 3) })).tastes.likes, likes.slice(0, 3));
   } finally { globalThis.fetch = realFetch; }
+});
+
+test('une phrase inachevée se reconnaît à ses derniers mots', async () => {
+  const { looksUnfinished } = await import('../public/voice/voice.js');
+  for (const text of ['fais-moi une playlist qui part de Paradono by Lau, et qui aille', 'je pars de Paris et je vais jusqu’à', 'je pars de Paris,', 'emmène-moi vers', 'en passant par', 'un truc genre']) assert.ok(looksUnfinished(text), text);
+  for (const text of ['', 'c’est qui lui', 'Je pars de Paris et je rejoins mes potes à São Paulo.', 'je finis en samba', 'propose-moi des sons', 'c’est quoi cette musique déjà']) assert.ok(!looksUnfinished(text), text);
+});
+
+test('le décompte de silence repart quand la personne reprend la parole', async () => {
+  const { createEndpointer } = await import('../public/voice/voice.js');
+  const e = createEndpointer({ silenceMs: 1000, latch: false });
+  for (let t = 0; t <= 2000; t += 20) e.push(0.1, t);          // on parle 2 s
+  for (let t = 2020; t <= 3400; t += 20) e.push(0, t);         // 1,4 s de silence
+  assert.ok(e.quietFor(3400) > 1300 && e.quietFor(3400) < 1500, String(e.quietFor(3400)));
+  for (let t = 3420; t <= 4000; t += 20) e.push(0.1, t);       // on reprend
+  assert.equal(e.quietFor(4000), 0);
+  for (let t = 4020; t <= 4500; t += 20) e.push(0, t);
+  assert.ok(e.quietFor(4500) > 400 && e.quietFor(4500) < 600);
+  assert.equal(createEndpointer().quietFor(5000), 0);          // rien entendu : pas de silence « en cours »
 });

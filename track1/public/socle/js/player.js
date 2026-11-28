@@ -98,6 +98,8 @@ function ensureSdk() {
       if (st === 'Playing') {
         sdk.switching = false;
         if (!sdk.playing) { sdk.playing = true; emit('play', current()); }
+        // Un titre joue en entier après un refus : « Lecture complète refusée » ne reste pas affiché.
+        if (!Sdk.getStatus().full) { Sdk.restore(); emitSource(); }
       } else if (st === 'Paused' || st === 'Idle' || st === 'Ended') {
         if (sdk.switching) return; // l'ancien titre s'arrête pendant qu'on charge le suivant
         if (sdk.playing) { sdk.playing = false; emit('pause', current()); }
@@ -185,9 +187,23 @@ async function playSdk(t, ticket, startMs) {
   sdk.switching = true; sdk.loadedId = String(t.id);
   sdk.position = Math.max(0, (Number(startMs) || 0) / 1000); sdk.duration = Number(t.duration) || 0;
   inst.queueList.setQueue([Sdk.playable(t.id)]);
-  inst.goto(0, sdk.position);
+  if (!(await gotoWhenReady(inst, sdk.position, ticket))) return;
   inst.play();
   emitTime();
+}
+
+// setQueue ne fait qu'envoyer une action au lecteur : tant qu'elle n'est pas appliquée (lecteur qui vient de démarrer),
+// goto lève « Cannot jump to track at index 0 ». On réessaie à intervalle court, 1,2 s au plus ; au-delà l'erreur
+// remonte et le titre part en extrait comme avant. Faux si un autre titre a été demandé entre-temps.
+const GOTO_TRIES = 15, GOTO_WAIT = 80;
+async function gotoWhenReady(inst, startSec, ticket) {
+  for (let i = 1; ; i++) {
+    try { inst.goto(0, startSec); return true; } catch (e) {
+      if (i >= GOTO_TRIES || !/Cannot jump/i.test(String(e?.message))) throw e;
+    }
+    await new Promise((r) => setTimeout(r, GOTO_WAIT));
+    if (ticket !== state.pendingPlay) return false;
+  }
 }
 
 async function playPreview(t, ticket) {
