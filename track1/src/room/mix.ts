@@ -11,7 +11,7 @@
 //    le membre le moins servi jusque-là.
 // 4. Ordre : un trajet (plus proche voisin puis 2-opt) qui part d'un son de départ, pour que les ponts
 //    tombent entre les sons de membres différents.
-import type {ArtistRef, Catalog, Member, MixFn, MixResult, PlaylistItem, Seed, Track} from './types.ts';
+import type {ArtistRef, Catalog, Member, MixExtra, MixFn, MixResult, PlaylistItem, Seed, Track} from './types.ts';
 
 // ---- Proximité (la pièce remplaçable) ----
 
@@ -96,7 +96,7 @@ export type ExploreOptions = {relatedBudget?: number; perSeed?: number};
  * voisins, dans la limite de `relatedBudget` appels (30 par défaut, environ 3,5 s à froid avec l'espacement
  * de la file). Les voisins partagés par plusieurs membres passent en premier. Un appel qui échoue est ignoré.
  */
-export async function exploreGraph(seedArtists: ArtistRef[], catalog: Catalog, opts: ExploreOptions = {}): Promise<ArtistGraph> {
+export async function exploreGraph(seedArtists: ArtistRef[], catalog: Catalog, opts: ExploreOptions = {}, alsoExplore: ArtistRef[] = []): Promise<ArtistGraph> {
   const budget = opts.relatedBudget ?? 30;
   const perSeed = opts.perSeed ?? 8;
   const graph: ArtistGraph = new Map();
@@ -104,7 +104,7 @@ export async function exploreGraph(seedArtists: ArtistRef[], catalog: Catalog, o
     graph.set(id, await catalog.relatedArtists(id).catch(() => []));
   };
   const seeds = uniqueBy(seedArtists, a => a.id);
-  await Promise.all(seeds.map(a => fetchRelated(a.id)));
+  await Promise.all([...seeds, ...alsoExplore.filter(a => !seeds.some(s => s.id === a.id))].map(a => fetchRelated(a.id)));
 
   const left = budget - seeds.length;
   if (left <= 0) return graph;
@@ -139,20 +139,30 @@ export type Item = {track: Track; artist: ArtistRef; seed: boolean; addedBy: str
 export const TARGET_SIZE = 12;
 
 /** Le mix complet : vivier par le graphe Deezer, proximité par le graphe, puis composition. */
-export const mix: MixFn = async (seeds, members, catalog) => {
+export const mix: MixFn = async (seeds, members, catalog, extra) => {
   const clean = cleanSeeds(seeds);
   if (!clean.length) return emptyMix();
-  const graph = await exploreGraph(clean.map(s => s.track.artist), catalog);
+  // Les artistes des candidats en plus (trackMix) sont explorés aussi, pour que le graphe puisse les relier aux goûts.
+  const extraArtists = extraPool(extra).slice(0, 8);
+  const graph = await exploreGraph(clean.map(s => s.track.artist), catalog, {}, extraArtists);
   const candidates = new Map<number, ArtistRef>();
   for (const list of graph.values()) for (const a of list) candidates.set(a.id, a);
-  return composeMix(clean, members, [...candidates.values()], graphProximity(graph, clean.map(s => s.track.artist)), catalog);
+  for (const a of extraPool(extra)) candidates.set(a.id, a);
+  return composeMix(clean, members, [...candidates.values()], graphProximity(graph, clean.map(s => s.track.artist)), catalog, TARGET_SIZE, extra);
 };
+
+/** Les artistes des candidats en plus, sans doublon. */
+export function extraPool(extra?: MixExtra): ArtistRef[] {
+  const seen = new Map<number, ArtistRef>();
+  for (const t of extra?.tracks ?? []) if (t?.artist && !seen.has(t.artist.id)) seen.set(t.artist.id, t.artist);
+  return [...seen.values()];
+}
 
 /**
  * Compose la playlist à partir d'un vivier d'artistes et d'une proximité quelconques.
  * C'est le point d'entrée à réutiliser quand la proximité viendra de la carte ou des embeddings.
  */
-export async function composeMix(seeds: Seed[], members: Member[], pool: ArtistRef[], prox: Proximity, catalog: Catalog, size = TARGET_SIZE): Promise<MixResult> {
+export async function composeMix(seeds: Seed[], members: Member[], pool: ArtistRef[], prox: Proximity, catalog: Catalog, size = TARGET_SIZE, extra?: MixExtra): Promise<MixResult> {
   const clean = cleanSeeds(seeds);
   if (!clean.length) return emptyMix();
   const groups = groupSeeds(clean, members);
@@ -187,7 +197,10 @@ export async function composeMix(seeds: Seed[], members: Member[], pool: ArtistR
   // ceux dont le titre phare a un extrait.
   const want = Math.max(size - seedItems.length, 3);
   const shortlist = selectCandidates(candidates, seedItems, groups.length, want + 4);
-  const tracks = await Promise.all(shortlist.map(c => pickTopTrack(c.artist, catalog, seedItems)));
+  // Un artiste proposé par trackMix joue le titre que Deezer a choisi ; les autres, leur titre phare.
+  const preferred = new Map<number, Track>();
+  for (const t of extra?.tracks ?? []) if (t?.artist && t.preview && !preferred.has(t.artist.id) && !seedItems.some(i => i.track.id === t.id)) preferred.set(t.artist.id, t);
+  const tracks = await Promise.all(shortlist.map(c => preferred.get(c.artist.id) ?? pickTopTrack(c.artist, catalog, seedItems)));
   const playable = shortlist.filter((_, i) => tracks[i] !== null);
   const trackOf = new Map(shortlist.map((c, i) => [c.artist.id, tracks[i]]));
   const chosen = selectCandidates(playable, seedItems, groups.length, want);

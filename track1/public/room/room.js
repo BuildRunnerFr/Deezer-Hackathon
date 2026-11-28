@@ -2,13 +2,14 @@
 // L'état (membres, sons, playlist) vit dans la page et dans localStorage ; le serveur cherche et mixe.
 import {colors, genreColors} from '/room/brand/kit/tokens.js';
 import {mountBeat, levelsFake} from '/room/brand/kit/beat.js';
-import {createPlayer} from '/room/player.js';
+import {createPlayer, deezerMix} from '/room/player.js';
 
 const STORE_KEY = 'deezer-room-v1';
 const MAX_MEMBERS = 12;
 const MAX_TRACKS = 5;
 const MAX_NAME = 24;
 const SOURCES = {'deezer-related': 'similaires Deezer', 'map-graph': 'carte', 'embeddings': 'embeddings'};
+const MIX_TIMEOUT = 4000; // trackMix ne doit pas retarder le mix plus de 4 s
 const EMPTY_SUMMARY = 'Ajoutez un son chacun : la playlist se compose ici.';
 
 // Couleurs des membres, prises dans les jetons du kit, les plus distinctes d'abord.
@@ -175,7 +176,8 @@ function renderMix() {
   $('summary').textContent = summary;
   $('summary').classList.toggle('is-placeholder', !state.summary);
   $('summary').classList.toggle('is-long', summary.length > 70);
-  $('source').textContent = state.playlist.length && SOURCES[state.source] ? `source : ${SOURCES[state.source]}` : '';
+  const viaMix = state.deezerMix ? ` · ${state.deezerMix} titre${state.deezerMix > 1 ? 's' : ''} du mix Deezer` : '';
+  $('source').textContent = state.playlist.length && SOURCES[state.source] ? `source : ${SOURCES[state.source]}${viaMix}` : '';
   $('play').disabled = !state.playlist.length;
   $('next').disabled = !state.playlist.length;
 
@@ -321,10 +323,15 @@ async function remix() {
   mixController = controller;
   setMixing(true);
   try {
+    // Avec une session Deezer, trackMix propose des titres calculés à partir des sons de chacun ; le serveur les garde
+    // si la carte (ou les similaires) les relie aux goûts de la salle.
+    const seedIds = state.seeds.map((s) => s.track.id);
+    const mixIds = await Promise.race([deezerMix(seedIds), new Promise((resolve) => setTimeout(() => resolve([]), MIX_TIMEOUT))]);
+    if (version !== mixVersion) return;
     const response = await fetch('/room/api/mix', {
       method: 'POST', signal: controller.signal, credentials: 'same-origin',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({members: state.members, seeds: state.seeds.map((s) => ({trackId: s.track.id, memberId: s.memberId}))}),
+      body: JSON.stringify({members: state.members, seeds: state.seeds.map((s) => ({trackId: s.track.id, memberId: s.memberId})), deezerMix: mixIds}),
     });
     const data = await response.json().catch(() => ({}));
     if (version !== mixVersion) return; // une demande plus récente est partie
@@ -333,6 +340,7 @@ async function remix() {
     state.summary = typeof data.summary === 'string' ? data.summary : '';
     state.route = Array.isArray(data.route) ? data.route : [];
     state.source = typeof data.source === 'string' ? data.source : '';
+    state.deezerMix = Number(data.deezerMix) || 0;
     save();
     renderMix();
     feedMap();

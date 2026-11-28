@@ -36,12 +36,17 @@ export type SearchResponse = {tracks: Track[]};
 /** Un son ajouté : seulement son identifiant, le serveur relit le titre dans le catalogue. */
 export type SeedRef = {trackId: number; memberId: string};
 
-export type MixRequest = {members: Member[]; seeds: SeedRef[]};
+/**
+ * `deezerMix` : les titres de `trackMix` (GraphQL), calculés par Deezer à partir des sons de la salle. La page les
+ * demande avec la session Deezer du navigateur (le serveur de la salle n'a pas de jeton) et les passe en candidats :
+ * Deezer propose, la carte ou les similaires expliquent. Absent sans connexion.
+ */
+export type MixRequest = {members: Member[]; seeds: SeedRef[]; deezerMix?: number[]};
 
 /** La source de proximité qui a servi : le graphe des similaires Deezer, le graphe de la carte (lot #6), les embeddings (lot #14). */
 export type ProximitySource = 'deezer-related' | 'map-graph' | 'embeddings';
 
-export type MixResponse = MixResult & {source: ProximitySource};
+export type MixResponse = MixResult & {source: ProximitySource; deezerMix: number}; // deezerMix : titres de trackMix gardés dans la playlist
 
 export type ErrorResponse = {error: string}; // message court en français, affichable
 
@@ -67,4 +72,7 @@ export type MixResult = {
   route: number[]; // les artistIds dans l'ordre, pour map.showRoute()
 };
 
-export type MixFn = (seeds: Seed[], members: Member[], catalog: Catalog) => Promise<MixResult>;
+/** Des candidats en plus du vivier, avec le titre à jouer pour leur artiste (ceux de trackMix). */
+export type MixExtra = {tracks?: Track[]};
+
+export type MixFn = (seeds: Seed[], members: Member[], catalog: Catalog, extra?: MixExtra) => Promise<MixResult>;

@@ -111,3 +111,17 @@ test('la page porte sa CSP et nosniff', async (t) => {
   assert.match(r.headers['content-security-policy'], /script-src 'self'/);
   assert.equal(r.headers['x-content-type-options'], 'nosniff');
 });
+
+test('mix : les titres de trackMix sont relus, passés en candidats et comptés dans la réponse', async (t) => {
+  let extra: any;
+  const src: MixSource = {name: 'map-graph', ready: async () => true, mix: async (seeds, m, c, e) => {
+    extra = e;
+    return {playlist: [{track: e!.tracks![0], reason: 'x', memberIds: [], seed: false}], summary: 'ok', route: []};
+  }};
+  const req = await fixture(t, [src]);
+  const r = await req('/room/api/mix', 'POST', {members, seeds: [{trackId: 1, memberId: 'a'}], deezerMix: [5, '5', 404, -1, 'x', 6]});
+  assert.equal(r.status, 200);
+  assert.deepEqual(extra.tracks.map((x: Track) => x.id), [5, 6]); // doublon, invalides et introuvable écartés
+  assert.equal(JSON.parse(r.body).deezerMix, 1);
+  assert.deepEqual(parseMixRequest({members, seeds: [], deezerMix: Array.from({length: 40}, (_, i) => i + 1)}), {members, seeds: [], deezerMix: Array.from({length: 15}, (_, i) => i + 1)});
+});

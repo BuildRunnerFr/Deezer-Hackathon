@@ -6,14 +6,14 @@
 //   chemins entre les sons de membres différents (les « étapes intermédiaires » de la fiche du lot).
 // - « embeddings » : les embeddings du dataset (lot #14). Pas encore branchés : la couture demandée est sur le ticket #14.
 import {readFile} from 'node:fs/promises';
-import type {ArtistRef, Catalog, Member, MixResult, ProximitySource, Seed} from './types.ts';
-import {composeMix, mix as deezerRelatedMix, type Link, type Proximity} from './mix.ts';
+import type {ArtistRef, Catalog, Member, MixExtra, MixResult, ProximitySource, Seed} from './types.ts';
+import {composeMix, extraPool, mix as deezerRelatedMix, TARGET_SIZE, type Link, type Proximity} from './mix.ts';
 
 export type MixSource = {
   name: ProximitySource;
   /** true si la source peut servir maintenant (données chargées). Ne doit jamais lever. */
   ready(): Promise<boolean>;
-  mix(seeds: Seed[], members: Member[], catalog: Catalog): Promise<MixResult>;
+  mix(seeds: Seed[], members: Member[], catalog: Catalog, extra?: MixExtra): Promise<MixResult>;
 };
 
 /** La source par défaut : les artistes similaires de Deezer, toujours prête. */
@@ -176,13 +176,15 @@ export function mapGraphSource(opts: MapSourceOptions): MixSource {
   return {
     name: 'map-graph',
     ready: async () => (await get()) !== null,
-    async mix(seeds, members, catalog) {
+    async mix(seeds, members, catalog, extra) {
       const base = await get();
-      if (!base) return deezerRelatedMix(seeds, members, catalog);
+      if (!base) return deezerRelatedMix(seeds, members, catalog, extra);
       const full = await attachSeeds(base, seeds, catalog);
       // Un membre dont aucun son ne se raccroche à la carte : la carte ne peut pas le servir, on repasse aux similaires.
-      if (seeds.some(s => !full.adj.has(s.track.artist.id))) return deezerRelatedMix(seeds, members, catalog);
-      return composeMix(seeds, members, mapPool(full, seeds), mapProximity(full), catalog);
+      if (seeds.some(s => !full.adj.has(s.track.artist.id))) return deezerRelatedMix(seeds, members, catalog, extra);
+      // Les candidats de trackMix qui sont sur la carte rejoignent le vivier ; la carte dira s'ils font le pont.
+      const pool = [...mapPool(full, seeds), ...extraPool(extra).filter(a => full.adj.has(a.id))];
+      return composeMix(seeds, members, pool, mapProximity(full), catalog, TARGET_SIZE, extra);
     },
   };
 }

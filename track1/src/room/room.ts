@@ -17,7 +17,7 @@ export type RoomOptions = {
 
 export type Room = {handleRequest(req: IncomingMessage, res: ServerResponse): boolean};
 
-export const LIMITS = {members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 16 * 1024};
+export const LIMITS = {members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 16 * 1024, deezerMix: 15};
 
 // La page joue la playlist avec le SDK Deezer (servi par app.ts sur la même origine), d'où connect-src et worker-src.
 const CSP = [
@@ -90,7 +90,10 @@ export function parseMixRequest(body: unknown): MixRequest | string {
     seeds.push({trackId, memberId: s.memberId as string});
   }
   for (const m of members) if (seeds.filter((s) => s.memberId === m.id).length > LIMITS.tracksPerMember) return `Chacun ajoute ${LIMITS.tracksPerMember} sons au plus.`;
-  return {members, seeds};
+  // Les titres de trackMix : facultatifs, on garde les premiers identifiants valides sans doublon.
+  const raw = Array.isArray((b as {deezerMix?: unknown}).deezerMix) ? ((b as {deezerMix: unknown[]}).deezerMix) : [];
+  const deezerMix = [...new Set(raw.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, LIMITS.deezerMix);
+  return deezerMix.length ? {members, seeds, deezerMix} : {members, seeds};
 }
 
 export function createRoom(options: RoomOptions): Room {
@@ -163,9 +166,12 @@ export function createRoom(options: RoomOptions): Room {
         const track = byId.get(s.trackId);
         return track ? [{track, memberId: s.memberId}] : [];
       });
+      // Les titres proposés par trackMix : relus dans le catalogue (artiste, extrait), un échec n'arrête pas le mix.
+      const mixTracks = (await Promise.all((request.deezerMix ?? []).map((id) => catalog.track(id).catch(() => null)))).filter((t) => t !== null);
       const source = await pickSource(sources);
-      const result = await source.mix(seeds, request.members, catalog);
-      const response: MixResponse = {...result, source: source.name};
+      const result = await source.mix(seeds, request.members, catalog, mixTracks.length ? {tracks: mixTracks} : undefined);
+      const fromMix = new Set(mixTracks.map((t) => t.id));
+      const response: MixResponse = {...result, source: source.name, deezerMix: result.playlist.filter((p) => !p.seed && fromMix.has(p.track.id)).length};
       json(res, 200, response);
     } catch (error) {
       log('le mix a échoué', error);

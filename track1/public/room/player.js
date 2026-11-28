@@ -61,6 +61,18 @@ function loadSdk() {
  * @param {{audio: HTMLAudioElement, onTrack: (trackId: number|null) => void, onState: (playing: boolean) => void,
  *          onMode: (text: string, needsLogin: boolean) => void}} hooks
  */
+// trackMix (GraphQL) : le mix que Deezer calcule à partir des sons de la salle, un par personne au moins.
+// Demande la session Deezer du navigateur : sans connexion, renvoie une liste vide, et le mix se fait sans lui.
+export async function deezerMix(trackIds, limit = 15) {
+  if (!session?.authenticated || !trackIds.length) return [];
+  try {
+    const data = await gql('query RoomMix($ids: [String!]!, $limit: Int!) { trackMix(trackIds: $ids, limit: $limit, startWithInputTrack: false) { tracks { track { id } } } }',
+      {ids: trackIds.map(String), limit});
+    const ids = (data.trackMix?.tracks || []).map((t) => Number(t?.track?.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+    return ids.filter((id) => !trackIds.includes(id));
+  } catch { return []; }
+}
+
 export function createPlayer({audio, onTrack, onState, onMode}) {
   let tracks = []; // la playlist affichée (Track[])
   let queue = []; // ce que le lecteur a réellement en file (Track[])
