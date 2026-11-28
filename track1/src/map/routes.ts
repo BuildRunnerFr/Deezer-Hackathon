@@ -1,6 +1,7 @@
 // Routes serveur du lot « carte », chargées par le chargeur générique de app.ts (src/<lot>/routes.ts).
 // - GET /map/data/map.json et /map/data/covers/<albumId>.jpg : lus dans data/map/ à la racine du dépôt.
 // - GET /map/data/covers-atlas.jpg et covers-atlas.json : planche de vignettes de la vue de loin (build-atlas.mjs).
+// - GET /map/data/perso.json : goûts de démo de la galaxie personnelle (build-perso.mjs, essai ?perso=).
 //   Rien d'autre de data/map/ n'est servi (surtout pas cache/, qui garde les réponses brutes de l'API).
 // - GET /map/api/preview/<trackId> : relais vers l'API publique Deezer (pas de CORS côté navigateur),
 //   qui renvoie { preview, title, artist, cover }. L'URL d'extrait est signée et expire au bout d'environ
@@ -116,6 +117,7 @@ export function createMapRoutes(options: MapRoutesOptions = {}) {
     let parts: string[] | null = null, type = '';
     if (path === '/map/data/map.json') {parts = ['map.json']; type = 'application/json; charset=utf-8';}
     else if (path === '/map/data/covers-atlas.json') {parts = ['covers-atlas.json']; type = 'application/json; charset=utf-8';}
+    else if (path === '/map/data/perso.json') {parts = ['perso.json']; type = 'application/json; charset=utf-8';}
     else if (path === '/map/data/covers-atlas.jpg') {parts = ['covers-atlas.jpg']; type = 'image/jpeg';}
     else {
       const m = /^\/map\/data\/covers\/([1-9]\d{0,15})\.jpg$/.exec(path);
