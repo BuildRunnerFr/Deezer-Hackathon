@@ -145,6 +145,10 @@ const fullSeek = (dz) => (typeof window.player?.play === 'function' && typeof wi
   : (typeof dz?.seekMs === 'function' ? 'dz' : null);
 
 export async function playCandidate(c, speaker, { dz } = {}) {
+  // 0. Déjà en cours dans le lecteur du socle (la fiche « son trouvé » l'a lancé) : on garde cette lecture
+  if (dz?.isPlaying?.() && String(dz.current?.()?.id) === String(c.trackId)) {
+    return { source: 'socle', levels: levelsFake(), stop() { dz.pause(); }, toggle() { dz.toggle(); }, get paused() { return !dz.isPlaying(); } };
+  }
   // 1. Lecteur complet du SDK Deezer (connecté, SDK installé) : titre entier, saut au passage fredonné
   const full = (await fullPlayerStatus()).player;
   if (full) {
