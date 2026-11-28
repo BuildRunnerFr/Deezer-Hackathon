@@ -9,6 +9,7 @@ import { fxApi, initFx, queued as fxQueued } from './js/fx.js';
 import { initMeter } from './js/meter.js';
 import { initFound } from './js/found.js';
 import { initFullPlayer, openQueue, closeQueue, toggleQueue, queueOpen } from './js/fullplayer.js';
+import * as PL from './js/playlists.js';
 
 const $ = (sel) => document.querySelector(sel);
 const view = $('#view');
@@ -45,8 +46,17 @@ const routes = {
 // #/lot/<dossier> charge /<dossier>/socle.js pour tout autre lot.
 const LOT_MODULES = { galaxie: '/map/socle.js', jeu: '/game/socle.js', voyage: '/agent/socle.js', soiree: '/room/socle.js' };
 let unmountLot = null;
+let afterMount = null; // { route, fn } : à lancer une fois la page du lot montée (« Voir sur la galaxie »)
 const SETUP_MODULES = ['/voice/socle.js', '/hum/socle.js'];
 async function mountLot(route, parts) {
+  try { await mountLotModule(route, parts); } finally {
+    if (afterMount && afterMount.route === route && parseHash().parts[0] === route) {
+      const { fn } = afterMount; afterMount = null;
+      requestAnimationFrame(() => fn());
+    }
+  }
+}
+async function mountLotModule(route, parts) {
   if (unmountLot) { try { unmountLot(); } catch (e) { console.warn('[replique] démontage', e); } unmountLot = null; }
   const src = route === 'lot' ? (/^[a-z0-9-]+$/.test(parts[1] || '') ? `/${parts[1]}/socle.js` : null) : LOT_MODULES[route];
   const root = document.getElementById('lot-root');
@@ -102,7 +112,7 @@ function titleFor(parts) {
 function updateNav(path, parts) {
   document.querySelectorAll('[data-nav]').forEach((a) => {
     const n = a.dataset.nav;
-    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'galaxie', 'jeu', 'voyage', 'soiree', 'lot'].includes(parts[0])));
+    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'jeu', 'voyage', 'soiree', 'lot'].includes(parts[0])));
   });
   document.querySelectorAll('.side-pl__item[data-pl]').forEach((a) => {
     const id = a.dataset.pl;
@@ -117,6 +127,7 @@ async function renderSidebar() {
   const lib = await D.getLibrary();
   const items = [
     `<li><a class="side-pl__item" href="#/coups-de-coeur" data-pl="favorites"><span class="side-pl__cover generic generic--heart">${icon('heartFill')}</span><span class="side-pl__text"><span class="side-pl__title ellipsis">Coups de cœur</span></span></a></li>`,
+    PL.sidebarHtml(),
     ...lib.sidebarPlaylists.map((p) => `<li><a class="side-pl__item" href="#/playlist/${p.id}" data-pl="${p.id}"><img class="side-pl__cover" src="${D.playlistPicture(p, 56 * 2)}" alt=""><span class="side-pl__text"><span class="side-pl__title ellipsis">${esc(p.title)}</span><span class="side-pl__sub">par ${esc(p.user)}</span></span></a></li>`),
   ];
   $('#side-playlists').innerHTML = items.join('');
@@ -293,7 +304,9 @@ document.addEventListener('click', async (e) => {
     }
     case 'play-playlist': {
       e.preventDefault(); e.stopPropagation();
-      const p = await D.getPlaylist(el.dataset.id); if (p && p.list.length) P.play(p.list[0], p.list, 0);
+      const id = el.dataset.id;
+      const p = /^local-/.test(id) ? PL.asPlaylist(id) : await D.getPlaylist(id);
+      if (p && p.list.length) P.play(p.list[0], p.list, 0);
       break;
     }
     case 'play-artists': {
@@ -350,10 +363,34 @@ document.addEventListener('click', async (e) => {
       const list = lib.favoritesPlaylist.list; P.setShuffle(true); P.play(list[0], list, 0);
       break;
     }
-    case 'create-playlist': toast('Création de playlist : pas disponible dans la réplique'); break;
+    case 'create-playlist': e.preventDefault(); PL.openCreateMenu(el); break;
+    case 'playlist-on-map': showOnMap(el.dataset.id); break;
     default: break;
   }
 });
+
+// « Voir sur la galaxie » : ouvre #/galaxie, puis, une fois la carte montée, envoie
+// dz:playlist-on-map { id, title, tracks } sur window (le lot carte s'y abonne).
+function showOnMap(id) {
+  const p = PL.playlistsApi.get(id);
+  if (!p) return;
+  const detail = { id: p.id, title: p.title, tracks: p.tracks };
+  PL.setLastOnMap(detail);
+  const fire = () => window.dispatchEvent(new CustomEvent('dz:playlist-on-map', { detail }));
+  if (parseHash().parts[0] === 'galaxie') { fire(); return; }
+  afterMount = { route: 'galaxie', fn: fire };
+  location.hash = '#/galaxie';
+}
+
+// Une playlist locale créée, changée ou retirée : la page qui l'affiche se redessine.
+for (const ev of ['create', 'update', 'remove']) {
+  PL.playlistsApi.on(ev, (p) => {
+    const { parts } = parseHash();
+    if (ev === 'remove' && parts[0] === 'playlist' && parts[1] === p.id) { location.hash = '#/bibliotheque/playlists'; return; }
+    const onLib = parts[0] === 'bibliotheque' && (parts[1] || 'playlists') === 'playlists';
+    if (onLib || (parts[0] === 'playlist' && parts[1] === p.id)) render({ keepScroll: true });
+  });
+}
 
 // Filtre « Rechercher parmi les titres »
 document.addEventListener('input', (e) => {
@@ -406,6 +443,7 @@ window.dz = Object.freeze({
   menu: menuApi,
   agent: agentApi,
   fx: fxApi,
+  playlists: PL.playlistsApi,
   data: D,
   audio: P.player.audio,
 });
