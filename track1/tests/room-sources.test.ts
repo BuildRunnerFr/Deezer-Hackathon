@@ -5,9 +5,12 @@ import type {Catalog, Seed, Track} from '../src/room/types.ts';
 
 // Une petite carte : électro (1, 2) — funk (3) — soul (4) — afrobeat (5, 6) ; jazz (7) relié à la soul.
 const NAMES: Record<number, string> = {1: 'Daft Punk', 2: 'Justice', 3: 'Chic', 4: 'Stevie Wonder', 5: 'Fela Kuti', 6: 'Tony Allen', 7: 'Nina Simone', 8: 'Isolé'};
+// Format de data/map/map.json (lot carte) : nom dans `n`, liens par indices dans `nodes`.
+const IDS = Object.keys(NAMES).map(Number);
+const at = (id: number) => IDS.indexOf(id);
 const graphJson = {
-  nodes: Object.entries(NAMES).map(([id, name]) => ({id: Number(id), name})),
-  links: [[1, 2], [1, 3], [3, 4], [4, 5], [5, 6], {source: 4, target: 7}],
+  nodes: IDS.map((id) => ({id, n: NAMES[id], x: 0, y: 0})),
+  links: [[1, 2], [1, 3], [3, 4], [4, 5], [5, 6], [4, 7]].map(([a, b]) => [at(a), at(b)]),
 };
 const track = (artistId: number): Track => ({id: artistId * 100, title: `Titre ${artistId}`, artist: {id: artistId, name: NAMES[artistId] ?? `A${artistId}`}, album: {id: 1, title: 'x', cover: ''}, preview: 'p', duration: 200});
 const catalog = (related: Record<number, number[]> = {}): Catalog => ({
@@ -18,8 +21,8 @@ const catalog = (related: Record<number, number[]> = {}): Catalog => ({
 });
 const members = [{id: 'a', name: 'Inès', color: '#f00'}, {id: 'b', name: 'Sam', color: '#0f0'}];
 
-test('parseMapGraph : liens en tableau ou en objet, liens vers des inconnus ignorés, format faux refusé', () => {
-  const g = parseMapGraph({...graphJson, links: [...graphJson.links, [1, 999], [2, 2]]});
+test('parseMapGraph : liens par indices, liens vers des inconnus ignorés, format faux refusé', () => {
+  const g = parseMapGraph({...graphJson, links: [...graphJson.links, [0, 999], [1, 1]]});
   assert.deepEqual([...g.adj.get(4)!].sort(), [3, 5, 7]);
   assert.equal(g.adj.get(2)!.size, 1);
   assert.throws(() => parseMapGraph({nodes: []}));

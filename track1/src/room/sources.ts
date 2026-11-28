@@ -35,24 +35,28 @@ export async function pickSource(sources: MixSource[]): Promise<MixSource> {
 export type MapGraph = {names: Map<number, string>; adj: Map<number, Set<number>>};
 
 /**
- * Lit le graphe de la carte depuis le JSON produit par le lot carte. Format attendu (couture du ticket #6) :
- * `{nodes: [{id, name}], links: [[idA, idB]] | [{source, target}]}`, où id, source et target sont des
- * identifiants Deezer d'artistes. Lève une erreur si le format ne colle pas.
+ * Lit le graphe de la carte depuis `data/map/map.json`, produit par `npm run map:build` (lot carte, #6) :
+ * `{nodes: [{id, n, …}], links: [[i, j]]}`, où `id` est l'identifiant Deezer de l'artiste, `n` son nom,
+ * et `i`, `j` des indices dans `nodes`. Lève une erreur si le format ne colle pas.
  */
 export function parseMapGraph(data: unknown): MapGraph {
   const d = data as {nodes?: unknown; links?: unknown};
   if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.links)) throw new Error('graphe de carte illisible : nodes et links attendus');
   const names = new Map<number, string>();
   const adj = new Map<number, Set<number>>();
-  for (const n of d.nodes as {id?: unknown; name?: unknown}[]) {
-    const id = Number(n?.id);
-    if (!Number.isSafeInteger(id)) continue;
-    names.set(id, typeof n.name === 'string' ? n.name : '');
+  const ids = (d.nodes as {id?: unknown; n?: unknown; name?: unknown}[]).map((node) => {
+    const id = Number(node?.id);
+    if (!Number.isSafeInteger(id)) return null;
+    const name = typeof node.n === 'string' ? node.n : typeof node.name === 'string' ? node.name : '';
+    names.set(id, name);
     adj.set(id, new Set());
-  }
+    return id;
+  });
   for (const l of d.links as unknown[]) {
-    const [a, b] = Array.isArray(l) ? l.map(Number) : [Number((l as {source?: unknown})?.source), Number((l as {target?: unknown})?.target)];
-    if (a === b || !adj.has(a) || !adj.has(b)) continue;
+    if (!Array.isArray(l) || l.length < 2) continue;
+    const a = ids[Number(l[0])];
+    const b = ids[Number(l[1])];
+    if (a == null || b == null || a === b) continue;
     adj.get(a)!.add(b);
     adj.get(b)!.add(a);
   }
@@ -157,7 +161,7 @@ export async function attachSeeds(graph: MapGraph, seeds: Seed[], catalog: Catal
 }
 
 export type MapSourceOptions = {
-  file: string; // chemin du JSON du graphe (couture du lot carte, #6)
+  file: string; // chemin de data/map/map.json (lot carte, #6)
   load?: (file: string) => Promise<string>;
 };
 
