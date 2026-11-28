@@ -22,7 +22,7 @@ const BEATS = [
 const BLEND = 650;
 // bande réservée à la scène : au-dessus le titre, au-dessous le chiffre ; aucune pochette ni nom n'en sort
 const BAND = { top: 575, bottom: 1240, left: 60, right: W - 60 };
-const TOP5 = [150, 118, 94, 76, 62];
+const TOP5 = [150, 136, 124, 114, 106];
 const N1_SIZE = 100, GEM_SIZE = 78; // côté (unités de carte) des pochettes du top 5, par rang // la caméra passe d'un plan au suivant entre t0 − BLEND et t0 + BLEND
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -51,24 +51,36 @@ function plan(M, data) {
   const r = (i) => Math.sqrt(M.w.get(i) / M.wmax);
   const cats = categories(M, data).slice(0, 3);
   const gcards = [];
-  cats.forEach((g, gi) => [...g.idxs].sort((a, b) => M.w.get(b) - M.w.get(a)).slice(0, [2, 2, 1][gi]).forEach((i) => gcards.push({ ...P(i), gi, r: r(i) })));
+  const dGenre = new Map((data.districts || []).map((d) => [d.name, d.genre]));
+  cats.forEach((g, gi) => {
+    const byW = [...g.idxs].sort((a, b) => M.w.get(b) - M.w.get(a)), sure = byW.filter((i) => dGenre.get(N[i].s) === g.name);
+    (sure.length ? sure : byW).slice(0, [2, 2, 1][gi]).forEach((i) => gcards.push({ ...P(i), gi, r: r(i) }));
+  });
   // chaque genre est éclairé et étiqueté là où sont ses pochettes montrées (pas au centre du continent)
   cats.forEach((g, gi) => { const m = gcards.filter((k) => k.gi === gi); if (m.length) { g.sx = m.reduce((a, k) => a + k.x, 0) / m.length; g.sz = m.reduce((a, k) => a + k.z, 0) / m.length; } else { g.sx = g.x; g.sz = g.y; } });
   const gview = spreadView(gcards);
   const top5 = top.slice(0, 5).map((i, k) => ({ ...P(i), k, r: r(i) }));
   const tview = spreadView(top5);
   // podium face caméra, rangs 4 2 1 3 5 de gauche à droite, autour du centre de mes 5
-  { const right = [Math.cos(tview.yaw), -Math.sin(tview.yaw)], slots = [3, 1, 0, 2, 4], gap = 70;
+  { const right = [Math.cos(tview.yaw), -Math.sin(tview.yaw)], slots = [3, 1, 0, 2, 4], gap = 34;
     const width = slots.reduce((a, k) => a + TOP5[k], 0) + gap * 4; let x = -width / 2;
     for (const k of slots) { const o = x + TOP5[k] / 2; top5[k].px = tview.cx + right[0] * o; top5[k].pz = tview.cz + right[1] * o; x += TOP5[k] + gap; }
     tview.width = width; }
   // pépite : l'artiste le moins connu (fans) de mon profil, ou de la carte tout près de mes artistes s'il est plus petit
   // (au moins 1 000 fans, et aucun homonyme sur la carte avec 10 fois plus de fans : sinon doublon ou compte vide)
   const mine = new Set(M.idxs);
-  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const maxFans = new Map();
-  for (const n of N) { const k = norm(n.n); maxFans.set(k, Math.max(maxFans.get(k) || 0, n.f || 0)); }
-  const okGem = (i) => N[i].f >= 1000 && N[i].c && maxFans.get(norm(N[i].n)) <= 10 * N[i].f;
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const names = N.map((n) => norm(n.n));
+  const okGem = (i) => {
+    if (!(N[i].f >= 1000) || !N[i].c) return false;
+    const me = names[i];
+    for (let j = 0; j < N.length; j++) {
+      if (j === i || !(N[j].f >= 10 * N[i].f)) continue;
+      const o = names[j];
+      if (o === me || me.startsWith(o + ' ') || o.startsWith(me + ' ')) return false;
+    }
+    return true;
+  };
   let gem = [...M.idxs].filter(okGem).sort((a, b) => N[a].f - N[b].f)[0] ?? top[top.length - 1];
   for (let i = 0; i < N.length; i++) {
     if (mine.has(i) || !okGem(i) || N[i].f >= N[gem].f) continue;
@@ -200,7 +212,13 @@ function labelUnder(c, boxes, s, x, y, font, color, a) {
   if (!a) return;
   c.font = font; const tw = c.measureText(s).width;
   let lx = Math.max(MX + tw / 2, Math.min(W - MX - tw / 2, x)), ly = Math.max(BAND.top + 40, Math.min(BAND.bottom, Number.isFinite(y) ? y : BAND.bottom));
-  for (let k = 0; k < 8 && boxes.some((b) => lx - tw / 2 < b[2] && lx + tw / 2 > b[0] && ly - 40 < b[3] && ly + 6 > b[1]); k++) ly += 44;
+  const hit = (x, y) => boxes.some((b) => x - tw / 2 < b[2] && x + tw / 2 > b[0] && y - 40 < b[3] && y + 6 > b[1]);
+  if (hit(lx, ly)) {
+    const tries = [];
+    for (let k = 1; k < 8; k++) tries.push([lx + k * 60, ly], [lx - k * 60, ly], [lx, ly - k * 46]);
+    const ok = tries.map(([x, y]) => [Math.max(MX + tw / 2, Math.min(W - MX - tw / 2, x)), Math.max(BAND.top + 40, y)]).find(([x, y]) => !hit(x, y));
+    if (ok) [lx, ly] = ok;
+  }
   boxes.push([lx - tw / 2 - 16, ly - 42, lx + tw / 2 + 16, ly + 8]);
   c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14; text(c, s, lx, ly, font, color, a, 'center'); c.restore();
 }
@@ -286,9 +304,10 @@ export async function createRecap(M, data) {
         text(c, 'Mes genres', MX, 500, TITLE(136), '#FFFFFF', L(-400));
         A.cats.forEach((g, gi) => {
           const a = L(300 + gi * 1400 + 400); if (!a) return;
-          const mine = A.gcards.filter((k) => k.gi === gi).map((k) => cam.project(k.x, 0, k.z)).sort((p, q) => p[2] - q[2]);
-          const f = mine[0] || cam.project(g.x, 0, g.y);
-          labelUnder(c, boxes, `${g.name.toUpperCase()}  ${Math.round(g.share * 100)} %`, f[0], f[1] + 66, TITLE(54), '#FFFFFF', a);
+          const mine = A.gcards.filter((k) => k.gi === gi).map((k) => cam.project(k.x, 0, k.z));
+          const fx = mine.length ? mine.reduce((v, q) => v + q[0], 0) / mine.length : cam.project(g.x, 0, g.y)[0];
+          const fy = mine.length ? Math.max(...mine.map((q) => q[1])) : cam.project(g.x, 0, g.y)[1];
+          labelUnder(c, boxes, `${g.name.toUpperCase()}  ${Math.round(g.share * 100)} %`, fx, fy + 62, TITLE(50), '#FFFFFF', a);
         });
         const top = A.cats[0];
         if (top) {
@@ -308,7 +327,15 @@ export async function createRecap(M, data) {
           c.fillStyle = acc; c.beginPath(); c.arc(topP[0], topP[1], r, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
           c.fillStyle = BG; c.font = TITLE(Math.round(r * 1.5)); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${p.k + 1}`, topP[0], topP[1] + r * 0.06);
           c.restore();
-          const f = cam.project(q.x, 0, q.z); labelUnder(c, boxes, N[p.i].n, f[0], f[1] + 54, UI(34), '#FFFFFF', L(1100 + (4 - p.k) * 80));
+          const f = cam.project(q.x, 0, q.z), la = L(1100 + (4 - p.k) * 80);
+          if (la) {
+            const maxW = Math.max(150, (bot[1] - topP[1]) * 1.15);
+            c.font = UI(34); const words = N[p.i].n.split(' '), lines = [''];
+            for (const w of words) { const t2 = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${w}` : w; if (c.measureText(t2).width <= maxW || !lines[lines.length - 1]) lines[lines.length - 1] = t2; else if (lines.length < 2) lines.push(w); else lines[1] += ` ${w}`; }
+            c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14;
+            lines.forEach((ln, j) => text(c, ln, f[0], Math.min(BAND.bottom - (lines.length - 1 - j) * 38, f[1] + 54 + j * 38), UI(34), '#FFFFFF', la, 'center'));
+            c.restore();
+          }
         }
         text(c, 'classés par coups de cœur', MX, 1520, UI(44), '#FFFFFF', L(700));
         break;
@@ -339,6 +366,7 @@ export async function createRecap(M, data) {
         c.shadowBlur = 18; c.shadowColor = LIGHT; c.fillStyle = '#FFFFFF';
         for (const i of reached) { const p = pj(i); c.beginPath(); c.arc(p[0], p[1], 9, 0, Math.PI * 2); c.fill(); }
         c.restore();
+        { const p = pj(A.stars[0]); labelUnder(c, boxes, N[A.stars[0]].n, p[0], p[1] + 52, UI(36), '#FFFFFF', L(300)); }
         text(c, 'Ma constellation', MX, 500, TITLE(136), '#FFFFFF', L(-400));
         text(c, 'se dessine', MX, 630, TITLE(136), '#FFFFFF', L(-400, 1));
         text(c, fr(A.stars.length * easeOut(clamp01((lt - 500) / 1500))), MX, 1420, TITLE(220), acc, L(500));
