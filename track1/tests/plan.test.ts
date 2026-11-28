@@ -235,3 +235,16 @@ test("chaque artiste joue un titre dont il est l'artiste principal", async () =>
   const bravo = result.tracks.find((t) => t.artist === 'Bravo');
   assert.deepEqual([bravo?.id, bravo?.title], [21, 'Vrai titre de Bravo']);
 });
+
+test('sans underground dans le dernier tiers, un voisin peu suivi de la destination entre juste avant elle', async () => {
+  const withMike = buildGraph({...data, nodes: [...data.nodes, node(13, 'Mike', 310, 2, 'Bossa Nova', 3_000)], links: [...data.links, [6, 12], [10, 12]]});
+  const result = await plan({from: 'Rap US', to: 'Bossa Nova'}, {graph: withMike, verify: humans([8, 13]), preferred: []});
+  const under = result.tracks.filter((t) => t.underground).map((t) => t.artist);
+  assert.equal(under.at(-1), 'Mike');
+  const k = result.tracks.findIndex((t) => t.artist === 'Mike');
+  assert.equal(result.tracks[k + 1].artist, 'Golf', 'juste avant la destination');
+  assert.ok(k >= Math.floor((result.tracks.length * 2) / 3), 'dans le dernier tiers');
+  assert.match(result.tracks[k].why, /rapproche de .*Golf/);
+  const unverified = await plan({from: 'Rap US', to: 'Bossa Nova'}, {graph: withMike, verify: humans([8]), preferred: []});
+  assert.ok(!unverified.tracks.some((t) => t.artist === 'Mike'), 'jamais sans confirmation humaine');
+});
