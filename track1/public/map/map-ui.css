@@ -13,6 +13,16 @@
   opacity: 0; pointer-events: none; transform: translateY(-4px);
   transition: opacity 180ms ease, transform 180ms ease, background 120ms ease;
 }
+/* « Ma galaxie » : bouton « Toute la galaxie » en haut à droite ; « Vue d'ensemble » passe dessous */
+.map-root .map-moi {
+  position: absolute; top: 16px; right: 16px; z-index: 2;
+  font: 700 13px/1 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif);
+  color: var(--dz-white, #fff); background: rgba(10, 9, 13, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px; padding: 10px 14px; cursor: pointer;
+}
+.map-root .map-moi:hover { background: rgba(40, 36, 48, 0.9); }
+.map-root .map-moi:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: 3px; }
+.map-root:has(.map-moi) .map-home { top: 64px; }
 .map-root .map-home.is-shown { opacity: 1; pointer-events: auto; transform: none; }
 .map-root .map-home:hover { background: rgba(40, 36, 48, 0.9); }
 .map-root .map-home:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: 3px; }
