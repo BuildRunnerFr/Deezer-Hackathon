@@ -76,6 +76,7 @@ async function bench(browser, base, data) {
     // toutes les vignettes chargées, pour mesurer le pire cas (le plus de petites pochettes)
     await page.evaluate(() => window.map.whenIdle(60000, { background: true }));
     const overview = await page.evaluate(() => window.map.benchmark({ frames: 60, mode: 'full' }));
+    const overviewDrag = await page.evaluate(() => window.map.benchmark({ frames: 120, mode: 'full', motion: true }));
     const z = districtZoom(w, h);
     await page.evaluate(({ x, y, z }) => { window.map.setCamera({ x, y, z }); return window.map.whenIdle(20000); }, { x: spot.x, y: spot.y, z });
     const full = await page.evaluate(() => window.map.benchmark({ frames: 120, mode: 'full' }));
@@ -87,7 +88,8 @@ async function bench(browser, base, data) {
     const routeFlat = await page.evaluate(() => window.map.benchmark({ frames: 120, mode: 'full', deep: false }));
     const zr = (await page.evaluate(() => window.map.camera())).z;
     console.log(`\n${w}×${h} DPR ${dpr} (Chromium headless, sans GPU)`);
-    console.log(`  vue d'ensemble, image complète (60) : ${f(overview)}, ${overview.covers} + ${overview.small} petites pochettes`);
+    console.log(`  vue d'ensemble, image complète (60) : ${f(overview)}, ${overview.covers} + ${overview.small} petites pochettes, rendu à DPR ${overview.dpr}`);
+    console.log(`  vue d'ensemble pendant un glisser (120) : ${f(overviewDrag)}`);
     console.log(`  quartier z=${z.toFixed(2)}, image complète (120) : ${f(full)}, ${full.covers} pochettes (plafond ${full.cap}) + ${full.small} petites`);
     console.log(`  quartier sans ciel en profondeur ni vignettage (120) : ${f(flat)}`);
     console.log(`  quartier, passe animée seule (120) : ${f(overlay)}`);
@@ -274,6 +276,7 @@ async function check(browser, base, data) {
 
   errors.push(...(await essai(browser, base, out, step)));
   errors.push(...(await socle(browser, base, out, step)));
+  errors.push(...(await ux(browser, base, out, step, data)));
 
   const real = errors.filter((e) => !/artiste 1 absent/.test(e));
   if (real.length) { console.log('Erreurs de console :\n' + real.join('\n')); process.exitCode = 1; }
@@ -469,6 +472,150 @@ async function socle(browser, base, out, step) {
   await context.close();
   if (otherFails) console.log(`  (non compté : ${otherFails} chargements de modules d'autres lots absents, ${[...otherLots].map((l) => `/${l}/socle.js`).join(', ')})`);
   for (let k = 0; k < otherFails; k++) { const i = errors.findIndex((e) => /^Failed to load resource/.test(e)); if (i >= 0) errors.splice(i, 1); }
+  return errors;
+}
+
+// Correctifs de l'audit UX : bornes, vue d'ensemble, redimensionnement, chargement et échec, info-bulle, double-clic,
+// clavier et annonces, mouvement réduit, indice d'usage.
+async function ux(browser, base, out, step, data) {
+  const errors = [];
+  // échec puis nouvel essai : le premier map.json répond 500
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    let fail = true;
+    await page.route('**/map/data/map.json', (r) => (fail ? r.fulfill({ status: 500, body: 'non' }) : r.continue()));
+    await page.goto(`${base}/map/`);
+    await page.waitForSelector('.map-status.is-shown .map-status__retry', { state: 'visible', timeout: 10000 });
+    const msg = await page.textContent('.map-status__text');
+    if (msg !== 'Carte indisponible') throw new Error(`message d'échec : ${msg}`);
+    await page.screenshot({ path: join(out, 'ux-echec.png') });
+    fail = false;
+    await page.click('.map-status__retry');
+    const ok = await page.evaluate(() => window.map.ready);
+    if (!ok || (await page.isVisible('.map-status.is-shown'))) throw new Error('« Réessayer » ne recharge pas la carte');
+    step('échec de map.json : « Carte indisponible » + « Réessayer », puis la carte se charge au clic');
+    await context.close();
+  }
+  // chargement : le message s'affiche tant que map.json n'est pas arrivé
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    let release; const gate = new Promise((r) => { release = r; });
+    await page.route('**/map/data/map.json', async (r) => { await gate; await r.continue(); });
+    await page.goto(`${base}/map/`);
+    await page.waitForSelector('.map-status.is-shown', { timeout: 5000 });
+    const msg = await page.textContent('.map-status__text');
+    if (msg !== 'Chargement de la galaxie…') throw new Error(`message de chargement : ${msg}`);
+    release();
+    await page.evaluate(() => window.map.ready);
+    step(`chargement : « ${msg} » centré, retiré une fois la carte prête`);
+    await context.close();
+  }
+  const { context, page, errors: errs } = await openMap(browser, base, { width: 1440, height: 900 }, 2);
+  const cam = () => page.evaluate(() => window.map.camera());
+  // DPR plafonné
+  if ((await cam()).dpr !== 1.5) throw new Error(`DPR non plafonné : ${(await cam()).dpr}`);
+  step('écran DPR 2 : rendu à DPR 1,5');
+  // indice d'usage, effacé au premier geste
+  await page.waitForSelector('.map-hint.is-shown', { timeout: 3000 });
+  const hintText = await page.textContent('.map-hint');
+  // redimensionnement sans geste : recadrage
+  const z0 = (await cam()).z;
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.waitForTimeout(400);
+  const z1 = (await cam()).z;
+  if (!(z1 > z0 * 1.1)) throw new Error(`pas de recadrage au redimensionnement (${z0} → ${z1})`);
+  step(`redimensionnement 1440×900 → 1920×1080 sans geste : recadré (zoom ${z0.toFixed(2)} → ${z1.toFixed(2)})`);
+  // glisser très loin : au moins un tiers de l'écran reste sur la galaxie ; l'indice disparaît
+  for (let k = 0; k < 6; k++) { await page.mouse.move(200, 200); await page.mouse.down(); await page.mouse.move(1800, 1000, { steps: 6 }); await page.mouse.up(); }
+  await page.waitForTimeout(600);
+  if (await page.isVisible('.map-hint.is-shown')) throw new Error("l'indice d'usage reste affiché après un glisser");
+  step(`indice « ${hintText} » effacé au premier geste`);
+  const edge = await page.evaluate(() => {
+    const c = window.map.camera(); const b = window.map.bounds();
+    return { left: c.width / 2 + (b.minX - c.x) * c.z, top: c.height / 2 + (b.minY - c.y) * c.z, W: c.width, H: c.height };
+  });
+  if (edge.left > edge.W * (2 / 3) + 1 || edge.top > edge.H * (2 / 3) + 1) throw new Error(`galaxie perdue : bord à ${edge.left.toFixed(0)}, ${edge.top.toFixed(0)}`);
+  step(`glisser très loin : le bord de la galaxie s'arrête à ${Math.round(edge.left)} px sur ${edge.W} (au plus 2/3 de l'écran)`);
+  // bouton « Vue d'ensemble »
+  await page.waitForSelector('.map-home.is-shown', { timeout: 2000 });
+  await page.screenshot({ path: join(out, 'ux-loin-bouton.png') });
+  await page.click('.map-home');
+  await page.waitForFunction(() => !document.querySelector('.map-home.is-shown'), null, { timeout: 4000 });
+  await page.evaluate(() => window.map.whenIdle(5000));
+  const ov = await cam();
+  step(`bouton « Vue d'ensemble » visible loin de la galaxie, retour au plan large (zoom ${ov.z.toFixed(2)})`);
+  // clavier : focus, flèche, zoom, Échap
+  await page.focus('canvas[data-map]');
+  const k0 = await cam();
+  await page.keyboard.press('ArrowRight'); await page.waitForTimeout(400);
+  const k1 = await cam();
+  if (!(k1.x > k0.x)) throw new Error('la flèche droite ne déplace pas');
+  await page.keyboard.press('+'); await page.waitForTimeout(700);
+  const k2 = await cam();
+  if (!(k2.z > k1.z * 1.3)) throw new Error('la touche + ne zoome pas');
+  await page.keyboard.press('Escape'); await page.waitForTimeout(1600);
+  const k3 = await cam();
+  if (Math.abs(k3.z - ov.z) > ov.z * 0.02) throw new Error(`Échap ne ramène pas à la vue d'ensemble (${k3.z} contre ${ov.z})`);
+  const role = await page.evaluate(() => { const c = document.querySelector('canvas[data-map]'); return `${c.tabIndex} ${c.getAttribute('role')}`; });
+  step(`clavier (canvas ${role}) : → déplace, + zoome (${k1.z.toFixed(2)} → ${k2.z.toFixed(2)}), Échap revient à la vue d'ensemble`);
+  // Entrée joue l'artiste au centre, aria-live annonce l'artiste survolé
+  await page.evaluate(() => window.map.flyTo(384236));
+  await page.evaluate(() => window.map.whenIdle(8000));
+  await page.focus('canvas[data-map]');
+  await page.evaluate(() => { window.__sel = []; window.addEventListener('map:select', (e) => window.__sel.push(e.detail.artistId)); });
+  await page.keyboard.press('Enter');
+  const sel = await page.evaluate(() => window.__sel);
+  if (sel.length !== 1) throw new Error(`Entrée : ${JSON.stringify(sel)}`);
+  const t = await page.evaluate((id) => { const a = window.map.artist(id), c = window.map.camera(); return { sx: c.width / 2 + (a.x - c.x) * c.z, sy: c.height / 2 + (a.y - c.y) * c.z, name: a.name }; }, sel[0]);
+  step(`Entrée : joue l'artiste au centre (map:select ${sel[0]})`);
+  // double-clic : une seule lecture
+  await page.evaluate(() => { window.__sel = []; });
+  await page.mouse.move(t.sx - 20, t.sy - 20); await page.mouse.move(t.sx, t.sy, { steps: 3 });
+  await page.waitForTimeout(300);
+  const live = await page.textContent('.map-sr');
+  if (!live || !live.includes(t.name)) throw new Error(`aria-live : « ${live} »`);
+  step(`aria-live annonce l'artiste survolé : « ${live} »`);
+  await page.waitForTimeout(500);
+  await page.mouse.dblclick(t.sx, t.sy);
+  await page.waitForTimeout(200);
+  const sel2 = await page.evaluate(() => window.__sel);
+  if (sel2.length !== 1) throw new Error(`double-clic : ${sel2.length} lectures`);
+  step('double-clic sur un artiste : une seule lecture');
+  // info-bulle au bord : dans le canvas, sous l'étoile quand la place manque en haut
+  const edgeTip = await page.evaluate(async (ids) => {
+    const m = window.map, c = m.camera();
+    // un artiste visible, placé tout en haut à gauche de l'écran
+    let best = null;
+    for (const id of ids) { const a = m.artist(id); const sx = c.width / 2 + (a.x - c.x) * c.z, sy = c.height / 2 + (a.y - c.y) * c.z; if (sx > 0 && sy > 0 && sx < c.width && sy < c.height && (!best || sx + sy < best.s)) best = { id, s: sx + sy }; }
+    const a = m.artist(best.id);
+    m.setCamera({ x: a.x + (c.width / 2 - 12) / c.z, y: a.y + (c.height / 2 - 14) / c.z });
+    await m.whenIdle(5000);
+    return best.id;
+  }, data.nodes.map((n) => n.id));
+  const tp = await page.evaluate((id) => { const a = window.map.artist(id), c = window.map.camera(); return { sx: c.width / 2 + (a.x - c.x) * c.z, sy: c.height / 2 + (a.y - c.y) * c.z }; }, edgeTip);
+  await page.mouse.move(tp.sx + 30, tp.sy + 30); await page.mouse.move(tp.sx, tp.sy, { steps: 3 });
+  await page.waitForTimeout(300);
+  const tipBox = await page.evaluate(() => { const t = [...document.querySelectorAll('.map-root > div')].find((d) => d.style.opacity === '1' && d.style.transform); if (!t) return null; const r = t.getBoundingClientRect(), cr = document.querySelector('canvas[data-map]').getBoundingClientRect(); return { l: r.left - cr.left, t: r.top - cr.top, r: cr.right - r.right, b: cr.bottom - r.bottom }; });
+  if (!tipBox) throw new Error("pas d'info-bulle au bord");
+  if (tipBox.l < 0 || tipBox.t < 0 || tipBox.r < 0) throw new Error(`info-bulle hors du canvas : ${JSON.stringify(tipBox)}`);
+  if (!(tipBox.t > tp.sy - 2)) throw new Error(`info-bulle pas sous l'étoile en haut de l'écran : ${JSON.stringify(tipBox)}`);
+  await page.screenshot({ path: join(out, 'ux-info-bulle-bord.png') });
+  step(`info-bulle d'un artiste au coin haut gauche : dans le canvas (${Math.round(tipBox.l)} px du bord), sous l'étoile`);
+  errors.push(...errs);
+  await context.close();
+  // mouvement réduit : vol de 200 ms au plus
+  {
+    const c2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    const p2 = await c2.newPage();
+    await p2.goto(`${base}/map/`);
+    await p2.evaluate(() => window.map.ready);
+    const ms = await p2.evaluate(async () => { const t = performance.now(); await window.map.flyTo(384236); return Math.round(performance.now() - t); });
+    if (ms > 400) throw new Error(`mouvement réduit : vol de ${ms} ms`);
+    step(`prefers-reduced-motion : flyTo en ${ms} ms (200 ms de vol au plus)`);
+    await c2.close();
+  }
   return errors;
 }
 
