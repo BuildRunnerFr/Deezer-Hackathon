@@ -160,7 +160,7 @@ function open() {
   duck(true);
   openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0; ui.condenseAt = 0; wave.squeeze = 0;
   sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
-  setState('ecoute', 'Parle ou fredonne, je m’occupe du reste.');
+  setState('ecoute', ''); // pas de phrase d'attente : l'état « je t'écoute » et la vague suffisent, la transcription arrive ici
   // Le rideau se découvre de bas en haut (clip-path) en montant un peu : il ne passe jamais sur le lecteur.
   if (!reduced()) ui.panel.animate([{ opacity: 0, transform: 'scale(.35)' }, { opacity: 1, transform: 'scale(1.02)', offset: 0.75 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1)' }); // la carte s'ouvre depuis le cœur (transform-origin : coin bas droit)
   if (listeners.open.size) listeners.open.forEach((fn) => fn());
@@ -259,7 +259,7 @@ function build() {
   const panel = el('section', 'ag-curtain'); panel.hidden = true; panel.setAttribute('aria-live', 'polite'); panel.setAttribute('aria-label', 'Agent Deezer');
   const canvas = el('canvas', 'ag-wave');
   const head = el('header', 'ag-head');
-  const x = el('button', 'ag-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Fermer');
+  const x = el('button', 'ag-x'); x.type = 'button'; x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'; x.setAttribute('aria-label', 'Fermer');
   const stateEl = el('span', 'ag-state');
   head.append(heart('ag-heart--head'), el('span', 'ag-who', 'Deezer'), stateEl, x);
   const stage = el('div', 'ag-stage');
