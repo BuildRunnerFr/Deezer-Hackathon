@@ -69,13 +69,47 @@ export async function identifyWithMelody(samples: Float32Array, sampleRate: numb
   } catch {return [];}
 }
 
-// Transcription : appartient au lot voix (#15). En attendant, '' (un fredonnement), sauf l'en-tête X-Demo-Transcript
-// (texte encodé en URL) utilisé par la démo et les tests. Quand le lot voix livre voice/stt.ts avec transcribe(wav), on l'appelle.
-export async function transcribe(wav: Buffer, demoTranscript?: string): Promise<string> {
+// Transcription (français), dans cet ordre :
+//   0. en-tête X-Demo-Transcript (texte encodé en URL), pour la démo et les tests ;
+//   1. le client Gradium du lot voix (#15) : `createGradium(apiKey).asr(wav, 'fr')` exporté par ../voice/gradium.ts, s'il est là ;
+//   2. sinon (ou s'il échoue) un appel REST direct à Gradium STT (POST /api/speech/asr, réponse NDJSON, messages `text` concaténés) ;
+//   3. sinon ''. Clé : GRADIUM_API_KEY (variable d'environnement). Ni la clé ni l'audio ne sont journalisés.
+export const GRADIUM_ASR_URL = 'https://api.gradium.ai/api/speech/asr';
+type VoiceModule = {createGradium?: (apiKey: string, fetcher?: typeof fetch) => {asr(wav: Buffer, language?: string): Promise<{text: string}>}};
+export type TranscribeOptions = {env?: Record<string, string | undefined>; fetch?: typeof fetch; loadVoice?: () => Promise<VoiceModule | null>};
+
+// Concatène les messages `text` d'une réponse NDJSON de Gradium (un objet JSON par ligne) ; un message `error` annule tout.
+export function parseAsrNdjson(body: string): string {
+  const parts: string[] = [];
+  for (const line of body.split('\n')) {
+    if (!line.trim()) continue;
+    let msg: any;
+    try {msg = JSON.parse(line);} catch {continue;}
+    if (msg?.type === 'error') throw new Error('asr_error');
+    if (msg?.type === 'text' && typeof msg.text === 'string') parts.push(msg.text);
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+export async function gradiumAsr(wav: Buffer, apiKey: string, fetcher: typeof fetch = fetch): Promise<string> {
+  const response = await fetcher(`${GRADIUM_ASR_URL}?json_config=${encodeURIComponent(JSON.stringify({language: 'fr'}))}`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
+    headers: {'x-api-key': apiKey, 'Content-Type': 'audio/wav'}, body: new Uint8Array(wav),
+  });
+  if (!response.ok) throw new Error('asr_http_' + response.status); // jamais le corps : il peut citer la clé
+  return parseAsrNdjson(await response.text());
+}
+
+export async function transcribe(wav: Buffer, demoTranscript?: string, opts: TranscribeOptions = {}): Promise<string> {
   if (demoTranscript) {try {return decodeURIComponent(demoTranscript).trim();} catch {return demoTranscript.trim();}}
-  const mod = await optional<{transcribe?: (wav: Buffer) => Promise<string>}>('../voice/stt.ts');
-  if (!mod?.transcribe) return '';
-  try {return (await mod.transcribe(wav)).trim();} catch {return '';}
+  const apiKey = (opts.env || process.env).GRADIUM_API_KEY;
+  if (!apiKey) return '';
+  const fetcher = opts.fetch || fetch;
+  const voice = await (opts.loadVoice || (() => optional<VoiceModule>('../voice/gradium.ts')))();
+  if (voice?.createGradium) {
+    try {return String((await voice.createGradium(apiKey, fetcher).asr(wav, 'fr'))?.text || '').trim();} catch {}
+  }
+  try {return await gradiumAsr(wav, apiKey, fetcher);} catch {return '';}
 }
 
 // --- API publique Deezer ---
