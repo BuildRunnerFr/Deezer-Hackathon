@@ -55,7 +55,7 @@ async function call(serve: ReturnType<typeof createHumServe>, root: string, path
 }
 
 const deps = (over: Partial<HumDeps> = {}): Partial<HumDeps> => ({
-  identifyWithAcr: async () => [], identifyWithMelody: async () => [], transcribe: async (_w, demo) => demo ? decodeURIComponent(demo) : '',
+  identifyWithAcr: async () => [], identifyWithMelody: async () => [], identifyWithHum2song: async () => [], transcribe: async (_w, demo) => demo ? decodeURIComponent(demo) : '',
   deezer: fakeDeezer(), env: {}, now: () => new Date('2026-11-28'), ...over,
 });
 const cand = (trackId: number, confidence: number, source: Candidate['source'], extra: Partial<Candidate> = {}): Candidate => ({trackId, title: '', artist: '', confidence, source, ...extra});

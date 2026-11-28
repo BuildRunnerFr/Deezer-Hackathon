@@ -7,7 +7,8 @@
 //        - sinon { kind: 'hum', candidates, found: false }.
 //   POST /api/hum/refine  multipart `audio` + champs `candidates` (JSON) et `lyrics`, ou JSON { text, candidates, lyrics? }
 //        → { kind: 'refine', transcript, candidates (3 au plus, chacun avec `why`), found, why }
-// ACRCloud, la mélodie locale et la transcription tournent en parallèle. Seuls des identifiants de titres Deezer sortent.
+// ACRCloud, la mélodie locale, hum2song et la transcription tournent en parallèle. Seuls des identifiants de titres Deezer sortent.
+// hum2song (serveur local facultatif, hum2song.ts) est un second avis : voir blendHum2song.
 // Chaque réponse réussie est enregistrée dans <dépôt>/data/hum/cache/ ; HUM_DEMO=1 répond depuis ce cache d'abord.
 // Chaque WAV reçu est aussi gardé avec sa réponse dans <dépôt>/data/hum/essais/ (calibrage du moteur de mélodies) ; HUM_SAVE=0 le coupe.
 import type {IncomingMessage, ServerResponse} from 'node:http';
@@ -15,6 +16,7 @@ import {join} from 'node:path';
 import {decodeWav} from './wav.ts';
 import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
 import {refine, parseHints, modelsFromEnv, FOUND_THRESHOLD, type RefineDeps, type RefineResult} from './refine.ts';
+import {identifyWithHum2song, type Hum2songMatch} from './hum2song.ts';
 import * as contracts from './contracts.ts';
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
 
@@ -49,6 +51,7 @@ const MAX_BODY = 10 * 1024 * 1024; // 12 s de WAV stéréo 48 kHz ≈ 2,3 Mo
 export type HumDeps = {
   identifyWithAcr(wav: Buffer): Promise<Candidate[]>;
   identifyWithMelody(samples: Float32Array, sampleRate: number, repoRoot: string): Promise<Candidate[]>;
+  identifyWithHum2song(wav: Buffer, env: Record<string, string | undefined>): Promise<Hum2songMatch[]>;
   transcribe(wav: Buffer, demoTranscript?: string): Promise<string>;
   deezer: Deezer;
   env: Record<string, string | undefined>;
@@ -56,7 +59,7 @@ export type HumDeps = {
   now?: () => Date;
 };
 const defaults: HumDeps = {
-  identifyWithAcr: contracts.identifyWithAcr, identifyWithMelody: contracts.identifyWithMelody,
+  identifyWithAcr: contracts.identifyWithAcr, identifyWithMelody: contracts.identifyWithMelody, identifyWithHum2song,
   transcribe: contracts.transcribe, deezer: contracts.deezer, env: process.env,
 };
 
@@ -230,6 +233,82 @@ export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo:
   return {engine: decision.engine, top, found, useLocal: decision.useLocal};
 }
 
+// Second avis hum2song. Calibrage sur les vrais fredonnements (scripts/hum/h2s-essais.ts, README du lot) : le score
+// hum2song est une similarité cosinus, pas une confiance. À partir de H2S_SURE, et avec H2S_MARGIN d'avance sur le titre
+// suivant, hum2song peut dire « trouvé » seul ; en dessous, sa confiance reste sous FOUND_THRESHOLD.
+export const H2S_SURE = 0.6;
+export const H2S_MARGIN = 0.1;
+export const H2S_FLOOR = 0.3;      // en dessous : bruit, ni suggestion ni accord
+export const H2S_AGREE_TOP = 3;    // accord des deux moteurs : le titre est dans les 3 premiers de hum2song
+export function hum2songConfidence(score: number, sure: boolean): number {
+  if (!Number.isFinite(score) || score <= H2S_FLOOR) return 0;
+  if (sure) return Math.round(Math.min(0.95, FOUND_THRESHOLD + (score - H2S_SURE)) * 100) / 100;
+  return Math.round(Math.min(0.7, 0.7 * (score - H2S_FLOOR) / (H2S_SURE - H2S_FLOOR)) * 100) / 100;
+}
+
+// Même titre chez les deux moteurs : même identifiant, ou même œuvre (workKey) du même artiste ; les catalogues
+// peuvent désigner deux éditions différentes du même enregistrement.
+export function sameWork(a: {trackId: number; title: string; artist: string}, b: {trackId: number; title: string; artist: string}): boolean {
+  if (a.trackId === b.trackId) return true;
+  const key = workKey(a.title);
+  return Boolean(key) && key === workKey(b.title) && plainName(a.artist) === plainName(b.artist);
+}
+
+// Met `first` en tête : le front retrie par confiance, donc les suivants ne la dépassent pas.
+function leading(first: Candidate, others: Candidate[]): Candidate[] {
+  const cap = Math.max(0, Math.round((first.confidence - 0.01) * 100) / 100);
+  return [first, ...others.map(c => (c.confidence > cap ? {...c, confidence: cap} : c)).sort((a, b) => b.confidence - a.confidence)];
+}
+
+export type Blend = {list: Candidate[]; found: boolean; decidedBy: 'base' | 'accord' | 'hum2song'};
+// Fusion du résultat habituel (ACRCloud, ou secours local) avec hum2song. Sans réponse de hum2song : rien ne change.
+//   1. ACRCloud sûr (acrFound) : il reste premier ; hum2song renforce seulement les titres sur lesquels il est d'accord.
+//   2. Sinon, un titre cité par les deux : confiances réunies par mergeCandidates (1 − (1−a)(1−b)).
+//   3. Sinon, hum2song décide seul s'il est sûr (H2S_SURE et H2S_MARGIN) ; en dessous, ses titres ne sont que des suggestions.
+export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hum2songMatch[]): Blend {
+  const kept = matches.filter(m => m.score > H2S_FLOOR);
+  if (!kept.length) return {list: base, found: baseFound, decidedBy: 'base'};
+  const alone = kept[0].score >= H2S_SURE && kept[0].score - (matches[1]?.score ?? 0) >= H2S_MARGIN;
+  const agreed: number[] = [];     // identifiants (ceux de la liste de base) cités par les deux moteurs
+  const extras: Candidate[] = [];
+  let list = [...base];
+  kept.forEach((m, i) => {
+    const {score, ...track} = m;
+    const at = list.findIndex(c => sameWork(c, m));
+    if (at >= 0 && i < H2S_AGREE_TOP) {
+      const own = list[at];
+      const [merged] = mergeCandidates([[own], [{...track, trackId: own.trackId, confidence: hum2songConfidence(score, i === 0 && alone), source: 'hum2song'}]]);
+      list[at] = {...own, confidence: merged.confidence}; // la fiche d'origine est gardée (isrc, startMs, extrait)
+      agreed.push(own.trackId);
+    } else if (at < 0) extras.push({...track, confidence: hum2songConfidence(score, i === 0 && alone), source: 'hum2song'});
+  });
+  if (baseFound && base[0]?.source === 'acr') return {list: leading(list[0], [...list.slice(1), ...extras]), found: true, decidedBy: 'base'};
+  const all = [...list, ...extras];
+  const byConfidence = [...all].sort((a, b) => b.confidence - a.confidence);
+  const both = byConfidence.find(c => agreed.includes(c.trackId));
+  const solo = alone ? all.find(c => sameWork(c, kept[0])) : undefined;
+  const chosen = both && (!solo || both.confidence >= solo.confidence) ? both : solo;
+  // Le moteur local ne dit « trouvé » que si hum2song n'a pas son propre titre sûr.
+  if (!chosen) {
+    if (!base.length) return {list: byConfidence, found: false, decidedBy: 'hum2song'};
+    return baseFound ? {list: leading(list[0], [...list.slice(1), ...extras]), found: true, decidedBy: 'base'}
+      : {list: byConfidence, found: false, decidedBy: 'base'};
+  }
+  const out = leading(chosen, all.filter(c => c !== chosen));
+  return {list: out, found: chosen.confidence >= FOUND_THRESHOLD, decidedBy: chosen === both ? 'accord' : 'hum2song'};
+}
+
+// Applique le second avis à la sortie de rankHum et complète les fiches venues de hum2song (pochette, artistId).
+export type Ranked = {engine: 'acr' | 'local' | 'hum2song'; top: Candidate[]; found: boolean; useLocal: boolean};
+export async function secondOpinion(ranked: Ranked, matches: Hum2songMatch[], deezer: Deezer): Promise<Ranked> {
+  if (!matches.length) return ranked;
+  const blend = blendHum2song(ranked.top, ranked.found, matches);
+  const size = blend.found || ranked.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX;
+  const top = firstOnlyStart(await complete(blend.list.slice(0, size), deezer));
+  const found = blend.found && top[0]?.trackId === blend.list[0]?.trackId; // titre inconnu chez Deezer : plus de « trouvé »
+  return {...ranked, engine: top[0]?.source === 'hum2song' ? 'hum2song' : ranked.engine, top, found};
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   if (Number(req.headers['content-length']) > MAX_BODY) throw new BadRequest('body_too_large', 413);
   const chunks: Buffer[] = []; let size = 0;
@@ -261,7 +340,7 @@ function parseCandidates(raw: unknown): Candidate[] {
   const id = (v: unknown) => {const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,15}$/.test(v.trim()) ? Number(v) : NaN; return Number.isSafeInteger(n) && n > 0 ? n : undefined;};
   return list.slice(0, 20).filter(c => c && id(c.trackId)).map(c => ({
     trackId: id(c.trackId)!, title: String(c.title || ''), artist: String(c.artist || ''), artistId: id(c.artistId),
-    cover: typeof c.cover === 'string' ? c.cover : undefined, confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: c.source === 'local' ? 'local' : 'acr',
+    cover: typeof c.cover === 'string' ? c.cover : undefined, confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: c.source === 'local' || c.source === 'hum2song' ? c.source : 'acr',
   }));
 }
 
@@ -302,15 +381,16 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const cached = demo ? readCache(dir, key) : null;
         if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
         let acrTimer: ReturnType<typeof setTimeout> | undefined;
-        const [acr, local, transcript] = await Promise.all([
+        const [acr, local, transcript, hummed] = await Promise.all([
           Promise.race([
             deps.identifyWithAcr(audio),
             new Promise<never>((_, reject) => {acrTimer = setTimeout(() => reject(new Error('acr_timeout')), ACR_TIMEOUT_MS);}),
           ]).catch(() => null).finally(() => clearTimeout(acrTimer)), // null : ACRCloud indisponible → secours local
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
           deps.transcribe(audio, demoTranscript).catch(() => ''),
+          deps.identifyWithHum2song(audio, deps.env).catch(() => [] as Hum2songMatch[]), // 3 s au plus, [] sans serveur
         ]);
-        const {engine, top, found} = await rankHum(acr, local, demo, deps.deezer);
+        const {engine, top, found} = await secondOpinion(await rankHum(acr, local, demo, deps.deezer), hummed, deps.deezer);
         const lyrics = isSpeech(transcript) ? transcript : '';
         let reply: Record<string, unknown>;
         if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
