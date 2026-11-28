@@ -61,17 +61,20 @@ Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredo
 ## `window.dz` : l'API de l'appli
 
 ```js
-dz.play(track, list?, index?)   // joue un titre ; `list` devient la file d'attente
+dz.play(track, list?, index?, { startMs }?)   // joue un titre ; `list` devient la file d'attente ; startMs : départ à cette position
+dz.seek(ms)                     // va à `ms` millisecondes dans le titre en cours
+dz.duck(on, level = 0.25)       // baisse (true) ou remet (false) la musique pendant une voix, SDK ou extrait
+dz.source()                     // { full, connected, canLogin, reason } : morceau complet ou extrait (événement « source »)
 dz.queue(tracks, {play, startIndex}?)  // remplace la file ; sans argument, la renvoie
 dz.addToQueue(tracks) · dz.playNext(tracks)
 dz.pause() · dz.resume() · dz.toggle() · dz.next() · dz.prev()
 dz.current() · dz.isPlaying() · dz.like(track, value?) · dz.isLiked(track)
 dz.openQueue() · dz.closeQueue()   // le lecteur en grand, pochette à gauche, file à droite
 dz.navigate('#/galaxie')
-dz.on(event, fn)   // track, play, pause, time, ended, queue, like, mode, error ; renvoie le désabonnement
+dz.on(event, fn)   // track, play, pause, time, ended, queue, like, mode, error, source ; renvoie le désabonnement
 dz.menu.add({ id, label, icon, onClick(track) })   // entrée en tête du menu « … » de chaque titre
 dz.data   // getHome(), getPlaylist(id), getArtist(id), search(q), api(chemin), img(url)
-dz.audio  // l'élément <audio> (extraits de 30 s)
+dz.audio  // l'élément <audio> des extraits de 30 s ; son volume, sa coupure et `loop` valent aussi pour le SDK
 dz.agent  // le bouton agent (ci-dessus)
 dz.fx     // les petites animations (ci-dessous)
 ```
@@ -79,6 +82,16 @@ dz.fx     // les petites animations (ci-dessous)
 `dz.queue`, `dz.addToQueue` et `dz.playNext` acceptent en plus `{ fx: element | true }` : les pochettes volent vers l'icône de la file (`dz.fx.queued`). Sans cette option, rien ne change pour les lots existants. Les entrées « Écouter juste après » et « Ajouter à la file d'attente » du menu « … » le font déjà.
 
 Un titre a la forme `{ id, title, artist: { id, name }, preview, album: { id, title, md5 }, duration }`. `dz.data.getArtist(id)` ou `dz.data.api('track/<id>')` le fabriquent depuis un identifiant Deezer.
+
+### Morceaux complets (SDK Deezer) ou extraits
+
+Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et que le SDK est installé (`npm run sdk:install`), **tout titre lancé** par `dz.play`, `dz.queue({ play: true })`, la file, suivant/précédent, pause/reprise et la barre de progression est joué **en entier** par le lecteur du SDK (`js/sdk.js`, même branchement que `public/app.js`). Sinon, ou si le SDK refuse un titre, c'est l'extrait de 30 s dans `dz.audio`, comme avant. Les signatures et les événements ne changent pas : `time` donne la position et la durée du morceau complet.
+
+- Le lecteur du bas affiche « Morceau complet » ou « Extrait » (survol : la raison), et « Se connecter à Deezer » quand on n'est pas connecté. Après la connexion, le kit revient sur `http://localhost:3000/` : rouvrir `/socle/`.
+- `startMs` et `dz.seek(ms)` servent au morceau complet (par exemple démarrer au passage fredonné). Un extrait part du début.
+- Baisser la musique : `dz.duck(true)` puis `dz.duck(false)`. Changer `dz.audio.volume` marche encore : le volume est recopié sur le SDK. En revanche `dz.audio.paused` reste vrai quand le SDK joue : tester `dz.isPlaying()`.
+- Le beat de `dz.fx` est simulé pendant un morceau complet (l'analyseur n'entend que l'`<audio>` des extraits).
+- Le SDK se prépare au premier clic sur la page ; un titre sans identifiant Deezer numérique joue en extrait.
 
 Événements de fenêtre : `dz:ready` (appli démarrée), `dz:route` (`detail.route`, `detail.path`).
 
@@ -92,7 +105,10 @@ dz.queue(voyage.tracks, { play: true }); dz.openQueue();
 dz.menu.add({ id: 'cest-qui', label: "C'est qui ?", icon: 'mix', onClick: (t) => openFiche(t.artist.id) });
 
 // baisser la musique pendant que la voix parle
-dz.audio.volume = 0.25; /* … */ dz.audio.volume = 1;
+dz.duck(true); /* … */ dz.duck(false);
+
+// fredonnement : le morceau trouvé démarre au passage fredonné
+dz.play(track, null, null, { startMs: 61500 });
 ```
 
 ## Petites animations : `dz.fx`
@@ -146,6 +162,6 @@ Le visuel de « Son trouvé » vit en entier dans le bloc « Son trouvé » de `
 
 ## Limites connues
 
-- Lecture : extraits de 30 s (`dz.audio`). Le lecteur complet du SDK Deezer, avec le compte Premium, n'est pas encore branché sur `dz.play`.
+- Lecture complète seulement avec un compte Deezer connecté et le SDK installé ; sinon extraits de 30 s.
 - Les pictos des humeurs de Flow et les visuels des tuiles sont redessinés, pas copiés.
 - `http://localhost:3000/` reste la page du kit ; la démo s'ouvre sur `/socle/`.

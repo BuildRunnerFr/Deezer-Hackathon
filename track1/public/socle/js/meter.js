@@ -7,7 +7,9 @@
 
 let audio = null, ctx = null, analyser = null, freq = null, wired = false, trying = null;
 
-export function initMeter(el) { audio = el; }
+let playingFn = null;
+/** el : dz.audio ; isPlaying : vrai quand la musique joue, extrait ou morceau complet du SDK (que l'analyseur n'entend pas). */
+export function initMeter(el, isPlaying) { audio = el; playingFn = isPlaying || null; }
 
 /** Branche dz.audio sur l'analyseur. Ne fait rien tant que le navigateur n'autorise pas le contexte audio. */
 export function wire() {
@@ -56,7 +58,7 @@ export function bands(n, now = performance.now()) {
     }
     return out;
   }
-  const playing = audio && !audio.paused;
+  const playing = playingFn ? playingFn() : (audio && !audio.paused);
   const beat = Math.pow(Math.max(0, Math.cos((now / 508) * Math.PI)), 6); // un coup toutes les 508 ms
   for (let i = 0; i < n; i++) {
     const u = i / n, wob = 0.5 + 0.5 * Math.sin(now / (180 + noise(i) * 220) + i * 1.7);

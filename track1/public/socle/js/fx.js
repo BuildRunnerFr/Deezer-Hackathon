@@ -375,7 +375,7 @@ export async function reveal(track, { from = null, phrase = 'Ah oui, c’est ce 
     if (!r.width) { raf = requestAnimationFrame(drawBeat); return; }
     if (beat.width !== Math.round(r.width * d) || beat.height !== Math.round(r.height * d)) { beat.width = Math.round(r.width * d); beat.height = Math.round(r.height * d); }
     const ctx = beat.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
-    const playingThis = !dzRef?.audio.paused && String(P.current()?.id) === String(t.id);
+    const playingThis = !!dzRef?.isPlaying() && String(P.current()?.id) === String(t.id);
     const half = Math.max(8, Math.round(r.width / 2 / 20)), cw = r.width / 2 / half, rx = cw * 0.36, mid = r.height / 2;
     const b = bands(half, now);
     const lvl = b.slice(0, 6).reduce((s, v) => s + v, 0) / 6;

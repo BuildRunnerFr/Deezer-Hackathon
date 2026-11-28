@@ -76,6 +76,8 @@
         </div>
       </div>
       <div class="player__right">
+        <span class="player__src" id="pl-src" hidden></span>
+        <form class="player__login" id="pl-login" method="post" action="/login" hidden><input type="hidden" name="csrf" id="pl-login-csrf"><button type="submit">Se connecter à Deezer</button></form>
         <button class="icon-btn" type="button" aria-label="Paroles" data-icon="mic"></button>
         <button class="icon-btn" type="button" id="pl-queue" data-action="open-queue" aria-label="File d'attente" data-icon="queue"></button>
         <button class="icon-btn" type="button" aria-label="Écouter sur un appareil" data-icon="cast"></button>
