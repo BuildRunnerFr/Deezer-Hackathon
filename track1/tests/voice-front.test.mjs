@@ -205,3 +205,13 @@ test('fiche par le compte connecté : la requête de bio retombe sur sa seconde 
   } finally { globalThis.fetch = real; }
   assert.equal(factsFromGraphql({ data: null, errors: [{}] }), null);
 });
+
+test('la voix dit une fiche courte : les premières phrases entières en 200 caractères, au moins une', async () => {
+  const { shortBio } = await import('../public/voice/voice.js');
+  const gudin = 'Eduardo Gudin, né à São Paulo le 14 octobre 1950, est un compositeur, guitariste, arrangeur, producteur de musique et professeur brésilien. Il a composé plus de trois cents chansons, enregistrées par plusieurs interprètes.';
+  assert.equal(shortBio(gudin), 'Eduardo Gudin, né à São Paulo le 14 octobre 1950, est un compositeur, guitariste, arrangeur, producteur de musique et professeur brésilien.');
+  assert.equal(shortBio('Courte. Encore courte. Et une troisième.'), 'Courte. Encore courte. Et une troisième.');
+  const long = 'a'.repeat(260) + '.';
+  assert.equal(shortBio(`${long} Suite.`), long); // une première phrase trop longue est dite entière, jamais coupée au milieu
+  assert.equal(shortBio(''), '');
+});

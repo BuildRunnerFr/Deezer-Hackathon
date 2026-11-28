@@ -430,7 +430,7 @@ test('route /api/fiche/:id/facts : fiche « catalogue » depuis les chiffres lus
   assert.equal(ok.status, 200);
   const fiche = JSON.parse(ok.body.toString());
   assert.equal(fiche.catalog, true); assert.equal(fiche.human, false);
-  assert.equal(fiche.bio20s, "MA2X est sur Deezer, avec plus de 85 000 fans. Ses titres les plus écoutés : Rappelle-Toi et Reste Avec Moi. Si tu aimes RIDSA, ça devrait te parler. Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
+  assert.equal(fiche.bio20s, 'MA2X est sur Deezer, avec plus de 85 000 fans. Titres phares : Rappelle-Toi et Reste Avec Moi.');
   assert.equal(fiche.facts.topTracks.length, 3); assert.equal(fiche.facts.firstRelease, null); assert.equal(fiche.facts.intrus, undefined);
   // Gardée : la question suivante sur cet artiste n'appelle pas l'API publique (le fetcher lèverait une erreur).
   assert.equal((await fiches.catalog('4346637'))?.name, 'MA2X');
