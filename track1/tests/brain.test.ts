@@ -36,7 +36,7 @@ test('un voyage devient une intention plan, au format de l\'agent du lot trajet'
   const sent = seen[0].body.contents[0].parts[0].text;
   assert.match(sent, /Je pars de Paris/);
   assert.match(sent, /Nekfeu, PNL/);
-  assert.deepEqual(seen[0].body.tools[0].functionDeclarations.map((f: any) => f.name), ['trajet', 'fiche_courante', 'question_artiste', 'pourquoi_ce_titre', 'fredonner']);
+  assert.deepEqual(seen[0].body.tools[0].functionDeclarations.map((f: any) => f.name), ['trajet', 'fiche_courante', 'question_artiste', 'pourquoi_ce_titre', 'ouvrir', 'fredonner']);
 });
 
 test('fiche, pourquoi, fredonner et phrase libre', async () => {
@@ -139,4 +139,11 @@ test('la table lieu → styles entre dans la consigne, styles confirmés d\'abor
   const {fetcher, seen} = gemini(() => call('fredonner'));
   await createBrain({apiKey: 'k', fetcher, places}).understand({text: 'x'});
   assert.match(seen[0].body.systemInstruction.parts[0].text, /Lagos, Nigeria : Afrobeats, Fuji/);
+});
+
+test('ouvrir une page : seules les pages connues passent', async () => {
+  const open = await createBrain({apiKey: 'k', fetcher: gemini(() => call('ouvrir', {page: 'galaxie'})).fetcher}).understand({text: 'montre-moi la galaxie'});
+  assert.deepEqual(open.intent, {intent: 'ouvrir', page: 'galaxie'});
+  const odd = await createBrain({apiKey: 'k', fetcher: gemini(() => call('ouvrir', {page: '../admin'})).fetcher}).understand({text: 'ouvre admin'});
+  assert.deepEqual(odd.intent, {intent: 'inconnu'});
 });
