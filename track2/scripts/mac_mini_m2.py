@@ -36,10 +36,11 @@ from banc.mac_ethan import pic_memoire_mo  # noqa: E402
 GRAINE = int(os.environ.get("MAC_MINI_GRAINE", "7"))
 PART_NEGATIFS = float(os.environ.get("MAC_MINI_PART", "0.10"))
 TABLE = f"mac_mini_s{GRAINE}"
-TABLE_NOTES = os.environ.get("MAC_MINI_TABLE_NOTES", "mac_volh")
+TABLE_NOTES = os.environ.get("MAC_MINI_TABLE_NOTES", "mac_volp")
 PLIS = ["B2a", "B2b", "B2c", "B2d"]
 NOM = os.environ.get("MAC_MINI_NOM", f"b240s{GRAINE}")
 MODELE = f"mac_mini_{NOM}.txt"
+MODELE_REFERENCE = "mac_vol_B2pcap.txt"  # `reclasseur_b240c` du Mac d'Ethan
 PLAFOND_GO = float(os.environ.get("MAC_MINI_PLAFOND_GO", "12.8"))  # 80 % de 16 Go
 
 
@@ -59,16 +60,25 @@ def tables(plis: list[str]) -> None:
 
 
 def colonnes() -> list[str]:
-    """Les 85 variables de `b240c` : celles de la table des plis, sans `m_*` (décalage V / test),
-    `s_dur` ni le produit dense. Elles doivent toutes exister dans la table de V."""
-    cols = [
-        c
-        for c in table.noms_variables(PLIS[0], TABLE)
-        if not c.startswith(("m_", "dot_")) and c != "s_dur"
-    ]
-    absentes = set(cols) - set(table.noms_variables("V", TABLE_NOTES))
+    """Les variables de `b240c`, dans son ordre : lues dans le modèle du Mac d'Ethan
+    (`mac_vol_B2pcap.txt`) s'il est là. Sinon celles de la table de V, sans `m_*` (décalage
+    V / test), `s_dur` ni le produit dense. La table des plis reconstruite ici en a trois de
+    plus (`co_idf_moy`, `co_3_premiers`, `co_3_derniers`, ajoutées depuis à la famille
+    `paires`) : elles ne sont pas dans `b240c`, donc pas ici non plus."""
+    reference = suivi.dossier() / MODELE_REFERENCE
+    if reference.exists():
+        import lightgbm as lgb
+
+        cols = lgb.Booster(model_file=str(reference)).feature_name()
+    else:
+        cols = [
+            c
+            for c in table.noms_variables("V", TABLE_NOTES)
+            if not c.startswith(("m_", "dot_")) and c != "s_dur"
+        ]
+    absentes = set(cols) - set(table.noms_variables(PLIS[0], TABLE))
     if absentes:
-        raise SystemExit(f"Variables absentes de V/{TABLE_NOTES} : {sorted(absentes)}")
+        raise SystemExit(f"Variables absentes de {PLIS[0]}/{TABLE} : {sorted(absentes)}")
     return cols
 
 
