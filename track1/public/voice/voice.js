@@ -171,8 +171,8 @@ async function understand(text, { tastes, context } = {}) {
 const MIC = '<svg width="22" height="28" viewBox="0 0 24 30" aria-hidden="true"><rect x="6" y="1" width="12" height="19" rx="6" fill="#fff"/><path d="M2 14 a10 10 0 0 0 20 0 M12 24 v5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>';
 const LABELS = { idle: 'Maintiens pour parler', listening: 'Je t’écoute', thinking: 'Je réfléchis…', speaking: 'Je te réponds' };
 
-/** Pose la barre de voix du kit dans `zone` : on maintient le bouton (ou la barre d'espace) pour parler. `onHeard(heard)` reçoit la phrase. */
-function mount(zone, { onHeard } = {}) {
+/** Pose la barre de voix du kit dans `zone` : on maintient le bouton (ou la barre d'espace, sauf `keyboard: false`) pour parler. `onHeard(heard)` reçoit la phrase. */
+function mount(zone, { onHeard, keyboard = true } = {}) {
   const transcript = document.createElement('p');
   transcript.className = 'dz-transcript'; transcript.setAttribute('aria-live', 'polite');
   const bar = document.createElement('div');
@@ -213,8 +213,11 @@ function mount(zone, { onHeard } = {}) {
   button.addEventListener('pointercancel', release);
   // Barre d'espace maintenue, sauf quand on tape dans un champ.
   const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
-  document.addEventListener('keydown', (event) => { if (event.code === 'Space' && !event.repeat && !typing(event.target)) { event.preventDefault(); press(); } });
-  document.addEventListener('keyup', (event) => { if (event.code === 'Space' && !typing(event.target)) release(); });
+  // `keyboard: false` quand la page hôte se sert déjà de la barre d'espace (lecture / pause dans la réplique Deezer).
+  if (keyboard) {
+    document.addEventListener('keydown', (event) => { if (event.code === 'Space' && !event.repeat && !typing(event.target)) { event.preventDefault(); press(); } });
+    document.addEventListener('keyup', (event) => { if (event.code === 'Space' && !typing(event.target)) release(); });
+  }
 
   return { transcript, bar, showSaid(text) { const words = text.split(/\s+/).filter(Boolean); return (index) => show(words, index); } };
 }
