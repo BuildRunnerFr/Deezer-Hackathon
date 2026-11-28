@@ -3,7 +3,7 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice, trimWav, shortcut, planSentence, speaksOfMood } from '/voice/voice.js';
+import { voice, trimWav, shortcut, planSentence, speaksOfMood, closeTo } from '/voice/voice.js';
 
 const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
 // Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
@@ -35,7 +35,7 @@ function fichePanel() {
     name.textContent = fiche.name; bio.textContent = fiche.bio20s;
     why.textContent = reason || ''; why.hidden = !reason;
     const facts = fiche.facts || {};
-    chips.replaceChildren(...[...(facts.genres || []).slice(0, 2), facts.fans != null ? fans(facts.fans) : null, ...(facts.related || []).slice(0, 2).map((a) => `Proche de ${a.name}`)].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
+    chips.replaceChildren(...[...(facts.genres || []).slice(0, 2), facts.fans != null ? fans(facts.fans) : null, ...(facts.related || []).slice(0, 2).map((a) => closeTo(a.name))].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
     sources.replaceChildren(...fiche.sources.flatMap((url, i) => { const a = el('a', null, new URL(url).host.replace(/^www\./, '')); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; return i ? [' · ', a] : ['Sources : ', a]; }));
     panel.hidden = false; panel.dataset.open = fiche.artistId; panel.dataset.speaking = 'true';
   });

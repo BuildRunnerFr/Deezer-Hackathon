@@ -378,6 +378,13 @@ async function understand(text, { tastes: given, context } = {}) {
   } catch { return null; }
 }
 
+/** « Proche de Damso », « Proche d'Arma Jackson » : élision devant une voyelle (pas devant un h, ni un y suivi d'une voyelle). */
+export function closeTo(name) {
+  const plain = String(name || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const elide = /^[aeiou]/.test(plain) || /^y[^aeiou]/.test(plain);
+  return `Proche ${elide ? 'd’' : 'de '}${String(name || '').trim()}`;
+}
+
 /** La phrase que l'agent du voyage (lot trajet) comprend à coup sûr, pour un trajet déjà traduit en zones de la carte. */
 export function planSentence(intent) {
   if (!intent?.from || !intent?.to) return '';
