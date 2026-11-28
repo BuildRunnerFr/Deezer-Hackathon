@@ -323,7 +323,11 @@ function undergroundTarget(context) {
 const UNDERSTAND_TIMEOUT_MS = 2500;
 const CLAUDE_TIMEOUT_MS = 25000;
 const complete = (i) => (i.intent === 'plan' && i.from && i.to) || i.intent === 'fiche' || i.intent === 'why';
-const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+function within(p, ms) {
+  let timer;
+  const late = new Promise((r) => { timer = setTimeout(() => r(null), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 
 async function askClaude(text, env) {
   const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
