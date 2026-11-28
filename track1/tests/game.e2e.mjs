@@ -43,17 +43,17 @@ try {
   await page.click('.pick[data-track="3045191821"]');
   await page.waitForSelector('#now:not([hidden])', T);
   await page.waitForFunction(() => document.querySelectorAll('.dz-beat i').length > 0);
-  await page.waitForSelector('.answer', T);
+  await page.waitForSelector('#note', T);
   assert.equal(await page.locator('.warn').count(), 0, 'l’extrait de Menina de Vermelho joue (pas d’avertissement)');
-  assert.equal(await page.locator('.tile:not([disabled])').count(), 0, 'le présentateur écrit sa phrase sans toucher de tuile');
+  assert.equal(await page.locator('.tile').count(), 0, 'aucune tuile ni devinette avant que le présentateur ait écrit');
+  await page.fill('#note', 'Mes potes de São Paulo, le son du voyage');
   await shot('3-reponse');
-  await page.fill('#note', 'Thiago me l’a envoyée depuis São Paulo, c’est le son du voyage');
   await page.click('#send-note');
   await page.waitForSelector('[data-testid="result"]', T);
   assert.match(await page.textContent('[data-testid="result"]'), /Thiago et Sam/);
-  assert.match(await page.textContent('[data-testid="note"]'), /c’est le son du voyage/, 'la phrase écrite s’affiche à la révélation');
+  assert.match(await page.textContent('.tile.is-answer .tile__label'), /le son du voyage/, 'la phrase écrite est la bonne tuile');
   const tag = await page.textContent('[data-testid="playlist"] li:nth-child(1) .tag');
-  assert.match(tag, /Nico · « Thiago me l’a envoyée/, `la phrase écrite entre dans la playlist : ${tag}`);
+  assert.match(tag, /Nico · « Mes potes de São Paulo/, `la phrase écrite entre dans la playlist : ${tag}`);
   await shot('4-revelation');
 
   // Tours 2 à 4 : Thiago, Inès, Sam choisissent, on devine.
@@ -86,7 +86,7 @@ try {
   await shot('8-socle-choix');
   await page.click('.pick[data-track="3045191821"]');
   await page.waitForFunction(() => String(window.dz.current()?.id) === '3045191821' && window.dz.isPlaying(), null, T);
-  await page.waitForSelector('.answer', T);
+  await page.waitForSelector('#note', T);
   await page.fill('#note', 'Mes potes de São Paulo');
   await shot('9-socle-reponse');
   await page.click('#send-note');

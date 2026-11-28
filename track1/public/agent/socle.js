@@ -159,7 +159,7 @@ export async function mount(root, dz) {
     syncCurrent();
     sayText(`« ${clean} »`);
     root.dataset.agentBusy = 'true';
-    const pending = ask(clean, { map, player, voice: speaker, animate });
+    const pending = ask(clean, { map, player, voice: speaker, animate, onThinking: () => sayText(`« ${clean} » · je réfléchis…`) });
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
   }

@@ -219,3 +219,19 @@ test('nouvelles intentions du modèle : fredonner et question sur un artiste', a
   const unknown = handle({ text: 'bla', intent: { intent: 'inconnu' }, say: 'Je n’ai pas saisi, tu peux répéter ?' });
   assert.equal(unknown.say, 'Je n’ai pas saisi, tu peux répéter ?');
 });
+
+test('Claude Code en local comprend ce que la grammaire et le lot voix ne comprennent pas', async () => {
+  const calls = [];
+  const fetch = async (url, init) => { calls.push([url, JSON.parse(init.body).text]); return { ok: true, json: async () => ({ intent: { intent: 'plan', from: 'Jazz', to: 'Techno', minutes: 20 } }) }; };
+  const r = await understand('Envie de jazz puis de techno pendant 20 minutes', {}, { fetch });
+  assert.equal(r.source, 'claude');
+  assert.deepEqual(calls, [['/plan/api/understand', 'Envie de jazz puis de techno pendant 20 minutes']]);
+  assert.deepEqual(handle({ text: '', intent: r.intent }).calls[0].args, { from: 'Jazz', via: [], to: 'Techno', minutes: 20 });
+  // Phrase comprise en entier par la grammaire : aucun modèle appelé.
+  calls.length = 0;
+  assert.equal((await understand(PITCH, {}, { fetch })).source, 'local');
+  assert.equal(calls.length, 0);
+  // Claude absent (503) : la grammaire répond.
+  const down = async () => ({ ok: false, json: async () => ({ error: 'claude_indisponible' }) });
+  assert.equal((await understand('emmène-moi ailleurs', {}, { fetch: down })).source, 'local');
+});

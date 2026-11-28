@@ -106,7 +106,7 @@ test('la vérification humaine lit Wikidata, se replie sur MusicBrainz et garde 
 });
 
 test('la route /plan/api/plan répond en JSON', async () => {
-  const routes = createPlanRoutes({graph: () => graph, verify: humans([8])});
+  const routes = createPlanRoutes({graph: () => graph, verify: humans([8]), mapZone: null});
   const ok = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&via=drill%20UK&to=samba'));
   assert.equal(ok?.status, 200);
   const bad = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&to=polka'));
@@ -166,4 +166,47 @@ test('un artiste de la liste du lot voix entre par un pont et reste entre deux �
   assert.deepEqual(names.slice(k - 1, k + 3), ['Foxtrot', 'Lima', 'Kilo', 'Juliet']);
   assert.match(bridged.tracks[k].why, /similaire à Foxtrot et à Kilo selon Deezer/);
   assert.equal(bridged.tracks[k].underground, true);
+});
+
+test('Claude local : sortie validée, route réservée à la page', async () => {
+  const {validate, createUnderstand, systemPrompt} = await import('../src/plan/understand.ts');
+  const {understandRoute} = await import('../src/plan/routes.ts');
+  assert.deepEqual(validate('Voici : {"intent":"plan","from":"Jazz","via":[],"to":"Techno","minutes":20,"avoid":["Deep House"]}'), {intent: 'plan', from: 'Jazz', via: [], to: 'Techno', avoid: ['Deep House'], minutes: 20});
+  assert.equal(validate('{"intent":"plan","from":"Jazz"}'), null);
+  assert.equal(validate('{"intent":"rm -rf"}'), null);
+  assert.equal(validate('pas de json'), null);
+  assert.deepEqual(validate('{"intent":"fiche","extra":1}'), {intent: 'fiche'});
+  assert.match(systemPrompt(graph), /Bossa Nova/);
+  const seen: string[] = [];
+  const run = createUnderstand({graph: () => graph, run: async (_p, input) => { seen.push(input); return '{"intent":"why"}'; }});
+  const req = (body: string, headers: Record<string, string>) => Object.assign((async function* () { yield body; })(), {headers: {host: 'localhost:3000', ...headers}}) as never;
+  assert.deepEqual(await understandRoute(req('{"text":"pourquoi ?"}', {'content-type': 'application/json'}), run), {status: 200, data: {intent: {intent: 'why'}, source: 'claude'}});
+  assert.equal((await understandRoute(req('{"text":"x"}', {'content-type': 'application/json', origin: 'http://ailleurs.example'}), run)).status, 403);
+  assert.equal((await understandRoute(req('text=x', {'content-type': 'application/x-www-form-urlencoded'}), run)).status, 415);
+  assert.deepEqual(seen, ['pourquoi ?']);
+});
+
+test('une zone inconnue est traduite par Claude local, apprise, puis le calcul reprend', async () => {
+  const {createZoneMapper} = await import('../src/plan/understand.ts');
+  const {mkdtempSync, readFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const cachePath = `${mkdtempSync(`${tmpdir()}/lieux-`)}/lieux.json`;
+  const asked: string[] = [];
+  const mapZone = createZoneMapper({graph: () => graph, cachePath, run: async (_p, q) => { asked.push(q); return q === 'Zanzibar' ? '« Bossa Nova ».' : 'rien du tout'; }});
+  const routes = createPlanRoutes({graph: () => graph, verify: humans([]), mapZone});
+  const ok = await routes('/plan/api/plan', new URL('http://x/plan/api/plan?from=Alpha&to=Zanzibar'));
+  assert.equal(ok?.status, 200);
+  const data = ok?.data as {stops: {label: string; zone?: string}[]};
+  assert.deepEqual(data.stops.at(-1), {...data.stops.at(-1), label: 'Zanzibar', zone: 'Bossa Nova'});
+  assert.deepEqual(JSON.parse(readFileSync(cachePath, 'utf8')), {zanzibar: 'Bossa Nova'});
+  await routes('/plan/api/plan', new URL('http://x/plan/api/plan?from=Alpha&to=Zanzibar'));
+  assert.deepEqual(asked, ['Zanzibar']); // appris : pas de second appel
+  const ko = await routes('/plan/api/plan', new URL('http://x/plan/api/plan?from=Alpha&to=Atlantide'));
+  assert.deepEqual(ko, {status: 400, data: {error: 'zone_inconnue', query: 'Atlantide'}});
+});
+
+test('les zones comprises par Claude se disent en minuscules, sigles gardés', async () => {
+  const {speakable} = await import('../src/plan/understand.ts');
+  const r = speakable({intent: 'plan', from: 'Bossa Nova', via: ['Rap US'], to: 'Daft Punk', avoid: ['Jazz']}, graph);
+  assert.deepEqual(r, {intent: 'plan', from: 'bossa nova', via: ['rap US'], to: 'Daft Punk', avoid: ['jazz']});
 });

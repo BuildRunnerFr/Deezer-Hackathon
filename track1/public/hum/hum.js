@@ -19,11 +19,13 @@
 import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
-import { normalizeResponse, contourBars, verdict, foundPhrase } from './audio.js';
-import { createSpeaker, speakText, playCandidate, DEMO_TRACK } from './lecture.js';
+import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition, takeProgress } from './audio.js';
+import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull, socleTrack } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
-const ASK_HELP = 'Je ne trouve pas… dis-moi un style, une époque, une voix.';
+const ASK_HELP = 'Je n\'ai pas trouvé. Tu te souviens de l\'artiste, d\'un mot des paroles, ou d\'un passage que tu peux chanter avec les mots ?';
+const HELP_CHIPS = ['C\'est de…', 'Ça dit…', 'Le titre ressemble à…'];
+const HUM_MIN_MS = 8000, SPEECH_MIN_MS = 4000;
 const ASK_PRECISE = 'Vas-y : dis-moi un style, une époque, une voix.';
 const HEART = '/brand/logo-coeur-violet.png';
 const here = (f) => new URL(f, import.meta.url).href;
@@ -48,17 +50,19 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     try { dz?.pause?.(); } catch {}
     try { if (!speaker.audio.paused) speaker.audio.pause(); } catch {}
     try { window.player?.pause?.(); } catch {}
+    pauseFull();
   }
 
   async function capture(hint, { listen = false } = {}) {
+    const minMs = listen ? SPEECH_MIN_MS : HUM_MIN_MS; // un air demande au moins 8 s ; une réponse parlée, 4 s
     hushAll();
     fil.clear();
     ui.hint(hint, { stop: true });
-    const tick = (t) => ui.time(t);
+    const tick = (t) => ui.time(t, minMs);
     let rec;
     try {
       if (demo || !navigator.mediaDevices?.getUserMedia) throw new Error('pas de micro');
-      rec = await startRecorder({ onFrame: (f) => { fil.push(f); tick(f.t); } });
+      rec = await startRecorder({ minMs, onFrame: (f) => { fil.push(f); tick(f.t); } });
     } catch {
       usedDemo = true; // pas de micro (refus, page file://, démo) : on rejoue un air enregistré pour garder la scène
       rec = simulateHum((f) => { fil.push(f); tick(f.t); });
@@ -103,7 +107,10 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
   function stopPlaying() { playToken++; playing?.ctl.stop(); playing = null; hushAll(); ui.nowPlaying(null); }
 
   async function launch(c, res) {
-    stopPlaying();
+    // La fiche « son trouvé » du socle joue déjà ce titre (dz.agent.found) : on ne coupe pas la musique, sinon le
+    // titre repartirait de zéro et le fondu d'entrée serait perdu ; playCandidate reprend alors la lecture en cours.
+    const keep = dz?.isPlaying?.() && String(dz.current?.()?.id) === String(c.trackId);
+    if (keep) playToken++; else stopPlaying();
     const token = ++playToken;
     ui.nowPlaying(c, { loading: true });
     const ctl = await playCandidate(c, speaker, { dz });
@@ -118,6 +125,18 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     firstResolve(detail);
   }
 
+  // Fiche « son trouvé » du socle (dz.agent.found), alimentée avec les candidats et leur score (track.confidence).
+  // Seulement une liste de 2 ou 3 : un titre seul y déclencherait sa propre lecture et le départ vers la galaxie.
+  // Un choix fait dans cette fiche est repris ici comme un clic sur la carte.
+  let agentSeq = 0;
+  async function syncAgent(pool) {
+    if (typeof dz?.agent?.found !== 'function' || pool.length < 2) return;
+    const seq = ++agentSeq;
+    const tracks = await Promise.all(pool.slice(0, 3).map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
+    if (seq === agentSeq) { try { dz.agent.found(tracks); } catch (e) { console.warn('dz.agent.found', e); } }
+  }
+  const offAgent = dz?.agent?.on ? dz.agent.on('choose', (t) => { if (t?._hum) ui.pick(t._hum); }) : null;
+
   ui.onInterrupt(() => stopPlaying()); // « Pas ça » / « Préciser » : la musique s'arrête tout de suite, même en plein chargement
 
   async function run() {
@@ -129,9 +148,11 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       if (!res.found && !refined) {
         refined = true;
         stopPlaying(); ui.clearCards();
+        ui.chips(askText === ASK_HELP ? HELP_CHIPS : null); // exemples de réponse, visibles avant et pendant l'écoute
         await speak(askText); // le micro ne s'ouvre qu'après la fin de la phrase
         askText = ASK_HELP;
         const help = await capture('Je t\'écoute', { listen: true });
+        ui.chips(null);
         res = await ask(`${endpoint}/refine`, help, res.candidates);
         pool = res.candidates;
         continue;
@@ -152,10 +173,12 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
         const top = pool[0];
         fil.fade();
         ui.cards(pool, { label: refined ? 'Avec ta précision' : 'Trouvé du premier coup', bars, mode: 'auto' });
+        syncAgent(pool);
         await speak(foundPhrase(top), { fallbackFile: top.trackId === DEMO_TRACK ? here('./demo-voix.wav') : undefined });
         await launch(top, res);
       } else {
         ui.cards(pool, { label: 'Mes meilleures pistes', bars, mode: 'choose' });
+        syncAgent(pool);
         await speak(`Je ne suis pas sûr. ${pool[0].title}, de ${pool[0].artist} ?`);
       }
       // la suite dépend de l'utilisateur : un autre candidat, ou « Pas ça »
@@ -190,7 +213,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
 
   run().catch((e) => { console.error(e); fil.destroy(); });
   // démontage (changement de page dans la réplique) : on coupe le micro, la voix et le fil ; le lecteur du bas continue
-  first.cancel = () => { try { currentRec?.stop(); } catch {} speaker.audio.pause(); fil.destroy(); if (playing?.ctl.source !== 'socle') playing?.ctl.stop(); };
+  first.cancel = () => { try { offAgent?.(); } catch {} try { currentRec?.stop(); } catch {} speaker.audio.pause(); fil.destroy(); if (playing?.ctl.source !== 'socle') playing?.ctl.stop(); };
   return first;
 }
 
@@ -200,6 +223,8 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg>';
 
 function mountUi(mount, panelHost, dz) {
+  let fullStatus = null;
+  fullPlayerStatus().then((st) => { fullStatus = st; syncSource(); });
   mount.querySelector(':scope > .hum')?.remove();
   const root = el('div', 'hum');
   const agent = el('div', 'hum-agent');
@@ -211,10 +236,12 @@ function mountUi(mount, panelHost, dz) {
   bubble.setAttribute('role', 'status'); bubble.setAttribute('aria-live', 'polite');
   const hint = el('div', 'hum-consigne'); hint.hidden = true;
   const hintText = el('span', 'dz-caption hum-consigne__texte'), hintTime = el('span', 'dz-caption hum-consigne__temps');
+  const bar = el('span', 'hum-progression'); bar.setAttribute('aria-hidden', 'true'); const barFill = el('i'); bar.append(barFill);
   const stopBtn = el('button', 'hum-lien', 'J\'ai fini'); stopBtn.type = 'button';
-  hint.append(hintText, hintTime, stopBtn);
+  hint.append(hintText, bar, hintTime, stopBtn);
+  const chipRow = el('div', 'hum-puces'); chipRow.hidden = true;
   const badge = el('span', 'dz-chip dz-chip--acid hum-demo', 'Mode démo · réponse enregistrée'); badge.hidden = true;
-  agent.append(bubble, hint, badge);
+  agent.append(bubble, chipRow, hint, badge);
   const aside = el('aside', panelHost ? 'hum-panneau hum-panneau--dans' : 'hum-panneau'); aside.hidden = true;
   aside.setAttribute('aria-label', 'Sons proposés');
   root.append(agent);
@@ -248,8 +275,16 @@ function mountUi(mount, panelHost, dz) {
     const nowTitle = el('span', 'dz-module__title', mode === 'auto' ? 'Ça arrive…' : 'Écouter'), nowSub = el('span', 'dz-module__artist', mode === 'auto' ? 'La musique part juste après' : top.title);
     nowText.append(nowTitle, nowSub);
     now.append(play, nowText);
+    const src = el('div', 'hum-source'); // « Morceau complet » ou « Extrait 30 s », et la connexion à Deezer si besoin
     big.append(cover, name, row, now);
-    view.player = { play, playBeat, nowTitle, nowSub, top, beat: null };
+    // action principale de la carte : aller voir l'artiste sur la galaxie (la musique continue)
+    if ((dz?.navigate || window.map?.flyTo) && top.artistId) {
+      const go = el('button', 'dz-btn hum-galaxie', 'Voir dans la galaxie'); go.type = 'button';
+      go.addEventListener('click', () => flyToOnGalaxy(dz, top.artistId));
+      big.append(go);
+    }
+    big.append(src); // mention discrète sous l'action : source de la lecture, connexion si besoin
+    view.player = { play, playBeat, nowTitle, nowSub, top, beat: null, src };
     play.addEventListener('click', () => {
       if (current?.c === top && current.ctl) { current.ctl.toggle(); syncPlay(); } else emit({ type: 'pick', candidate: top });
     });
@@ -269,11 +304,6 @@ function mountUi(mount, panelHost, dz) {
     const actions = el('div', 'hum-actions');
     const no = el('button', 'hum-lien', 'Pas ça'); no.type = 'button';
     no.addEventListener('click', () => emit({ type: 'reject', candidate: order[0], all: order.slice() }));
-    if (dz?.navigate && top.artistId) { // dans la réplique Deezer : aller voir l'artiste sur la galaxie, la musique continue
-      const go = el('button', 'dz-btn dz-btn--ghost hum-galaxie', 'Voir sur la galaxie'); go.type = 'button';
-      go.addEventListener('click', () => flyToOnGalaxy(dz, order[0].artistId));
-      actions.append(go);
-    }
     const precise = el('button', 'dz-btn dz-btn--ghost hum-preciser', 'Préciser'); precise.type = 'button';
     precise.addEventListener('click', () => emit({ type: 'refine', all: order.slice() }));
     actions.append(precise, no);
@@ -284,13 +314,37 @@ function mountUi(mount, panelHost, dz) {
     syncPlay();
   }
 
+  function syncSource() {
+    const p = view.player; if (!p?.src) return;
+    const playingTop = current?.c === p.top && current.ctl;
+    p.src.replaceChildren();
+    const needLogin = fullStatus?.reason === 'login' && fullStatus.configured;
+    const line = el('p', 'dz-caption hum-source__ligne');
+    if (playingTop && current.ctl.source !== 'none') {
+      const full = current.ctl.source === 'full' || current.ctl.source === 'player';
+      line.append(full ? 'Morceau complet' : 'Extrait 30 s');
+      if (current.ctl.startMs) line.append(` · depuis ${formatPosition(current.ctl.startMs)}`);
+    }
+    if (needLogin) {
+      // texte discret, jamais un bouton : connexion OAuth par la route du kit (POST /login avec le jeton anti-CSRF)
+      const form = el('form', 'hum-connexion'); form.method = 'post'; form.action = '/login';
+      const csrf = el('input'); csrf.type = 'hidden'; csrf.name = 'csrf'; csrf.value = fullStatus.csrf;
+      const go = el('button', 'hum-connexion__lien', 'se connecter pour le morceau complet'); go.type = 'submit';
+      form.append(csrf, go);
+      if (line.childNodes.length) line.append(' · ');
+      line.append(form);
+    }
+    if (line.childNodes.length) p.src.append(line);
+  }
+
   function syncPlay() {
+    syncSource();
     const p = view.player; if (!p) return;
     p.beat?.stop(); p.beat = null;
     if (current?.c === p.top && current.ctl) {
       const paused = current.ctl.paused === true;
       p.nowTitle.textContent = current.ctl.source === 'none' ? 'Extrait indisponible' : paused ? 'En pause' : 'En lecture';
-      p.nowSub.textContent = current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
+      p.nowSub.textContent = current.ctl.source === 'full' ? 'Titre complet, Deezer' : current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
       if (paused || current.ctl.source === 'none') { p.play.innerHTML = PLAY; p.play.setAttribute('aria-label', 'Lecture'); }
       else {
         p.play.replaceChildren(p.playBeat); p.play.setAttribute('aria-label', 'Pause');
@@ -303,8 +357,17 @@ function mountUi(mount, panelHost, dz) {
 
   return {
     say(t) { text.textContent = t; bubble.classList.remove('dz-enter-up'); void bubble.offsetWidth; bubble.classList.add('dz-enter-up'); },
-    hint(t, { stop = false } = {}) { hint.hidden = !t; hintText.textContent = t || ''; hintTime.textContent = ''; stopBtn.hidden = !stop; },
-    time(ms) { const s = Math.floor(ms / 1000); hintTime.textContent = `0:${String(s).padStart(2, '0')}`; },
+    hint(t, { stop = false } = {}) { hint.hidden = !t; hintText.textContent = t || ''; hintTime.textContent = ''; barFill.style.setProperty('--p', '0'); bar.classList.remove('is-ok'); stopBtn.hidden = !stop; },
+    // petite barre jusqu'à la durée minimale, et « encore 3 s… » pour inviter à continuer
+    time(ms, minMs = HUM_MIN_MS) { const p = takeProgress(ms, minMs); barFill.style.setProperty('--p', String(p.ratio)); bar.classList.toggle('is-ok', p.ratio >= 1); hintTime.textContent = p.label; },
+    chips(list) {
+      chipRow.replaceChildren(); chipRow.hidden = !list;
+      for (const label of list || []) {
+        const b = el('button', 'dz-chip hum-puce', label); b.type = 'button';
+        b.addEventListener('click', () => { chipRow.querySelectorAll('.hum-puce').forEach((x) => x.classList.toggle('is-on', x === b)); hintText.textContent = `Commence par « ${label} »`; });
+        chipRow.append(b);
+      }
+    },
     onStop(fn) { onStop = fn; },
     onInterrupt(fn) { onInterrupt = fn; },
     thinking(on) { think.hidden = !on; if (on) bubbleBeat().follow(levelsFake(96)); else thinkBeat?.stop(); },
@@ -318,12 +381,14 @@ function mountUi(mount, panelHost, dz) {
       aside.classList.toggle('is-choisi', Boolean(c && ctl));
       syncPlay();
     },
+    pick(c) { emit({ type: 'pick', candidate: c }); },
     next() { return queued.length ? Promise.resolve(queued.shift()) : new Promise((r) => { waiter = r; }); },
   };
 }
 
 // Galaxie (lot carte) : on change de page, puis on vole vers l'artiste dès que window.map est monté.
 function flyToOnGalaxy(dz, artistId) {
+  if (!dz?.navigate) { try { window.map?.flyTo?.(artistId); } catch (e) { console.warn('map.flyTo', e); } return; }
   dz.navigate('#/galaxie');
   const t0 = Date.now();
   const tick = () => {

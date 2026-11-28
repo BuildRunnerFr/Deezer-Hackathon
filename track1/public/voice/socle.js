@@ -3,7 +3,7 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice } from '/voice/voice.js';
+import { voice, trimWav, shortcut } from '/voice/voice.js';
 
 const DUCKED = 0.25; // volume de la musique pendant que la voix parle ou écoute
 const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste underground du trajet du pitch (étape 3)
@@ -83,17 +83,71 @@ async function cestQuiPanelOnly(artistId) {
 }
 
 /**
+ * Envoie l'air au lot fredonnement (POST /api/hum) et rend ses candidats au format du socle, score dans `confidence`.
+ * La phrase dite avant l'air est coupée grâce à la fin du dernier mot transcrit.
+ */
+async function recognise(heard, dz) {
+  const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
+  const form = new FormData();
+  form.append('audio', await trimWav(heard.wav, heard.speechEnd), 'fredonnement.wav');
+  const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
+  const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
+  if (!response.ok) throw new Error('hum_failed');
+  const { candidates } = normalizeResponse(await response.json());
+  return toTracks(candidates, socleTrack, dz);
+}
+
+// Candidats du lot fredonnement → titres du socle. `_hum` garde le candidat d'origine (même convention que /hum/hum.js).
+const toTracks = (candidates, socleTrack, dz) => Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
+
+/**
+ * « Préciser » sur la fiche « son trouvé » : on dit ce qui cloche (« non, plutôt funk », « c'était plus ancien »),
+ * le lot fredonnement resserre la recherche (POST /api/hum/refine) et la fiche se met à jour.
+ */
+async function refineByVoice(candidates, dz) {
+  const heard = await voice.listen({ autoStop: true, maxMs: 9000, onLevel: (v) => dz.agent.level(Math.min(1, v * 4)) });
+  if (!heard.text) return void voice.say('Je n’ai rien entendu. Rappuie sur Préciser et dis-moi le style ou l’époque.').catch(() => {});
+  const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
+  const before = candidates.map((t) => t._hum || { trackId: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: t.artist?.id != null ? String(t.artist.id) : undefined, confidence: Number(t.confidence) || 0, source: 'acr' });
+  const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
+  const response = await fetch('/api/hum/refine', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: JSON.stringify({ text: heard.text, candidates: before }) });
+  if (!response.ok) throw new Error('refine_failed');
+  const data = await response.json();
+  const tracks = await toTracks(normalizeResponse(data).candidates, socleTrack, dz);
+  if (!tracks.length) return void voice.say('Même avec ça, je ne trouve pas. Refredonne-le-moi ?').catch(() => {});
+  dz.agent.found(tracks.length > 1 ? tracks : tracks[0]);
+  const first = tracks[0];
+  voice.say(typeof data.why === 'string' && data.why ? data.why : `Alors c’est peut-être ${first.title}, de ${first.artist?.name}.`).catch(() => {});
+}
+
+/**
  * Le bouton « agent Deezer » du socle (dz.agent) est l'entrée unique de la voix : un appui ouvre le rideau, on écoute
  * jusqu'au silence, le modèle choisit l'outil. Un air sans paroles, ou une demande de fredonnement, part au lot
  * fredonnement par l'événement `agent:hum` avec l'enregistrement ({ wav, text, words, speechEnd }).
  */
 function wireAgent(dz) {
   let run = 0;
-  const hum = (heard) => {
+  const hum = async (heard) => {
     dz.agent.state('cherche', heard.text || '♪ …');
-    window.dispatchEvent(new CustomEvent('agent:hum', { detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } }));
+    // Le lot fredonnement peut prendre la main : s'il écoute `agent:hum` et appelle preventDefault(), on s'arrête là.
+    const event = new CustomEvent('agent:hum', { cancelable: true, detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } });
+    if (!window.dispatchEvent(event)) return;
+    const mine = run;
+    try {
+      const found = await recognise(heard, dz);
+      if (mine !== run) return;
+      if (!found.length) {
+        const sorry = 'Je ne trouve pas. Aide-moi : c’était plutôt quel style ?';
+        dz.agent.state('parle', sorry);
+        return void voice.say(sorry).catch(() => {});
+      }
+      dz.agent.found(found.length > 1 ? found : found[0]);
+      const first = found[0];
+      voice.say(found.length > 1 ? `J’ai ${found.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`).catch(() => {});
+    } catch { if (mine === run) dz.agent.state('parle', 'La recherche par fredonnement ne répond pas.'); }
   };
   dz.agent.on('close', () => { run++; voice.stop(); });
+  dz.agent.on('refine', (track, candidates) => refineByVoice(candidates?.length ? candidates : [track], dz).catch(() => voice.say('La recherche ne répond pas. Réessaie.').catch(() => {})));
   dz.agent.on('open', async () => {
     const mine = ++run;
     const still = () => mine === run;
@@ -106,7 +160,8 @@ function wireAgent(dz) {
       if (location.hash.startsWith('#/voyage') && window.agentVoyage?.send) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
       const current = dz.current?.();
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
-      const understood = await voice.understand(heard.text, { context });
+      // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
+      const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
       const intent = understood?.intent;

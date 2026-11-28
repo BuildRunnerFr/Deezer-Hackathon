@@ -59,6 +59,36 @@ export function encodeWav(samples, sampleRate) {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+/**
+ * Coupe le début d'un WAV produit par listen() (PCM 16 bits mono, en-tête de 44 octets) : garde ce qui suit `fromSeconds`.
+ * Sert à ne garder que l'air fredonné après la phrase « c'est quoi cette musique déjà ? ». S'il reste moins de `minSeconds`, rend le WAV entier.
+ */
+export async function trimWav(blob, fromSeconds, minSeconds = 2) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const rate = new DataView(bytes.buffer).getUint32(24, true);
+  const skip = Math.max(0, Math.round(fromSeconds * rate)) * 2;
+  if (!(fromSeconds > 0) || bytes.length - 44 - skip < minSeconds * rate * 2) return blob;
+  const pcm = new Int16Array(bytes.buffer.slice(44 + skip));
+  const floats = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) floats[i] = pcm[i] / 0x8000;
+  return encodeWav(floats, rate);
+}
+
+/**
+ * Coupe le silence de fin (on en garde 0,3 s) : chaque seconde envoyée en trop allonge la transcription.
+ * Un enregistrement entièrement silencieux est rendu tel quel.
+ */
+export function trimTail(samples, rate, keepSeconds = 0.3) {
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) { const v = Math.abs(samples[i]); if (v > peak) peak = v; }
+  if (!peak) return samples;
+  const quiet = Math.max(0.01, peak * 0.06);
+  let last = samples.length - 1;
+  while (last > 0 && Math.abs(samples[last]) < quiet) last--;
+  const end = Math.min(samples.length, last + Math.round(keepSeconds * rate));
+  return end < samples.length ? samples.subarray(0, end) : samples;
+}
+
 /** Ce que le micro a enregistré → WAV mono à la fréquence attendue. */
 async function toWav(blob) {
   const context = new AudioContext();
@@ -69,7 +99,7 @@ async function toWav(blob) {
     const source = offline.createBufferSource();
     source.buffer = decoded; source.connect(offline.destination); source.start();
     const rendered = await offline.startRendering();
-    return encodeWav(rendered.getChannelData(0), SAMPLE_RATE);
+    return encodeWav(trimTail(rendered.getChannelData(0), SAMPLE_RATE), SAMPLE_RATE);
   } finally { context.close(); }
 }
 
@@ -105,7 +135,7 @@ async function say(text, { voice, onWord } = {}) {
   return { cancelled };
 }
 
-async function listen({ maxMs = 12000, onLevel, autoStop = false } = {}) {
+async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000 } = {}) {
   stop();
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const recorder = new MediaRecorder(stream);
@@ -117,7 +147,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false } = {}) {
   context.createMediaStreamSource(stream).connect(analyser);
   const levels = new Uint8Array(analyser.frequencyBinCount);
   let frame = 0;
-  // autoStop : on s'arrête seul après 1,6 s de silence, une fois qu'on a entendu quelque chose (voix ou air fredonné).
+  // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
   let peak = 0, heardAt = 0, quietSince = 0;
   const meter = () => {
     analyser.getByteFrequencyData(levels);
@@ -128,7 +158,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false } = {}) {
       peak = Math.max(peak, level);
       const loud = level > Math.max(0.02, peak * 0.25);
       if (loud) { heardAt ||= now; quietSince = 0; } else if (heardAt) quietSince ||= now;
-      if (heardAt && quietSince && now - quietSince > 1600 && now - heardAt > 1200) recorder.stop();
+      if (heardAt && quietSince && now - quietSince > silenceMs && now - heardAt > 1200) recorder.stop();
     }
     frame = requestAnimationFrame(meter);
   };
@@ -184,6 +214,17 @@ async function understand(text, { tastes, context } = {}) {
     const response = await fetch('/api/voice/understand', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, tastes, context }) });
     return response.ok ? await response.json() : null;
   } catch { return null; }
+}
+
+/**
+ * Raccourci sans modèle pour les phrases sans ambiguïté : « c'est qui ? » pendant un titre, et la phrase d'ouverture du
+ * fredonnement. Tout le reste (nom d'artiste, voyage, question précise) passe par le modèle. Rend null si la phrase ne colle pas.
+ */
+export function shortcut(text, playing) {
+  const t = String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (playing && /^(et |deezer |dis )?(c'est|c est) qui( lui| elle| ca| cet artiste| ce chanteur| cette chanteuse)?$/.test(t)) return { intent: { intent: 'fiche' }, say: '', model: 'raccourci' };
+  if (/^(deezer )?(c'est|c est) quoi (cette musique|ce son|cette chanson|ce titre)( deja| la)?( deezer)?$/.test(t)) return { intent: { intent: 'hum' }, say: '', model: 'raccourci' };
+  return null;
 }
 
 const MIC = '<svg width="22" height="28" viewBox="0 0 24 30" aria-hidden="true"><rect x="6" y="1" width="12" height="19" rx="6" fill="#fff"/><path d="M2 14 a10 10 0 0 0 20 0 M12 24 v5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>';

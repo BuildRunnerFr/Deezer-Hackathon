@@ -47,33 +47,88 @@ Icône de rechange, le **mémo vocal** (une onde d'ovales qui respire) : `http:/
 dz.agent.on('open', () => { /* l'utilisateur a appuyé : écoute le micro */ });
 dz.agent.state('parle', 'Deezer, c’est quoi cette musique déjà ?');   // ecoute, parle, fredonne, cherche, candidats, trouve
 dz.agent.level(0.6);                 // niveau du micro à chaque image (sinon l'onde est simulée)
-dz.agent.found([t1, t2, t3]);        // trois candidats ; un clic ou dz.agent.choose(1) choisit
-dz.agent.found(track);               // révélation directe
-dz.agent.on('choose', (track) => {}); dz.agent.close();
+dz.agent.found([t1, t2, t3]);        // la fiche « son trouvé » : t1 joue, t2 et t3 en « Ou peut-être »
+dz.agent.found(track);               // un seul titre (track.confidence, 0 à 1, donne « 93 % de ressemblance »)
+dz.agent.choose(1);                  // joue un autre candidat de la fiche (index ou titre)
+dz.agent.on('choose', (track) => {});            // titre joué dans la fiche (le premier, puis chaque pastille)
+dz.agent.on('refine', async (track, cands) => {  // micro « Préciser » : écoute, puis rappelle dz.agent.found(nouvelle liste)
+});
+dz.agent.on('reject', (track) => {});            // « Pas ça »
+dz.agent.close();
 ```
 
-Quand un titre est choisi : sa pochette apparaît en grand au centre (« Ah oui, c'est ce son ! »), il joue, puis la pochette rétrécit et part vers la galaxie (`#/galaxie`). Le socle envoie `dz:agent-found` (`detail.track`) sur `window` et appelle `map.flyTo(artistId)` : au lot carte de faire naître l'étoile.
+Le rideau a une hauteur fixe : d'un état à l'autre, seuls la vague et la phrase bougent. La phrase entre par le bas avec une légère déformation (motion de la marque) ; si elle prolonge la précédente (transcription mot à mot), seuls les mots ajoutés entrent. `cherche` a sa propre animation (une bande claire balaie la vague, la lueur du cœur de l'en-tête accélère). En mode `candidats`, la vague devient le « beat » (un ovale par colonne, comme un égaliseur).
+
+### La fiche « son trouvé » (proposition E)
+
+`dz.agent.found(tracks)` ouvre la fiche au centre de la page (module `js/found.js`, styles `found.css`). L'apparition est un seul mouvement d'environ 1,4 s :
+
+1. rideau ouvert, la vague se resserre vers le centre et se condense en un carré lumineux (0,4 s) ; rideau fermé (fredonnement sur sa page, `dz.fx.reveal`), le carré éclot sur place ;
+2. le carré, où le cœur Deezer s'allume, glisse jusqu'à la place de la pochette pendant que le rideau s'efface sous le voile ;
+3. la vraie pochette se révèle dans le carré, et la musique monte en fondu (0,9 s) ; ce qui jouait avant s'arrête ;
+4. la carte se déplie autour de la pochette : titre depuis la gauche, actions depuis la droite, beats qui naissent contre la pochette, en-tête et pied, puis la couleur de la pochette qui déborde.
+
+Avec `prefers-reduced-motion`, la fiche apparaît en fondu de 0,2 s et la musique part tout de suite. Le fondu du son passe par `dz.audio.volume` et s'arrête dès qu'un autre lot change le volume. La fiche fait 860 px de large :
+
+- à gauche, le titre, l'artiste, la progression du morceau et la ressemblance en violet (si `track.confidence` est fourni) ;
+- au centre, la pochette entre deux beats qui suivent le son réel (analyse Web Audio de `meter.js`, simulée si l'analyse est impossible) ;
+- la couleur de la pochette en flou sur le bord droit ;
+- une colonne d'actions (infobulle au survol, retour au clic) : coup de cœur (`dz.like`), file d'attente (`dz.addToQueue` + `dz.fx.queued`), « Placer sur la galaxie », micro « Préciser » ;
+- en pied, « Ou peut-être » (les autres candidats en pastilles : un clic le joue et met la fiche à jour) et « Pas ça » (ferme et met en pause).
+
+Rappeler `dz.agent.found()` pendant que la fiche est ouverte la met à jour sur place (après « Préciser », par exemple). `dz.agent.found` renvoie une promesse de la fiche : `{ update(tracks), choose(i), close(), done }`, où `done` se résout à la fermeture avec `'close'`, `'reject'` ou `'galaxy'`.
+
+### Passation vers la galaxie (contrat avec le lot carte)
+
+« Placer sur la galaxie » ne fait pas le vol : le lot carte (`lot/carte-arrivee`) s'en charge. Le socle s'arrête ici :
+
+1. la fiche se replie, la pochette reste en place sous forme de clone fixe (`img.trg-disc`, `position: fixed`, z-index 80, coins de 8 px) ;
+2. l'écran passe au noir et `#/galaxie` s'ouvre ;
+3. dès que `window.map.flyTo` existe (2 s au plus), le socle envoie sur `window` :
+   ```js
+   new CustomEvent('dz:agent-found', { detail: { track, cover, from: { x, y, width, height }, handoff: clone } })
+   ```
+   `cover` est l'URL de la pochette, `from` le rectangle du clone à l'écran, `handoff` le clone lui-même ;
+4. puis `await map.ready; map.flyTo(artistId, { duration: 1600 })` si la carte et `track.artist.id` existent ;
+5. le noir s'efface. **Si la carte n'a pas posé `handoff.dataset.taken = '1'` dans les 300 ms qui suivent l'événement, le clone s'efface tout seul.** Une carte qui le prend en a la charge (le déplacer, le retirer).
 
 Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredonnement, recherche, trois titres du chart).
 
 ## `window.dz` : l'API de l'appli
 
 ```js
-dz.play(track, list?, index?)   // joue un titre ; `list` devient la file d'attente
+dz.play(track, list?, index?, { startMs }?)   // joue un titre ; `list` devient la file d'attente ; startMs : départ à cette position
+dz.seek(ms)                     // va à `ms` millisecondes dans le titre en cours
+dz.position()                   // position du titre en cours, en ms (SDK ou extrait)
+dz.duck(on, level = 0.25)       // baisse (true) ou remet (false) la musique pendant une voix, SDK ou extrait
+dz.source()                     // { full, connected, canLogin, reason } : morceau complet ou extrait (événement « source »)
 dz.queue(tracks, {play, startIndex}?)  // remplace la file ; sans argument, la renvoie
 dz.addToQueue(tracks) · dz.playNext(tracks)
 dz.pause() · dz.resume() · dz.toggle() · dz.next() · dz.prev()
 dz.current() · dz.isPlaying() · dz.like(track, value?) · dz.isLiked(track)
 dz.openQueue() · dz.closeQueue()   // le lecteur en grand, pochette à gauche, file à droite
 dz.navigate('#/galaxie')
-dz.on(event, fn)   // track, play, pause, time, ended, queue, like, mode, error ; renvoie le désabonnement
+dz.on(event, fn)   // track, play, pause, time, ended, queue, like, mode, error, source ; renvoie le désabonnement
 dz.menu.add({ id, label, icon, onClick(track) })   // entrée en tête du menu « … » de chaque titre
 dz.data   // getHome(), getPlaylist(id), getArtist(id), search(q), api(chemin), img(url)
-dz.audio  // l'élément <audio> (extraits de 30 s)
+dz.audio  // l'élément <audio> des extraits de 30 s ; son volume, sa coupure et `loop` valent aussi pour le SDK
 dz.agent  // le bouton agent (ci-dessus)
+dz.fx     // les petites animations (ci-dessous)
 ```
 
+`dz.queue`, `dz.addToQueue` et `dz.playNext` acceptent en plus `{ fx: element | true }` : les pochettes volent vers l'icône de la file (`dz.fx.queued`). Sans cette option, rien ne change pour les lots existants. Les entrées « Écouter juste après » et « Ajouter à la file d'attente » du menu « … » le font déjà.
+
 Un titre a la forme `{ id, title, artist: { id, name }, preview, album: { id, title, md5 }, duration }`. `dz.data.getArtist(id)` ou `dz.data.api('track/<id>')` le fabriquent depuis un identifiant Deezer.
+
+### Morceaux complets (SDK Deezer) ou extraits
+
+Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et que le SDK est installé (`npm run sdk:install`), **tout titre lancé** par `dz.play`, `dz.queue({ play: true })`, la file, suivant/précédent, pause/reprise et la barre de progression est joué **en entier** par le lecteur du SDK (`js/sdk.js`, même branchement que `public/app.js`). Sinon, ou si le SDK refuse un titre, c'est l'extrait de 30 s dans `dz.audio`, comme avant. Les signatures et les événements ne changent pas : `time` donne la position et la durée du morceau complet.
+
+- Le lecteur du bas affiche « Morceau complet » ou « Extrait » (survol : la raison), et « Se connecter à Deezer » quand on n'est pas connecté. Après la connexion, le kit revient sur `http://localhost:3000/` : rouvrir `/socle/`.
+- `startMs` et `dz.seek(ms)` servent au morceau complet (par exemple démarrer au passage fredonné). Un extrait part du début.
+- Baisser la musique : `dz.duck(true)` puis `dz.duck(false)`. Changer `dz.audio.volume` marche encore : le volume est recopié sur le SDK. En revanche `dz.audio.paused` reste vrai quand le SDK joue : tester `dz.isPlaying()`.
+- Le beat de `dz.fx` est simulé pendant un morceau complet (l'analyseur n'entend que l'`<audio>` des extraits).
+- Le SDK se prépare au premier clic sur la page ; un titre sans identifiant Deezer numérique joue en extrait.
 
 Événements de fenêtre : `dz:ready` (appli démarrée), `dz:route` (`detail.route`, `detail.path`).
 
@@ -87,8 +142,51 @@ dz.queue(voyage.tracks, { play: true }); dz.openQueue();
 dz.menu.add({ id: 'cest-qui', label: "C'est qui ?", icon: 'mix', onClick: (t) => openFiche(t.artist.id) });
 
 // baisser la musique pendant que la voix parle
-dz.audio.volume = 0.25; /* … */ dz.audio.volume = 1;
+dz.duck(true); /* … */ dz.duck(false);
+
+// fredonnement : le morceau trouvé démarre au passage fredonné
+dz.play(track, null, null, { startMs: 61500 });
 ```
+
+## Petites animations : `dz.fx`
+
+Pour que chaque résultat se ressente. Module `js/fx.js`, styles `fx.css` (aucun style en ligne), Web Animations API, `prefers-reduced-motion` respecté (les vols deviennent des fondus courts). Toutes les fonctions renvoient une promesse résolue quand l'animation est finie. Les titres ont la forme habituelle (`{ id, title, artist, album: { md5 } | coverUrl }`).
+
+```js
+// Son trouvé : la fiche E décrite plus haut (même composant que dz.agent.found, sans le rideau).
+// Renvoie une promesse résolue à la fermeture : 'close' | 'reject' | 'galaxy'.
+await dz.fx.reveal([t1, t2, t3], {
+  kicker: 'Trouvé en fredonnant',   // ligne d'en-tête
+  play: true,                       // dz.play(t1) à l'apparition ; false si tu joues toi-même
+  onChoose, onRefine, onReject, onClose,
+});
+
+// Playlist créée : les pochettes tombent en cascade et se rangent en mosaïque, le bandeau « Playlist créée » monte,
+// puis la mosaïque rejoint la liste « Playlists » de la barre latérale (nouvelle entrée ; un clic la joue).
+dz.fx.playlistCreated({ title: 'Paris → Rio', tracks: voyage.tracks });            // trajet, étape 2
+dz.fx.playlistCreated({ title: 'Soirée creuset', tracks: commune, from: bouton });  // soirée, étape 4 ; cover: url facultatif
+
+// Titres dans la file : les pochettes volent vers l'icône file d'attente du lecteur, qui réagit avec un « +N ».
+dz.fx.queued(tracks, carteOuLigne);    // ou dz.addToQueue(tracks, { fx: carteOuLigne })
+
+// Un son trouvé ailleurs que par l'agent (jeu, carte) : une carte « Son trouvé » jaillit près de l'élément,
+// puis rejoint la pochette du lecteur si ce son est celui qui joue.
+dz.fx.found(track, etoileOuCarte);
+
+// Briques : bandeau de confirmation façon deezer.com, gerbe d'ovales, secousse, vol d'un élément à un autre.
+dz.fx.banner('Souvenir ajouté', { sub: 'Playlist de la soirée', cover: url, action: { label: 'Écouter', onClick } });
+dz.fx.burst(element);                  // gerbe d'ovales de la marque (points gagnés au jeu, étape 5)
+dz.fx.pulse(element);
+dz.fx.fly(depart, arrivee, { src: urlPochette, size: 48 });
+
+// Le niveau de la musique, pour faire danser un visuel de lot sur l'extrait (réel une fois l'analyse branchée).
+dz.fx.level();      // 0 à 1
+dz.fx.bands(16);    // 16 bandes, des graves aux aigus
+```
+
+Le beat suit vraiment l'extrait : au premier appui sur le bouton agent (ou au premier `reveal`), `dz.audio` passe par un `AnalyserNode` (Web Audio). Le volume de `dz.audio` continue de s'appliquer (baisse de la musique pendant la voix). Sans contexte audio autorisé par le navigateur, rien n'est branché et le beat est simulé.
+
+Le visuel de « Son trouvé » vit en entier dans le bloc « Son trouvé » de `fx.css` (classes `.fx-reveal*`, variable `--cover` pour la taille, `--lvl` reçu par la pochette à chaque image) : on peut le refaire d'après une capture sans toucher au JS.
 
 ## Côté serveur (`track1/src/socle/routes.ts`)
 
@@ -98,6 +196,6 @@ dz.audio.volume = 0.25; /* … */ dz.audio.volume = 1;
 
 ## Limites connues
 
-- Lecture : extraits de 30 s (`dz.audio`). Le lecteur complet du SDK Deezer, avec le compte Premium, n'est pas encore branché sur `dz.play`.
+- Lecture complète seulement avec un compte Deezer connecté et le SDK installé ; sinon extraits de 30 s.
 - Les pictos des humeurs de Flow et les visuels des tuiles sont redessinés, pas copiés.
 - `http://localhost:3000/` reste la page du kit ; la démo s'ouvre sur `/socle/`.

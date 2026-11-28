@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {identifyWithAcr, signAcr, parseAcrResponse} from '../src/hum/acr.ts';
+import {identifyWithAcr, signAcr, parseAcrResponse, mergeWindows} from '../src/hum/acr.ts';
 
 const env = {ACRCLOUD_HOST: 'identify-eu-west-1.acrcloud.com', ACRCLOUD_ACCESS_KEY: 'cle-test', ACRCLOUD_ACCESS_SECRET: 'secret-test'};
 const wav = Buffer.from('RIFF....WAVEfmt fausse-donnee-audio');
@@ -128,4 +128,41 @@ test('recherche libre gardée seulement si le titre concorde ; quota Deezer rée
   assert.equal((await identifyWithAcr(wav, {transport: transport('Volta la carta'), env, fingerprint: noPrint}))[0]!.trackId, 77);
   assert.equal(quota > 1, true);
   assert.deepEqual(await identifyWithAcr(wav, {transport: transport('Rien à voir'), env, fingerprint: noPrint}), []);
+});
+
+test('fusion des fenêtres : meilleure confiance par titre, doute réduit quand un titre est revu', () => {
+  const merged = mergeWindows([
+    [{title: 'Menina de Vermelho', artist: 'MC Menor JP, RAMONMIX', confidence: 0.6}, {title: 'Obscur', artist: 'X', confidence: 0.5}],
+    [{title: 'Menina De Vermelho (Sped Up)', artist: 'MC Menor JP', confidence: 0.7, deezerId: 3045191821}],
+    [{title: 'Obscur', artist: 'Y', confidence: 0.1}],
+  ]);
+  assert.equal(merged[0]!.title, 'Menina De Vermelho (Sped Up)');
+  assert.equal(merged[0]!.deezerId, 3045191821);
+  assert.ok(Math.abs(merged[0]!.confidence - (1 - 0.3 * 0.8)) < 1e-9);
+  assert.equal(merged.find(r => r.artist === 'X')!.confidence, 0.5); // autre artiste : pas fusionné
+});
+
+test('plusieurs fenêtres : une requête chacune, 2 à la fois, une fenêtre en échec n’annule pas les autres', async () => {
+  let calls = 0, active = 0, peak = 0;
+  const transport = (async (input: any, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/v1/identify')) {
+      const n = ++calls; active++; peak = Math.max(peak, active);
+      await new Promise(r => setTimeout(r, 5)); active--;
+      assert.equal((init!.body as FormData).get('data_type'), 'fingerprint');
+      if (n === 2) return json({}, 500);
+      return json({status: {code: 0}, metadata: {humming: [{title: 'Menina de Vermelho', artists: [{name: 'MC Menor JP'}], score: n === 1 ? '0.5' : '0.6', external_metadata: {deezer: {track: {id: '3045191821'}}}}]}});
+    }
+    return json({id: 3045191821, title: 'Menina de Vermelho', artist: {id: 42, name: 'MC Menor JP'}});
+  }) as typeof fetch;
+  const print = (label: string) => ({sampleHum: Buffer.from(label), label, durationMs: 8000});
+  const [c] = await identifyWithAcr(wav, {transport, env, qpsDelayMs: 0, fingerprint: async () => [print('entier'), print('fenetre1'), print('fenetre2')]});
+  assert.equal(calls, 3);
+  assert.equal(peak, 2);
+  assert.ok(Math.abs(c!.confidence - (1 - 0.4 * 0.8)) < 1e-9);
+});
+
+test('toutes les fenêtres en échec : erreur', async () => {
+  const transport = (async () => json({status: {code: 3003, msg: 'limit exceeded'}})) as typeof fetch;
+  await assert.rejects(identifyWithAcr(wav, {transport, env, qpsDelayMs: 0, fingerprint: async () => [{sampleHum: Buffer.from('a')}, {sampleHum: Buffer.from('b')}]}), /3003/);
 });
