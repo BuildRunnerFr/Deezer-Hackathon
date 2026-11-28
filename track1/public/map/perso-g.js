@@ -18,16 +18,16 @@ const easeOut = (t) => 1 - (1 - t) ** 3;
 const SHORT = { 'Soul & Funk': 'Funk', 'Chanson française': 'Chanson', 'Musique classique': 'Classique' };
 const shortGenre = (g) => SHORT[g] || String(g || '').split(' ')[0];
 
-/** Nom et chiffres de la figure, calculés une fois par modèle. */
+/** Nom de la figure : mes deux genres les plus écoutés (« La Rap-Jazz »). Ne demande que le modèle. */
+function figureName(model) {
+  const genres = [];
+  for (const g of (model.genres || []).map((x) => shortGenre(x.name))) { if (g && !genres.includes(g)) genres.push(g); if (genres.length === 2) break; }
+  return genres.length ? `La ${genres.join('-')}` : 'Ma constellation';
+}
+
+/** Étoiles, figure et chiffres, calculés une fois par modèle, avec la carte (h.data, connue au premier dessin). */
 function sign(model, data) {
   if (model._g) return model._g;
-  const byName = new Map((data.districts || []).map((d) => [d.name, d]));
-  const genres = [];
-  for (const d of model.districts) {
-    const g = shortGenre(byName.get(d.name)?.genre);
-    if (g && !genres.includes(g)) genres.push(g);
-    if (genres.length === 2) break;
-  }
   const n = model.idxs.length, q = model.districts.length;
   const share = Math.round((100 * q) / Math.max(1, (data.districts || []).length));
   // étoiles : l'artiste le plus écouté de chacun de mes quartiers (dans l'ordre des quartiers), pour que la figure
@@ -45,10 +45,10 @@ function sign(model, data) {
     for (const i of cand) if (stars.length < TOP && stars.every((j) => Math.hypot(data.nodes[i].x - data.nodes[j].x, data.nodes[i].y - data.nodes[j].y) >= gap)) stars.push(i);
     if (stars.length >= 6 || stars.length === cand.length) break;
   }
-  return (model._g = { title: genres.length ? `La ${genres.join('-')}` : 'Ma constellation', n, q, share, stars, edges: tree(data.nodes, stars) });
+  return (model._g = { title: figureName(model), n, q, share, stars, edges: tree(data.nodes, stars) });
 }
 
-export function title(model, P) { void P; return sign(model, model._data || { districts: [] }).title; }
+export function title(model) { return figureName(model); }
 export function stats(model) {
   const s = model._g;
   return s ? `${s.n} artistes · ${s.q} quartiers · ${s.share} % explorée` : `${model.idxs.length} artistes · ${model.districts.length} quartiers`;
@@ -101,7 +101,6 @@ function coverStar(c, img, x, y, s, ring, glow, a) {
 export function draw(c, P, view, now, h) {
   const M = P.model, N = h.N;
   if (!M || !M.idxs.length) return false;
-  M._data = h.data;
   const s = sign(M, h.data);
   const { W, H } = view;
   const t = P.story || P.still ? 1 : clamp01((now - (P.t0 || now)) / T);
@@ -111,8 +110,9 @@ export function draw(c, P, view, now, h) {
     // story : la galaxie 2D d'avant (P.flat) recadrée sur la figure, qui remplit l'image
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const i of stars) { x0 = Math.min(x0, N[i].x); x1 = Math.max(x1, N[i].x); y0 = Math.min(y0, N[i].y); y1 = Math.max(y1, N[i].y); }
-    const z = Math.min((W - 260) / Math.max(1, x1 - x0), (H - 260) / Math.max(1, y1 - y0));
-    cam = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z };
+    // la figure occupe la bande [100, H − 320] : le bas du cadre reste libre pour la ligne de la story
+    const z = Math.min((W - 260) / Math.max(1, x1 - x0), (H - 480) / Math.max(1, y1 - y0));
+    cam = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 + 110 / z, z };
     const F = P.flat, k = z / F.cam.z;
     const left = W / 2 + (F.cam.x - F.W / 2 / F.cam.z - cam.x) * z, top = H / 2 + (F.cam.y - F.H / 2 / F.cam.z - cam.y) * z;
     c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
