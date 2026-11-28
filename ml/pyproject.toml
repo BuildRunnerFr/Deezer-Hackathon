@@ -1,0 +1,31 @@
+[project]
+name = "banc"
+version = "0.1.0"
+description = "Banc de test local du track 2 (complétion de playlist) : score officiel, masquage, deux modèles de départ."
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pyarrow",
+    "duckdb",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

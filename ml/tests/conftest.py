@@ -1,0 +1,65 @@
+"""Données de synthèse : des groupes de titres qui vont ensemble, plus quelques tubes partout."""
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from banc.donnees import Playlist
+
+NB_GROUPES = 10
+TITRES_PAR_GROUPE = 60
+NB_TUBES = 20
+
+
+def fabriquer_playlists(n: int, graine: int = 0) -> list[Playlist]:
+    """Chaque playlist : 45 titres de son groupe + 5 tubes (communs à tous), dans le désordre."""
+    rng = np.random.default_rng(graine)
+    playlists = []
+    for i in range(n):
+        groupe = int(rng.integers(NB_GROUPES))
+        propres = rng.choice(TITRES_PAR_GROUPE, 45, replace=False)
+        tubes = rng.choice(NB_TUBES, 5, replace=False)
+        morceaux = [f"g{groupe}-{t}" for t in propres] + [f"tube-{t}" for t in tubes]
+        morceaux = [morceaux[j] for j in rng.permutation(len(morceaux))]
+        playlists.append(Playlist(f"p{i:05d}", f"Playlist du groupe {groupe}", morceaux))
+    return playlists
+
+
+@pytest.fixture(scope="session")
+def playlists() -> list[Playlist]:
+    return fabriquer_playlists(500)
+
+
+def ecrire_parquet(chemin, colonnes: dict) -> None:
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.table(colonnes), chemin)
+
+
+@pytest.fixture
+def dossier_data(tmp_path, playlists):
+    """Un faux `data/` au schéma du défi : train en deux partitions, test-input en une."""
+    train = tmp_path / "playlists" / "train"
+    for numero, partie in enumerate((playlists[:250], playlists[250:])):
+        ecrire_parquet(
+            train / f"playlists_train-{numero:012d}.parquet",
+            {
+                "playlist_id": [p.playlist_id for p in partie],
+                "title": [p.titre for p in partie],
+                "nb_tracks": [len(p.morceaux) for p in partie],
+                "nb_distinct_artists": [3 for _ in partie],
+                "nb_distinct_albums": [4 for _ in partie],
+                "nb_favorites": [0 for _ in partie],
+                "tracks": [p.morceaux for p in partie],
+            },
+        )
+    test = fabriquer_playlists(12, graine=99)
+    ecrire_parquet(
+        tmp_path / "playlists" / "test-input" / "playlists_test_input-000000000000.parquet",
+        {
+            "playlist_id": [f"t{i:03d}" for i in range(len(test))],
+            "title": [p.titre if i % 2 else None for i, p in enumerate(test)],
+            "tracks": [p.morceaux[: i * 2] for i, p in enumerate(test)],  # de 0 à 22 morceaux
+        },
+    )
+    return tmp_path
