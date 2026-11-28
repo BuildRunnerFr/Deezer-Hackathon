@@ -1,0 +1,155 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDeezerCatalog} from '../src/room/catalog.ts';
+
+const deezerTrack = (id: number, artistId = 1) => ({
+  id,
+  title: `Titre ${id}`,
+  duration: 200,
+  preview: `https://cdnt-preview.dzcdn.net/${id}.mp3`,
+  artist: {id: artistId, name: `Artiste ${artistId}`, picture: 'x'},
+  album: {id: id * 10, title: `Album ${id}`, cover: 'petite', cover_medium: `https://cdn/${id}/250.jpg`},
+});
+const json = (body: unknown) => new Response(JSON.stringify(body), {headers: {'Content-Type': 'application/json'}});
+
+/** Un faux fetch : `reply(url, n)` répond à chaque appel ; on garde les URL appelées. */
+function fakeFetch(reply: (url: string, n: number) => unknown | Promise<unknown>) {
+  const urls: string[] = [];
+  const fetch = (async (url: any) => {
+    urls.push(String(url));
+    const body = await reply(String(url), urls.length);
+    return body instanceof Response ? body : json(body);
+  }) as typeof globalThis.fetch;
+  return {fetch, urls};
+}
+
+test('les quatre appels visent la bonne adresse et rendent le type Track du contrat', async () => {
+  const f = fakeFetch(url => {
+    if (url.includes('/search')) return {data: [deezerTrack(1), deezerTrack(2), {id: 'cassé'}]};
+    if (url.endsWith('/track/7')) return deezerTrack(7, 3);
+    if (url.endsWith('/track/8')) return {error: {type: 'DataException', message: 'no data', code: 800}};
+    if (url.includes('/related')) return {data: [{id: 5, name: 'Justice', picture: 'x'}, {id: 6, name: 'Cassius'}]};
+    if (url.includes('/top')) return {data: [deezerTrack(9, 4)]};
+    throw new Error('adresse inattendue ' + url);
+  });
+  const cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 0});
+  const found = await cat.search('daft punk & co');
+  assert.equal(found.length, 2);
+  assert.deepEqual(found[0], {
+    id: 1,
+    title: 'Titre 1',
+    artist: {id: 1, name: 'Artiste 1'},
+    album: {id: 10, title: 'Album 1', cover: 'https://cdn/1/250.jpg'},
+    preview: 'https://cdnt-preview.dzcdn.net/1.mp3',
+    duration: 200,
+  });
+  assert.equal((await cat.track(7))?.artist.id, 3);
+  assert.equal(await cat.track(8), null);
+  assert.deepEqual(await cat.relatedArtists(27), [{id: 5, name: 'Justice'}, {id: 6, name: 'Cassius'}]);
+  assert.equal((await cat.topTracks(27))[0].id, 9);
+  assert.deepEqual(await cat.search('   '), []);
+  assert.deepEqual(f.urls, [
+    'https://api.deezer.com/search?q=daft%20punk%20%26%20co&limit=10',
+    'https://api.deezer.com/track/7',
+    'https://api.deezer.com/track/8',
+    'https://api.deezer.com/artist/27/related?limit=20',
+    'https://api.deezer.com/artist/27/top?limit=5',
+  ]);
+});
+
+test('les appels passent un par un, espacés d’au moins minIntervalMs', async () => {
+  const times: number[] = [];
+  const f = fakeFetch(() => {
+    times.push(performance.now());
+    return {data: []};
+  });
+  const cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 40});
+  await Promise.all([cat.relatedArtists(1), cat.relatedArtists(2), cat.topTracks(3), cat.search('a')]);
+  assert.equal(times.length, 4);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 38, `écart ${times[i] - times[i - 1]} ms`);
+});
+
+test('l’erreur de quota (code 4) est relancée une fois, pas deux', async () => {
+  let f = fakeFetch((_, n) => (n === 1 ? {error: {code: 4, message: 'Quota limit exceeded'}} : {data: [{id: 5, name: 'Justice'}]}));
+  let cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 0, quotaRetryMs: 10});
+  assert.deepEqual(await cat.relatedArtists(27), [{id: 5, name: 'Justice'}]);
+  assert.equal(f.urls.length, 2);
+
+  f = fakeFetch(() => ({error: {code: 4, message: 'Quota limit exceeded'}}));
+  cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 0, quotaRetryMs: 10});
+  await assert.rejects(cat.topTracks(27), /Deezer a refusé .*code 4/);
+  assert.equal(f.urls.length, 2);
+});
+
+test('réseau coupé, réponse HTTP en erreur ou trop lente : une exception claire', async () => {
+  const down = createDeezerCatalog({
+    fetch: (async () => {
+      throw new TypeError('fetch failed');
+    }) as typeof fetch,
+    minIntervalMs: 0,
+  });
+  await assert.rejects(down.search('x'), /Deezer injoignable \(\/search.*fetch failed/);
+
+  const broken = createDeezerCatalog({fetch: (async () => new Response('oups', {status: 502})) as typeof fetch, minIntervalMs: 0});
+  await assert.rejects(broken.track(1), /Deezer injoignable .*HTTP 502/);
+
+  const slow = createDeezerCatalog({
+    fetch: ((_: any, init: any) =>
+      new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))) as typeof fetch,
+    minIntervalMs: 0,
+    timeoutMs: 30,
+  });
+  await assert.rejects(slow.relatedArtists(1), /pas de réponse en 0.03 s/);
+});
+
+test('cache : similaires et titres phares sans fin, titre 10 min, recherche jamais ; un échec n’est pas gardé', async () => {
+  let clock = 0;
+  let fail = true;
+  const f = fakeFetch(url => {
+    if (url.includes('/top') && fail) {
+      fail = false;
+      throw new TypeError('fetch failed');
+    }
+    if (url.includes('/track/')) return deezerTrack(7);
+    return {data: [deezerTrack(1)]};
+  });
+  const cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 0, now: () => clock});
+  const count = (part: string) => f.urls.filter(u => u.includes(part)).length;
+
+  await cat.relatedArtists(1);
+  await cat.relatedArtists(1);
+  assert.equal(count('/related'), 1);
+
+  await assert.rejects(cat.topTracks(1));
+  await cat.topTracks(1);
+  await cat.topTracks(1);
+  assert.equal(count('/top'), 2); // l’échec, puis une seule vraie réponse
+
+  await cat.track(7);
+  clock += 9 * 60 * 1000;
+  await cat.track(7);
+  assert.equal(count('/track/'), 1);
+  clock += 2 * 60 * 1000; // 11 min : l’extrait risque d’expirer, on redemande
+  await cat.track(7);
+  assert.equal(count('/track/'), 2);
+
+  await cat.search('a');
+  await cat.search('a');
+  assert.equal(count('/search'), 2);
+});
+
+test('les requêtes identiques simultanées ne font qu’un appel', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(r => (release = r));
+  const f = fakeFetch(async () => {
+    await gate;
+    return {data: [deezerTrack(1)]};
+  });
+  const cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 0});
+  const all = Promise.all([cat.search('nina'), cat.search('nina'), cat.relatedArtists(3), cat.relatedArtists(3)]);
+  await new Promise(r => setTimeout(r, 10));
+  release();
+  const [a, b] = await all;
+  assert.deepEqual(a, b);
+  assert.equal(f.urls.length, 2);
+});
