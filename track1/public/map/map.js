@@ -738,6 +738,22 @@ export function createMap(container, options = {}) {
     else scene.filter = { set: new Set(idxs), fade: { from: scene.filter ? from : 0, to: 1, t0: performance.now() } };
     refreshSets(); invalidate();
   }
+  /**
+   * Son trouvé : l'étoile de l'artiste porte la pochette du titre (src, déjà passée par /socle/img), son titre et son
+   * extrait, même quand l'artiste est déjà sur la carte avec une autre pochette.
+   */
+  async function setTrackCover(artistId, src, track = null) {
+    if (!(await loading) || !src) return false;
+    const idx = data.byId.get(Number(artistId));
+    if (idx === undefined) return false;
+    const n = data.nodes[idx], key = `track-${Number(artistId)}`;
+    guestCovers.set(key, src);
+    n.c = key;
+    if (track?.title || track?.title_short) n.t = track.title_short || track.title;
+    if (Number(track?.id)) n.tid = Number(track.id);
+    invalidate();
+    return true;
+  }
   async function persoTastes() {
     if (persoArtists) return persoArtists;
     try { const r = await fetch(new URL('perso.json', dataBase).pathname, { cache: 'no-store' }); if (r.ok) { const j = await r.json(); if (j.artists?.length) return (persoArtists = { source: j.source || 'profil', artists: j.artists }); } } catch { /* repli */ }
@@ -1222,6 +1238,8 @@ export function createMap(container, options = {}) {
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
     /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null. */
     setFilter,
+    /** Son trouvé : l'étoile porte la pochette du titre (voir socle.js). */
+    setTrackCover,
     /** Mes goûts (perso.json, sinon compte Deezer, sinon profil simulé) : { source, artists: [{ id, w }] }. */
     tastes: () => persoTastes(),
     /** L'artiste est sur la carte (données chargées). */

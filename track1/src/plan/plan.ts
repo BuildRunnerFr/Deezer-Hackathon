@@ -53,7 +53,7 @@ function explain(graph: Graph, steps: Step[], k: number): string {
   }
   if (step.underground) {
     const [a, b] = step.underground.between.map((i) => graph.nodes[i].n);
-    return `${node.n} n'a que ${fans(node.f)} fans, et Deezer le rapproche de ${a} et de ${b}.`;
+    return `${node.n} n'a que ${fans(node.f)} fans, et Deezer le rapproche de ${a}${b ? ` et de ${b}` : ''}.`;
   }
   if (step.stop) {
     const {role, label, kind} = step.stop;
@@ -110,20 +110,55 @@ async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number
       }
     }
   }
-  const ranked = [...candidates.entries()].sort((x, y) => x[1].cost - y[1].cost).slice(0, MAX_UNDERGROUND_CANDIDATES);
-  if (!ranked.length) return;
+  const pick = await firstHuman(graph, candidates, verify);
+  if (!pick) return;
+  const {u, check, after, between, bridge} = pick;
+  steps.splice(after + 1, 0, {index: u, underground: {...check, between}}, ...(bridge !== undefined ? [{index: bridge}] : []));
+}
+
+// Les candidats les moins coûteux, vérifiés en un appel (6 s au plus) ; le premier artiste humain confirmé.
+type Candidate = {cost: number; after: number; between: number[]; bridge?: number};
+async function firstHuman(graph: Graph, candidates: Map<number, Candidate>, verify: Verifier, limit = MAX_UNDERGROUND_CANDIDATES) {
+  const ranked = [...candidates.entries()].sort((x, y) => x[1].cost - y[1].cost).slice(0, limit);
+  if (!ranked.length) return null;
   let checks: Map<number, HumanCheck>;
   try {
     const budget = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('delai_depasse')), VERIFY_BUDGET_MS).unref());
     checks = await Promise.race([verify(ranked.map(([u]) => graph.nodes[u].id)), budget]);
   } catch (error) {
     console.warn('Trajet sans underground : vérification humaine impossible', error instanceof Error ? error.message : error);
-    return;
+    return null;
   }
   const pick = ranked.find(([u]) => checks.get(graph.nodes[u].id)?.human);
-  if (!pick) return;
-  const [u, {after, between, bridge}] = pick;
-  steps.splice(after + 1, 0, {index: u, underground: {...checks.get(graph.nodes[u].id)!, between}}, ...(bridge !== undefined ? [{index: bridge}] : []));
+  return pick ? {u: pick[0], check: checks.get(graph.nodes[pick[0]].id)!, ...pick[1]} : null;
+}
+
+// L'arrivée raconte aussi une découverte : si aucun underground n'est dans le dernier tiers du trajet (la zone
+// d'arrivée), un artiste sous le seuil de fans, confirmé humain, y entre. D'abord un voisin de la destination sur
+// la carte (placé juste avant elle), sinon un voisin d'une autre étape du dernier tiers, la plus proche de l'arrivée.
+const ARRIVAL_TIER = 1e4;
+async function insertArrivalUnderground(graph: Graph, steps: Step[], banned: Set<number>, verify: Verifier, preferred: Set<number>) {
+  const lastThird = Math.max(1, Math.floor((steps.length * 2) / 3));
+  if (steps.length < 3 || steps.some((s, k) => s.underground && k >= lastThird)) return;
+  const destAt = steps.length - 1;
+  if (steps[destAt].index < 0) return;
+  const used = new Set(steps.map((s) => s.index));
+  const d = (x: number, y: number) => distance(graph.nodes[x], graph.nodes[y]);
+  const candidates = new Map<number, Candidate>();
+  for (let k = destAt; k >= lastThird; k--) {
+    const at = steps[k].index, prev = steps[k - 1].index;
+    if (at < 0 || prev < 0 || steps[k - 1].underground) continue;
+    for (const u of graph.adj[at]) {
+      const n = graph.nodes[u];
+      if (used.has(u) || banned.has(u) || !n.tid || n.f >= UNDERGROUND_MAX_FANS || candidates.has(u)) continue;
+      const between = graph.adj[prev].has(u) ? [prev, at] : [at];
+      const cost = (destAt - k) * ARRIVAL_TIER + d(prev, u) + d(u, at) - d(prev, at) - (preferred.has(u) ? PREFERRED_BONUS : 0);
+      candidates.set(u, {cost, after: k - 1, between});
+    }
+  }
+  // La zone d'arrivée compte beaucoup de voisins peu suivis jamais fichés : on en vérifie davantage.
+  const pick = await firstHuman(graph, candidates, verify, MAX_UNDERGROUND_CANDIDATES * 3);
+  if (pick) steps.splice(pick.after + 1, 0, {index: pick.u, underground: {...pick.check, between: pick.between}});
 }
 
 // Allonge un trajet trop court : entre les deux étapes les plus éloignées, on intercale un voisin commun connu.
@@ -188,7 +223,9 @@ export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifi
     steps[steps.length - 1].end = {...end, label: endLabel};
   }
 
-  await insertUnderground(graph, steps, banned, verify, preferredIndices(graph, deps.preferred ?? PREFERRED_UNDERGROUND));
+  const preferred = preferredIndices(graph, deps.preferred ?? PREFERRED_UNDERGROUND);
+  await insertUnderground(graph, steps, banned, verify, preferred);
+  await insertArrivalUnderground(graph, steps, banned, verify, preferred);
   pad(graph, steps, target, banned);
   if (end && endNode === undefined) {
     const last = graph.nodes[steps[steps.length - 1].index];
