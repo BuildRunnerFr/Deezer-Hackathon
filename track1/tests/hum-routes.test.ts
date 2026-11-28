@@ -77,6 +77,7 @@ test('fusion : sans doublons, accord des deux sources renforcé, seulement des i
     deezer: fakeDeezer(calls),
     identifyWithAcr: async () => [cand(MENINA, 0.6, 'acr'), cand(0, 0.99, 'acr', {title: 'pas Deezer'}), cand(Number.NaN, 0.9, 'acr'), cand(1.5, 0.9, 'acr')],
     identifyWithMelody: async () => [cand(MENINA, 0.5, 'local', {title: 'Menina de Vermelho', artist: 'MC Menor JP'}), cand(999, 0.3, 'local', {title: 'Inconnu chez Deezer'})],
+    env: {HUM_DEMO: '1'}, // ACR et local ne se combinent qu'en mode démo (ou ACR indisponible)
   }));
   const {body, type} = await multipart({audio: wav()});
   const r = await call(serve, root, '/api/hum', body, {'content-type': type});
@@ -99,7 +100,7 @@ test('seuil : found à partir de 0,75 ; ACRCloud en panne → mélodie locale se
   }
   const empty = await multipart({audio: wav(3)});
   const none = await call(createHumServe(deps()), root, '/api/hum', empty.body, {'content-type': empty.type});
-  assert.deepEqual(none.json, {kind: 'hum', candidates: [], found: false});
+  assert.deepEqual(none.json, {kind: 'hum', engine: 'acr', candidates: [], found: false});
 });
 
 test('bascule : la reconnaissance musicale d’abord ; une consigne n’est une précision que si rien n’est sûr', async t => {
@@ -109,7 +110,7 @@ test('bascule : la reconnaissance musicale d’abord ; une consigne n’est une 
   // Rien de sûr + consigne → précision.
   const weak = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.3, 'acr')]}));
   const speech = await call(weak, root, '/api/hum', body, {'content-type': type, ...consigne});
-  assert.deepEqual(speech.json, {kind: 'speech', transcript: 'plutôt un funk brésilien récent', candidates: [], found: false});
+  assert.deepEqual(speech.json, {kind: 'speech', engine: 'acr', transcript: 'plutôt un funk brésilien récent', candidates: [], found: false});
   // Candidat sûr : c'est un chant, même avec des mots ; la transcription est gardée dans lyrics.
   const sure = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.9, 'acr')]}));
   const sung = await call(sure, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('menina de vermelho tu me deixa louco')});
@@ -199,7 +200,7 @@ test('versions d’une même œuvre : on garde l’original (local, puis rank De
   assert.deepEqual(r1.json.candidates.map((c: Candidate) => [c.trackId, c.confidence]), [[MENINA, 1]]);
   // Le moteur local a trouvé Menina : elle passe devant, même avec un rank plus faible.
   const lowRank: Deezer = {...deezer, async track(id) {return id === MENINA ? {...versions[MENINA], rank: 1} : versions[id] || null;}};
-  const withLocal = createHumServe(deps({deezer: lowRank, identifyWithAcr: async () => [acrEpic], identifyWithMelody: async () => [cand(MENINA, 0.5, 'local', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
+  const withLocal = createHumServe(deps({deezer: lowRank, env: {HUM_DEMO: '1'}, identifyWithAcr: async () => [acrEpic], identifyWithMelody: async () => [cand(MENINA, 0.5, 'local', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
   const b = await multipart({audio: wav(8)});
   const r2 = await call(withLocal, root, '/api/hum', b.body, {'content-type': b.type});
   assert.deepEqual(r2.json.candidates.map((c: Candidate) => [c.trackId, c.source, c.confidence]), [[MENINA, 'local', 1]]);
@@ -408,4 +409,49 @@ test('précision avec Gemini : « plutôt du rap français » reclasse les candi
   const prompt = seen[0].body.contents[0].parts[0].text + seen[0].body.systemInstruction.parts[0].text;
   assert.match(prompt, /"genre_album":"Rap\/Hip Hop"/); assert.match(prompt, /"fans_artiste":2400000/);
   assert.match(prompt, /JAMAIS un morceau parce que son titre/);
+});
+
+test('moteur local seulement en secours : ACR a répondu sans résultat → found:false, pas de candidats locaux', async t => {
+  const {root} = fakeRoot(t);
+  const AINT = 11, QUETE = 12, REHAB = 13, BUMBUM = 14;
+  Object.assign(TRACKS, {
+    [AINT]: {trackId: AINT, title: "Ain't No Sunshine", artist: 'Bill Withers'}, [QUETE]: {trackId: QUETE, title: 'La Quête', artist: 'Orelsan'},
+    [REHAB]: {trackId: REHAB, title: 'Rehab', artist: 'Amy Winehouse'}, [BUMBUM]: {trackId: BUMBUM, title: 'Bum Bum Tam Tam', artist: 'MC Fioti'},
+  });
+  // Ce que renvoyait le petit index local pour n'importe quel fredonnement inconnu.
+  const localNoise = async () => [cand(AINT, 0.89, 'local', TRACKS[AINT]), cand(QUETE, 0.86, 'local', TRACKS[QUETE]), cand(REHAB, 0.83, 'local', TRACKS[REHAB]), cand(BUMBUM, 0.8, 'local', TRACKS[BUMBUM])];
+  const env = {HUM_SAVE: '0'};
+  // 1. ACR répond « rien » : aucun candidat local, found:false.
+  const a = await multipart({audio: wav(61)});
+  const empty = await call(createHumServe(deps({env, identifyWithAcr: async () => [], identifyWithMelody: localNoise})), root, '/api/hum', a.body, {'content-type': a.type});
+  assert.deepEqual(empty.json, {kind: 'hum', engine: 'acr', candidates: [], found: false});
+  // 2. ACR répond avec des candidats faibles : on les garde (3 au plus), found:false, toujours sans local.
+  const b = await multipart({audio: wav(62)});
+  const weakAcr = async () => [cand(MENINA, 0.5, 'acr'), cand(7, 0.4, 'acr'), cand(AINT, 0.3, 'acr'), cand(QUETE, 0.2, 'acr')];
+  const weak = await call(createHumServe(deps({env, identifyWithAcr: weakAcr, identifyWithMelody: localNoise})), root, '/api/hum', b.body, {'content-type': b.type});
+  assert.equal(weak.json.found, false); assert.equal(weak.json.engine, 'acr');
+  assert.deepEqual(weak.json.candidates.map((c: Candidate) => c.source), ['acr', 'acr', 'acr']);
+  // 3. ACR sûr : found:true, engine 'acr'.
+  const c = await multipart({audio: wav(63)});
+  const sure = await call(createHumServe(deps({env, identifyWithAcr: async () => [cand(MENINA, 0.96, 'acr')], identifyWithMelody: localNoise})), root, '/api/hum', c.body, {'content-type': c.type});
+  assert.equal(sure.json.found, true); assert.equal(sure.json.engine, 'acr'); assert.equal(sure.json.candidates.length, 1);
+});
+
+test('secours local (ACR indisponible ou trop lent) : found seulement avec une marge nette sur le 2e', async t => {
+  const {root} = fakeRoot(t);
+  const env = {HUM_SAVE: '0'};
+  const down = async () => {throw new Error('acr_unavailable');};
+  // Scores serrés (0,89 / 0,86) : pas de « trouvé ».
+  const a = await multipart({audio: wav(71)});
+  const close = await call(createHumServe(deps({env, identifyWithAcr: down, identifyWithMelody: async () => [cand(MENINA, 0.89, 'local'), cand(7, 0.86, 'local')]})), root, '/api/hum', a.body, {'content-type': a.type});
+  assert.equal(close.json.engine, 'local'); assert.equal(close.json.found, false); assert.equal(close.json.candidates.length, 2);
+  // Marge nette (0,9 / 0,6) : trouvé.
+  const b = await multipart({audio: wav(72)});
+  const clear = await call(createHumServe(deps({env, identifyWithAcr: down, identifyWithMelody: async () => [cand(MENINA, 0.9, 'local'), cand(7, 0.6, 'local')]})), root, '/api/hum', b.body, {'content-type': b.type});
+  assert.equal(clear.json.engine, 'local'); assert.equal(clear.json.found, true); assert.equal(clear.json.candidates[0].trackId, MENINA);
+  // ACR muet au-delà du délai : traité comme indisponible.
+  const routes = await import('../src/hum/routes.ts');
+  assert.equal(routes.ACR_TIMEOUT_MS, 10_000);
+  assert.deepEqual(routes.decide(null, [cand(MENINA, 0.9, 'local')], false).engine, 'local');
+  assert.deepEqual(routes.decide([], [cand(MENINA, 0.9, 'local')], false).list, []);
 });

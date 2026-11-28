@@ -22,6 +22,24 @@ import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
 // et invite à préciser. 0.75 : au-dessus des fredonnements approximatifs, en dessous d'une reconnaissance ACRCloud nette.
 export {FOUND_THRESHOLD};
 export const MAX_CANDIDATES = 5;
+// Moteur local (petit index) : seulement en secours, quand ACRCloud est indisponible (erreur, délai, clés absentes) ou en mode
+// HUM_DEMO. Si ACRCloud a répondu, même sans résultat, on ne lui ajoute pas les candidats locaux (ils remplissaient la liste
+// avec toujours les mêmes titres, à tort « trouvés »).
+export const ACR_TIMEOUT_MS = 10_000;
+export const ACR_WEAK_MAX = 3;        // ACRCloud a répondu sans rien de sûr : au plus 3 candidats faibles, found:false
+export const LOCAL_MARGIN = 0.15;     // en secours, le local ne dit « trouvé » qu'avec 0,15 d'avance sur le 2e
+
+// Décide de la liste, de found et du moteur. acr = null : ACRCloud indisponible.
+export function decide(acr: Candidate[] | null, local: Candidate[], demo: boolean): {list: Candidate[]; engine: 'acr' | 'local'; useLocal: boolean} {
+  const useLocal = acr === null || demo;
+  return {list: useLocal ? mergeCandidates([acr || [], local]) : mergeCandidates([acr!]), engine: acr?.length ? 'acr' : useLocal ? 'local' : 'acr', useLocal};
+}
+export function isFound(top: Candidate[]): boolean {
+  const [first, second] = top;
+  if (!first || first.confidence < FOUND_THRESHOLD) return false;
+  if (first.source === 'acr') return true;
+  return first.confidence - (second?.confidence ?? 0) >= LOCAL_MARGIN; // moteur local : marge nette sur le 2e
+}
 const MAX_BODY = 10 * 1024 * 1024; // 12 s de WAV stéréo 48 kHz ≈ 2,3 Mo
 
 export type HumDeps = {
@@ -240,23 +258,29 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const key = cacheKey('hum', audio, demoTranscript || '');
         const cached = demo ? readCache(dir, key) : null;
         if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
+        let acrTimer: ReturnType<typeof setTimeout> | undefined;
         const [acr, local, transcript] = await Promise.all([
-          deps.identifyWithAcr(audio).catch(() => [] as Candidate[]), // ACRCloud en panne : on continue avec la mélodie locale
+          Promise.race([
+            deps.identifyWithAcr(audio),
+            new Promise<never>((_, reject) => {acrTimer = setTimeout(() => reject(new Error('acr_timeout')), ACR_TIMEOUT_MS);}),
+          ]).catch(() => null).finally(() => clearTimeout(acrTimer)), // null : ACRCloud indisponible → secours local
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
           deps.transcribe(audio, demoTranscript).catch(() => ''),
         ]);
-        const merged = await complete(mergeCandidates([acr, local]).slice(0, MAX_CANDIDATES * 2), deps.deezer);
+        const decision = decide(acr, local, demo);
+        const engine = decision.engine;
+        const merged = await complete(decision.list.slice(0, MAX_CANDIDATES * 2), deps.deezer);
         const candidates = await keepOriginals(await preferReference(merged, deps.deezer), deps.deezer);
-        const top = candidates.slice(0, MAX_CANDIDATES);
-        const found = (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD;
+        const found = isFound(candidates);
+        const top = candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX);
         const lyrics = isSpeech(transcript) ? transcript : '';
         let reply: Record<string, unknown>;
-        if (found) reply = {kind: 'hum', candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
-        else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', transcript, candidates: [], found: false};
+        if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
+        else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: [], found: false};
         else if (lyrics) {
           const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
-          reply = r?.candidates.length ? {kind: 'hum', candidates: r.candidates, found: r.found, why: r.why, lyrics} : {kind: 'hum', candidates: top, found: false, lyrics};
-        } else reply = {kind: 'hum', candidates: top, found: false};
+          reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
+        } else reply = {kind: 'hum', engine, candidates: top, found: false};
         writeCache(dir, key, withoutPreviews(reply as Reply));
         const out = await withPreviews(reply as Reply, deps.deezer);
         return keep(audio, out), send(200, out), true;
