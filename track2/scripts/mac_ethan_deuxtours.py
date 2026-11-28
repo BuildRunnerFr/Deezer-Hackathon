@@ -166,6 +166,10 @@ def produire(vue: str, beta: float, decoupes: list[str]) -> None:
     cat = recherche.Catalogue.depuis_tenseur(c, catalogue, frequence)
     for d in decoupes:
         e = candidats.entree(d)
+        if vue == "B2tous" and not d.startswith("B2"):
+            # modèle B2tous appliqué à V, V2, test : filtre anti-fuite par la vue de CETTE découpe
+            comptes = candidats.vue("test" if d in ("test", "controles") else d).comptes()
+            cat = recherche.Catalogue.depuis_tenseur(c, catalogue, comptes)
         with journal.Chrono() as ch:
             u = deuxtours.vecteurs_playlists(modele, *e.visibles, e.titres, dev)
             sc, mo = cat.chercher(u, K, beta)
