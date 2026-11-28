@@ -7,7 +7,7 @@ import {mkdtemp, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createVoice, cacheKey, normalizeText, VOICES, LIMITS} from '../src/voice/voice.ts';
-import {createGradium, parseTranscript, fixHeard, type Gradium} from '../src/voice/gradium.ts';
+import {createGradium, parseTranscript, fixHeard, tightenPauses, type Gradium} from '../src/voice/gradium.ts';
 import {createFiches, spokenBio, BIO_MAX, type Fiche} from '../src/fiche/fiche.ts';
 
 const WAV = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVEfmt '), Buffer.alloc(40)]);
@@ -300,4 +300,48 @@ test('une voix personnalisée du compte devient la voix par défaut, sous le nom
   // Un identifiant farfelu est ignoré : on retombe sur la voix du catalogue.
   const plain = await serve(createVoice({gradium, customVoiceId: '../etc/passwd'}), t);
   assert.equal(JSON.parse((await plain.call('GET', '/api/voice/status')).body.toString()).voice, 'clemence');
+});
+
+function tone(rate: number, segments: [number, boolean][]): Buffer {
+  const total = segments.reduce((n, [seconds]) => n + Math.round(seconds * rate), 0);
+  const wav = Buffer.alloc(44 + total * 2);
+  wav.write('RIFF', 0, 'latin1'); wav.writeUInt32LE(0xffffffff, 4); wav.write('WAVEfmt ', 8, 'latin1');
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36, 'latin1'); wav.writeUInt32LE(0xffffffff, 40);
+  let i = 0;
+  for (const [seconds, loud] of segments) for (let k = 0; k < Math.round(seconds * rate); k++, i++) wav.writeInt16LE(loud ? Math.round(12000 * Math.sin(i / 8)) : 0, 44 + i * 2);
+  return wav;
+}
+const seconds = (wav: Buffer) => (wav.length - 44) / 2 / wav.readUInt32LE(24);
+
+test('tightenPauses ramène les longs silences entre phrases à la durée permise, sans toucher au reste', () => {
+  const rate = 8000;
+  const wav = tone(rate, [[0.5, false], [1, true], [0.9, false], [1, true], [0.2, false], [1, true], [0.6, false]]);
+  const out = tightenPauses(wav, 0.28);
+  // 0,9 s → 0,28 s ; le blanc de 0,2 s, le début et la fin ne bougent pas.
+  assert.ok(Math.abs(seconds(out) - (seconds(wav) - 0.62)) < 0.03, `${seconds(out)} s`);
+  assert.equal(out.readUInt32LE(40), out.length - 44, 'en-tête propre');
+  assert.equal(out.readUInt32LE(4), out.length - 8);
+  assert.equal(tightenPauses(out, 0.28).length, out.length, 'rien de plus à couper');
+  assert.equal(tightenPauses(Buffer.from('pas un wav'), 0.28).toString(), 'pas un wav');
+  assert.equal(tightenPauses(wav, 0), wav);
+});
+
+test('le rythme part vers Gradium, raccourcit les pauses et change la clé de cache', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-rythme-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const long = tone(8000, [[1, true], [1.2, false], [1, true]]);
+  const seen: unknown[][] = [];
+  const gradium: Gradium = {async tts(...args) {seen.push(args); return long;}, async asr() {return {text: '', words: []};}};
+  const paced = await serve(createVoice({gradium, cacheDir, pace: {paddingBonus: -1, maxPause: 0.28}}), t);
+  const reply = await paced.json('/api/voice/say', {text: 'Une phrase. Une autre.'});
+  assert.deepEqual(seen, [['Une phrase. Une autre.', VOICES.clemence, -1]]);
+  assert.ok(seconds(reply.body) < 2.4, `${seconds(reply.body)} s`);
+  // Sans rythme : autre fichier en cache, son d'origine, pas de troisième argument.
+  const plain = await serve(createVoice({gradium, cacheDir}), t);
+  const raw = await plain.json('/api/voice/say', {text: 'Une phrase. Une autre.'});
+  assert.equal(raw.headers['x-voice-cache'], 'miss');
+  assert.equal(raw.body.length, long.length);
+  assert.deepEqual(seen[1], ['Une phrase. Une autre.', VOICES.clemence]);
+  assert.equal((await readdir(cacheDir)).length, 2);
 });
