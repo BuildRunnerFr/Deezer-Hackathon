@@ -29,3 +29,8 @@
 - Décision d'Adem (dite dans la session principale dans l'après-midi, rappelée ici par écrit) : les données externes publiques sont autorisées pour le track 2 (jeux Kaggle, Zenodo, MusicBrainz, classements). Le règlement autorise bibliothèques, API et modèles open source ; la mentor Clémence Vast a été interrogée à 15h35 et n'a pas répondu à 18h15.
 - Limites : jamais une collection de playlists Deezer ni un jeu qui pourrait contenir des playlists du test ; jamais de sondage du classement public ; données sous `data/externe/` (hors git).
 - Mesures du soir : modèles séparés par catégorie de playlist, profondeur à 2 000 candidats, morceaux orphelins, playlists éditoriales : pistes fermées par la mesure (rapports dans `reports/track2/`).
+
+## 28 nov., 18h37 : playlists Deezer publiques de Hugging Face
+- Décision d'Adem : on utilise le jeu `LeData/media-metadata-deezer-playlists` (licence CC0, 16 439 playlists publiques, dont éditeurs Deezer, Filtr, Digster). Contrôle d'intégrité (rapport E2) : ce n'est pas une copie du test ; environ 1,5 % des playlists du défi (en validation comme au test) recopient une playlist publique du jeu.
+- Usage : deux sources (`hf_copie` pour les playlists recopiées, `hf_cooc` pour le comptage général), même filtre anti-fuite que les autres sources. À dire ouvertement au jury.
+- Option écartée : retirer du jeu les playlists qui contiennent un début de playlist à compléter (plus prudent face au jury, mais perd l'essentiel du gain).

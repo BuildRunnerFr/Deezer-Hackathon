@@ -51,3 +51,13 @@ def test_suite_d_album():
 def test_tous_les_types_ont_un_nom_connu():
     for nom in types.LEXIQUES:
         assert nom in types.TYPES
+
+
+def test_groupes_de_l_experience_couvrent_tous_les_types():
+    from banc.titres import separes
+
+    ranges = [t for membres in separes.GROUPES.values() for t in membres]
+    assert sorted(ranges) == sorted(t for t in types.TYPES)
+    assert len(ranges) == len(set(ranges))
+    marches = [m for membres in separes.MARCHES.values() for m in membres]
+    assert sorted(marches) == sorted(separes.CODES_MARCHE)

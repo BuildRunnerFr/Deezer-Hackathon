@@ -19,6 +19,13 @@ l'année médiane de leur album.
     a = cache.charger().annee            # polars, ligne i = morceau i
     a["annee_validation"], a["annee_test"]       # int16, -1 = inconnue
     a["directe_validation"], a["directe_test"]   # faux = année héritée de l'album
+    a["epoque_validation"], a["epoque_test"]     # float32 : année décimale pour TOUT le catalogue
+
+ÉPOQUE ÉTENDUE (rapport H3). `e1` = date moyenne des playlists datées qui contiennent le morceau
+(décennies comprises : « années 80 » = 1984,5), `c` = leur nombre. Un modèle d'arbres apprend à
+retrouver `e1` à partir de l'album, de l'artiste, des playlists voisines, du vecteur Deezer, de
+la fréquence et de la popularité, chaque voie étant calculée sans le morceau lui-même ; il sert
+d'a priori : `epoque = (c × e1 + 3 × a priori) / (c + 3)`. C'est l'année à utiliser.
 
 SON. L'audio d'origine fait 1 024 nombres par morceau et 8,5 Go sur E: : trop lourd pour comparer
 des millions de couples. `audio_reduit` le ramène à 64 nombres par ACP (analyse en composantes
@@ -29,8 +36,8 @@ sur les entiers de morceaux.
     c = signaux.cos_audio("V", playlist_idx, track_idx)   # un cosinus par couple, NaN sans audio
     t = signaux.table_audio("V")      # par playlist : homogénéité, nombre de visibles avec audio
 
-Construire : `python -X utf8 -m banc.signaux recence`, `... annee`, puis `... audio` (une passe
-sur le gros fichier, 8 min), puis `... tables` (centres par playlist de V, B, V2 et du test).
+Construire, dans cet ordre : `python -X utf8 -m banc.signaux recence`, `... annee`,
+`... epoque` (sous verrou), `... audio` (une passe sur le gros fichier, 8 min), `... tables`.
 """
 
 import re
@@ -181,6 +188,277 @@ def construire_annee(data: Path | None = None) -> dict:
         "part_des_occurrences_datees": round(
             float(occurrences[a_test > 0].sum() / occurrences.sum()), 4
         ),
+    }
+
+
+# --------------------------------------------------------------------------------------
+# Époque étendue à tout le catalogue (méthode du rapport H3)
+# --------------------------------------------------------------------------------------
+
+DECENNIE = re.compile(
+    r"(?:ann[ée]es?|anos|a[ñn]os)\s*(\d{2})(?!\d)|(?<!\d)(\d{2})\s*'?s\b|(?<!\d)((?:19|20)\d0)\s*'?s\b"
+)
+NOMBRE = re.compile(r"(?<!\d)(19[5-9]\d|20[0-2]\d)(?!\d)")
+POIDS_A_PRIORI = 3.0  # E = (c × e1 + 3 × a priori) / (c + 3)
+MIN_APPRENTISSAGE = 5  # le modèle apprend sur les morceaux vus dans au moins 5 playlists datées
+
+
+def date_du_titre(titre: str | None) -> float:
+    """Date portée par un titre de playlist, 0 s'il n'y en a pas.
+
+    Une décennie (« années 80 », « anos 90 », « 80s », « 2000's ») vaut son milieu (1984,5).
+    Sinon un seul nombre de 1950 à 2026 vaut cette année, sauf s'il finit par 0 avant 2010
+    (« 1980 », « 2000 » désignent une décennie : milieu).
+    """
+    texte = (titre or "").lower()
+    trouve = DECENNIE.search(texte)
+    if trouve:
+        brut = trouve.group(1) or trouve.group(2) or trouve.group(3)
+        valeur = int(brut)
+        if valeur < 100:
+            valeur += 1900 if valeur >= 30 else 2000
+        return valeur - valeur % 10 + 4.5 if 1950 <= valeur <= ANNEE_MAX else 0.0
+    nombres = NOMBRE.findall(texte)
+    if len(nombres) != 1 or int(nombres[0]) > ANNEE_MAX:
+        return 0.0
+    valeur = int(nombres[0])
+    return valeur + 4.5 if valeur % 10 == 0 and valeur < 2010 else float(valeur)
+
+
+def indice_brut(indptr, indices, date_playlist, n_morceaux: int):
+    """`e1` (date moyenne des playlists datées qui contiennent le morceau, NaN si aucune) et
+    `c` (leur nombre)."""
+    datees = np.flatnonzero(date_playlist > 0)
+    somme = np.zeros(n_morceaux, dtype=np.float64)
+    c = np.zeros(n_morceaux, dtype=np.int32)
+    for depart in range(0, len(datees), 20_000):
+        lot = datees[depart : depart + 20_000]
+        morceaux = np.concatenate([indices[indptr[i] : indptr[i + 1]] for i in lot])
+        dates = np.repeat(date_playlist[lot], np.diff(indptr)[lot])
+        somme += np.bincount(morceaux, weights=dates, minlength=n_morceaux)
+        c += np.bincount(morceaux, minlength=n_morceaux).astype(np.int32)
+    e1 = np.full(n_morceaux, np.nan, dtype=np.float32)
+    e1[c > 0] = (somme[c > 0] / c[c > 0]).astype(np.float32)
+    return e1, c
+
+
+def _secours_par_groupe(groupe: np.ndarray, e1: np.ndarray, c: np.ndarray) -> np.ndarray:
+    """Date moyenne des AUTRES morceaux du même groupe (album ou artiste), poids min(c, 20)."""
+    poids = np.minimum(c, 20).astype(np.float64)
+    valeur = np.where(c > 0, e1, 0).astype(np.float64)
+    connu = groupe >= 0
+    taille = int(groupe.max()) + 1 if connu.any() else 1
+    somme = np.bincount(groupe[connu], weights=(poids * valeur)[connu], minlength=taille)
+    total = np.bincount(groupe[connu], weights=poids[connu], minlength=taille)
+    resultat = np.full(len(groupe), np.nan, dtype=np.float32)
+    reste = total[groupe[connu]] - poids[connu]
+    num = somme[groupe[connu]] - (poids * valeur)[connu]
+    resultat[connu] = np.where(reste > 1e-9, num / np.where(reste > 1e-9, reste, 1), np.nan)
+    return resultat
+
+
+def secours(indptr, indices, e1, c, album, artiste, n_morceaux: int, lot: int = 100_000):
+    """Les voies de secours de chaque morceau, calculées SANS le morceau lui-même :
+    `album`, `artiste` (date moyenne des autres morceaux), `propagation` (date moyenne des
+    playlists qui le contiennent, la date d'une playlist étant la moyenne de e1 de ses autres
+    morceaux, poids c / (c + 2)) et `position` (place moyenne dans la playlist, 0 = début)."""
+    v = np.where(c > 0, c / (c + 2.0), 0.0).astype(np.float32)
+    ve = (v * np.where(c > 0, e1, 0)).astype(np.float32)
+    somme_dates = np.zeros(n_morceaux, dtype=np.float64)
+    nombre = np.zeros(n_morceaux, dtype=np.float64)
+    somme_positions = np.zeros(n_morceaux, dtype=np.float64)
+    occurrences = np.zeros(n_morceaux, dtype=np.float64)
+    n = len(indptr) - 1
+    for depart in range(0, n, lot):  # par blocs de playlists : mémoire bornée
+        fin = min(depart + lot, n)
+        a, b = int(indptr[depart]), int(indptr[fin])
+        if a == b:
+            continue
+        morceaux = np.asarray(indices[a:b])
+        longueurs = np.diff(indptr[depart : fin + 1]).astype(np.int64)
+        pleines = longueurs > 0
+        debuts = (indptr[depart:fin][pleines] - a).astype(np.int64)
+        s_p = np.add.reduceat(ve[morceaux].astype(np.float64), debuts)
+        v_p = np.add.reduceat(v[morceaux].astype(np.float64), debuts)
+        ligne = np.repeat(np.arange(int(pleines.sum())), longueurs[pleines])
+        reste = v_p[ligne] - v[morceaux]
+        date = (s_p[ligne] - ve[morceaux]) / np.where(reste > 1e-6, reste, 1)
+        ok = reste > 1e-6
+        somme_dates += np.bincount(morceaux[ok], weights=date[ok], minlength=n_morceaux)
+        nombre += np.bincount(morceaux[ok], minlength=n_morceaux)
+        rang = np.arange(len(morceaux)) - np.repeat(debuts, longueurs[pleines])
+        relatif = rang / np.maximum(np.repeat(longueurs[pleines], longueurs[pleines]) - 1, 1)
+        somme_positions += np.bincount(morceaux, weights=relatif, minlength=n_morceaux)
+        occurrences += np.bincount(morceaux, minlength=n_morceaux)
+    propagation = np.full(n_morceaux, np.nan, dtype=np.float32)
+    propagation[nombre > 0] = (somme_dates[nombre > 0] / nombre[nombre > 0]).astype(np.float32)
+    position = np.full(n_morceaux, np.nan, dtype=np.float32)
+    position[occurrences > 0] = somme_positions[occurrences > 0] / occurrences[occurrences > 0]
+    return {
+        "album": _secours_par_groupe(album, e1, c),
+        "artiste": _secours_par_groupe(artiste, e1, c),
+        "propagation": propagation,
+        "position": position,
+        "frequence": np.log1p(occurrences).astype(np.float32),
+    }
+
+
+def _variables(tranche, voies, vecteurs, echelles, pop, recence_) -> np.ndarray:
+    """Variables du modèle pour une tranche de morceaux : 128 nombres du vecteur + 7 autres."""
+    brut = np.asarray(vecteurs[tranche]).astype(np.float32)
+    brut[np.asarray(echelles[tranche]) == 0] = np.nan  # pas de vecteur : inconnu, pas zéro
+    rang = pop[tranche].astype(np.float32)
+    rang[rang == 0] = np.nan
+    autres = [
+        voies[n][tranche] for n in ("album", "artiste", "propagation", "frequence", "position")
+    ]
+    return np.column_stack([brut, *autres, rang, recence_[tranche]]).astype(np.float32)
+
+
+def epoque_d_une_vue(indptr, indices, date_playlist, socle, recence_, dire=print, graine=0):
+    """Indice d'époque E de tous les morceaux pour une vue, et un bilan d'erreur.
+
+    E = (c × e1 + 3 × a priori) / (c + 3). L'a priori vient d'un modèle d'arbres appris sur les
+    morceaux vus dans au moins 5 playlists datées ; un cinquième d'entre eux est mis de côté
+    pour mesurer l'erreur. Sans assez de morceaux datés : album, sinon playlists voisines,
+    sinon artiste.
+    """
+    import lightgbm as lgb
+
+    n = socle.n_morceaux
+    album = socle.morceaux["album"].to_numpy()
+    artiste = socle.morceaux["artiste"].to_numpy()
+    pop = socle.morceaux["popularity_rank"].to_numpy()
+    e1, c = indice_brut(indptr, indices, date_playlist, n)
+    voies = secours(indptr, indices, e1, c, album, artiste, n)
+    dire(f"e1 connu pour {int((c > 0).sum())} morceaux ; voies de secours calculées")
+    repli = np.where(np.isfinite(voies["album"]), voies["album"], voies["propagation"])
+    repli = np.where(np.isfinite(repli), repli, voies["artiste"]).astype(np.float32)
+    appris = np.flatnonzero(c >= MIN_APPRENTISSAGE)
+    bilan = {"morceaux_dates_par_les_titres": int((c > 0).sum()), "appris": int(len(appris))}
+    if len(appris) < 200:  # pas assez de playlists datées (données de synthèse) : repli simple
+        a_priori = repli
+    else:
+        rng = np.random.default_rng(graine)
+        cote = rng.random(len(appris)) < 0.2
+        x = _variables(appris, voies, socle.embeddings, socle.echelles, pop, recence_)
+        y = e1[appris]
+        reglages = {
+            "objective": "regression_l1",
+            "learning_rate": 0.06,
+            "num_leaves": 63,
+            "min_data_in_leaf": 20,
+            "feature_fraction": 0.8,
+            "verbose": -1,
+            "num_threads": 6,
+            "seed": graine,
+        }
+        modele = lgb.train(reglages, lgb.Dataset(x[~cote], y[~cote]), num_boost_round=500)
+        erreur = np.abs(modele.predict(x[cote]) - y[cote])
+        bilan |= {
+            "mis_de_cote": int(cote.sum()),
+            "erreur_mediane_ans": round(float(np.median(erreur)), 2),
+            "erreur_moyenne_ans": round(float(erreur.mean()), 2),
+            "correlation": round(float(np.corrcoef(modele.predict(x[cote]), y[cote])[0, 1]), 3),
+            "erreur_mediane_album_seul": round(
+                float(np.nanmedian(np.abs(voies["album"][appris][cote] - y[cote]))), 2
+            ),
+        }
+        del x
+        dire(
+            f"modèle appris sur {int((~cote).sum())} morceaux ; erreur médiane sur "
+            f"{int(cote.sum())} "
+            f"morceaux mis de côté : {bilan['erreur_mediane_ans']} an"
+        )
+        a_priori = np.empty(n, dtype=np.float32)
+        for depart in range(0, n, 400_000):  # le vecteur Deezer se lit par blocs
+            tranche = np.arange(depart, min(depart + 400_000, n))
+            a_priori[tranche] = modele.predict(
+                _variables(tranche, voies, socle.embeddings, socle.echelles, pop, recence_)
+            )
+    e = (c * np.where(c > 0, e1, 0) + POIDS_A_PRIORI * a_priori) / (c + POIDS_A_PRIORI)
+    e = np.where(np.isfinite(a_priori), e, np.where(c > 0, e1, np.nan)).astype(np.float32)
+    bilan["part_des_morceaux_dates"] = round(float(np.isfinite(e).mean()), 4)
+    return e, bilan
+
+
+def construire_epoque(data: Path | None = None, dire=print) -> dict:
+    """Ajoute `epoque_validation` et `epoque_test` (float32, année décimale) à `annee.parquet`."""
+    import polars as pl
+
+    from banc import cache
+
+    socle = cache.charger(data)
+    dates = np.array(
+        [date_du_titre(t) for t in socle.playlists["title"].to_list()], dtype=np.float32
+    )
+    vue = cache.charger_generateurs(data)
+    recence_ = socle.recence
+    bilans = {}
+    colonnes = {}
+    for nom, indptr, indices, dates_vue in (
+        ("validation", vue.indptr, vue.indices, np.where(np.asarray(vue.titre_visible), dates, 0)),
+        ("test", socle.train_indptr, socle.train_indices, dates),
+    ):
+        dire(f"--- vue « {nom} » : {int((dates_vue > 0).sum())} playlists datées")
+        colonnes[f"epoque_{nom}"], bilans[nom] = epoque_d_une_vue(
+            np.asarray(indptr),
+            np.asarray(indices),
+            dates_vue.astype(np.float32),
+            socle,
+            recence_[f"recence_{nom}"].to_numpy(),
+            dire,
+        )
+    table = socle.annee.drop(["epoque_validation", "epoque_test"], strict=False)
+    table.with_columns([pl.Series(k, v) for k, v in colonnes.items()]).write_parquet(
+        socle.dossier / "annee.parquet", compression="zstd"
+    )
+    return bilans
+
+
+# --------------------------------------------------------------------------------------
+# Les variables par morceau d'une vue donnée (pour les plis B2a, B2b...)
+# --------------------------------------------------------------------------------------
+
+
+def colonnes_de_vue(decoupe: str, data: Path | None = None, avec_epoque: bool = True, dire=print):
+    """Recalcule, sur la vue d'un pli, les variables par morceau qui dépendent de la vue, et les
+    écrit dans `cache/par_vue/<decoupe>.parquet` (ligne i = morceau i).
+
+    Pour un pli, les colonnes `*_validation` (calculées sur la vue commune, qui contient les
+    playlists du pli ENTIÈRES) seraient une fuite : la fréquence, la part de la version, la
+    récence et l'époque d'un morceau caché y comptent la playlist elle-même.
+    Colonnes : `nb_playlists` (int32), `part_version`, `recence`, `epoque` (float32).
+    """
+    import polars as pl
+
+    from banc import cache, oeuvres
+
+    socle = cache.charger(data)
+    vue = cache.charger_generateurs(data, decoupe=decoupe)
+    comptes = vue.nb_playlists_par_morceau()
+    pop = socle.morceaux["popularity_rank"].to_numpy()
+    colonnes = {"nb_playlists": comptes.astype(np.int32), "recence": recence(pop, comptes)}
+    chemin_oeuvres = cache.dossier_cache(data) / "oeuvres.parquet"
+    if chemin_oeuvres.exists():
+        oeuvre = pl.read_parquet(chemin_oeuvres, columns=["oeuvre"])["oeuvre"].to_numpy()
+        colonnes["part_version"] = oeuvres.parts(oeuvre, comptes)
+    if avec_epoque:
+        dates = np.array(
+            [date_du_titre(t) for t in socle.playlists["title"].to_list()], dtype=np.float32
+        )
+        dates = np.where(np.asarray(vue.titre_visible), dates, 0).astype(np.float32)
+        colonnes["epoque"], bilan = epoque_d_une_vue(
+            np.asarray(vue.indptr), np.asarray(vue.indices), dates, socle, colonnes["recence"], dire
+        )
+        dire(f"{decoupe} : époque, {bilan}")
+    sortie = cache.dossier_cache(data) / "par_vue"
+    sortie.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(colonnes).write_parquet(sortie / f"{decoupe}.parquet", compression="zstd")
+    return {
+        "decoupe": decoupe,
+        "colonnes": list(colonnes),
+        "occurrences_de_la_vue": int(comptes.sum()),
     }
 
 
@@ -373,6 +651,33 @@ if __name__ == "__main__":
             print(construire_audio())
     elif quoi == "annee":
         print(construire_annee())
+    elif quoi == "epoque":
+        from banc import ressources
+        from banc.journal import memoire_max_mo
+
+        with ressources.reserver(
+            "lourd",
+            2.5,
+            "époque étendue à tout le catalogue",
+            "socle",
+            attendre_s=3600,
+            marge_go=0.4,
+        ):
+            bilan = construire_epoque()
+        print(bilan, "pic", round(memoire_max_mo()), "Mo")
+    elif quoi == "par_vue":
+        from banc import ressources
+
+        for nom in sys.argv[2:]:
+            with ressources.reserver(
+                "lourd",
+                2.5,
+                f"variables par morceau de la vue {nom}",
+                "socle",
+                attendre_s=3600,
+                marge_go=0.4,
+            ):
+                print(colonnes_de_vue(nom))
     elif quoi == "tables":
         print(ecrire_tables_audio())
     else:

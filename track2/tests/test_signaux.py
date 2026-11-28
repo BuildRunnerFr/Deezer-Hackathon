@@ -139,3 +139,71 @@ def test_annee_ecrite_dans_le_cache(data_complet):  # noqa: F811
     assert (
         resume["playlists_a_annee"] == 0 and (table["annee_test"] == -1).all()
     )  # titres sans année
+
+
+@pytest.mark.parametrize(
+    ("titre", "attendu"),
+    [
+        ("été 2021", 2021.0),
+        ("top 2019", 2019.0),
+        ("années 80", 1984.5),
+        ("anos 90", 1994.5),
+        ("80s rock", 1984.5),
+        ("2000's", 2004.5),
+        ("1980", 1984.5),  # un nombre rond avant 2010 désigne une décennie
+        ("2010", 2010.0),
+        ("soirée", 0.0),
+        ("2019-2020", 0.0),
+        ("rétro 2029", 0.0),
+        (None, 0.0),
+    ],
+)
+def test_date_du_titre(titre, attendu):
+    assert signaux.date_du_titre(titre) == attendu
+
+
+def test_indice_brut_et_voies_de_secours_sans_le_morceau():
+    # 4 playlists datées 2010, 2012, 2020 et une sans date.
+    listes = [[0, 1, 2], [0, 1, 3], [4, 5], [0, 4, 6]]
+    dates = np.array([2010, 2012, 2020, 0], dtype=np.float32)
+    indptr = np.concatenate([[0], np.cumsum([len(x) for x in listes])])
+    indices = np.concatenate(listes)
+    e1, c = signaux.indice_brut(indptr, indices, dates, 8)
+    assert c.tolist() == [2, 2, 1, 1, 1, 1, 0, 0]
+    assert e1[:6].tolist() == [2011, 2011, 2010, 2012, 2020, 2020] and np.isnan(e1[6])
+    album = np.array([0, 0, 0, 1, 2, 2, -1, 0])
+    artiste = np.array([0, 0, 0, 0, 1, 1, 1, -1])
+    voies = signaux.secours(indptr, indices, e1, c, album, artiste, 8)
+    # Album 0 = morceaux 0, 1, 2 (poids 2, 2, 1) : pour le morceau 0, il reste 1 et 2.
+    assert voies["album"][0] == pytest.approx((2 * 2011 + 1 * 2010) / 3)
+    assert voies["album"][7] == pytest.approx(
+        (2 * 2011 + 2 * 2011 + 2010) / 5
+    )  # jamais vu : tout l'album
+    assert np.isnan(voies["album"][3]) and np.isnan(
+        voies["album"][6]
+    )  # seul dans son album, ou sans album
+    assert voies["artiste"][6] == pytest.approx(2020)  # artiste 1 = morceaux 4 et 5
+    # Propagation du morceau 6 : sa seule playlist contient 0 (poids 2/4) et 4 (poids 1/3).
+    attendu = (0.5 * 2011 + (1 / 3) * 2020) / (0.5 + 1 / 3)
+    assert voies["propagation"][6] == pytest.approx(attendu, rel=1e-6)
+    # Le morceau 2 n'est que dans la playlist 0 : sa date vient des AUTRES (0 et 1).
+    assert voies["propagation"][2] == pytest.approx(2011)
+    assert voies["position"][0] == pytest.approx(0.0) and voies["position"][6] == pytest.approx(1.0)
+    assert np.isnan(voies["propagation"][7]) and np.isnan(voies["position"][7])
+
+
+def test_epoque_ecrite_dans_le_cache(data_complet):  # noqa: F811
+    """Données de synthèse : aucun titre daté, donc aucune époque, mais la table reste lisible."""
+    data, _ = data_complet
+    masquage.figer_decoupe(data, masquage.regle_uniforme("essai", 35), {"B": 60, "V": 30, "V2": 20})
+    signaux.construire_recence(data)
+    signaux.construire_annee(data)
+    cache.charger(data)  # relit le socle après écriture
+    bilans = signaux.construire_epoque(data, dire=lambda _: None)
+    table = cache.charger(data).annee
+    assert {"epoque_validation", "epoque_test", "annee_test"} <= set(table.columns)
+    assert table["epoque_test"].dtype.is_float() and table.height == cache.charger(data).n_morceaux
+    assert bilans["test"]["appris"] == 0 and bilans["test"]["part_des_morceaux_dates"] == 0
+    # Relancer ne duplique pas les colonnes.
+    signaux.construire_epoque(data, dire=lambda _: None)
+    assert cache.charger(data).annee.columns.count("epoque_test") == 1

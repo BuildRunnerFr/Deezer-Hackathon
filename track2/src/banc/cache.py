@@ -43,7 +43,7 @@ from banc import donnees
 
 VERSION = 1
 NOMS_DECOUPES = ("B", "V", "V2")
-ROLES = {"A": 0, "B": 1, "V": 2, "V2": 3, "ecartee": -1}
+ROLES = {"A": 0, "B": 1, "V": 2, "V2": 3, "pli": 4, "ecartee": -1}
 LOT_PLAYLISTS = 50_000  # playlists lues à la fois (borne la mémoire de la construction)
 
 
@@ -176,9 +176,10 @@ class Socle:
 
     @cached_property
     def annee(self):
-        """Table polars, ligne i = morceau i : annee_validation, annee_test (int16, -1 =
-        inconnue), directe_validation, directe_test (faux = héritée de l'album).
-        Voir `banc.signaux`."""
+        """Table polars, ligne i = morceau i : epoque_validation, epoque_test (float32, année
+        décimale estimée pour tout le catalogue : celle à utiliser), et l'estimation simple
+        annee_validation, annee_test (int16, -1 = inconnue) avec directe_validation,
+        directe_test (faux = héritée de l'album). Voir `banc.signaux`."""
         import polars as pl
 
         return pl.read_parquet(self.dossier / "annee.parquet")
@@ -337,12 +338,16 @@ class Decoupe:
 
 
 def charger_decoupe(nom: str, data: Path | None = None, version: int | None = None) -> Decoupe:
-    """Charge B (reclasseur), V (réglages) ou V2 (contrôle final, à ne regarder qu'à la fin)."""
+    """Charge B (reclasseur), V (réglages), V2 (contrôle final, à ne regarder qu'à la fin) ou
+    un pli supplémentaire du reclasseur (« B2a », « B2b »... : voir `masquage.figer_plis`)."""
     import polars as pl
 
-    if nom not in NOMS_DECOUPES:
-        raise ValueError(f"Découpe inconnue : {nom!r} (attendu : {NOMS_DECOUPES})")
     dossier = dossier_decoupe(data, version)
+    if nom not in NOMS_DECOUPES and not (dossier / f"{nom}.parquet").exists():
+        raise ValueError(
+            f"Découpe inconnue : {nom!r} (attendu : {NOMS_DECOUPES}, ou un pli écrit par "
+            "`python -m banc.masquage --decoupe B2`)"
+        )
     table = pl.read_parquet(dossier / f"{nom}.parquet")
     return Decoupe(
         nom,
@@ -385,7 +390,18 @@ class Generateurs:
         return np.bincount(self.indices, minlength=self.n_morceaux)
 
 
-def charger_generateurs(data: Path | None = None, version: int | None = None) -> Generateurs:
+def charger_generateurs(
+    data: Path | None = None, version: int | None = None, decoupe: str | None = None
+) -> Generateurs:
+    """Ce que les sources ont le droit de lire pour une découpe de validation.
+
+    `decoupe` absent, « B », « V » ou « V2 » : la vue commune (A entier + parties visibles de B,
+    V, V2). Un pli (« B2a »...) : SA vue, tout l'entraînement moins les seuls morceaux cachés de
+    ce pli, construite à la demande (2 à 5 s) puis gardée en mémoire. Les lignes du pli y ont le
+    rôle `ROLES["pli"]`, toutes les autres le rôle 0 (entières).
+    """
+    if decoupe is not None and decoupe not in NOMS_DECOUPES:
+        return _vue_d_un_pli(decoupe, data, version)
     dossier = dossier_decoupe(data, version)
     infos = json.loads((dossier_cache(data) / "socle.json").read_text(encoding="utf-8"))
     return Generateurs(
@@ -395,6 +411,50 @@ def charger_generateurs(data: Path | None = None, version: int | None = None) ->
         _mappe(dossier / "titre_visible.npy"),
         infos["n_morceaux"],
     )
+
+
+_VUES_DES_PLIS: dict = {}
+
+
+def _vue_d_un_pli(nom: str, data: Path | None = None, version: int | None = None) -> Generateurs:
+    cle = (
+        str(_data_impose(data)),
+        version or (None if _data_impose(data) else version_decoupe()),
+        nom,
+    )
+    if cle in _VUES_DES_PLIS:
+        return _VUES_DES_PLIS[cle]
+    socle = charger(data)
+    pli = charger_decoupe(nom, data, version)
+    indptr = np.asarray(socle.train_indptr)
+    indices = np.asarray(socle.train_indices)
+    visibles_indptr, visibles = np.asarray(pli.visibles_indptr), np.asarray(pli.visibles_indices)
+    garde = np.ones(len(indices), dtype=bool)
+    for k, ligne in enumerate(np.asarray(pli.lignes)):
+        debut, fin = int(indptr[ligne]), int(indptr[ligne + 1])
+        # Morceaux distincts dans une playlist : garder ceux qui sont visibles, dans leur ordre.
+        garde[debut:fin] = np.isin(
+            indices[debut:fin], visibles[visibles_indptr[k] : visibles_indptr[k + 1]]
+        )
+    longueurs = np.diff(indptr).copy()
+    longueurs[pli.lignes] = np.diff(visibles_indptr)
+    nouvel_indptr = np.concatenate([[0], np.cumsum(longueurs)]).astype(indptr.dtype)
+    role = np.zeros(len(longueurs), dtype=np.int8)
+    role[pli.lignes] = ROLES["pli"]
+    titre_visible = np.ones(len(longueurs), dtype=bool)
+    titre_visible[pli.lignes] = np.array([t is not None for t in pli.titre])
+    vue = Generateurs(nouvel_indptr, indices[garde], role, titre_visible, socle.n_morceaux)
+    _VUES_DES_PLIS.clear()  # une vue à la fois en mémoire (250 Mo)
+    _VUES_DES_PLIS[cle] = vue
+    return vue
+
+
+def plis(prefixe: str = "B2", data: Path | None = None, version: int | None = None) -> list[str]:
+    """Noms des plis écrits sous ce préfixe (lus dans `<prefixe>.json`), [] s'il n'y en a pas."""
+    chemin = dossier_decoupe(data, version) / f"{prefixe}.json"
+    if not chemin.exists():
+        return []
+    return json.loads(chemin.read_text(encoding="utf-8"))["plis"]
 
 
 # --------------------------------------------------------------------------------------

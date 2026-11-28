@@ -298,6 +298,186 @@ def figer_decoupe(
     return resume
 
 
+# --------------------------------------------------------------------------------------
+# Plis supplémentaires pour entraîner le reclasseur (B2a, B2b...), reproductibles partout
+# --------------------------------------------------------------------------------------
+# Chaque pli = 60 000 playlists de A masquées comme le test, avec SA PROPRE VUE : tout
+# l'entraînement moins les seuls morceaux cachés de ce pli (6,3 % des occurrences en moins).
+# Une seule vue pour 240 000 playlists en ôterait 25 % : les variables (fréquences, scores
+# bruts) ne ressembleraient plus à celles de V ni du test. Le tirage ne dépend que des
+# identifiants Deezer et d'un sel (hachage BLAKE2b), jamais de l'ordre des lignes ni de la
+# version de numpy : un Mac qui a le même socle obtient exactement les mêmes plis.
+
+SEL_PLIS = "B2-v1"
+TAILLE_PLI = 60_000
+LETTRES = "abcdefghij"
+
+
+def empreintes_texte(textes, sel: str) -> np.ndarray:
+    """Empreinte 64 bits de chaque texte (BLAKE2b salé) : un ordre « au hasard » reproductible."""
+    import hashlib
+
+    sel_octets = sel.encode("utf-8")
+    sortie = np.empty(len(textes), dtype=np.uint64)
+    for i, texte in enumerate(textes):
+        condense = hashlib.blake2b(texte.encode("utf-8"), digest_size=8, key=sel_octets)
+        sortie[i] = int.from_bytes(condense.digest(), "little")
+    return sortie
+
+
+def noms_des_plis(prefixe: str, n_plis: int) -> list[str]:
+    return [f"{prefixe}{LETTRES[k]}" for k in range(n_plis)]
+
+
+def tirer_plis(playlist_id, longueurs, a_un_titre, libres, regle, n_plis, taille, sel=SEL_PLIS):
+    """Choisit les playlists de chaque pli et leur scénario, parmi les playlists `libres`.
+
+    Pour chaque scénario (les plus rares d'abord) puis chaque pli, on prend les playlists
+    éligibles encore libres qui ont les plus petites empreintes de CE scénario. Renvoie
+    `[(lignes, numéros de scénario), ...]`, un couple par pli, lignes non triées.
+    """
+    identifiants = list(playlist_id)
+    cle = empreintes_texte(identifiants, sel)
+    # Une empreinte PAR SCÉNARIO : si tous partageaient la même, le premier scénario servi
+    # (« 25 au hasard », réservé aux playlists longues) viderait les petites empreintes de leurs
+    # playlists longues, et les premiers plis recevraient des playlists plus courtes.
+    ordres = [
+        np.argsort(empreintes_texte(identifiants, f"{sel}|{scenario.nom}"), kind="stable")
+        for scenario in SCENARIOS
+    ]
+    libre = np.asarray(libres, dtype=bool).copy()
+    eligibles = []
+    for scenario in SCENARIOS:
+        minimum, maximum = regle.bornes[scenario.nom]
+        minimum = max(minimum, scenario.nb_visibles + 1)
+        ok = (longueurs >= minimum) & (longueurs <= maximum)
+        if scenario.avec_titre and regle.titre_requis:
+            ok &= a_un_titre
+        eligibles.append(ok)
+    ordre_scenarios = np.argsort([int((e & libre).sum()) for e in eligibles], kind="stable")
+    plis = [([], []) for _ in range(n_plis)]
+    for numero in ordre_scenarios:
+        besoin = repartir(taille)[numero]
+        for k in range(n_plis):
+            ordre = ordres[numero]
+            rangee = ordre[(eligibles[numero] & libre)[ordre]][:besoin]
+            if len(rangee) < besoin:
+                raise ValueError(
+                    f"{len(rangee)} playlists libres éligibles pour {SCENARIOS[numero].nom}, "
+                    f"{besoin} demandées pour le pli {k}."
+                )
+            libre[rangee] = False
+            plis[k][0].append(rangee)
+            plis[k][1].append(np.full(besoin, numero, dtype=np.int8))
+    return [(np.concatenate(lignes), np.concatenate(numeros)) for lignes, numeros in plis], cle
+
+
+def masquer_par_empreinte(morceaux: np.ndarray, scenario: Scenario, playlist_id: str, sel: str):
+    """Comme `masquer`, mais les 25 positions « au hasard » sont celles des plus petites
+    empreintes de « identifiant:position » : reproductible sans générateur aléatoire."""
+    if scenario.hasard:
+        positions = [f"{playlist_id}:{j}" for j in range(len(morceaux))]
+        choisis = np.sort(
+            np.argsort(empreintes_texte(positions, sel), kind="stable")[: scenario.nb_visibles]
+        )
+        garde = np.ones(len(morceaux), dtype=bool)
+        garde[choisis] = False
+        return morceaux[choisis], morceaux[garde]
+    return morceaux[: scenario.nb_visibles], morceaux[scenario.nb_visibles :]
+
+
+def _empreinte_fichiers(dossier, noms: list[str]) -> str:
+    """sha256 court du contenu des plis (tableaux, pas l'encodage Parquet) : même résultat
+    sur toute machine qui a le même socle."""
+    import hashlib
+
+    import polars as pl
+
+    h = hashlib.sha256()
+    for nom in noms:
+        table = pl.read_parquet(dossier / f"{nom}.parquet")
+        h.update(nom.encode())
+        h.update("\n".join(table["playlist_id"].to_list()).encode())
+        h.update("\n".join(table["scenario"].to_list()).encode())
+        for partie in ("visibles", "masques"):
+            for tableau in ("indptr", "indices"):
+                h.update(np.load(dossier / f"{nom}_{partie}_{tableau}.npy").astype("<i8").tobytes())
+    return h.hexdigest()[:16]
+
+
+def figer_plis(
+    prefixe: str = "B2",
+    n_plis: int = 4,
+    taille: int = TAILLE_PLI,
+    data=None,
+    regle: Regle | None = None,
+    sel: str = SEL_PLIS,
+    version: int | None = None,
+) -> dict:
+    """Écrit les plis `B2a`, `B2b`... dans le dossier de la découpe en vigueur, à côté de B, V,
+    V2, sans rien y changer. Les playlists sont prises dans A (rôle 0 de la vue actuelle).
+
+    Chaque pli a le format de B (`cache.charger_decoupe("B2a")`) ; sa vue se construit à la
+    demande (`cache.charger_generateurs(decoupe="B2a")`). Renvoie un résumé, aussi écrit dans
+    `<prefixe>.json`, avec l'empreinte des plis.
+    """
+    import json
+
+    import polars as pl
+
+    from banc import cache
+
+    regle = regle or REGLE_RETENUE
+    socle = cache.charger(data)
+    dossier = cache.dossier_decoupe(data, version)
+    indptr, indices = np.asarray(socle.train_indptr), np.asarray(socle.train_indices)
+    longueurs = np.diff(indptr)
+    titres = socle.playlists["title"].to_numpy()
+    ids = socle.playlists["playlist_id"].to_numpy()
+    a_un_titre = np.array([t is not None and t.strip() != "" for t in titres])
+    libres = np.asarray(cache.charger_generateurs(data, version).role) == cache.ROLES["A"]
+    tirage, cle = tirer_plis(ids, longueurs, a_un_titre, libres, regle, n_plis, taille, sel)
+    nb_albums = socle.playlists["nb_distinct_albums"].to_numpy()
+    noms = noms_des_plis(prefixe, n_plis)
+    resume = {"prefixe": prefixe, "plis": noms, "regle": regle.nom, "sel": sel, "jeux": {}}
+    for nom, (lignes, numeros) in zip(noms, tirage, strict=True):
+        ordre = np.lexsort((cle[lignes], nb_albums[lignes]))  # comme le test : par albums
+        lignes, numeros = lignes[ordre], numeros[ordre]
+        visibles, masques = [], []
+        for ligne, numero in zip(lignes, numeros, strict=True):
+            morceaux = indices[indptr[ligne] : indptr[ligne + 1]]
+            vus, caches = masquer_par_empreinte(morceaux, SCENARIOS[numero], ids[ligne], sel)
+            visibles.append(vus)
+            masques.append(caches)
+        _ecrire_csr(dossier, f"{nom}_visibles", visibles)
+        _ecrire_csr(dossier, f"{nom}_masques", masques)
+        avec_titre = np.array([SCENARIOS[n].avec_titre for n in numeros])
+        nb_masques = np.array([len(x) for x in masques])
+        pl.DataFrame(
+            {
+                "ligne": lignes.astype(np.int32),
+                "playlist_id": ids[lignes],
+                "scenario": [SCENARIOS[n].nom for n in numeros],
+                "titre": np.where(avec_titre, titres[lignes], None).tolist(),
+                "nb_visibles": [len(x) for x in visibles],
+                "nb_masques": nb_masques,
+                "rang_relatif": (np.arange(len(lignes)) + 0.5) / len(lignes),
+            },
+            schema_overrides={"titre": pl.String},
+        ).write_parquet(dossier / f"{nom}.parquet")
+        resume["jeux"][nom] = {
+            "playlists": len(lignes),
+            "masques": int(nb_masques.sum()),
+            "part_des_occurrences_cachees": round(float(nb_masques.sum() / len(indices)), 4),
+            "masques_mediane": float(np.median(nb_masques)),
+        }
+    resume["empreinte"] = _empreinte_fichiers(dossier, noms)
+    (dossier / f"{prefixe}.json").write_text(
+        json.dumps(resume, indent=1, ensure_ascii=False), encoding="utf-8"
+    )
+    return resume
+
+
 # Règle appliquée à la découpe figée : au moins 20 morceaux pour les cinq scénarios à 10 graines
 # au plus (même vivier pour les cinq), au moins 35 pour « 25 au hasard ». C'est la règle qui
 # reproduit le mieux le fichier de test une fois le train trié par nombre d'albums distincts
@@ -309,11 +489,26 @@ REGLE_RETENUE = Regle(
 
 
 if __name__ == "__main__":
+    import argparse
     import json
 
     from banc import cache
 
-    print(json.dumps(figer_decoupe(), indent=1, ensure_ascii=False))
+    parseur = argparse.ArgumentParser(
+        prog="python -m banc.masquage",
+        description="Sans option : écrit la découpe B / V / V2 et sa vue. Avec --decoupe B2 : "
+        "écrit seulement les plis B2a, B2b... (B, V, V2 et la vue actuelle ne changent pas).",
+    )
+    parseur.add_argument("--decoupe", help="préfixe des plis à écrire, par exemple B2")
+    parseur.add_argument("--plis", type=int, default=4, help="nombre de plis (4 par défaut)")
+    parseur.add_argument("--taille", type=int, default=TAILLE_PLI, help="playlists par pli")
+    parseur.add_argument("--sel", default=SEL_PLIS, help="sel du hachage (même sel = mêmes plis)")
+    options = parseur.parse_args()
+    if options.decoupe:
+        bilan = figer_plis(options.decoupe, options.plis, options.taille, sel=options.sel)
+    else:
+        bilan = figer_decoupe()
+    print(json.dumps(bilan, indent=1, ensure_ascii=False))
     for nom, taille in cache.tailles():
         if nom.startswith("decoupe/"):
             print(f"{taille:10.1f} Mo  {nom}")

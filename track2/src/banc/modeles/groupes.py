@@ -66,7 +66,11 @@ class Groupes:
             pop = self.pop.copy()
             if r.poids_externe and self.externe is not None:
                 pop = pop + r.poids_externe * self.externe
-            morceaux = np.flatnonzero((self.groupe >= 0) & (pop > 0))
+            # Seulement des morceaux VUS dans la vue (compte ≥ 1). En validation, un morceau de
+            # compte 0 n'existe que parce qu'il est caché dans une playlist masquée : le
+            # proposer serait une fuite (41 % de cachés parmi eux sur V). La popularité externe
+            # ne sert qu'à départager des morceaux déjà vus.
+            morceaux = np.flatnonzero((self.groupe >= 0) & (self.pop > 0))
             groupes = self.groupe[morceaux]
             ordre = np.lexsort((morceaux, -pop[morceaux], groupes))
             morceaux, groupes = morceaux[ordre], groupes[ordre]
@@ -134,6 +138,23 @@ class Groupes:
                 shape=(n, len(utiles)),
             )
             poids = (poids + r.beta * (reduit @ s)).tocsr()
+        return self.depuis_poids(poids, visibles_indptr, visibles_indices, r, n_candidats, lot)
+
+    def depuis_poids(
+        self,
+        poids: sparse.csr_matrix,
+        visibles_indptr,
+        visibles_indices,
+        reglages: Reglages | None = None,
+        n_candidats: int = 300,
+        lot: int = 2000,
+    ):
+        """Candidats à partir d'un poids par (playlist, groupe) donné d'avance, par exemple le
+        vote des playlists voisines : score(m) = poids(groupe de m) · (pop_m / pop max)^eta,
+        `top` morceaux par groupe, morceaux vus dans la vue seulement, visibles retirés."""
+        r = reglages or Reglages()
+        indptr = np.asarray(visibles_indptr, dtype=np.int64)
+        n = len(indptr) - 1
         tete = self._tete(r)
         marge = int(np.diff(indptr).max()) if n else 0
         sorties = []
