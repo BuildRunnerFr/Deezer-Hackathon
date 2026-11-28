@@ -165,3 +165,113 @@ export function draw(c, P, view, now, h) {
   if (!P.story) card(c, h, s, ease(phase(t, 0.8, 1)));
   return t < 1;
 }
+
+// ---------- story animée (gif 9:16 qui boucle) ----------
+// Une image de la boucle, dessinée dans un cadre de 1080 × 1920 (l'appelant met le contexte à l'échelle) : sur le fond de la
+// marque, la galaxie en poussière, ma constellation qui se trace trait par trait d'artiste en artiste (les pochettes
+// grossissent à leur tour, taille selon l'écoute), puis le nom « La Rap-Jazz » et un chiffre, et tout s'efface pour reboucler.
+
+export const STORY_LOOP_S = 5.5;
+const SW = 1080, SH = 1920, ZONE = { x0: 80, x1: 1000, y0: 360, y1: 1240 };
+const STORY_STARS = 7;
+const easeBack = (t) => { const k = 1.70158; return 1 + (k + 1) * (t - 1) ** 3 + k * (t - 1) ** 2; };
+
+/** Mise en page de la story, une fois par modèle : étoiles placées et écartées, ordre de tracé, poussière de galaxie. */
+function storyLayout(model, h) {
+  if (model._gs) return model._gs;
+  const s = sign(model, h.data), N = h.N;
+  const stars = s.stars.slice(0, STORY_STARS), wmax = Math.max(...stars.map((i) => model.w?.get(i) || 1));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const i of stars) { x0 = Math.min(x0, N[i].x); x1 = Math.max(x1, N[i].x); y0 = Math.min(y0, N[i].y); y1 = Math.max(y1, N[i].y); }
+  const pad = 150, z = Math.min((ZONE.x1 - ZONE.x0 - 2 * pad) / Math.max(1, x1 - x0), (ZONE.y1 - ZONE.y0 - 2 * pad) / Math.max(1, y1 - y0));
+  const cx = (ZONE.x0 + ZONE.x1) / 2, cy = (ZONE.y0 + ZONE.y1) / 2, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  const P = (x, y) => [cx + (x - mx) * z, cy + (y - my) * z];
+  // pochettes : de 130 à 240 px selon l'écoute, écartées sans quitter la zone (la figure garde sa forme)
+  const pts = stars.map((i) => { const [x, y] = P(N[i].x, N[i].y); return { i, x, y, s: 130 + 110 * ((model.w?.get(i) || 1) / wmax) }; });
+  for (let it = 0; it < 200; it++) {
+    for (let a = 0; a < pts.length; a++) for (let b = a + 1; b < pts.length; b++) {
+      const A = pts[a], B = pts[b], need = (A.s + B.s) / 2 + 95; // de la place pour le trait et le nom
+      let dx = B.x - A.x, dy = B.y - A.y; const d = Math.hypot(dx, dy);
+      if (d < need) { if (d < 0.02) { dx = 1; dy = 0.3; } const m = (need - d) / 2 / (Math.hypot(dx, dy) || 1); A.x -= dx * m; A.y -= dy * m; B.x += dx * m; B.y += dy * m; }
+    }
+    for (const p of pts) { p.x = Math.max(ZONE.x0 + p.s / 2, Math.min(ZONE.x1 - p.s / 2, p.x)); p.y = Math.max(ZONE.y0 + p.s / 2, Math.min(ZONE.y1 - p.s / 2 - 40, p.y)); }
+  }
+  // ordre de tracé : en largeur depuis l'artiste le plus écouté, le long de l'arbre couvrant
+  const edges = tree(N, stars), seen = new Set([stars[0]]), order = [];
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [a, b] of edges) {
+      const [p, q] = seen.has(a) && !seen.has(b) ? [a, b] : seen.has(b) && !seen.has(a) ? [b, a] : [null, null];
+      if (p !== null) { seen.add(q); order.push([p, q]); grew = true; }
+    }
+  }
+  const at = new Map(pts.map((p) => [p.i, p]));
+  // poussière : les artistes de la carte autour, au même cadrage
+  const dust = [];
+  for (let k = 0; k < N.length; k++) { const [x, y] = P(N[k].x, N[k].y); if (x > -20 && x < SW + 20 && y > 330 && y < 1340) dust.push(x, y); }
+  return (model._gs = { s, stars, at, order, dust: Float32Array.from(dust) });
+}
+
+/**
+ * Dessine l'image de la story à l'instant t (secondes, bouclé sur STORY_LOOP_S) dans un cadre 1080 × 1920.
+ * @param {CanvasRenderingContext2D} c contexte déjà mis à l'échelle du cadre
+ * @param {any} model modèle de goûts (buildPerso)
+ * @param {{ N: any[], data: any, colors: any, fonts: any, hexA: Function, cover: (i: number) => any, logo?: any }} h
+ * @param {number} t
+ */
+export function storyFrame(c, model, h, t) {
+  const L = storyLayout(model, h), { colors, fonts } = h;
+  const UI = `${fonts.ui}, system-ui, sans-serif`, TITLE = `${fonts.title}, "Arial Narrow", sans-serif`;
+  t = ((t % STORY_LOOP_S) + STORY_LOOP_S) % STORY_LOOP_S;
+  const out = 1 - phase(t, 4.8, 5.4); // tout s'efface à la fin : la dernière image rejoint la première
+  // fond de la marque et lueur violette, fixes (un gif ne garde que ce qui change d'une image à l'autre)
+  c.fillStyle = colors.bg; c.fillRect(0, 0, SW, SH);
+  const g = c.createRadialGradient(SW / 2, 830, 60, SW / 2, 830, 900);
+  g.addColorStop(0, h.hexA(colors.purple, 0.24)); g.addColorStop(1, h.hexA(colors.purple, 0));
+  c.fillStyle = g; c.fillRect(0, 0, SW, SH);
+  // la galaxie en poussière
+  c.fillStyle = 'rgba(255,255,255,0.22)';
+  for (let k = 0; k < L.dust.length; k += 2) c.fillRect(L.dust[k] - 1.5, L.dust[k + 1] - 1.5, 3, 3);
+  // logo et surtitre
+  if (h.logo) { const lh = 64; c.drawImage(h.logo, 72, 150, (h.logo.width / h.logo.height) * lh, lh); }
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.font = `700 30px ${UI}`; c.letterSpacing = '6px'; c.fillStyle = colors.purple300; c.fillText('MA CONSTELLATION MUSICALE', 72, 300); c.letterSpacing = '0px';
+  // calendrier : première pochette à 0,3 s, puis un trait de 0,32 s et une pochette par artiste
+  const T0 = 0.3, STEP = 0.32, pop = (t0) => clamp01((t - t0) / 0.38);
+  const born = new Map([[L.stars[0], T0]]);
+  L.order.forEach(([, q], k) => born.set(q, T0 + 0.25 + (k + 1) * STEP));
+  // traits
+  c.save(); c.lineCap = 'round'; c.globalAlpha = out;
+  L.order.forEach(([p, q], k) => {
+    const t0 = T0 + 0.25 + k * STEP, f = ease(clamp01((t - t0) / STEP)); if (f <= 0) return;
+    const A = L.at.get(p), B = L.at.get(q), xe = A.x + (B.x - A.x) * f, ye = A.y + (B.y - A.y) * f;
+    for (const [lw, col] of [[18, h.hexA(colors.purple, 0.35)], [5, colors.purple300]]) { c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.moveTo(A.x, A.y); c.lineTo(xe, ye); c.stroke(); }
+  });
+  c.restore();
+  // pochettes, la plus écoutée par-dessus, puis leurs noms au-dessus de toutes les pochettes
+  for (let k = L.stars.length - 1; k >= 0; k--) {
+    const i = L.stars[k], p = L.at.get(i), e = pop(born.get(i)); if (e <= 0) continue;
+    coverStar(c, h.cover(i), p.x, p.y, p.s * easeBack(e), k === 0 ? colors.acid : colors.purple, 40, Math.min(1, e * 2) * out);
+  }
+  c.save(); c.font = `700 32px ${UI}`; c.textAlign = 'center'; c.textBaseline = 'top'; c.lineWidth = 9; c.lineJoin = 'round';
+  for (const i of L.stars) {
+    const p = L.at.get(i), e = pop(born.get(i)); if (e <= 0.5) continue;
+    c.globalAlpha = clamp01((e - 0.5) * 2) * out;
+    c.strokeStyle = 'rgba(10,9,13,0.92)'; c.strokeText(h.N[i].n, p.x, p.y + p.s / 2 + 12);
+    c.fillStyle = '#FFFFFF'; c.fillText(h.N[i].n, p.x, p.y + p.s / 2 + 12);
+  }
+  c.restore();
+  // le nom de la figure, puis le chiffre
+  const end = T0 + 0.25 + L.order.length * STEP + 0.3;
+  const ta = ease(clamp01((t - end) / 0.5)), na = ease(clamp01((t - end - 0.4) / 0.5));
+  c.save(); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.globalAlpha = ta * out; c.fillStyle = '#FFFFFF';
+  let size = 190; c.font = `800 ${size}px ${TITLE}`;
+  while (c.measureText(L.s.title).width > SW - 144 && size > 100) { size -= 10; c.font = `800 ${size}px ${TITLE}`; }
+  c.fillText(L.s.title, 72, 1460 + 40 * (1 - ta));
+  c.globalAlpha = na * out; c.font = `800 150px ${TITLE}`; c.fillStyle = colors.acid; c.fillText(String(L.s.n), 72, 1620 + 30 * (1 - na));
+  const nw = c.measureText(String(L.s.n)).width;
+  c.font = `700 46px ${UI}`; c.fillStyle = '#FFFFFF'; c.fillText('artistes dans ma galaxie', 72 + nw + 24, 1606 + 30 * (1 - na));
+  c.restore();
+}

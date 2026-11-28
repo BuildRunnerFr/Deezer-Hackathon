@@ -254,7 +254,7 @@ export function createBrain(options: BrainOptions) {
   async function condense(name: string, bio: string): Promise<string> {
     const text = clean(bio, 6000);
     if (!text) return '';
-    const prompt = `Voici la biographie de ${clean(name, 80)} publiée par Deezer :\n\n${text}\n\nRésume-la en français, en deux ou trois phrases courtes à dire à voix haute (350 caractères au plus) : qui c'est, d'où il vient, ce qui le caractérise. N'utilise QUE ce qui est écrit ci-dessus, n'ajoute aucun fait, aucun chiffre, aucune date qui n'y figure pas. Pas de liste, pas de guillemets, pas d'introduction.`;
+    const prompt = `Voici la biographie de ${clean(name, 80)} publiée par Deezer :\n\n${text}\n\nRésume-la en français, en une ou deux phrases courtes à dire à voix haute (200 caractères au plus) : qui c'est, d'où il vient, ce qui le caractérise. N'utilise QUE ce qui est écrit ci-dessus, n'ajoute aucun fait, aucun chiffre, aucune date qui n'y figure pas. Pas de liste, pas de guillemets, pas d'introduction.`;
     for (const model of models) {
       if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
       try {
