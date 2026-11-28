@@ -1,0 +1,1682 @@
+[
+ {
+  "u": "https://deezerbrand.com/document/88",
+  "ct": "text/html; charset=UTF-8",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/css/frontify-bootstrap.b0bcd7033f9b1134.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-runtime.2fa7c5a3ccc915f8.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-bootstrap.dfdc45c1358fcc32.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-vendors.96500a1331eb4249.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/csrf-token",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/session",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/context",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=ThirdPartySettings",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/locales/en.74ee738620beb20d.json",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=Flags",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=CurrentUser",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=Account",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cbtndropdown.7fc49144dbaf93ac.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-skiptomaincontent.21534cddec6bfed4.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/dashboard/appearance",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-96843.d30364f32c1c2a5b.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-coutstandingpayment.ed32fe5506c172ca.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/fonts/ABCDiatypeVariable.woff2",
+  "ct": "binary/octet-stream",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-12881.d7d2669c647989fd.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-35187.f0a0a07983b959a8.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cpayment.298abec13a0b2c7a.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cswal.76377b1ca960bc67.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cdownloader.6436f735f6a15e01.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-emailchangerequest.682fe2f30313488b.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://sentryapp.appsupport.frontify.dev/api/51/envelope/?sentry_version=7&sentry_key=07efd26759d575d252eb3fb4f5539d3d&sentry_client=sentry.javascript.react%2F11.9.0",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/css/frontify-root-layout.630eeca1a2c4b3aa.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-90517.1e7cde0732cca758.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-95855.5f172affabda7e73.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-76366.a61f1a1bacfb425c.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-53925.c31748bf6b2b51af.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-59118.2e357444b88be982.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-14509.742c2c9b984e5915.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-28682.861d9caf1a5693f0.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-64314.25d5bf561d895648.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-44175.d1b5ca498ae44d16.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-8420.fa0686aeea476040.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-947.53f9ab555a485cd2.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-35582.6353ce52ad574339.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-20259.9e7b9aef6a50e8f3.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-9708.195f099fbe0e572f.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-13974.97002f51fb544ad8.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-1372.59ad3acbaa364dd4.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-9265.8528a94592401ca3.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-30238.f67d6c7f5cf4493a.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-88048.e39fd050430cc797.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-29467.be6c911e5af897db.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-58670.b3aa83a3fdc12371.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-15844.5e94ea34d80e6363.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-9605.a7f3c9d672809d74.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-root-layout.a03cac1bcdb455a9.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-68421.51a031c8b16df065.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-90684.407a22b6cdeb3f51.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-95360.42717e6c480bab51.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-35976.6b171c7e8defee3e.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-46138.f127b704cdddfeda.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-625.4c3a02a882821db8.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-39713.310b7fec30feda00.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-39469.9399ecbecf938dd8.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/css/frontify-guideline-layout.4e42853063ec6c51.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/css/frontify-document-page.0b92f9729b0439c4.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-34278.e7ef125b17ebd4b1.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-53677.8dbc81bad41d4ce0.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-18761.c18594d8b3c5c3b0.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-96007.c425b62316da6a79.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-61416.bbcfd2494ef8c17a.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-63750.550cde56b414b756.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-69112.03c9c48e4c75b58e.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-44047.e750080d84032e37.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-29309.ae3db2e56baa2370.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-43553.0e97eae6609cc359.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-52241.89ecb8c67dfb05f3.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-93284.57f9f0029c988794.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-80365.fdc16d44cc5313b0.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-74449.26eadc70648be9ad.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-42283.a88a16c9148e6203.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-7195.cd969e677f82cac4.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cfacettefilter.10ad62de3049f3cb.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/img/nook-animated.png",
+  "ct": "image/png",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-26233.3c01d0e73417bd03.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-36282.c00b3dbe7a127f5e.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-40476.c30da2f94bbcb181.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-7150.a65179e26c46ccb2.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-18538.70a447972cfb9176.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-97246.44355e8529de0967.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-91420.5e1064e7f9d680da.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-66589.3b137f2d58dc009b.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-24647.c822c309603fd5ea.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-38584.1f4b322d4fd8ead6.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-document-page.42a30029a29da811.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-guideline-layout.45fb49ff723f581e.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-29376.bf5f1db7a25d8a8f.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-13793.9ee13f81b48c05b2.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-16705.e5e7f1b69ada83de.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=GetCookieConsentSettings",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/user/info",
+  "ct": "text/html; charset=UTF-8",
+  "s": 403,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/88",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page?document_id=88",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/portal/21",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/331/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-guideline-theme-prefetch.a483ddc2e475f160.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-73136.242bb0680059bc62.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/portal/21/theme-asset/documentPage",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/marketplace-app/32",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=331",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/marketplace-app/importmap",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/portal/21/footer",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-react18-react-production.hY5AVHST.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-react18-react__jsx-runtime-production.COe0K84_.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/portal/21/font-families",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-react18-react-dom__client-production.BTTkazh5.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-react18-react-dom-production.CWoRx3No.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/portal/21/font-styles",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl6cgb58800010jw89motp3yu.d1e11856f3ee9b735e2822addb7f9ed5f124336137ca5e7d3194193d1a0a3425.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl6cgb58800010jw89motp3yu.cf0f2cec4826713711b98abd3e7048988e74e0f84cb7a564924db95d9877f4a8.js",
+  "ct": "text/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=GetDocumentPageThemeSettings",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=PortalFlags",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=getGuidelineDesignSettings",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/ai-assistant/configuration/21",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=getListStyles",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://fonts.googleapis.com/css?family=Arimo:100,200,300,400,500,600,700,800,900|Bitter:100,200,300,400,500,600,700,800,900|Droid%20Sans:100,200,300,400,500,600,700,800,900|Droid%20Serif:100,200,300,400,500,600,700,800,900|Fira%20Sans:100,200,300,400,500,600,700,800,900|Lato:100,200,300,400,500,600,700,800,900|Merriweather:100,200,300,400,500,600,700,800,900|Montserrat:100,200,300,400,500,600,700,800,900|Noto%20Sans:100,200,300,400,500,600,700,800,900|Oswald:100,200,300,400,500,600,700,800,900",
+  "ct": "text/css; charset=utf-8",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://fonts.googleapis.com/css?family=Oxygen:100,200,300,400,500,600,700,800,900|PT%20Sans:100,200,300,400,500,600,700,800,900|PT%20Serif:100,200,300,400,500,600,700,800,900|Raleway:100,200,300,400,500,600,700,800,900|Roboto:100,200,300,400,500,600,700,800,900|Roboto%20Slab:100,200,300,400,500,600,700,800,900|Source%20Sans%20Pro:100,200,300,400,500,600,700,800,900|Titillium%20Web:100,200,300,400,500,600,700,800,900",
+  "ct": "text/css; charset=utf-8",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/331",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/portal-navigation/21",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/fonts/SpaceGroteskFrontify-Bold.woff2",
+  "ct": "binary/octet-stream",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/JbuGUQ641jYEuynSziTq.png?width={width}",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/css/frontify-terrific-module-cviewer.e2d920c0951d2067.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/portal/21?language=en",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/331",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-9583.b12dd4191154e33b.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-93705.d68608c67cc810b4.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-79647.8c07872b06dd2924.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-2526.d84cb5c1edd47dc8.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-document.b9365a17d44277fc.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cviewer.c6ce4e11d2f5ed7c.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/font-file/5030?format=woff&project_id=59",
+  "ct": "font/woff",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl5wda7mi00010tw8zxxf6g0c.adbdba9e054d162b6ee09a408d7065733c78736554d66e6c62a9f7bb16440506.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cldju6bkp0001a8w43x1fgzzu.9d0dc8df492f213b1af39e259cf4e2e7439b133546692b2e6bcc6704a68225f9.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-navigation/88",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl5wda7mi00010tw8zxxf6g0c.c7b514743df990449c6f8fd3ebf92da9b423275021827723bc3395bf01cfc6fe.js",
+  "ct": "text/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/font-file/5027?format=woff&project_id=59",
+  "ct": "font/woff",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/font-file/5024?format=woff&project_id=59",
+  "ct": "font/woff",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=RecordOperationMeasurement",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-74366.364b5442250f5b1c.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-blockimagegrid.c8310deb6c29c541.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cldju6bkp0001a8w43x1fgzzu.0ff658029991508e8771aac4deb28f7131038af532ae6ddf21cb0809dd225324.js",
+  "ct": "text/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-app-bridge-block-v3.2cf77030b6f5c716.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-50146.aa2ffcd174ca153b.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-81740.7be8c0c9c88b50fe.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-blockvideo.6fae8f846bad3e0b.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-80244.3af6ba657d65e391.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cprogress.f05e91ee394becb1.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-cimage.fb1762aeba04a916.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/UBSDggWGFeEKnxNqLiWg.png?width=800&format=webp&quality=80",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/1ksnT1r44KZWTd1Drivn.png?width=800&format=webp&quality=80",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/guideline-stylesheets/document/88?language=en",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/WQCg7ghJ7ToUi1nwsuEr.png?width=800&format=webp&quality=80",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/in895HRt6bjtKcrtMD2w.png?width=800&format=webp&quality=80",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/brand-essentials-font-file/xg3gYxMjB51V3J6e9CJ4",
+  "ct": "font/ttf",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/font-file/4568?format=woff&project_id=59",
+  "ct": "font/woff",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/RrSTqz73myCMYG3tgRiA.gif?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIARW2DEZZ4M6T74Q2N%2F20261125%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Date=20261125T123713Z&X-Amz-SignedHeaders=host&X-Amz-Expires=518400&X-Amz-Signature=45f90686a3297261aa2e0ac14f87a8d66cfce075e653f45f855474aba0058d2b",
+  "ct": "binary/octet-stream",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/font-file/4576?format=woff&project_id=59",
+  "ct": "font/woff",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/MoDvR8UJyqVaWcHnYZBJ.gif?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIARW2DEZZ4M6T74Q2N%2F20261125%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Date=20261125T123713Z&X-Amz-SignedHeaders=host&X-Amz-Expires=518400&X-Amz-Signature=3424c3b963d9c354121cb79a8f63658969ab5ecd814e29bb6e4ac6f706e35b36",
+  "ct": "application/octet-stream",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/obzXfCWceQcoMVK2e8EX.gif?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIARW2DEZZ4M6T74Q2N%2F20261125%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Date=20261125T123713Z&X-Amz-SignedHeaders=host&X-Amz-Expires=518400&X-Amz-Signature=ef5880b44a7394458e74f853dc80d0e7204034322a430ff9683b51842f3d1d79",
+  "ct": "binary/octet-stream",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-guideline-spotlight-search.e491c279f1374c88.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/cross-search-guideline/21",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=GetGuidelineInformation",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=GetCrossBrandGuidelineInformation",
+  "ct": "application/json",
+  "s": 200,
+  "from": "overview-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/322/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=322",
+  "ct": "application/json",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/322",
+  "ct": "application/json",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/322",
+  "ct": "application/json",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl5w9yz1l00010lw8dvragbie.5b3d92efaee933e4def632d33c71a455a7432fd6ba0197cf2fdc9af317118e04.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl5w9yz1l00010lw8dvragbie.18d3ae12c464b373bd2328bf40a8ca61e343417ff9a320f04c1c29c311b9aa06.js",
+  "ct": "text/javascript",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/nUshn2JkD8LVK724MeJ9.svg?width=800",
+  "ct": "image/svg+xml",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/YAgQ97zWmmkixzCsQHkF.svg?width=800",
+  "ct": "image/svg+xml",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/LhagTvmWSV7ty4VhFr4w.svg?width=800",
+  "ct": "image/svg+xml",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-blockdosanddontsimages.3f51352ac08b8dfa.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/LyoEw6CbersW48kbiSp6.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/xMEcqu7cgZ2BeJqSChyE.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/TMpJjMs6HR8NmG7VpzpE.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/faxG6ASQfMzyXUZo5Gke.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/1ZWStGYxwvHa4KFM98yg.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/Xd1KpHVYjAMZqomyqkh4.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/UX5snBAMzDyvDENRqnkU.svg?width=800",
+  "ct": "image/svg+xml",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/eiGbHWgsjHWtgYZTASJh.svg?width=800",
+  "ct": "image/svg+xml",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/pAzYiJVZS5Xmwu5Xbsr4.svg?width=800",
+  "ct": "image/svg+xml",
+  "s": 200,
+  "from": "logo-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/325/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "colours"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=325",
+  "ct": "application/json",
+  "s": 200,
+  "from": "colours"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/325",
+  "ct": "application/json",
+  "s": 200,
+  "from": "colours"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/325",
+  "ct": "application/json",
+  "s": 200,
+  "from": "colours"
+ },
+ {
+  "u": "https://deezerbrand.com/graphql-internal?operationName=getColorBlockColors",
+  "ct": "application/json",
+  "s": 200,
+  "from": "colours"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/t8PjHzP4oauGfh9n5jPH.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "colours"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/3AnJxkC5FgJ2YPUZKGTW.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "colours"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=323",
+  "ct": "application/json",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/323/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/323",
+  "ct": "application/json",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/323",
+  "ct": "application/json",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/rivSVJFkrKaUaFmREdaY.gif?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIARW2DEZZ4M6T74Q2N%2F20261125%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Date=20261125T123741Z&X-Amz-SignedHeaders=host&X-Amz-Expires=518400&X-Amz-Signature=b9be7207586915e81734c8c4d7aab5bf2c08e4ae935c209f1c9b9f3e95fc3ffa",
+  "ct": "binary/octet-stream",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/XnbPgM1jkxELrNFinjDt.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/WdfwKjznhJzvNKG6iuJD.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/XENvDnadChUGu5mCXEcc.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/KBnti6GRyrKFhc5PNaJr.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/569cnKEkGCS58dm4yn9s.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/CG9DQUokpfaHoKibZDNB.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/1KwZmWcuo5sZJ7HGaxoc.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://cdn.frontify.com/js/frontify-terrific-module-blocktypofonts.b19bea5b9358c458.js",
+  "ct": "application/javascript",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/DkuyhWcEeVhwkJEqYxZd.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/typography/fonts/59?groupby=family&id=204%2C205%2C206",
+  "ct": "application/json",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/brand-essentials-font-file/MLti4non3X4LXMydErbr",
+  "ct": "font/ttf",
+  "s": 200,
+  "from": "typography-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/327/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=327",
+  "ct": "application/json",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/327",
+  "ct": "application/json",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/327",
+  "ct": "application/json",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/Wmxsk2rPTNcyeKvtssfw.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/S3g2ngJse2gavXoznp56.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/JF6EUhajcAAxhv81hhsX.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cle76j1n70001cyw40exodwao.10849008c33a40ab25934993be4478f9461b9860b60f13eb4618caa0f00751e8.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cle76j1n70001cyw40exodwao.98bdd91a2d0e42b71e24b5912c6fceb3c2755e79d491118e982581903cee26e9.js",
+  "ct": "text/javascript",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/TUTvnTmZwrcTjvwhGct6.jpg?width={width}",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/DXeSu2tgmVs44RVsMmzU.png?width={width}",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/WE3nBYoQfwWJXhJKjsqS.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/uvWqS32hvQcFxgW5m5Zd.jpg?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/H1eW2UUz1EfK8RtZPoZP.jpg?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/ZaTk3NGXrMDHQHA2brgT.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/r1iGa3FVRPDmSF9sGZ6G.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/TUTvnTmZwrcTjvwhGct6.jpg?width=800&format=webp&quality=100",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/DXeSu2tgmVs44RVsMmzU.png?width=800&format=webp&quality=100",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "photography"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/324/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=324",
+  "ct": "application/json",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/324",
+  "ct": "application/json",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/324",
+  "ct": "application/json",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/GQc3vd7fHR9yWTuy7BBh.mp4?width={width}&format=mp4",
+  "ct": "video/mp4",
+  "s": 206,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/GQc3vd7fHR9yWTuy7BBh.mp4?width=1920",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/8xYH71aP9k6SG65mqsUV.png?width=800&format=webp&quality=80",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://fonts.gstatic.com/s/roboto/v51/KFO7CnqEu92Fr1ME7kSn66aGLdTylUAMa3yUBA.woff2",
+  "ct": "font/woff2",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/SSTwPtAv25BRf4G72vjt.gif?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIARW2DEZZ4M6T74Q2N%2F20261125%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Date=20261125T123758Z&X-Amz-SignedHeaders=host&X-Amz-Expires=518400&X-Amz-Signature=a41e9660df211af16b7106e5223e7b37dca825667fcf9c2c2df16608427216bb",
+  "ct": "binary/octet-stream",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/3hsDYvsNvAbhsEk9A3u3.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/ThYCgbrwxqK29dW6VFQt.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "illustrations"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/330/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=330",
+  "ct": "application/json",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/330",
+  "ct": "application/json",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/330",
+  "ct": "application/json",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/6Uzg9saTkMnSNENMLg2x.mp4?width={width}&format=mp4",
+  "ct": "video/mp4",
+  "s": 206,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/6Uzg9saTkMnSNENMLg2x.mp4?width=1920",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-block/3057/asset-viewed-event",
+  "ct": "application/json",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/ifn6Nqcs5AARpSd8G9QG.mp4?width=960",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/ifn6Nqcs5AARpSd8G9QG.mp4?width={width}&format=mp4",
+  "ct": "video/mp4",
+  "s": 206,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/hiGV5EqxRjYZu323a1Ah.mp4?width={width}&format=mp4",
+  "ct": "video/mp4",
+  "s": 206,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/hiGV5EqxRjYZu323a1Ah.mp4?width=1920",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/FDQJgedYYZTko8XAfYAQ.mp4?width=1920",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/FDQJgedYYZTko8XAfYAQ.mp4?width={width}&format=mp4",
+  "ct": "video/mp4",
+  "s": 206,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/suxb42EWe5YYmFrjDMiz.gif?width=770",
+  "ct": "image/gif",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/Y2hvFPWdRsGf3SYa9f4F.mp4?width=1920",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/Y2hvFPWdRsGf3SYa9f4F.mp4?width={width}&format=mp4",
+  "ct": "video/mp4",
+  "s": 206,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/BDsARR6aYfvaXENdeFTr.mp4?width={width}&format=mp4",
+  "ct": "video/mp4",
+  "s": 206,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/BDsARR6aYfvaXENdeFTr.mp4?width=1920",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/AjyVc86NX9EtzKd18Zvr.gif?width=770",
+  "ct": "image/gif",
+  "s": 200,
+  "from": "motion-1"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=326",
+  "ct": "application/json",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/326/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/326",
+  "ct": "application/json",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/326",
+  "ct": "application/json",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/Mnz9CzBB1fQoCfFryi61.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/BK54McLsR6gwAYXTbMqe.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/Rzv6adKHffDz6xPqv7GQ.gif?width=770",
+  "ct": "image/gif",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/CNP9179iYfBMBhwySXHg.png?width=770",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/HNprbS7XjRnxFdQ3cDnH.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/Kpc63gJPD8qqZccRWsd3.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/i3WQBncBL6oatkGaXfn4.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/etL1bB8r7huvZAKqRuxu.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/VUfY7HoT5tFqhx1MQxCN.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/vePqKYhmeXFyEz3Y9yQ2.png?width=800",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/U79qbu73mRo8Tq7Zvpfm.gif?X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIARW2DEZZ4M6T74Q2N%2F20261125%2Feu-central-1%2Fs3%2Faws4_request&X-Amz-Date=20261125T123827Z&X-Amz-SignedHeaders=host&X-Amz-Expires=518400&X-Amz-Signature=4874f885e568999e71fc952498a3aebeeb8e1f3b3421ca4c55cf278c678fc0cd",
+  "ct": "application/octet-stream",
+  "s": 200,
+  "from": "shapes"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/332/template-asset",
+  "ct": "application/json",
+  "s": 200,
+  "from": "tone-of-voice"
+ },
+ {
+  "u": "https://deezerbrand.com/api/theme-context?document_page_id=332",
+  "ct": "application/json",
+  "s": 200,
+  "from": "tone-of-voice"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document/page/-/332",
+  "ct": "application/json",
+  "s": 200,
+  "from": "tone-of-voice"
+ },
+ {
+  "u": "https://deezerbrand.com/api/document-page/332",
+  "ct": "application/json",
+  "s": 200,
+  "from": "tone-of-voice"
+ },
+ {
+  "u": "https://media.ffycdn.net/eu/deezer/uXPguoXxmgVTLN4zZk3R.png?width=800&format=webp&quality=80",
+  "ct": "image/webp",
+  "s": 200,
+  "from": "tone-of-voice"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl5wa92p800010kw8fhpwvbjh.5b7e0397dcc62040ac1ded7955ddf2714466640d2b37014dbb8e7b06474bce1a.css",
+  "ct": "text/css",
+  "s": 200,
+  "from": "tone-of-voice"
+ },
+ {
+  "u": "https://frontify-artifacts.com/cl5wa92p800010kw8fhpwvbjh.c6b23046c3d68334fb73bc43934ac1c23c61d3bfa4f604a0334c957671371ff6.js",
+  "ct": "text/javascript",
+  "s": 200,
+  "from": "tone-of-voice"
+ }
+]

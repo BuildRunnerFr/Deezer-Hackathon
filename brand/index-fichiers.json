@@ -1,0 +1,989 @@
+[
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/ABCDiatypeVariable.woff2",
+  "url": "https://cdn.frontify.com/fonts/ABCDiatypeVariable.woff2",
+  "bytes": 302956
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/nook-animated.png",
+  "url": "https://deezerbrand.com/img/nook-animated.png",
+  "bytes": 106754
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/font-families.json",
+  "url": "https://deezerbrand.com/api/portal/21/font-families",
+  "bytes": 553
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/font-styles.json",
+  "url": "https://deezerbrand.com/api/portal/21/font-styles",
+  "bytes": 7987
+ },
+ {
+  "page": "overview-1",
+  "kind": "css",
+  "file": "css/cl6cgb58800010jw89motp3yu.d1e11856f3ee9b735e2822addb7f9ed5f124336137ca5e7d3194193d1a0a3425.css",
+  "url": "https://frontify-artifacts.com/cl6cgb58800010jw89motp3yu.d1e11856f3ee9b735e2822addb7f9ed5f124336137ca5e7d3194193d1a0a3425.css",
+  "bytes": 25346
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/css.css",
+  "url": "https://fonts.googleapis.com/css",
+  "bytes": 112343
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/SpaceGroteskFrontify-Bold.woff2",
+  "url": "https://cdn.frontify.com/fonts/SpaceGroteskFrontify-Bold.woff2",
+  "bytes": 29012
+ },
+ {
+  "page": "overview-1",
+  "kind": "css",
+  "file": "css/cl5wda7mi00010tw8zxxf6g0c.adbdba9e054d162b6ee09a408d7065733c78736554d66e6c62a9f7bb16440506.css",
+  "url": "https://frontify-artifacts.com/cl5wda7mi00010tw8zxxf6g0c.adbdba9e054d162b6ee09a408d7065733c78736554d66e6c62a9f7bb16440506.css",
+  "bytes": 471257
+ },
+ {
+  "page": "overview-1",
+  "kind": "css",
+  "file": "css/cldju6bkp0001a8w43x1fgzzu.9d0dc8df492f213b1af39e259cf4e2e7439b133546692b2e6bcc6704a68225f9.css",
+  "url": "https://frontify-artifacts.com/cldju6bkp0001a8w43x1fgzzu.9d0dc8df492f213b1af39e259cf4e2e7439b133546692b2e6bcc6704a68225f9.css",
+  "bytes": 472928
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/JbuGUQ641jYEuynSziTq.png",
+  "url": "https://media.ffycdn.net/eu/deezer/JbuGUQ641jYEuynSziTq.png",
+  "bytes": 4496
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/font-file-5030.woff",
+  "url": "https://deezerbrand.com/api/font-file/5030",
+  "bytes": 83880
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/font-file-5027.woff",
+  "url": "https://deezerbrand.com/api/font-file/5027",
+  "bytes": 78108
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/font-file-5024.woff",
+  "url": "https://deezerbrand.com/api/font-file/5024",
+  "bytes": 85728
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/font-file-4576.woff",
+  "url": "https://deezerbrand.com/api/font-file/4576",
+  "bytes": 85476
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/font-file-4568.woff",
+  "url": "https://deezerbrand.com/api/font-file/4568",
+  "bytes": 83748
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/UBSDggWGFeEKnxNqLiWg.png",
+  "url": "https://media.ffycdn.net/eu/deezer/UBSDggWGFeEKnxNqLiWg.png",
+  "bytes": 72186
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/1ksnT1r44KZWTd1Drivn.png",
+  "url": "https://media.ffycdn.net/eu/deezer/1ksnT1r44KZWTd1Drivn.png",
+  "bytes": 79674
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/WQCg7ghJ7ToUi1nwsuEr.png",
+  "url": "https://media.ffycdn.net/eu/deezer/WQCg7ghJ7ToUi1nwsuEr.png",
+  "bytes": 64860
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/in895HRt6bjtKcrtMD2w.png",
+  "url": "https://media.ffycdn.net/eu/deezer/in895HRt6bjtKcrtMD2w.png",
+  "bytes": 74696
+ },
+ {
+  "page": "overview-1",
+  "kind": "polices",
+  "file": "polices/essentials-xg3gYxMjB51V3J6e9CJ4.ttf",
+  "url": "https://deezerbrand.com/api/brand-essentials-font-file/xg3gYxMjB51V3J6e9CJ4",
+  "bytes": 204904
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/MoDvR8UJyqVaWcHnYZBJ.gif",
+  "url": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/MoDvR8UJyqVaWcHnYZBJ.gif",
+  "bytes": 3092694
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/YKkcamMfsoJxymWeycEn.jpg",
+  "url": "https://media.ffycdn.net/eu/deezer/YKkcamMfsoJxymWeycEn.jpg",
+  "bytes": 41066
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/RrSTqz73myCMYG3tgRiA.gif",
+  "url": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/RrSTqz73myCMYG3tgRiA.gif",
+  "bytes": 51958843
+ },
+ {
+  "page": "overview-1",
+  "kind": "images",
+  "file": "images/obzXfCWceQcoMVK2e8EX.gif",
+  "url": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/obzXfCWceQcoMVK2e8EX.gif",
+  "bytes": 46674958
+ },
+ {
+  "page": "logo-1",
+  "kind": "css",
+  "file": "css/cl5w9yz1l00010lw8dvragbie.5b3d92efaee933e4def632d33c71a455a7432fd6ba0197cf2fdc9af317118e04.css",
+  "url": "https://frontify-artifacts.com/cl5w9yz1l00010lw8dvragbie.5b3d92efaee933e4def632d33c71a455a7432fd6ba0197cf2fdc9af317118e04.css",
+  "bytes": 473963
+ },
+ {
+  "page": "logo-1",
+  "kind": "svg",
+  "file": "svg/YAgQ97zWmmkixzCsQHkF.svg",
+  "url": "https://media.ffycdn.net/eu/deezer/YAgQ97zWmmkixzCsQHkF.svg",
+  "bytes": 15152
+ },
+ {
+  "page": "logo-1",
+  "kind": "svg",
+  "file": "svg/LhagTvmWSV7ty4VhFr4w.svg",
+  "url": "https://media.ffycdn.net/eu/deezer/LhagTvmWSV7ty4VhFr4w.svg",
+  "bytes": 33192
+ },
+ {
+  "page": "logo-1",
+  "kind": "svg",
+  "file": "svg/nUshn2JkD8LVK724MeJ9.svg",
+  "url": "https://media.ffycdn.net/eu/deezer/nUshn2JkD8LVK724MeJ9.svg",
+  "bytes": 18625
+ },
+ {
+  "page": "logo-1",
+  "kind": "images",
+  "file": "images/TMpJjMs6HR8NmG7VpzpE.png",
+  "url": "https://media.ffycdn.net/eu/deezer/TMpJjMs6HR8NmG7VpzpE.png",
+  "bytes": 9664
+ },
+ {
+  "page": "logo-1",
+  "kind": "images",
+  "file": "images/xMEcqu7cgZ2BeJqSChyE.png",
+  "url": "https://media.ffycdn.net/eu/deezer/xMEcqu7cgZ2BeJqSChyE.png",
+  "bytes": 5676
+ },
+ {
+  "page": "logo-1",
+  "kind": "images",
+  "file": "images/Xd1KpHVYjAMZqomyqkh4.png",
+  "url": "https://media.ffycdn.net/eu/deezer/Xd1KpHVYjAMZqomyqkh4.png",
+  "bytes": 42930
+ },
+ {
+  "page": "logo-1",
+  "kind": "images",
+  "file": "images/faxG6ASQfMzyXUZo5Gke.png",
+  "url": "https://media.ffycdn.net/eu/deezer/faxG6ASQfMzyXUZo5Gke.png",
+  "bytes": 6856
+ },
+ {
+  "page": "logo-1",
+  "kind": "images",
+  "file": "images/1ZWStGYxwvHa4KFM98yg.png",
+  "url": "https://media.ffycdn.net/eu/deezer/1ZWStGYxwvHa4KFM98yg.png",
+  "bytes": 50268
+ },
+ {
+  "page": "logo-1",
+  "kind": "images",
+  "file": "images/LyoEw6CbersW48kbiSp6.png",
+  "url": "https://media.ffycdn.net/eu/deezer/LyoEw6CbersW48kbiSp6.png",
+  "bytes": 12180
+ },
+ {
+  "page": "logo-1",
+  "kind": "svg",
+  "file": "svg/UX5snBAMzDyvDENRqnkU.svg",
+  "url": "https://media.ffycdn.net/eu/deezer/UX5snBAMzDyvDENRqnkU.svg",
+  "bytes": 64045
+ },
+ {
+  "page": "logo-1",
+  "kind": "svg",
+  "file": "svg/eiGbHWgsjHWtgYZTASJh.svg",
+  "url": "https://media.ffycdn.net/eu/deezer/eiGbHWgsjHWtgYZTASJh.svg",
+  "bytes": 255483
+ },
+ {
+  "page": "logo-1",
+  "kind": "svg",
+  "file": "svg/pAzYiJVZS5Xmwu5Xbsr4.svg",
+  "url": "https://media.ffycdn.net/eu/deezer/pAzYiJVZS5Xmwu5Xbsr4.svg",
+  "bytes": 227856
+ },
+ {
+  "page": "colours",
+  "kind": "images",
+  "file": "images/t8PjHzP4oauGfh9n5jPH.png",
+  "url": "https://media.ffycdn.net/eu/deezer/t8PjHzP4oauGfh9n5jPH.png",
+  "bytes": 117520
+ },
+ {
+  "page": "colours",
+  "kind": "images",
+  "file": "images/3AnJxkC5FgJ2YPUZKGTW.png",
+  "url": "https://media.ffycdn.net/eu/deezer/3AnJxkC5FgJ2YPUZKGTW.png",
+  "bytes": 19240
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/WdfwKjznhJzvNKG6iuJD.png",
+  "url": "https://media.ffycdn.net/eu/deezer/WdfwKjznhJzvNKG6iuJD.png",
+  "bytes": 39894
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/XnbPgM1jkxELrNFinjDt.png",
+  "url": "https://media.ffycdn.net/eu/deezer/XnbPgM1jkxELrNFinjDt.png",
+  "bytes": 35728
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/KBnti6GRyrKFhc5PNaJr.png",
+  "url": "https://media.ffycdn.net/eu/deezer/KBnti6GRyrKFhc5PNaJr.png",
+  "bytes": 45944
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/569cnKEkGCS58dm4yn9s.png",
+  "url": "https://media.ffycdn.net/eu/deezer/569cnKEkGCS58dm4yn9s.png",
+  "bytes": 51740
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/1KwZmWcuo5sZJ7HGaxoc.png",
+  "url": "https://media.ffycdn.net/eu/deezer/1KwZmWcuo5sZJ7HGaxoc.png",
+  "bytes": 52380
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/CG9DQUokpfaHoKibZDNB.png",
+  "url": "https://media.ffycdn.net/eu/deezer/CG9DQUokpfaHoKibZDNB.png",
+  "bytes": 52354
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/XENvDnadChUGu5mCXEcc.png",
+  "url": "https://media.ffycdn.net/eu/deezer/XENvDnadChUGu5mCXEcc.png",
+  "bytes": 27792
+ },
+ {
+  "page": "typography-1",
+  "kind": "polices",
+  "file": "polices/frontify-terrific-module-blocktypofonts.b19bea5b9358c458.js",
+  "url": "https://cdn.frontify.com/js/frontify-terrific-module-blocktypofonts.b19bea5b9358c458.js",
+  "bytes": 15800
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/DkuyhWcEeVhwkJEqYxZd.png",
+  "url": "https://media.ffycdn.net/eu/deezer/DkuyhWcEeVhwkJEqYxZd.png",
+  "bytes": 10852
+ },
+ {
+  "page": "typography-1",
+  "kind": "polices",
+  "file": "polices/59.json",
+  "url": "https://deezerbrand.com/api/typography/fonts/59",
+  "bytes": 6303
+ },
+ {
+  "page": "typography-1",
+  "kind": "polices",
+  "file": "polices/essentials-MLti4non3X4LXMydErbr.ttf",
+  "url": "https://deezerbrand.com/api/brand-essentials-font-file/MLti4non3X4LXMydErbr",
+  "bytes": 202724
+ },
+ {
+  "page": "typography-1",
+  "kind": "images",
+  "file": "images/rivSVJFkrKaUaFmREdaY.gif",
+  "url": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/rivSVJFkrKaUaFmREdaY.gif",
+  "bytes": 43425738
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/Wmxsk2rPTNcyeKvtssfw.png",
+  "url": "https://media.ffycdn.net/eu/deezer/Wmxsk2rPTNcyeKvtssfw.png",
+  "bytes": 60924
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/S3g2ngJse2gavXoznp56.png",
+  "url": "https://media.ffycdn.net/eu/deezer/S3g2ngJse2gavXoznp56.png",
+  "bytes": 94118
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/JF6EUhajcAAxhv81hhsX.png",
+  "url": "https://media.ffycdn.net/eu/deezer/JF6EUhajcAAxhv81hhsX.png",
+  "bytes": 83222
+ },
+ {
+  "page": "photography",
+  "kind": "css",
+  "file": "css/cle76j1n70001cyw40exodwao.10849008c33a40ab25934993be4478f9461b9860b60f13eb4618caa0f00751e8.css",
+  "url": "https://frontify-artifacts.com/cle76j1n70001cyw40exodwao.10849008c33a40ab25934993be4478f9461b9860b60f13eb4618caa0f00751e8.css",
+  "bytes": 924584
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/uvWqS32hvQcFxgW5m5Zd.jpg",
+  "url": "https://media.ffycdn.net/eu/deezer/uvWqS32hvQcFxgW5m5Zd.jpg",
+  "bytes": 34338
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/WE3nBYoQfwWJXhJKjsqS.png",
+  "url": "https://media.ffycdn.net/eu/deezer/WE3nBYoQfwWJXhJKjsqS.png",
+  "bytes": 87214
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/H1eW2UUz1EfK8RtZPoZP.jpg",
+  "url": "https://media.ffycdn.net/eu/deezer/H1eW2UUz1EfK8RtZPoZP.jpg",
+  "bytes": 19690
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/ZaTk3NGXrMDHQHA2brgT.png",
+  "url": "https://media.ffycdn.net/eu/deezer/ZaTk3NGXrMDHQHA2brgT.png",
+  "bytes": 39846
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/r1iGa3FVRPDmSF9sGZ6G.png",
+  "url": "https://media.ffycdn.net/eu/deezer/r1iGa3FVRPDmSF9sGZ6G.png",
+  "bytes": 90416
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/TUTvnTmZwrcTjvwhGct6.jpg",
+  "url": "https://media.ffycdn.net/eu/deezer/TUTvnTmZwrcTjvwhGct6.jpg",
+  "bytes": 1179916
+ },
+ {
+  "page": "photography",
+  "kind": "images",
+  "file": "images/DXeSu2tgmVs44RVsMmzU.png",
+  "url": "https://media.ffycdn.net/eu/deezer/DXeSu2tgmVs44RVsMmzU.png",
+  "bytes": 1128576
+ },
+ {
+  "page": "illustrations",
+  "kind": "images",
+  "file": "images/8xYH71aP9k6SG65mqsUV.png",
+  "url": "https://media.ffycdn.net/eu/deezer/8xYH71aP9k6SG65mqsUV.png",
+  "bytes": 15626
+ },
+ {
+  "page": "illustrations",
+  "kind": "images",
+  "file": "images/GQc3vd7fHR9yWTuy7BBh.mp4",
+  "url": "https://media.ffycdn.net/eu/deezer/GQc3vd7fHR9yWTuy7BBh.mp4",
+  "bytes": 20352
+ },
+ {
+  "page": "illustrations",
+  "kind": "polices",
+  "file": "polices/KFO7CnqEu92Fr1ME7kSn66aGLdTylUAMa3yUBA.woff2",
+  "url": "https://fonts.gstatic.com/s/roboto/v51/KFO7CnqEu92Fr1ME7kSn66aGLdTylUAMa3yUBA.woff2",
+  "bytes": 43136
+ },
+ {
+  "page": "illustrations",
+  "kind": "images",
+  "file": "images/SSTwPtAv25BRf4G72vjt.gif",
+  "url": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/SSTwPtAv25BRf4G72vjt.gif",
+  "bytes": 6195698
+ },
+ {
+  "page": "illustrations",
+  "kind": "images",
+  "file": "images/3hsDYvsNvAbhsEk9A3u3.png",
+  "url": "https://media.ffycdn.net/eu/deezer/3hsDYvsNvAbhsEk9A3u3.png",
+  "bytes": 30232
+ },
+ {
+  "page": "illustrations",
+  "kind": "images",
+  "file": "images/ThYCgbrwxqK29dW6VFQt.png",
+  "url": "https://media.ffycdn.net/eu/deezer/ThYCgbrwxqK29dW6VFQt.png",
+  "bytes": 34618
+ },
+ {
+  "page": "motion-1",
+  "kind": "images",
+  "file": "images/6Uzg9saTkMnSNENMLg2x.mp4",
+  "url": "https://media.ffycdn.net/eu/deezer/6Uzg9saTkMnSNENMLg2x.mp4",
+  "bytes": 21974
+ },
+ {
+  "page": "motion-1",
+  "kind": "images",
+  "file": "images/ifn6Nqcs5AARpSd8G9QG.mp4",
+  "url": "https://media.ffycdn.net/eu/deezer/ifn6Nqcs5AARpSd8G9QG.mp4",
+  "bytes": 19632
+ },
+ {
+  "page": "motion-1",
+  "kind": "images",
+  "file": "images/Y2hvFPWdRsGf3SYa9f4F.mp4",
+  "url": "https://media.ffycdn.net/eu/deezer/Y2hvFPWdRsGf3SYa9f4F.mp4",
+  "bytes": 30424
+ },
+ {
+  "page": "motion-1",
+  "kind": "images",
+  "file": "images/hiGV5EqxRjYZu323a1Ah.mp4",
+  "url": "https://media.ffycdn.net/eu/deezer/hiGV5EqxRjYZu323a1Ah.mp4",
+  "bytes": 38314
+ },
+ {
+  "page": "motion-1",
+  "kind": "images",
+  "file": "images/BDsARR6aYfvaXENdeFTr.mp4",
+  "url": "https://media.ffycdn.net/eu/deezer/BDsARR6aYfvaXENdeFTr.mp4",
+  "bytes": 32414
+ },
+ {
+  "page": "motion-1",
+  "kind": "images",
+  "file": "images/FDQJgedYYZTko8XAfYAQ.mp4",
+  "url": "https://media.ffycdn.net/eu/deezer/FDQJgedYYZTko8XAfYAQ.mp4",
+  "bytes": 63544
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/BK54McLsR6gwAYXTbMqe.png",
+  "url": "https://media.ffycdn.net/eu/deezer/BK54McLsR6gwAYXTbMqe.png",
+  "bytes": 9826
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/Mnz9CzBB1fQoCfFryi61.png",
+  "url": "https://media.ffycdn.net/eu/deezer/Mnz9CzBB1fQoCfFryi61.png",
+  "bytes": 17896
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/CNP9179iYfBMBhwySXHg.png",
+  "url": "https://media.ffycdn.net/eu/deezer/CNP9179iYfBMBhwySXHg.png",
+  "bytes": 33974
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/i3WQBncBL6oatkGaXfn4.png",
+  "url": "https://media.ffycdn.net/eu/deezer/i3WQBncBL6oatkGaXfn4.png",
+  "bytes": 36008
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/VUfY7HoT5tFqhx1MQxCN.png",
+  "url": "https://media.ffycdn.net/eu/deezer/VUfY7HoT5tFqhx1MQxCN.png",
+  "bytes": 32412
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/Kpc63gJPD8qqZccRWsd3.png",
+  "url": "https://media.ffycdn.net/eu/deezer/Kpc63gJPD8qqZccRWsd3.png",
+  "bytes": 34340
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/etL1bB8r7huvZAKqRuxu.png",
+  "url": "https://media.ffycdn.net/eu/deezer/etL1bB8r7huvZAKqRuxu.png",
+  "bytes": 34358
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/HNprbS7XjRnxFdQ3cDnH.png",
+  "url": "https://media.ffycdn.net/eu/deezer/HNprbS7XjRnxFdQ3cDnH.png",
+  "bytes": 35528
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/vePqKYhmeXFyEz3Y9yQ2.png",
+  "url": "https://media.ffycdn.net/eu/deezer/vePqKYhmeXFyEz3Y9yQ2.png",
+  "bytes": 36740
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/U79qbu73mRo8Tq7Zvpfm.gif",
+  "url": "https://s3.eu-central-1.amazonaws.com/frontify-enterprise-files-eu/deezer/file/U79qbu73mRo8Tq7Zvpfm.gif",
+  "bytes": 1483101
+ },
+ {
+  "page": "shapes",
+  "kind": "images",
+  "file": "images/Rzv6adKHffDz6xPqv7GQ.gif",
+  "url": "https://media.ffycdn.net/eu/deezer/Rzv6adKHffDz6xPqv7GQ.gif",
+  "bytes": 23324461
+ },
+ {
+  "page": "tone-of-voice",
+  "kind": "css",
+  "file": "css/cl5wa92p800010kw8fhpwvbjh.5b7e0397dcc62040ac1ded7955ddf2714466640d2b37014dbb8e7b06474bce1a.css",
+  "url": "https://frontify-artifacts.com/cl5wa92p800010kw8fhpwvbjh.5b7e0397dcc62040ac1ded7955ddf2714466640d2b37014dbb8e7b06474bce1a.css",
+  "bytes": 477914
+ },
+ {
+  "page": "tone-of-voice",
+  "kind": "images",
+  "file": "images/uXPguoXxmgVTLN4zZk3R.png",
+  "url": "https://media.ffycdn.net/eu/deezer/uXPguoXxmgVTLN4zZk3R.png",
+  "bytes": 64860
+ },
+ {
+  "page": "logo-library",
+  "kind": "polices",
+  "file": "polices/SpaceGroteskFrontify-Regular.woff2",
+  "url": "https://cdn.frontify.com/fonts/SpaceGroteskFrontify-Regular.woff2",
+  "bytes": 30004
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/vAWV4TDEMrRFixcEk2Rt.png",
+  "url": "https://media.ffycdn.net/eu/deezer/vAWV4TDEMrRFixcEk2Rt.png",
+  "bytes": 1230
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/8GWHa8xj1rgNPCVUkazV.png",
+  "url": "https://media.ffycdn.net/eu/deezer/8GWHa8xj1rgNPCVUkazV.png",
+  "bytes": 3970
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/p62fYKu9TAoxrHTqedR5.png",
+  "url": "https://media.ffycdn.net/eu/deezer/p62fYKu9TAoxrHTqedR5.png",
+  "bytes": 7798
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/vbw78fz8K9KYafvscM2A.png",
+  "url": "https://media.ffycdn.net/eu/deezer/vbw78fz8K9KYafvscM2A.png",
+  "bytes": 6702
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/ArqNNqjDXaTseBrdyo8A.png",
+  "url": "https://media.ffycdn.net/eu/deezer/ArqNNqjDXaTseBrdyo8A.png",
+  "bytes": 6862
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/kjGcVzEcdTDxCa9Z2ssh.png",
+  "url": "https://media.ffycdn.net/eu/deezer/kjGcVzEcdTDxCa9Z2ssh.png",
+  "bytes": 6550
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/AxE3EtvJxwjMN6vzYa36.png",
+  "url": "https://media.ffycdn.net/eu/deezer/AxE3EtvJxwjMN6vzYa36.png",
+  "bytes": 8018
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/yFQx2jF3JXuRGsVAtdkn.png",
+  "url": "https://media.ffycdn.net/eu/deezer/yFQx2jF3JXuRGsVAtdkn.png",
+  "bytes": 6866
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/RQaKKJcbWNfaLg91Rjt3.png",
+  "url": "https://media.ffycdn.net/eu/deezer/RQaKKJcbWNfaLg91Rjt3.png",
+  "bytes": 8048
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/D7uL2uN7vtHw6m3YfRzt.png",
+  "url": "https://media.ffycdn.net/eu/deezer/D7uL2uN7vtHw6m3YfRzt.png",
+  "bytes": 7220
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/ZCNf8nn3JEndAoxcyG5d.png",
+  "url": "https://media.ffycdn.net/eu/deezer/ZCNf8nn3JEndAoxcyG5d.png",
+  "bytes": 3732
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/CUjYbzqjCG7p9uFgFKDR.png",
+  "url": "https://media.ffycdn.net/eu/deezer/CUjYbzqjCG7p9uFgFKDR.png",
+  "bytes": 6746
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/Sav2SKqZAEeDTHLmMNjx.png",
+  "url": "https://media.ffycdn.net/eu/deezer/Sav2SKqZAEeDTHLmMNjx.png",
+  "bytes": 6864
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/g2CUYFfMxTRetW4Ri4HD.png",
+  "url": "https://media.ffycdn.net/eu/deezer/g2CUYFfMxTRetW4Ri4HD.png",
+  "bytes": 7690
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/jKLhL89JWgZWoqE4UWnm.png",
+  "url": "https://media.ffycdn.net/eu/deezer/jKLhL89JWgZWoqE4UWnm.png",
+  "bytes": 6530
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/o4u2mizw2L3EK882BZVN.png",
+  "url": "https://media.ffycdn.net/eu/deezer/o4u2mizw2L3EK882BZVN.png",
+  "bytes": 6296
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/qCBZ9PkvUDNqBNnEPZDA.png",
+  "url": "https://media.ffycdn.net/eu/deezer/qCBZ9PkvUDNqBNnEPZDA.png",
+  "bytes": 8328
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/f4orcVVcm96egpdNZjNX.png",
+  "url": "https://media.ffycdn.net/eu/deezer/f4orcVVcm96egpdNZjNX.png",
+  "bytes": 7794
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/wjSKv3At9bHZpNzezgJD.png",
+  "url": "https://media.ffycdn.net/eu/deezer/wjSKv3At9bHZpNzezgJD.png",
+  "bytes": 8026
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/DYExcKHrD68hjhCewWyZ.png",
+  "url": "https://media.ffycdn.net/eu/deezer/DYExcKHrD68hjhCewWyZ.png",
+  "bytes": 8200
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/p9HTcJk66QFNWCzx97AP.png",
+  "url": "https://media.ffycdn.net/eu/deezer/p9HTcJk66QFNWCzx97AP.png",
+  "bytes": 7022
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/Efeg2jpAJAvNdYCRvyWN.png",
+  "url": "https://media.ffycdn.net/eu/deezer/Efeg2jpAJAvNdYCRvyWN.png",
+  "bytes": 7870
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/35AHDXhXrTa61gws2T9v.png",
+  "url": "https://media.ffycdn.net/eu/deezer/35AHDXhXrTa61gws2T9v.png",
+  "bytes": 8058
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/FWHmmaUHmWjXHgfdyUCa.png",
+  "url": "https://media.ffycdn.net/eu/deezer/FWHmmaUHmWjXHgfdyUCa.png",
+  "bytes": 7360
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/zijtezzryqr4gQ6fc7yw.png",
+  "url": "https://media.ffycdn.net/eu/deezer/zijtezzryqr4gQ6fc7yw.png",
+  "bytes": 7084
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/jAVrwPU6ZPUWMD7t88BC.png",
+  "url": "https://media.ffycdn.net/eu/deezer/jAVrwPU6ZPUWMD7t88BC.png",
+  "bytes": 3874
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/sWxBtkrLexZx957c4GBv.png",
+  "url": "https://media.ffycdn.net/eu/deezer/sWxBtkrLexZx957c4GBv.png",
+  "bytes": 7498
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/4c8uHuwdx46ZAot9aRZJ.png",
+  "url": "https://media.ffycdn.net/eu/deezer/4c8uHuwdx46ZAot9aRZJ.png",
+  "bytes": 11002
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/twV9a3cPWerBfVbz5fBU.png",
+  "url": "https://media.ffycdn.net/eu/deezer/twV9a3cPWerBfVbz5fBU.png",
+  "bytes": 11988
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/e3DSfBwDr1QTt4c7isbt.png",
+  "url": "https://media.ffycdn.net/eu/deezer/e3DSfBwDr1QTt4c7isbt.png",
+  "bytes": 10174
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/xmpmRdiSDZ3Ez5S6gofx.png",
+  "url": "https://media.ffycdn.net/eu/deezer/xmpmRdiSDZ3Ez5S6gofx.png",
+  "bytes": 7608
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/Y1Q2aJo15Q4CufuzZ4La.png",
+  "url": "https://media.ffycdn.net/eu/deezer/Y1Q2aJo15Q4CufuzZ4La.png",
+  "bytes": 4146
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/QrDK2Qkg6TC49oeTYrvF.png",
+  "url": "https://media.ffycdn.net/eu/deezer/QrDK2Qkg6TC49oeTYrvF.png",
+  "bytes": 4574
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/48rs6r5wWGEfpacqsSuN.png",
+  "url": "https://media.ffycdn.net/eu/deezer/48rs6r5wWGEfpacqsSuN.png",
+  "bytes": 3332
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/1RGQqGVs5kLXAKr3BkYL.png",
+  "url": "https://media.ffycdn.net/eu/deezer/1RGQqGVs5kLXAKr3BkYL.png",
+  "bytes": 3206
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/XHqkMxe2Sry9vCSMgqmB.png",
+  "url": "https://media.ffycdn.net/eu/deezer/XHqkMxe2Sry9vCSMgqmB.png",
+  "bytes": 4234
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/TkTe3Mot4buowrBdesoh.png",
+  "url": "https://media.ffycdn.net/eu/deezer/TkTe3Mot4buowrBdesoh.png",
+  "bytes": 4896
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/ykCP8uC6M53RTwUWReF5.png",
+  "url": "https://media.ffycdn.net/eu/deezer/ykCP8uC6M53RTwUWReF5.png",
+  "bytes": 7268
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/BQSqvAoVdf7JqigRk39o.png",
+  "url": "https://media.ffycdn.net/eu/deezer/BQSqvAoVdf7JqigRk39o.png",
+  "bytes": 6806
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/niRPYvKTeZy2ueeeV2F7.png",
+  "url": "https://media.ffycdn.net/eu/deezer/niRPYvKTeZy2ueeeV2F7.png",
+  "bytes": 7696
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/HWSp3xvL4ywNpryQbwjE.png",
+  "url": "https://media.ffycdn.net/eu/deezer/HWSp3xvL4ywNpryQbwjE.png",
+  "bytes": 9100
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/joCwE6wx5nR5mowr5jXu.png",
+  "url": "https://media.ffycdn.net/eu/deezer/joCwE6wx5nR5mowr5jXu.png",
+  "bytes": 6392
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/imSR9YaMxrGXtyo3TQJ6.png",
+  "url": "https://media.ffycdn.net/eu/deezer/imSR9YaMxrGXtyo3TQJ6.png",
+  "bytes": 9918
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/QMJ8FvHS8P1riwHGJyr8.png",
+  "url": "https://media.ffycdn.net/eu/deezer/QMJ8FvHS8P1riwHGJyr8.png",
+  "bytes": 5988
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/eJ4B9ka9aGoZiRP7M1oJ.gif",
+  "url": "https://media.ffycdn.net/eu/deezer/eJ4B9ka9aGoZiRP7M1oJ.gif",
+  "bytes": 1589093
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/kr2vpTMJzCUUAdgZCvw3.gif",
+  "url": "https://media.ffycdn.net/eu/deezer/kr2vpTMJzCUUAdgZCvw3.gif",
+  "bytes": 1596826
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/q4Suc1H6WTcEJuCNHjT2.gif",
+  "url": "https://media.ffycdn.net/eu/deezer/q4Suc1H6WTcEJuCNHjT2.gif",
+  "bytes": 1606151
+ },
+ {
+  "page": "logo-library",
+  "kind": "images",
+  "file": "images/RDauyxkpCV3onZKEoV6u.gif",
+  "url": "https://media.ffycdn.net/eu/deezer/RDauyxkpCV3onZKEoV6u.gif",
+  "bytes": 2218204
+ },
+ {
+  "page": "home",
+  "kind": "svg",
+  "file": "svg/arrow.svg",
+  "url": "https://deezerbrand.com/img/brandportal/blankslate/arrow.svg",
+  "bytes": 2785
+ },
+ {
+  "page": "home",
+  "kind": "images",
+  "file": "images/HDTt9repRkpQxgjCxVPm.png",
+  "url": "https://media.ffycdn.net/eu/deezer/HDTt9repRkpQxgjCxVPm.png",
+  "bytes": 4598
+ },
+ {
+  "page": "home",
+  "kind": "polices",
+  "file": "polices/DeezerCondensed-Extrabold.ttf",
+  "url": "https://deezer-brandhub-home.pages.dev/DeezerCondensed-Extrabold.ttf",
+  "bytes": 198036
+ },
+ {
+  "page": "home",
+  "kind": "polices",
+  "file": "polices/NaNMetrifyANarrow-Med.ttf",
+  "url": "https://deezer-brandhub-home.pages.dev/NaNMetrifyANarrow-Med.ttf",
+  "bytes": 189256
+ },
+ {
+  "page": "home",
+  "kind": "polices",
+  "file": "polices/DeezerNarrow-Medium.ttf",
+  "url": "https://deezer-brandhub-home.pages.dev/DeezerNarrow-Medium.ttf",
+  "bytes": 202724
+ }
+]
