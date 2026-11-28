@@ -324,7 +324,7 @@ function fakeGemini(replies: (unknown | number)[], seen: {url: string; headers: 
   }) as unknown as typeof fetch;
 }
 
-test('précision avec Gemini : 2 appels (recherches Deezer puis top 3), identifiants inventés écartés, 503 → modèle suivant', async t => {
+test('précision avec Gemini : aucun candidat ne correspond → 2 appels (recherches Deezer puis top 3), identifiants inventés écartés, 503 → modèle suivant', async t => {
   const {root} = fakeRoot(t);
   const seen: {url: string; headers: any; body: any}[] = [];
   const searches: string[] = [];
@@ -339,7 +339,8 @@ test('précision avec Gemini : 2 appels (recherches Deezer puis top 3), identifi
   const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify(payload)), {'content-type': 'application/json'});
   assert.equal(r.status, 200); assert.equal(r.json.engine, 'gemini');
   assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA]);
-  assert.equal(r.json.found, true); assert.match(r.json.why, /2024/);
+  // Titre jamais entendu par la mélodie : plafonné sous le seuil, jamais « trouvé ».
+  assert.equal(r.json.found, false); assert.equal(r.json.candidates[0].confidence, 0.6); assert.match(r.json.why, /2024/);
   assert.equal(seen.length, 3);
   assert.match(seen[0].url, /models\/modele-sature:generateContent$/); assert.match(seen[1].url, /models\/gemini-3\.5-flash-lite:generateContent$/);
   assert.equal(seen[1].headers['x-goog-api-key'], 'cle-de-test');
@@ -358,7 +359,7 @@ test('paroles avec Gemini : les paroles partent dans le premier appel', async t 
   const r = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('menina de vermelho tu me deixa louco')});
   assert.match(seen[0].body.contents[0].parts[0].text, /"paroles":"menina de vermelho tu me deixa louco"/);
   assert.match(seen[0].url, /gemini-3\.5-flash-lite/);
-  assert.equal(r.json.kind, 'hum'); assert.equal(r.json.found, true); assert.equal(r.json.candidates[0].trackId, MENINA);
+  assert.equal(r.json.kind, 'hum'); assert.equal(r.json.found, false); assert.equal(r.json.candidates[0].trackId, MENINA);
 });
 
 test('Gemini en panne ou trop lent (4 s) : repli sur le reclassement simple', async t => {
@@ -372,4 +373,39 @@ test('Gemini en panne ou trop lent (4 s) : repli sur le reclassement simple', as
   const started = Date.now();
   const r2 = await refine('récent', [cand(MENINA, 0.5, 'acr')], {deezer: fakeDeezer(), geminiKey: 'k', fetch: never, timeoutMs: 50, now: () => new Date('2026-11-28')});
   assert.equal(r2.engine, 'rules'); assert.ok(Date.now() - started < 1000);
+});
+
+test('précision avec Gemini : « plutôt du rap français » reclasse les candidats (Daddy chocolat 1er), sans chercher les mots dans les titres', async t => {
+  const {root} = fakeRoot(t);
+  const VOLTA = 1007093, DADDY = 1404533132, LOLLIPOP = 3723179, LA_FOUINE = 555;
+  const catalog: Record<number, TrackInfo> = {
+    [VOLTA]: {trackId: VOLTA, title: 'Volta la carta', artist: 'Fabrizio De André', releaseDate: '1978-01-01', rank: 291_876, genres: ['Variété Internationale'], fans: 300_000},
+    [DADDY]: {trackId: DADDY, title: 'Daddy chocolat', artist: 'Koba LaD', releaseDate: '2021-05-07', rank: 896_162, genres: ['Rap/Hip Hop'], fans: 2_400_000},
+    [LOLLIPOP]: {trackId: LOLLIPOP, title: 'Lollipop (Instrumental Version)', artist: 'The New Hip Hop Crew', rank: 82_978, genres: ['Rap/Hip Hop']},
+    [LA_FOUINE]: {trackId: LA_FOUINE, title: 'Rap français', artist: 'La Fouine', rank: 400_000},
+  };
+  const searches: string[] = [];
+  const deezer: Deezer = {...fakeDeezer(), async track(id) {return catalog[id] || null;}, async trackDetails(id) {return catalog[id] || null;}, async search(q) {searches.push(q); return [catalog[LA_FOUINE]];}};
+  const seen: {url: string; headers: any; body: any}[] = [];
+  // Le faux Gemini propose un titre non entendu (La Fouine) en tête : il est écarté à l'étape 1.
+  const gemini = fakeGemini([{match: true, top: [
+    {trackId: LA_FOUINE, confidence: 0.9, why: 'Le titre contient « rap français ».'},
+    {trackId: DADDY, confidence: 0.85, why: 'Koba LaD, rappeur français, album Rap/Hip Hop sorti en 2021.'},
+    {trackId: LOLLIPOP, confidence: 0.2, why: 'Reprise instrumentale américaine.'},
+  ], queries: []}], seen);
+  const serve = createHumServe(deps({deezer, fetch: gemini, env: {GEMINI_API_KEY: 'k', HUM_SAVE: '0'}}));
+  const payload = {text: "Non c'est pas ça, c'était plutôt du rap français", candidates: [
+    cand(VOLTA, 0.43, 'acr', {title: 'Volta la carta', artist: 'Fabrizio De André'}),
+    cand(DADDY, 0.34, 'acr', {title: 'Daddy chocolat', artist: 'Koba LaD'}),
+    cand(LOLLIPOP, 0.17, 'acr', {title: 'Lollipop (Instrumental Version)', artist: 'The New Hip Hop Crew'}),
+  ]};
+  const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify(payload)), {'content-type': 'application/json'});
+  assert.equal(r.json.engine, 'gemini');
+  assert.equal(r.json.candidates[0].trackId, DADDY);
+  assert.ok(!r.json.candidates.some((c: Candidate) => c.trackId === LA_FOUINE));
+  assert.equal(seen.length, 1); // un seul appel : un candidat correspond, pas de recherche
+  assert.ok(!searches.some(q => /rap fran/i.test(q)));
+  const prompt = seen[0].body.contents[0].parts[0].text + seen[0].body.systemInstruction.parts[0].text;
+  assert.match(prompt, /"genre_album":"Rap\/Hip Hop"/); assert.match(prompt, /"fans_artiste":2400000/);
+  assert.match(prompt, /JAMAIS un morceau parce que son titre/);
 });

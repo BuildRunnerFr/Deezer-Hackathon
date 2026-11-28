@@ -39,14 +39,23 @@ export async function refine(text: string, candidates: Candidate[], deps: Refine
 }
 
 // --- Avec Gemini ---
-const SYSTEM = `Tu aides à retrouver un titre qu'une personne a fredonné ou chanté. Tu reçois des candidats (titres Deezer avec date de sortie et rang d'écoute),
-la précision qu'elle a dite à voix haute et parfois des paroles chantées (transcription approximative).
-Attention : Deezer classe mal certains genres (un funk brésilien peut être rangé en « Rap/Hip Hop »). Fie-toi d'abord à la date de sortie, à l'artiste et à la langue, ensuite au genre.
+// Principe : les candidats viennent de la mélodie fredonnée, la bonne réponse est très probablement parmi eux. La précision décrit
+// le style, l'époque, la langue ou la voix, PAS le titre. Étape 1 : Gemini reclasse les candidats enrichis (genre, date, fans…),
+// sans aucune recherche. Étape 2, seulement si aucun ne correspond : recherches Deezer d'artistes ou de style ; un titre nouveau
+// (jamais vu par ACRCloud ni par le moteur local) passe après les candidats, sous le seuil « trouvé ».
+const SYSTEM = `Tu aides à retrouver un titre qu'une personne a fredonné ou chanté. Les candidats viennent de la reconnaissance de sa MÉLODIE : la bonne réponse est très probablement parmi eux.
+Sa précision dite à voix haute décrit le style, l'époque, la langue, le pays ou la voix du morceau, presque jamais son titre.
+Règle absolue : ne choisis ni ne propose JAMAIS un morceau parce que son titre ou son nom d'artiste contient les mots de la précision (« rap français » ne désigne pas un morceau intitulé « Rap français »).
+Juge avec les données Deezer : genre de l'album, date de sortie, artiste et ce que tu sais de lui (pays, langue), nombre de fans. Deezer classe mal certains genres (un funk brésilien peut être rangé en « Rap/Hip Hop »).
 Réponds uniquement par un objet JSON, sans autre texte.`;
-const ASK_QUERIES = `Étape 1 : propose jusqu'à ${MAX_QUERIES} recherches dans le catalogue Deezer pour retrouver le titre (syntaxe Deezer possible : artist:"…" track:"…", ou des mots-clés ; tu peux deviner un titre à partir des paroles).
-Format : {"queries":["…"]}`;
-const ASK_TOP = `Étape 2 : voici les résultats des recherches Deezer. Choisis au plus ${TOP} titres parmi les candidats et ces résultats UNIQUEMENT (identifiants vus ici), du plus probable au moins probable.
-Format : {"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données Deezer (date, artiste, rang…)"}]} ; confidence entre 0 et 1.`;
+const ASK_RERANK = `Étape 1 : reclasse les candidats selon la précision. "match" vaut true si au moins un candidat correspond à la précision.
+Si aucun ne correspond, "queries" donne jusqu'à ${MAX_QUERIES} recherches Deezer d'ARTISTES (artist:"…") ou de mots-clés de style ; jamais le texte de la précision comme titre.
+Format : {"match":true,"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données (genre, date, artiste…)"}],"queries":[]} ; au plus ${TOP} titres, confidence entre 0 et 1.`;
+const ASK_TOP = `Étape 2 : voici les résultats des recherches Deezer. Choisis au plus ${TOP} titres parmi les candidats et ces résultats UNIQUEMENT (identifiants vus ici), du plus probable au moins probable,
+toujours sans jamais retenir un morceau parce que son titre contient les mots de la précision.
+Format : {"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données Deezer"}]} ; confidence entre 0 et 1.`;
+// Un titre que la mélodie n'a pas fait remonter ne peut pas être déclaré « trouvé ».
+export const UNHEARD_MAX_CONFIDENCE = 0.6;
 
 type Part = {text?: string};
 type Content = {role: 'user' | 'model'; parts: Part[]};
@@ -85,14 +94,29 @@ function parseJson(text: string): any {
   return JSON.parse(match[0]);
 }
 
-const describeTrack = (t: Partial<TrackInfo> & {trackId: number}) => ({trackId: t.trackId, titre: t.title, artiste: t.artist, date: t.releaseDate ?? null, rang: t.rank ?? null});
+const describeTrack = (t: Partial<TrackInfo> & {trackId: number}) => ({
+  trackId: t.trackId, titre: t.title, artiste: t.artist, date: t.releaseDate ?? null, rang: t.rank ?? null,
+  ...(t.genres?.length ? {genre_album: t.genres.join(', ')} : {}), ...(t.fans ? {fans_artiste: t.fans} : {}),
+  ...(t.contributors?.length ? {contributeurs: t.contributors.slice(0, 4)} : {}),
+});
+const MAX_ENRICHED = 5;
 
 async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDeps, lyrics: string, deadline: number): Promise<RefineResult> {
+  const heard = new Set(pool.map(c => c.trackId)); // vus par ACRCloud ou par le moteur local
   const seen = new Map<number, Partial<TrackInfo> & Partial<Candidate>>();
-  for (const c of pool) seen.set(c.trackId, {...c, ...(await deps.deezer.track(c.trackId).catch(() => null)), source: c.source});
-  const first: Content = {role: 'user', parts: [{text: `${JSON.stringify({precision: text, ...(lyrics ? {paroles: lyrics} : {}), candidats: [...seen.values()].map(t => describeTrack(t as TrackInfo))})}\n${ASK_QUERIES}`}]};
+  const enriched = await Promise.all(pool.slice(0, MAX_ENRICHED).map(async c => ({...c, ...(await deps.deezer.trackDetails(c.trackId).catch(() => null)), confidence: c.confidence, source: c.source})));
+  for (const c of enriched) seen.set(c.trackId, c);
+  const candidats = enriched.map(c => ({...describeTrack(c as TrackInfo), proximite_melodie: c.confidence}));
+  const first: Content = {role: 'user', parts: [{text: `${JSON.stringify({precision: text, ...(lyrics ? {paroles: lyrics} : {}), candidats})}\n${ASK_RERANK}`}]};
   const one = await generate(deps, [first], deadline);
-  const queries: string[] = (parseJson(one.text)?.queries || []).filter((q: unknown) => typeof q === 'string' && q.trim()).map((q: string) => q.trim().slice(0, 120)).slice(0, MAX_QUERIES);
+  const step1 = parseJson(one.text);
+  // Étape 1 : seulement des candidats entendus.
+  const reranked = await fromAnswer((step1?.top || []).filter((x: any) => heard.has(Number(x?.trackId))), seen, deps);
+  if (step1?.match !== false && reranked.candidates.length) return reranked;
+
+  // Étape 2 : aucun candidat ne correspond → recherches d'artistes ou de style.
+  const queries: string[] = (step1?.queries || []).filter((q: unknown) => typeof q === 'string' && q.trim()).map((q: string) => q.trim().slice(0, 120)).slice(0, MAX_QUERIES);
+  if (!queries.length) throw new Error('no_queries');
   const results: TrackInfo[] = [];
   for (const q of queries) {
     for (const t of await deps.deezer.search(q, 10).catch(() => [] as TrackInfo[])) {
@@ -103,7 +127,13 @@ async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDep
   }
   const second: Content = {role: 'user', parts: [{text: `${JSON.stringify({recherches: queries, resultats: results.map(describeTrack)})}\n${ASK_TOP}`}]};
   const two = await generate(deps, [...one.contents, second], deadline);
-  return fromAnswer(parseJson(two.text)?.top || [], seen, deps);
+  const picked = await fromAnswer(parseJson(two.text)?.top || [], seen, deps);
+  // Un titre nouveau ne ressemble pas forcément à la mélodie : il passe après les candidats entendus, sous le seuil « trouvé ».
+  const ordered = [
+    ...picked.candidates.filter(c => heard.has(c.trackId)),
+    ...picked.candidates.filter(c => !heard.has(c.trackId)).map(c => ({...c, confidence: Math.min(c.confidence, UNHEARD_MAX_CONFIDENCE)})),
+  ];
+  return {candidates: ordered, found: (ordered[0]?.confidence ?? 0) >= FOUND_THRESHOLD && heard.has(ordered[0].trackId), why: ordered[0]?.why || '', engine: 'gemini'};
 }
 
 async function fromAnswer(top: any[], seen: Map<number, Partial<TrackInfo> & Partial<Candidate>>, deps: RefineDeps): Promise<RefineResult> {
