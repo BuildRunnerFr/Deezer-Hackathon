@@ -5,7 +5,7 @@ import { colors, genreColors, fonts, fontsReady } from '/brand/kit/tokens.js';
 import {
   prepareData, buildGrid, fitCamera, zoomLimits, districtZoom, clampCamera, zoomAt, toWorld, wheelFactor,
   flight, hitTest, hoverSize, buildRoute, nearestNeighbourOrder, coreBounds, focusNeighbours, FrameStats, clamp, clamp01, COVER_CAP,
-  pointAt, REVEAL, revealPhase, continentOrder, diveStops,
+  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant,
 } from './core.js';
 import { createRenderer, makeCanvas } from './draw.js';
 import { createDeezer } from './deezer.js';
@@ -25,7 +25,8 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * @property {Promise<boolean>} ready résolue quand les données sont chargées et la première image dessinée
  * @property {(artistId: number, opts?: { duration?: number }) => Promise<boolean>} flyTo vol jusqu'à l'artiste ; true à l'arrivée, false si interrompu ou inconnu
  * @property {(artistIds: number[], opts?: { ghost?: boolean, animate?: boolean, fit?: boolean, duration?: number, camera?: 'A'|'B'|'C', focus?: number[] }) => Promise<boolean>} showRoute dessine un trajet ; [] efface. camera A : cadrer tout le voyage puis dessiner ; B : suivre la tête du trajet ; C : plan large puis plongée sur les escales (focus : ids des escales)
- * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
+ * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, cover?: number, label?: 'below'|'right'|'auto', at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
+ * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, z: number, cover: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
  * @property {() => void} hide carte noire (comme hidden: true)
  * @property {() => void} show carte visible tout de suite, sans animation
  * @property {(trackId: number|null, info?: { title?: string, artist?: string }) => void} nowPlaying titre joué par l'hôte (anneau « en lecture »)
@@ -158,7 +159,7 @@ export function createMap(container, options = {}) {
     if (scene.highlight >= 0) { lit.add(scene.highlight); prio.add(scene.highlight); }
     if (scene.playing) prio.add(scene.playing.idx);
     const F = scene.focus;
-    if (scene.star) lit.add(scene.star.idx);
+    if (scene.star) { lit.add(scene.star.idx); prio.add(scene.star.idx); } // l'étoile du son garde sa pochette
     if (F && !F.leaving) { lit.add(F.idx); prio.add(F.idx); for (const i of F.nb) lit.add(i); for (const i of F.mix) lit.add(i); }
     scene.lit = lit; scene.priority = prio;
     scene.layers = [...layers.values()];
@@ -767,6 +768,37 @@ export function createMap(container, options = {}) {
    * C : la caméra part de tout près de l'étoile et recule pendant que la galaxie se révèle.
    * play : joue le titre phare de l'artiste (lecteur du socle, sinon l'extrait).
    */
+  // la galaxie naît autour de l'étoile : la caméra finale est centrée sur elle (ou la pose au point at, en fractions du
+  // canvas ; at = 'fit' : la vue d'ensemble, l'étoile reste où elle est), assez loin pour montrer toutes les îles (sans descendre sous 60 % du zoom de la vue d'ensemble)
+  function revealCamera(n, at) {
+    if (at && typeof at === 'object' && at.zoom) {
+      // cadrage resserré : zoom × la vue d'ensemble, l'étoile posée au point (x, y) du canvas
+      const z = Math.min(limits.max, overview().z * at.zoom), ax = (at.x ?? 0.5) - 0.5, ay = (at.y ?? 0.5) - 0.5;
+      return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H);
+    }
+    if (at === 'fit') {
+      // la vue d'ensemble un peu reculée, l'étoile là où elle vit ; remontée si elle tombe trop près du bas (son nom dessous)
+      const ov = overview(), z = ov.z * 0.9;
+      const sy = H / 2 + (n.y - ov.y) * z, room = H - 110;
+      return clampCamera({ x: ov.x, y: sy > room ? ov.y + (sy - room) / z : ov.y, z }, data.bounds, limits, W, H);
+    }
+    const ov = overview(), b = coreBounds(data.nodes, 0.002, 0.998);
+    const half = { x: Math.max(n.x - b.minX, b.maxX - n.x) * 1.08, y: Math.max(n.y - b.minY, b.maxY - n.y) * 1.08 };
+    const zc = Math.min(W / (2 * Math.max(1, half.x)), H / (2 * Math.max(1, half.y)));
+    const z = Math.min(ov.z, Math.max(ov.z * 0.6, zc));
+    const ax = at ? at.x - 0.5 : 0, ay = at ? at.y - 0.5 : 0;
+    return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H);
+  }
+  /** Où se posera l'étoile de reveal(artistId, { at }), en pixels du canvas (null si l'artiste est absent). */
+  async function revealSpot(artistId, at) {
+    if (!(await loading)) return null;
+    const idx = data.byId.get(Number(artistId));
+    if (idx === undefined) return null;
+    const n = data.nodes[idx], c = revealCamera(n, at);
+    // cover : taille naturelle de la pochette de l'artiste à ce zoom (celle que la carte lui donne, pochette forcée)
+    return { x: W / 2 + (n.x - c.x) * c.z, y: H / 2 + (n.y - c.y) * c.z, z: c.z, cover: Math.max(28, coverWant(n.pop, c.z)), width: W, height: H };
+  }
+
   async function reveal(artistId, opts = {}) {
     if (!(await loading)) return false;
     const idx = data.byId.get(Number(artistId));
@@ -777,17 +809,14 @@ export function createMap(container, options = {}) {
     const kind = ['A', 'B', 'C'].includes(opts.variant) ? opts.variant : 'A';
     // mouvement réduit : l'étoile puis la galaxie en fondus courts
     const calm = reducedMotion();
-    const n = data.nodes[idx], galaxy = calm ? 400 : opts.duration ?? REVEAL.galaxy, lead = calm ? 250 : REVEAL.star;
+    const n = data.nodes[idx], galaxy = calm ? 400 : opts.duration ?? REVEAL.galaxy, lead = calm ? 250 : opts.lead ?? REVEAL.star;
     moved = true;
-    // la galaxie naît autour de l'étoile : la caméra finale est centrée sur elle, assez loin pour montrer toutes les îles
-    // (sans descendre sous 60 % du zoom de la vue d'ensemble quand l'étoile est au bord)
-    const ov = overview(), b = coreBounds(data.nodes, 0.002, 0.998);
-    const half = { x: Math.max(n.x - b.minX, b.maxX - n.x) * 1.08, y: Math.max(n.y - b.minY, b.maxY - n.y) * 1.08 };
-    const zc = Math.min(W / (2 * Math.max(1, half.x)), H / (2 * Math.max(1, half.y)));
-    const over = clampCamera({ x: n.x, y: n.y, z: Math.min(ov.z, Math.max(ov.z * 0.6, zc)) }, data.bounds, limits, W, H);
+    const over = revealCamera(n, opts.at);
     cam = kind === 'C' ? clampCamera({ x: n.x, y: n.y, z: Math.min(limits.max, districtZoom(W, H) * 1.6) }, data.bounds, limits, W, H) : over;
     scene.hidden = false;
-    scene.star = { idx, a: 0 };
+    // cover : l'étoile entoure la pochette de l'artiste (arrivée) ; label : nom dessous ('below'), à droite ('right'),
+    // ou du côté qui cache le moins de pochettes voisines ('auto')
+    scene.star = { idx, a: 0, cover: opts.cover || 0, label: ['right', 'auto'].includes(opts.label) ? opts.label : 'below' };
     scene.highlight = -1; scene.marker = null;
     let done;
     const finished = new Promise((r) => { done = r; });
@@ -956,7 +985,7 @@ export function createMap(container, options = {}) {
   /** @type {MapApi & Record<string, any>} */
   const api = {
     get ready() { return loading; },
-    flyTo, showRoute, setMine, loadMine, reveal, hide, show, nowPlaying, snapshot, artist, destroy,
+    flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy,
     get hidden() { return scene.hidden; },
     /** Une apparition (reveal) est en cours. */
     get revealing() { return Boolean(scene.reveal); },

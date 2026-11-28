@@ -2,17 +2,37 @@
 //   #/galaxie                  la galaxie s'affiche directement
 //   #/galaxie?reveal=<id>      étape 1 : carte noire, l'étoile du son se pose, puis la galaxie apparaît (&variant=A|B|C)
 //   #/galaxie?essai=1          page d'essai : six boutons (apparitions et caméras du trajet) et « Recommencer »
+//   #/galaxie?arrivee=1        rejoue l'arrivée du son trouvé (l'astéroïde, arrivee.js) sans refaire le parcours (&trajet=A|B|C,
+//                              &zoom=12 zoom final, &plongee=1600 durée de la plongée en ms, &nom=droite|dessous|auto ; par défaut 12, 1600, auto :
+//                              le nom se pose du côté où il ne cache pas de pochette voisine)
 // Arrivée de l'agent (socle, js/agent.js) : il joue le son trouvé, envoie dz:agent-found, ouvre #/galaxie puis appelle
-// map.flyTo(artistId). Si un son vient de démarrer à l'ouverture (ou si dz:agent-found arrive page ouverte), la carte
+// map.flyTo(artistId). Si l'agent vient de trouver un son à l'ouverture (ou si dz:agent-found arrive page ouverte), la carte
 // attend noire et ce flyTo devient la naissance de l'étoile (map.reveal) ; sans flyTo dans les 3 s, elle naît quand même.
+// « Vient de trouver » ne lit pas dz.audio (avec le SDK Deezer, il reste en pause) : un dz:agent-found de moins de 8 s,
+// la révélation du socle (.fx-reveal) encore à l'écran, ou, en mode extrait seulement, un extrait démarré il y a moins de 8 s.
 // Le clic sur une étoile joue dans le vrai lecteur du bas (dz.play) ; l'extrait de survol baisse sa musique.
 import { createMap } from './map.js';
+import { arrive, fakeHandoff } from './arrivee.js';
 
 const DUCK = 0.15;
 /** Apparition par défaut tant que Nicolas n'a pas choisi sur la page d'essai : A, l'onde qui part de l'étoile. */
 export const DEFAULT_VARIANT = 'A';
-const ARRIVAL_WINDOW_S = 8; // un son démarré il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
+const ARRIVAL_WINDOW_S = 8; // un son trouvé il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
 const FALLBACK_MS = 3000;
+
+// L'agent envoie dz:agent-found juste avant d'ouvrir #/galaxie : une fois ce module chargé, on garde l'heure du dernier.
+let lastFound = null;
+window.addEventListener('dz:agent-found', (e) => { lastFound = { id: Number(e.detail?.track?.artist?.id) || null, at: performance.now() }; });
+
+/** L'artiste du son que l'agent vient de trouver à l'ouverture de la galaxie, sinon null. */
+function arrivingArtist(dz) {
+  if (lastFound?.id && performance.now() - lastFound.at < ARRIVAL_WINDOW_S * 1000) return lastFound.id;
+  const cur = Number(dz?.current?.()?.artist?.id) || null;
+  if (!cur || !dz?.isPlaying?.()) return null;
+  if (document.querySelector('.fx-reveal')) return cur; // la pochette de la révélation du socle est en train d'atterrir
+  const full = Boolean(dz.source?.()?.full);
+  return !full && (dz.audio?.currentTime ?? 99) < ARRIVAL_WINDOW_S ? cur : null;
+}
 
 /**
  * @param {HTMLElement} root conteneur #lot-root du socle
@@ -37,9 +57,13 @@ export async function mount(root, dz) {
   const revealId = Number(params.get('reveal')) || null;
   const variant = (params.get('variant') || DEFAULT_VARIANT).toUpperCase();
   const essai = params.get('essai') === '1';
-  // arrivée de l'agent sans paramètre : le son trouvé vient de démarrer dans le lecteur du bas
-  const cur = dz?.current?.();
-  let pendingId = !revealId && !essai && dz?.isPlaying?.() && (dz.audio?.currentTime ?? 99) < ARRIVAL_WINDOW_S && Number(cur?.artist?.id) ? Number(cur.artist.id) : null;
+  const replay = params.get('arrivee') === '1';
+  const trajet = (params.get('trajet') || 'A').toUpperCase();
+  // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
+  const tuning = { zoom: Number(params.get('zoom')) || 0, plongee: Number(params.get('plongee')) || 0, nom: params.get('nom') || '' };
+  // arrivée de l'agent sans paramètre : il vient de trouver un son
+  let pendingId = !revealId && !essai && !replay ? arrivingArtist(dz) : null;
+  lastFound = null;
 
   root.classList.add('map-socle');
   const box = document.createElement('div');
@@ -67,7 +91,7 @@ export async function mount(root, dz) {
   };
 
   const map = createMap(box, {
-    hidden: Boolean(revealId) || essai || Boolean(pendingId),
+    hidden: Boolean(revealId) || essai || replay || Boolean(pendingId),
     duck,
     onPlay: async (trackId) => dz.play(await dz.data.api(`track/${trackId}`)),
   });
@@ -76,13 +100,17 @@ export async function mount(root, dz) {
   // ---------- naissance de l'étoile : un seul reveal par artiste, qu'il vienne de ?reveal, de l'agent ou du délai ----------
   let born = null; // { id, promise, until } : un flyTo du même id pendant la naissance (ou juste après) ne la casse pas
   let fallback = 0, gone = false;
-  const birth = (id) => {
+  // before : promesse des options de reveal ({ at, lead }) résolue à l'impact de l'astéroïde (null : abandon)
+  const birth = (id, before = null) => {
     pendingId = null; clearTimeout(fallback);
     const b = { id, until: Infinity, promise: null };
     born = b;
-    b.promise = map.reveal(id, { variant }).then((ok) => { b.until = performance.now() + 4000; return ok; });
+    b.promise = Promise.resolve(before)
+      .then((o) => (gone || born !== b || (before && !o) ? false : map.reveal(id, { variant, ...o })))
+      .then((ok) => { b.until = performance.now() + 4000; return ok; });
     return b.promise;
   };
+  const signal = { gone: false };
   const armFallback = () => {
     clearTimeout(fallback);
     fallback = setTimeout(() => { if (!gone && pendingId) birth(pendingId); }, FALLBACK_MS);
@@ -96,10 +124,13 @@ export async function mount(root, dz) {
   };
   const onAgentFound = (e) => {
     const id = Number(e.detail?.track?.artist?.id);
+    lastFound = null; // pris en charge ici
     if (!id) return;
     pendingId = id; born = null;
     map.hide();
-    armFallback();
+    // la fiche a laissé sa pochette (handoff) : elle devient l'astéroïde qui file se poser sur l'étoile
+    if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, ...tuning, signal }));
+    else armFallback();
   };
   window.addEventListener('dz:agent-found', onAgentFound);
 
@@ -118,6 +149,7 @@ export async function mount(root, dz) {
     const cur = dz?.current?.();
     if (cur && dz.isPlaying?.()) map.nowPlaying(cur.id, { title: cur.title, artist: cur.artist?.name });
     if (revealId) birth(revealId);
+    else if (replay) { const d = fakeHandoff(box); d.ready.then(() => { if (!gone) window.dispatchEvent(new CustomEvent('dz:agent-found', { detail: d })); }); }
     else if (pendingId) armFallback();
     window.dispatchEvent(new CustomEvent('map:ready', { detail: { ok } }));
   });
@@ -130,7 +162,7 @@ export async function mount(root, dz) {
   }
 
   return () => {
-    gone = true;
+    gone = true; signal.gone = true;
     clearTimeout(fallback);
     window.removeEventListener('dz:agent-found', onAgentFound);
     for (const off of offs) { try { off?.(); } catch {} }
