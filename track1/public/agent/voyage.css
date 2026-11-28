@@ -1,21 +1,21 @@
-/* Panneau du voyage dans #playlist (lot trajet). Valeurs recopiées de brand/kit/tokens.css
-   et components.css, car /brand/ n'est pas encore servi. Réutilisable par l'écran du socle. */
+/* Panneau du voyage dans #playlist (lot trajet). Couleurs, polices et courbes : jetons de brand/kit/tokens.css
+   (la page charge /brand/kit/tokens.css). Réutilisable par l'écran du socle. */
 .voyage {
-  --v-purple: #A238FF;
-  --v-purple-300: #D09AFF;
-  --v-teal: #96F9F3;
-  --v-acid: #FCFF60;
-  --v-orange: #FF673D;
-  --v-surface: #141218;
-  --v-surface-2: #1C1922;
-  --v-line: rgba(255, 255, 255, 0.10);
-  --v-mute: rgba(255, 255, 255, 0.60);
-  --v-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --v-purple: var(--dz-purple);
+  --v-purple-300: var(--dz-purple-300);
+  --v-teal: var(--dz-teal);
+  --v-acid: var(--dz-acid);
+  --v-orange: var(--dz-orange);
+  --v-surface: var(--dz-surface);
+  --v-surface-2: var(--dz-surface-2);
+  --v-line: var(--dz-line);
+  --v-mute: var(--dz-mute);
+  --v-ease-out: var(--dz-ease-out);
   display: flex;
   flex-direction: column;
   gap: 12px;
-  color: #FFFFFF;
-  font-family: "Deezer Normal", system-ui, sans-serif;
+  color: var(--dz-white);
+  font-family: var(--dz-font-ui);
   word-spacing: 0.12em; /* l'espace de Deezer Normal est très étroite */
 }
 
@@ -32,12 +32,12 @@
 .voyage-chip:nth-child(7) { animation-delay: 360ms; }
 .voyage-chip--via { border-color: var(--v-acid); }
 .voyage-chip--to { border-color: var(--v-teal); }
-.voyage-chip-role { font-family: "NaN Metrify", "Arial Narrow", sans-serif; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--v-mute); }
+.voyage-chip-role { font-family: var(--dz-font-small); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--v-mute); }
 .voyage-chip-label { font-weight: 700; font-size: 0.95rem; white-space: nowrap; }
 
-.voyage-status { margin: 0; font-family: "NaN Metrify", "Arial Narrow", sans-serif; font-size: 0.875rem; color: var(--v-mute); }
+.voyage-status { margin: 0; font-family: var(--dz-font-small); font-size: 0.875rem; color: var(--v-mute); }
 .voyage.is-done .voyage-status { color: var(--v-purple-300); }
-.voyage-error { margin: 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 103, 61, 0.12); border: 1px solid var(--v-orange); color: #FFFFFF; font-size: 0.9rem; }
+.voyage-error { margin: 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 103, 61, 0.12); border: 1px solid var(--v-orange); color: var(--dz-white); font-size: 0.9rem; }
 
 .voyage-queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .voyage-track {
@@ -53,20 +53,20 @@
   background: none; border: 0; color: inherit; font: inherit; text-align: left;
   padding: 9px 8px; cursor: pointer; border-radius: 14px;
 }
-.voyage-index { font-family: "NaN Metrify", "Arial Narrow", sans-serif; font-size: 0.8rem; color: var(--v-mute); padding-top: 3px; min-width: 1.4em; }
+.voyage-index { font-family: var(--dz-font-small); font-size: 0.8rem; color: var(--v-mute); padding-top: 3px; min-width: 1.4em; }
 .voyage-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .voyage-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .voyage-title { font-weight: 700; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.voyage-stop { flex-shrink: 0; font-size: 0.7rem; font-weight: 700; color: #000000; background: var(--v-acid); border-radius: 999px; padding: 2px 8px; }
+.voyage-stop { flex-shrink: 0; font-size: 0.7rem; font-weight: 700; color: var(--dz-black); background: var(--v-acid); border-radius: 999px; padding: 2px 8px; }
 .voyage-artist { font-size: 0.875rem; color: var(--v-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voyage-why { font-size: 0.78rem; color: rgba(255, 255, 255, 0.45); line-height: 1.3; }
 .voyage-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding-right: 8px; }
-.voyage-badge { font-family: "NaN Metrify", "Arial Narrow", sans-serif; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--v-teal); }
+.voyage-badge { font-family: var(--dz-font-small); font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--v-teal); }
 .voyage-who {
-  font: 700 0.8rem/1 "Deezer Normal", system-ui, sans-serif; color: #000000; background: var(--v-teal);
+  font: 700 0.8rem/1 "Deezer Normal", system-ui, sans-serif; color: var(--dz-black); background: var(--v-teal);
   border: 0; border-radius: 999px; padding: 7px 12px; cursor: pointer; white-space: nowrap;
 }
-.voyage-who:hover { background: #FFFFFF; }
+.voyage-who:hover { background: var(--dz-white); }
 .voyage-track--underground .voyage-track-main { box-shadow: inset 2px 0 0 var(--v-teal); }
 .voyage :focus-visible { outline: 3px solid var(--v-acid); outline-offset: 2px; }
 
