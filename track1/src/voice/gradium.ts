@@ -4,6 +4,8 @@
 
 const TTS_URL = 'https://api.gradium.ai/api/speech/tts';
 const ASR_URL = 'https://api.gradium.ai/api/speech/asr';
+const ASR_LIVE_URL = 'wss://api.gradium.ai/api/speech/asr';
+const LIVE_FRAME = 3840; // 80 ms de PCM 16 bits mono à 24 kHz : la taille de morceau que Gradium attend
 const MAX_AUDIO = 16 * 1024 * 1024;
 
 export type Word = {text: string; start: number; stop: number};
@@ -16,7 +18,25 @@ export type Gradium = {
   ttsStream?(text: string, voiceId: string, paddingBonus?: number): Promise<AsyncIterable<Uint8Array>>;
   /** Son WAV → texte, avec le début et la fin de chaque mot en secondes. */
   asr(wav: Buffer, language?: string): Promise<Transcript>;
+  /** Transcription en direct : on envoie le son pendant que la personne parle, le texte est prêt 0,3 s après la fin. */
+  asrLive?(language?: string): LiveAsr;
 };
+
+export type LiveAsr = {
+  /** Résolue quand Gradium est prêt à recevoir le son ; rejetée si la connexion échoue. */
+  ready: Promise<void>;
+  /** Envoie du son PCM 16 bits mono à 24 kHz, par morceaux de taille quelconque. */
+  send(pcm: Buffer): void;
+  /** Le texte reconnu jusqu'ici, et la probabilité (0 à 1) que la personne ait fini de parler pour au moins 2 s. */
+  state(): {text: string; quiet: number | null};
+  /** Fin du son : rend la transcription complète (ce qui est arrivé, si Gradium ne conclut pas dans le délai). */
+  finish(timeoutMs?: number): Promise<Transcript>;
+  close(): void;
+};
+type LiveSocket = {send(data: string): void; close(): void; addEventListener(type: string, listener: (event: any) => void): void};
+export type SocketOpener = (url: string, headers: Record<string, string>) => LiveSocket;
+// Le WebSocket de Node accepte des en-têtes (extension d'undici) : la clé part dans la poignée de main, jamais dans l'adresse.
+const openLive: SocketOpener = (url, headers) => new (WebSocket as any)(url, {headers}) as LiveSocket;
 
 async function readCapped(response: Response, max: number): Promise<Buffer> {
   if (!response.body) throw new Error('empty_upstream');
@@ -117,7 +137,7 @@ export function parseTranscript(body: string): Transcript {
   return {text: fixHeard(words.map(w => w.text).join(' ').replace(/\s+/g, ' ').trim()), words};
 }
 
-export function createGradium(apiKey: string, fetcher: typeof fetch = fetch): Gradium {
+export function createGradium(apiKey: string, fetcher: typeof fetch = fetch, opener: SocketOpener = openLive): Gradium {
   const headers = {'x-api-key': apiKey};
   return {
     async tts(text, voiceId, paddingBonus) {
@@ -139,6 +159,53 @@ export function createGradium(apiKey: string, fetcher: typeof fetch = fetch): Gr
       });
       if (!response.ok || !response.body) throw new Error('tts_failed');
       return response.body as unknown as AsyncIterable<Uint8Array>;
+    },
+    asrLive(language = 'fr') {
+      const socket = opener(ASR_LIVE_URL, headers);
+      const words: Word[] = [];
+      let quiet: number | null = null, rest: Buffer = Buffer.alloc(0), closed = false, done: ((t: Transcript) => void) | null = null;
+      let ok!: () => void, ko!: (error: Error) => void;
+      const ready = new Promise<void>((resolve, reject) => { ok = resolve; ko = reject; });
+      ready.catch(() => {}); // l'appelant l'attend ; s'il ne l'attend pas, l'échec ne doit pas rester sans suite
+      const transcript = (): Transcript => ({text: fixHeard(words.map(w => w.text).join(' ').replace(/\s+/g, ' ').trim()), words});
+      const frame = (pcm: Buffer) => socket.send(JSON.stringify({type: 'audio', audio: pcm.toString('base64')}));
+      socket.addEventListener('open', () => socket.send(JSON.stringify({type: 'setup', model_name: 'default', input_format: 'pcm', json_config: {language}})));
+      socket.addEventListener('message', event => {
+        let m: any;
+        try { m = JSON.parse(typeof event?.data === 'string' ? event.data : String(event?.data)); } catch { return; }
+        if (m?.type === 'ready') ok();
+        else if (m?.type === 'text' && typeof m.text === 'string') { const start = Number(m.start_s) || 0; words.push({text: m.text, start, stop: start}); }
+        else if (m?.type === 'end_text' && words.length) { const last = words[words.length - 1]; last.stop = Math.max(last.start, Number(m.stop_s) || last.start); }
+        else if ((m?.type === 'step' || m?.type === 'vad') && Array.isArray(m.vad)) {
+          const at = m.vad.find((v: any) => Number(v?.horizon_s) === 2) ?? m.vad[m.vad.length - 1];
+          const p = Number(at?.inactivity_prob);
+          if (Number.isFinite(p)) quiet = Math.max(0, Math.min(1, p));
+        } else if (m?.type === 'flushed' || m?.type === 'end_of_stream') done?.(transcript());
+        else if (m?.type === 'error') { ko(new Error('asr_failed')); done?.(transcript()); }
+      });
+      socket.addEventListener('error', () => { ko(new Error('asr_failed')); });
+      socket.addEventListener('close', () => { closed = true; ko(new Error('asr_closed')); done?.(transcript()); });
+      return {
+        ready,
+        send(pcm) {
+          if (closed) return;
+          rest = rest.length ? Buffer.concat([rest, pcm]) : pcm;
+          while (rest.length >= LIVE_FRAME) { frame(rest.subarray(0, LIVE_FRAME)); rest = rest.subarray(LIVE_FRAME); }
+        },
+        state: () => ({text: transcript().text, quiet}),
+        finish(timeoutMs = 4000) {
+          return new Promise<Transcript>(resolve => {
+            if (closed) return resolve(transcript());
+            const end = (t: Transcript) => { clearTimeout(timer); done = null; resolve(t); closed = true; try { socket.close(); } catch { /* déjà fermé */ } };
+            const timer = setTimeout(() => end(transcript()), timeoutMs);
+            done = end;
+            if (rest.length) { const last = Buffer.alloc(LIVE_FRAME); rest.copy(last); frame(last); rest = Buffer.alloc(0); } // dernier morceau complété par du silence
+            socket.send(JSON.stringify({type: 'flush', flush_id: 1}));
+            socket.send(JSON.stringify({type: 'end_of_stream'}));
+          });
+        },
+        close() { closed = true; try { socket.close(); } catch { /* déjà fermé */ } },
+      };
     },
     async asr(wav, language = 'fr') {
       const url = ASR_URL + '?json_config=' + encodeURIComponent(JSON.stringify({language}));
