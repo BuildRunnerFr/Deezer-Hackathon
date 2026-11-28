@@ -12,6 +12,9 @@ s.matrice()                         # scipy.sparse playlists × morceaux (ATTENT
 s.morceaux                          # polars, ligne i = morceau i : song_id, nb_playlists, artiste, album,
                                     #   popularity_rank, a_metadonnees, a_embedding, a_audio
 s.textes                            # polars, ligne i = morceau i : song_title, artist_name, album_title
+s.oeuvres                           # polars, ligne i = morceau i : oeuvre (int32, même morceau sous plusieurs
+                                    #   song_id), enr (même enregistrement), principale, nb_versions,
+                                    #   part_test et part_validation (part de la version dans son œuvre)
 s.playlists                         # polars, ligne i = playlist i : playlist_id, title, nb_tracks, nb_favorites...
 s.test, s.test_indptr, s.test_indices   # les 7 000 playlists à compléter, dans l'ORDRE du fichier
 s.embeddings, s.echelles            # int8 (n_morceaux × 128) et float32 ; s.vecteurs(idx) = entiers × échelle
@@ -66,6 +69,9 @@ with ressources.reserver("gpu", memoire_go=1, travail="...", session="..."): ...
 
 ## Reconstruire (une seule session le fait)
 `uv run python -X utf8 -m banc.cache` (tout), `--sans-audio`, `--audio-seul` (ajoute l'audio sans rien recalculer), puis `uv run python -X utf8 -m banc.masquage` (découpe). Un fichier inchangé n'est pas réécrit : on peut reconstruire pendant que d'autres sessions lisent. Une nouvelle découpe s'écrit dans `decoupe\v2\` (`masquage.figer_decoupe(version=2)`), puis on change `VERSION.txt` ; `cache.charger_decoupe("V", version=1)` relit l'ancienne.
+
+## Œuvres (un même morceau sous plusieurs identifiants)
+`s.oeuvres` vient de `banc.oeuvres` (règles du rapport `X6-versions-et-doublons.md`) : deux morceaux sont la même œuvre s'ils ont le même titre nettoyé et le même nom d'artiste, ou exactement le même vecteur collaboratif avec un titre ou un artiste qui concorde ; une composante qui mêle plus de 5 titres et plus de 5 artistes est dissoute. Concerts, remix et versions acoustiques restent à part. Pour compter au niveau de l'œuvre : `o = s.oeuvres["oeuvre"].to_numpy(); o[indices]`. Pour choisir la version : multiplier le score de l'œuvre par `part_validation` (en validation) ou `part_test` (pour le dépôt). Reconstruire : `uv run python -X utf8 -m banc.oeuvres` (après la découpe).
 
 ## Tests et autres jeux de données
 Avec la variable `BANC_DATA=<dossier>` (ou l'argument `data=`), tout se lit et s'écrit sous ce dossier (`_cache`, `_journal`, `_verrous`) au lieu de `RACINE` : c'est ce que font les tests sur données de synthèse.

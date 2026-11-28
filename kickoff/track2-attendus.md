@@ -37,7 +37,7 @@ Moyenne harmonique du NDCG@50 et du Recall@50, chacun moyenné sur les playlists
 
 ## Règles
 - Bibliothèques, API et modèles open source autorisés. Le code est écrit pendant le hackathon.
-- Dataset réservé au hackathon : ni redistribution ni publication. Usage de données externes (autres jeux de playlists) : non précisé [?], à demander à un mentor avant de s'en servir.
+- Dataset réservé au hackathon : ni redistribution ni publication. Usage de données externes (autres jeux de playlists) : le règlement ne l'interdit pas (bibliothèques, API et modèles open source autorisés) ; **décision d'Adem le 28 nov. : autorisé pour le track 2**, voir `docs/decisions.md`. Question posée à la mentor Clémence Vast à 15h35, sans réponse à 18h15. Limite gardée : jamais un jeu qui pourrait contenir des playlists du test (par exemple toute collection de playlists Deezer).
 - Équipe de 4 au plus sur la plateforme, à faire valider par un admin pour débloquer le téléchargement. Liens de téléchargement valables 3 heures.
 
 ## Classement public le 28 nov. à 13h30

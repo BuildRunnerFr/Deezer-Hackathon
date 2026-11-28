@@ -325,8 +325,12 @@ def essais(noms: list[str]) -> None:
 
 # Réglages retenus sur V, par scénario (voir reports/track2/etat/titres.md). Le second passage
 # n'est mesuré, donc écrit, que pour « titre seul » et « titre + 1 ».
+# Décision de la session principale (16:12) : la source nourrit le reclasseur, on garde donc le
+# réglage qui met le plus de morceaux cachés NOUVEAUX dans les 300 premiers, pas le meilleur
+# score seul : titre seul = graines pleines (2,7 nouveaux par playlist, score 0,0994) ;
+# titre + 1 = graines très faibles (7,7 nouveaux, score 0,1508).
 RETENUS = {
-    "titre_seul": Reglages(part_titre=1.0),
+    "titre_seul": Reglages(poids=1.0),
     "titre_1": Reglages(poids=0.1),
 }
 
@@ -336,7 +340,7 @@ def produire(decoupes: list[str], retenus: dict | None = None) -> None:
     retenus = RETENUS if retenus is None else retenus
     for decoupe in decoupes:
         debut = time.perf_counter()
-        with ressources.reserver("lourd", memoire_go=2.5, travail=f"second passage ({decoupe})",
+        with ressources.reserver("lourd", memoire_go=2.1, travail=f"second passage ({decoupe})",
                                  session=SESSION, attendre_s=1800, marge_go=0.3):  # fmt: skip
             e = candidats.entree(decoupe)
             vue = candidats.vue(decoupe)

@@ -312,3 +312,81 @@ def test_suites_propose_ce_qui_vient_apres():
     r2 = RS(fenetre=1, a=0.0, b=0.0, derniers=2, decroissance=0.5)
     p, t, s = modele.candidats(*csr([[5, 2]]), r2)
     assert t.tolist() == [3, 4, 0] and s.tolist() == pytest.approx([1.0, 1.0, 0.5])
+
+
+# ------------------------------------------------------------------ listes longues, votes
+
+
+def test_voisins_par_lots_et_liste_longue():
+    rng = np.random.default_rng(3)
+    train = [rng.choice(200, 30, replace=False).tolist() for _ in range(120)]
+    requetes = csr([rng.choice(200, 6, replace=False).tolist() for _ in range(9)])
+    modele = Voisinage(*csr(train), n_morceaux=200)
+    r = Reglages(k=40)
+    court = modele.candidats(*requetes, r, n_candidats=20)
+    long = modele.candidats(*requetes, r, n_candidats=150)
+    assert np.bincount(long[0]).max() > 100  # la liste longue va au-delà de 100 candidats
+    for i in range(9):  # la liste courte est le début de la liste longue
+        assert court[1][court[0] == i].tolist() == long[1][long[0] == i][:20].tolist()
+    lots = list(modele.par_lots(*requetes, r, n_candidats=150, lot=4))
+    assert len(lots) == 3 and lots[0][0].dtype == np.int32
+    assert np.concatenate([x[1] for x in lots]).tolist() == long[1].tolist()
+
+
+def test_votes_de_groupes():
+    # Voisines de la requête [0] : lignes 0 et 1 (elles contiennent le morceau 0).
+    train = [[0, 1, 2], [0, 3], [4, 5]]
+    groupe = np.array([7, 7, 2, 2, 9, -1])  # groupe 7 : morceaux 0 et 1 ; groupe 2 : 2 et 3
+    modele = Voisinage(*csr(train), n_morceaux=6)
+    p, g, v = modele.votes_groupes(*csr([[0]]), groupe, Reglages(k=5, puissance=1.0))
+    votes = dict(zip(g.tolist(), v.tolist(), strict=True))
+    assert set(votes) == {7, 2}  # le groupe 9 n'est dans aucune voisine
+    # Ressemblance : 1/racine(3) pour la ligne 0, 1/racine(2) pour la ligne 1 (la plus proche).
+    a, b = (1 / 3**0.5) / (1 / 2**0.5), 1.0
+    assert votes[7] == pytest.approx(2 * a + 1 * b)  # deux morceaux du groupe 7 dans la ligne 0
+    assert votes[2] == pytest.approx(1 * a + 1 * b)
+    assert g.tolist()[0] == 7  # trié par vote décroissant
+    seul = modele.votes_groupes(*csr([[0]]), groupe, Reglages(k=5), n_groupes=1)
+    assert seul[1].tolist() == [7]
+
+
+# ------------------------------------------------------------------ vote par passage
+
+
+def test_vote_par_passage():
+    from banc.modeles import voisins_pos
+
+    # La voisine partage le morceau 0 ; le 1 est juste après lui, le 9 est loin derrière.
+    train = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [0, 9], [20, 21]]
+    vue = csr(train)
+    modele = Voisinage(*vue, n_morceaux=30)
+    requetes = csr([[0]])
+    base = Reglages(k=5, puissance=1.0)
+    # epsilon = 1 : exactement la source « voisins » (vote en bloc).
+    bloc = voisins_pos.Reglages(epsilon=1.0, voisins=base)
+    p, t, s = voisins_pos.candidats(modele, *vue, *requetes, bloc)
+    reference = modele.candidats(*requetes, base)
+    assert t.tolist() == reference[1].tolist()
+    assert s.tolist() == pytest.approx(reference[2].tolist())
+    assert t.tolist()[0] == 9  # en bloc, le 9 gagne : deux voisines le contiennent
+    # epsilon = 0, sigma court : le morceau rangé juste après le morceau commun passe devant
+    # dans la longue voisine ; le 9 garde le vote de la courte, où il suit aussi le 0.
+    pres = voisins_pos.Reglages(sigma=1.0, epsilon=0.0, voisins=base)
+    p, t, s = voisins_pos.candidats(modele, *vue, *requetes, pres)
+    votes = dict(zip(t.tolist(), s.tolist(), strict=True))
+    assert votes[1] > votes[2] > votes[3]  # le vote décroît avec la distance
+    assert 0 not in votes  # jamais un morceau visible
+    # `arriere` : ce qui précède le morceau commun compte moins.
+    apres = voisins_pos.candidats(
+        modele, *vue, *csr([[5]]), voisins_pos.Reglages(sigma=2.0, epsilon=0.0, voisins=base)
+    )
+    egal = dict(zip(apres[1].tolist(), apres[2].tolist(), strict=True))
+    assert egal[4] == pytest.approx(egal[6])
+    moins = voisins_pos.candidats(
+        modele,
+        *vue,
+        *csr([[5]]),
+        voisins_pos.Reglages(sigma=2.0, epsilon=0.0, arriere=0.5, voisins=base),
+    )
+    inegal = dict(zip(moins[1].tolist(), moins[2].tolist(), strict=True))
+    assert inegal[4] == pytest.approx(0.5 * inegal[6])

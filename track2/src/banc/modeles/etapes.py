@@ -526,6 +526,190 @@ def essai_groupes(decoupe: str = "V", sorte: str = "artiste", grille: dict | Non
         return reglages, mesures, choix
 
 
+def _rappels_par_lots(lots, e: candidats.Entree, paliers) -> dict:
+    """Rappel à plusieurs profondeurs d'une liste longue lue lot par lot (rien n'est gardé).
+
+    `lots` : itérable de (playlist_idx, track_idx, score) triés par playlist puis score.
+    Renvoie {scénario ou "global": {palier: part des morceaux cachés dans les `palier` premiers}}.
+    """
+    n = len(e)
+    nb_masques = np.diff(e.masques_indptr).astype(np.int64)
+    base = np.int64(candidats.vue(e.nom).n_morceaux + 1)
+    cles_masques = np.repeat(np.arange(n, dtype=np.int64), nb_masques) * base + e.masques_indices
+    trouves = {k: np.zeros(n, dtype=np.int64) for k in paliers}
+    for p, t, _ in lots:
+        p = p.astype(np.int64)
+        debuts = np.searchsorted(p, np.arange(n))
+        rang = np.arange(len(p)) - debuts[p]
+        bon = np.isin(p * base + t, cles_masques)
+        for k in paliers:
+            trouves[k] += np.bincount(p[bon & (rang < k)], minlength=n)
+    groupes = {"global": np.ones(n, dtype=bool)}
+    groupes |= {s: e.scenario == s for s in lancer.SCENARIOS}
+    return {
+        nom: {k: float((trouves[k] / nb_masques)[choix].mean()) for k in paliers}
+        for nom, choix in groupes.items()
+    }
+
+
+def profondeur(decoupe: str = "V", sources=("voisins", "cooc"), paliers=(300, 1000, 3000)):
+    """Que gagne-t-on à descendre plus bas dans la liste ? Rappel à 300, 1 000 et 3 000 des
+    playlists jumelles (k = 500 puis 2 000 voisines) et de la cooccurrence (500 puis 2 000
+    voisins par morceau), sans rien écrire. Le format commun reste à 300 ; une liste longue
+    s'obtient par `Voisinage.par_lots(..., n_candidats=3000)`."""
+    e, v, _ = preparer(decoupe)
+    n = max(paliers)
+    resultats = {}
+
+    def noter(nom, parametres, attendu, lots):
+        import time
+
+        from banc import journal
+
+        journal.journaliser(session=lancer.SESSION, modele=nom, parametres=parametres,
+                            decoupe=decoupe, score=None, note="ATTENDU : " + attendu)  # fmt: skip
+        debut = time.perf_counter()
+        r = _rappels_par_lots(lots, e, paliers)
+        duree = time.perf_counter() - debut
+        texte = " ; ".join(f"rappel@{k} {r['global'][k]:.4f}" for k in paliers)
+        journal.journaliser(session=lancer.SESSION, modele=nom, parametres=parametres,
+                            decoupe=decoupe, score=None, duree_s=duree,
+                            note=f"{texte} ; attendu : {attendu}")  # fmt: skip
+        dire(f"{nom:<24} {texte} | {duree:4.0f} s")
+        for scenario in lancer.SCENARIOS:
+            dire(f"    {scenario:<17}" + "".join(f"{r[scenario][k]:>9.4f}" for k in paliers))
+        resultats[nom] = r
+
+    with lancer.reserver("profondeur des listes", 2.5):
+        if "voisins" in sources:
+            modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+            base = REGLAGES_VOISINS["defaut"]
+            for k, attendu in (
+                (500, "0,314 à 300 (déjà mesuré) ; 0,40 à 1 000 ; guère plus à 3 000 (500 "
+                      "voisines n'ont pas 3 000 morceaux utiles)"),
+                (2000, "0,317 à 300 ; 0,44 à 1 000 et 0,55 à 3 000 (mesures de la session "
+                       "principale : 0,443 et 0,546)"),
+            ):  # fmt: skip
+                r = varier(base, k=k)
+                lots = modele.par_lots(*e.visibles, r, e.lignes, e.titres, e.ordonnee, n)
+                noter(f"profondeur:voisins-k{k}", r.en_dict(), attendu, lots)
+            del modele
+        if "cooc" in sources:
+            modele = Cooccurrence(v.indptr, v.indices, v.n_morceaux)
+            for k, attendu in (
+                (500, "0,28 à 300 (déjà mesuré) ; 0,37 à 1 000 ; 0,44 à 3 000"),
+                (2000, "même rappel à 300 ; +0,01 à +0,03 à 3 000"),
+            ):
+                r = varier(REGLAGES_COOC["defaut"], k_voisins=k)
+
+                def tranches(r=r):
+                    for debut in range(0, len(e), 2000):
+                        choix = np.arange(debut, min(len(e), debut + 2000))
+                        p, t, s = lancer.cooc(modele, lancer.sous_entree(e, choix), r, n=n)
+                        yield choix[p].astype(np.int32), t, s
+
+                noter(f"profondeur:cooc-k{k}", r.en_dict(), attendu, tranches())
+    return resultats
+
+
+def votes_artistes(decoupes=("V", "V2", "B", "test"), n_artistes: int = 300):
+    """Écrit `candidats/<decoupe>/votes_artistes.parquet` : pour chaque playlist, les artistes
+    les plus votés par ses playlists voisines (vote = poids de la voisine × nombre de morceaux
+    de l'artiste dans la voisine). Colonnes : `playlist_idx` (int32), `artiste` (int32, entier
+    d'artiste du socle), `vote` (float32), `rang` (int16, 1 = le plus voté). Ce n'est PAS une
+    source de candidats : c'est une table de variables pour le reclasseur."""
+    import polars as pl
+
+    from banc import cache
+
+    artiste = cache.charger().morceaux["artiste"].to_numpy()
+    r = REGLAGES_VOISINS["defaut"]
+    groupes = [
+        [d for d in decoupes if d not in ("test", "controles")],
+        [d for d in decoupes if d in ("test", "controles")],
+    ]
+    for groupe in groupes:
+        if not groupe:
+            continue
+        v = candidats.vue(groupe[0])
+        with lancer.reserver(f"votes d'artistes {'+'.join(groupe)}", 2.5):
+            modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+            for decoupe in groupe:
+                e = candidats.entree(decoupe)
+                p, g, vote = modele.votes_groupes(
+                    *e.visibles, artiste, r, e.lignes, e.titres, e.ordonnee, n_artistes
+                )
+                debuts = np.searchsorted(p, np.arange(len(e)))
+                rang = (np.arange(len(p)) - debuts[p] + 1).astype(np.int16)
+                table = pl.DataFrame({"playlist_idx": p, "artiste": g, "vote": vote, "rang": rang})
+                sortie = candidats.dossier() / decoupe / "votes_artistes.parquet"
+                sortie.parent.mkdir(parents=True, exist_ok=True)
+                table.write_parquet(sortie.with_suffix(".tmp"), compression="zstd")
+                sortie.with_suffix(".tmp").replace(sortie)
+                dire(f"écrit {sortie} ({len(table)} lignes)")
+                if e.masques_indptr is not None and decoupe == "V":
+                    _controle_votes(e, artiste, p, g, rang)
+            del modele
+
+
+def _controle_votes(e, artiste, p, g, rang) -> None:
+    """Part des morceaux cachés dont l'artiste est parmi les 10, 100, 300 artistes les plus
+    votés, et part dont l'artiste est déjà visible (repère : 57,7 % à 100, 16,2 % visibles)."""
+    n = len(e)
+    base = np.int64(int(artiste.max()) + 2)
+    lignes = np.repeat(np.arange(n, dtype=np.int64), np.diff(e.masques_indptr))
+    art = artiste[e.masques_indices].astype(np.int64)
+    cles = lignes * base + art
+    connu = art >= 0
+    votes = p.astype(np.int64) * base + g
+    texte = []
+    for k in (10, 100, 300):
+        texte.append(f"dans les {k} : {np.isin(cles, votes[rang <= k])[connu].mean():.3f}")
+    vis = np.repeat(np.arange(n, dtype=np.int64), np.diff(e.visibles_indptr)) * base + artiste[
+        e.visibles_indices
+    ].astype(np.int64)
+    texte.append(f"artiste déjà visible : {np.isin(cles, vis)[connu].mean():.3f}")
+    dire("contrôle sur V, artiste d'un morceau caché " + " ; ".join(texte))
+
+
+def essai_passage(decoupe: str = "V", grille: dict | None = None, ecrire: bool = False):
+    """Source « vote par passage » (X1, recette 3) : les voisines votent plus fort pour les
+    morceaux rangés près de ceux qu'elles partagent avec nous."""
+    from banc.modeles import voisins_pos
+
+    e, v, repli = preparer(decoupe)
+    with lancer.reserver("vote par passage", 2.5):
+        modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+        base = voisins_pos.Reglages(voisins=REGLAGES_VOISINS["defaut"])
+        grille = (
+            grille
+            if grille is not None
+            else {
+                "sigma": [5.0, 40.0],
+                "epsilon": [0.1, 0.6],
+                "arriere": [0.5, 0.0],
+            }
+        )
+        attendus = {
+            "base": "au-dessus de `voisins` (0,1702) de +0,003 à +0,010 sur les scénarios ordonnés "
+            "(la source d'ordre seule y fait 0,15) ; égal sur titre seul",
+            "sigma": "5 trop étroit (moins de rappel), 40 proche du vote en bloc",
+            "epsilon": "0,1 pousse la proximité : gain en NDCG, perte de rappel@300",
+            "arriere": "compter moins ce qui précède les morceaux communs aide les scénarios "
+            "ordonnés (+0,002) et gêne 25 au hasard",
+        }
+
+        def calculer(e, r):
+            return voisins_pos.candidats(
+                modele, v.indptr, v.indices, *e.visibles, r, e.lignes, e.titres, e.ordonnee
+            )
+
+        reglages, mesures = explorer("passage", base, grille, attendus, calculer, e, repli, decoupe)
+        choix = meilleurs_par_scenario(mesures, "base")
+        dire(f"meilleur essai par scénario : {choix}")
+        return reglages, mesures, choix
+
+
 def froid(decoupe: str = "V") -> dict:
     """Question 3 du plan, côté données : parmi les morceaux cachés, combien sont atteignables ?
 
@@ -691,6 +875,12 @@ def main(arguments: list[str]) -> int:
         premier_depot(sources)
     elif etape == "froid":
         froid(*reste[:1])
+    elif etape == "passage":
+        essai_passage(*reste[:1])
+    elif etape == "profondeur":
+        profondeur(reste[0] if reste else "V", sources)
+    elif etape == "votes-artistes":
+        votes_artistes(tuple(reste) or ("V", "V2", "B", "test"))
     elif etape == "jumeaux":
         essai_jumeaux(*reste[:1])
     elif etape == "suites":

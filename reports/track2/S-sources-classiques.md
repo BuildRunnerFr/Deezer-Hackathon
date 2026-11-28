@@ -12,9 +12,9 @@ Six rabatteurs, du plus fort au plus faible quand ils travaillent seuls :
 |---|---|---|---|---|
 | `voisins` (playlists jumelles) | les playlists qui partagent nos morceaux, les rares comptant plus, votent ; les mots du titre servent de faux morceaux | **0,1702** | 0,314 | 27 s |
 | `cooc` (morceaux souvent réunis) | les morceaux qui partagent beaucoup de playlists avec les nôtres | 0,1515 | 0,280 | 110 s |
-| `album` (album + albums voisins) | le reste des albums entamés, puis des albums qui vont avec | 0,1250 | 0,220 | 112 s |
+| `album` (album + albums voisins) | le reste des albums entamés, puis des albums qui vont avec | 0,1241 (corrigé ; 0,1250 avec la fuite) | 0,216 | 112 s |
 | `suites` (paires ordonnées) | ce qui vient APRÈS nos derniers morceaux dans les autres playlists | 0,1228 | 0,224 | 108 s |
-| `artiste` (artiste + artistes voisins) | les autres morceaux des artistes présents, les plus écoutés d'abord | 0,0875 | 0,195 | 38 s |
+| `artiste` (artiste + artistes voisins) | les autres morceaux des artistes présents, les plus écoutés d'abord | 0,0872 (corrigé ; 0,0875 avec la fuite) | 0,194 | 38 s |
 | `jumeaux` (même début) | les playlists qui commencent par les mêmes morceaux dans le même ordre : on recopie leur suite | 0,0623 | 0,095 | 11 s |
 | morceaux populaires (repère) | les 50 morceaux les plus fréquents | 0,0114 | – | – |
 
@@ -124,33 +124,35 @@ Règle d'adoption : +0,002 de score, même sens sur les deux moitiés de V, pas 
 
 Union = pour chaque playlist, les candidats de toutes les sources réunis. La source `titre` est celle de la session `t2-titres` (0,0726 seule ; 0,100 sur « titre seul »).
 
-**Plafond de l'union des 7 sources sur V** (300 premiers de chacune) :
+**Correction du 28 nov., 18:05 : fuite dans `album` et `artiste`.** Signalée par `t2-arbitre` : ces deux sources proposaient des morceaux absents de toute playlist de la vue, portés par la popularité Deezer. En validation, un tel morceau n'existe que parce qu'il est caché dans une playlist masquée : 41,2 % (album, 7 642 candidats sur V) et 44,7 % (artiste, 1 855) étaient des cachés, contre 1 à 7 % d'ordinaire. Les dix autres fichiers de V (dont `voisins`, `cooc`, `suites`, `jumeaux`, `titre`) n'en contenaient aucun. Désormais `groupes.py` ne propose que des morceaux vus dans la vue, et `candidats.ecrire(..., compte_vue=...)` refuse tout fichier qui en contiendrait. Les chiffres ci-dessous sont ceux d'après la correction ; ceux d'avant sont entre parenthèses.
 
-| scénario | r@50 | r@100 | r@300 | pl@300 | r@300 de `voisins` seule |
-|---|---|---|---|---|---|
-| **global** | 0,224 | 0,295 | **0,419** | 0,393 | 0,314 |
-| titre seul | 0,093 | 0,131 | 0,211 | 0,203 | 0,156 |
-| titre + 1 | 0,207 | 0,277 | 0,398 | 0,372 | 0,272 |
-| 5 morceaux | 0,211 | 0,282 | 0,403 | 0,380 | 0,308 |
-| 10 morceaux | 0,222 | 0,294 | 0,422 | 0,400 | 0,326 |
-| titre + 10 | 0,237 | 0,312 | 0,441 | 0,414 | 0,327 |
-| 25 au hasard | 0,321 | 0,411 | 0,555 | 0,511 | 0,447 |
+**Plafond de l'union des 7 sources sur V** (300 premiers de chacune) : **r@300 = 0,414** (0,419), pl@300 = 0,389 (0,393).
 
-Lecture : 41,9 % des morceaux cachés sont dans les 300 premiers d'au moins une source ; un classement parfait de ces candidats donnerait un Recall@50 de 0,39, contre 0,145 aujourd'hui avec la meilleure source seule. Les six sources de cette session sans `titre` : r@300 0,400, pl@300 0,376.
+| scénario | r@300 de l'union | r@300 de `voisins` seule |
+|---|---|---|
+| **global** | **0,414** | 0,314 |
+| titre seul | 0,211 | 0,156 |
+| titre + 1 | 0,392 | 0,272 |
+| 5 morceaux | 0,396 | 0,308 |
+| 10 morceaux | 0,416 | 0,326 |
+| titre + 10 | 0,435 | 0,327 |
+| 25 au hasard | 0,551 | 0,447 |
 
-**Gain marginal** = ce que le rappel@300 de l'union perd quand on retire la source :
+Lecture : 41,4 % des morceaux cachés sont dans les 300 premiers d'au moins une source ; un classement parfait de ces candidats donnerait un Recall@50 de 0,39, contre 0,145 avec la meilleure source seule.
+
+**Gain marginal** = ce que le rappel@300 de l'union perd quand on retire la source (après correction) :
 
 | source retirée | global | titre seul | titre + 1 | 5 morceaux | 10 morceaux | titre + 10 | 25 au hasard |
 |---|---|---|---|---|---|---|---|
 | `titre` | +0,019 | +0,055 | +0,031 | 0 | 0 | +0,020 | +0,011 |
-| `album` | +0,018 | 0 | +0,015 | +0,021 | +0,021 | +0,018 | +0,034 |
 | `voisins` | +0,018 | +0,019 | +0,010 | +0,016 | +0,019 | +0,016 | +0,032 |
-| `artiste` | +0,015 | 0 | +0,022 | +0,021 | +0,019 | +0,015 | +0,016 |
+| `artiste` | +0,015 (+0,015) | 0 | +0,021 | +0,020 | +0,018 | +0,015 | +0,015 |
+| `album` | +0,014 (+0,018) | 0 | +0,011 | +0,016 | +0,016 | +0,014 | +0,031 |
 | `suites` | +0,007 | 0 | +0,008 | +0,008 | +0,010 | +0,008 | 0 |
 | `jumeaux` | +0,005 | 0 | +0,008 | +0,008 | +0,007 | +0,006 | 0 |
 | `cooc` | +0,004 | 0 | +0,003 | +0,004 | +0,004 | +0,003 | +0,012 |
 
-Aucune source n'est inutile, mais trois niveaux se voient : `titre`, `album`, `voisins` et `artiste` apportent chacune 1,5 à 2 points que les autres n'ont pas ; les deux sources d'ordre un demi-point chacune ; la cooccurrence presque rien (elle retrouve ce que les playlists jumelles ont déjà), elle vaudra surtout comme variable du reclassement.
+Aucune source n'est inutile, mais trois niveaux se voient : `titre`, `voisins`, `artiste` et `album` apportent chacune 1,4 à 2 points que les autres n'ont pas ; les deux sources d'ordre un demi-point chacune ; la cooccurrence presque rien (elle retrouve ce que les playlists jumelles ont déjà), elle vaudra surtout comme variable du reclassement. La fuite gonflait l'album de 0,4 point ; elle ne change pas cet ordre.
 
 **Passer de l'union à 50 propositions.** Additionner les sources ne suffit pas :
 - fusion par rangs réciproques sans poids : 0,1673 pour les 7 sources, moins bien que `voisins` seule (0,1702) ;
@@ -162,8 +164,8 @@ Le gros du plafond (0,39) reste donc à prendre par un reclassement appris : c'e
 
 ## 6. Fichiers
 
-- Candidats au format commun (`reports/track2/FORMAT-candidats.md`) : `C:\Users\Adem\deezer-cache\candidats\<decoupe>\<source>.parquet`, sources `voisins`, `cooc`, `suites`, `jumeaux`, `artiste`, `album`. Écrits le 28 nov. : V, test et controles pour les six sources (fin 15:47) ; V2 et B lancés à 16:00 (état à jour dans `reports/track2/etat/candidats.md`). Chaque parquet a son `<source>.json` (réglages, heure, nombre de lignes).
-- Dépôts (rien n'a été déposé par cette session) : `C:\Users\Adem\deezer-cache\soumissions\`. De cette session, un fichier par source, chacun avec sa variante `-avec-controles` (7 128 playlists) : `1439-voisins.csv` (**0,1702 sur V**), `1608-cooc.csv` (0,1515), `1608-album.csv` (0,1250), `1608-suites.csv` (0,1228), `1608-artiste.csv` (0,0875), `1608-jumeaux.csv` (0,0623). 7 000 playlists et 350 000 lignes chacun. Tous validés par `banc.soumission.valider` ; `1439-voisins.csv` l'a été une seconde fois contre le parquet de test d'origine. Pour le test, le modèle voit tout l'entraînement plus la partie visible des 7 000 playlists du test.
+- Candidats au format commun (`reports/track2/FORMAT-candidats.md`) : `C:\Users\Adem\deezer-cache\candidats\<decoupe>\<source>.parquet`, sources `voisins`, `cooc`, `suites`, `jumeaux`, `artiste`, `album`. Écrits le 28 nov. pour les cinq découpes (V, V2, B, test, controles), fin à 16:59 ; les 30 fichiers ont été relus et contrôlés (types, rang de 1 à 300, aucun doublon). Contrôle de cohérence sur B : `voisins` 0,1707 et `album` 0,1245, comme sur V. Chaque parquet a son `<source>.json` (réglages, heure, nombre de lignes).
+- Dépôts (rien n'a été déposé par cette session) : `C:\Users\Adem\deezer-cache\soumissions\`. De cette session, un fichier par source, chacun avec sa variante `-avec-controles` (7 128 playlists) : `1439-voisins.csv` (**0,1702 sur V**), `1608-cooc.csv` (0,1515), `1608-album.csv` (0,1250, avec la fuite), `1608-suites.csv` (0,1228), `1608-artiste.csv` (0,0875, avec la fuite), `1608-jumeaux.csv` (0,0623). Les `1608-*.csv` ont été supprimés à 17:02 sur demande (seul le fichier du reclasseur est déposé). Tous validés par `banc.soumission.valider` ; `1439-voisins.csv` l'a été une seconde fois contre le parquet de test d'origine. Pour le test, le modèle voit tout l'entraînement plus la partie visible des 7 000 playlists du test.
 - Code : `track2/src/banc/candidats.py` (format, mesures, fusions), `track2/src/banc/modeles/` (`voisins_playlists.py`, `cooccurrence.py`, `suites.py`, `groupes.py`, `jumeaux.py`, `mots_titre.py`, `creux.py`, `lancer.py`, `etapes.py`). Tout tourne en `numpy` + `scipy.sparse`, sans matrice dense, sous 2,5 Go.
 - Refaire une mesure : `track2\.venv\Scripts\python.exe -m banc.modeles.lancer grille-voisins V` (ou `grille-cooc`, `suites`, `groupes V album`, `ordre`, `froid`, `mesurer V --sources=voisins,cooc`, `melange V --sources=...`).
 

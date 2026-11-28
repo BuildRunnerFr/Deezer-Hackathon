@@ -45,10 +45,11 @@ class Suites:
         self.debuts = np.concatenate([[0], np.cumsum(compte)])
         self.pop = np.maximum(compte, 1).astype(np.float64)
 
-    def noyau(self, morceaux, r: Reglages, budget: float = 2e6) -> sparse.csr_matrix:
+    def noyau(self, morceaux, r: Reglages, budget: float = 2e7) -> sparse.csr_matrix:
         """Lignes de S (sans n_i^-a) pour les morceaux demandés, `k_voisins` au plus par ligne.
 
-        `budget` : occurrences traitées par lot (chaque occurrence donne `fenetre` paires).
+        `budget` : paires formées par lot (occurrences × fenêtre), environ 30 octets chacune
+        au plus fort du calcul : 2e7 paires tiennent sous 1 Go.
         """
         morceaux = np.asarray(morceaux, dtype=np.int64)
         compte = self.debuts[morceaux + 1] - self.debuts[morceaux]
@@ -57,11 +58,12 @@ class Suites:
         blocs, debut = [], 0
         while debut < len(morceaux):
             deja = cumul[debut - 1] if debut else 0
-            fin = max(debut + 1, int(np.searchsorted(cumul, deja + budget, side="right")))
+            limite = deja + budget / max(r.fenetre, 1)
+            fin = max(debut + 1, int(np.searchsorted(cumul, limite, side="right")))
             fin = min(fin, len(morceaux))
             nombres = compte[debut:fin]
             total = int(nombres.sum())
-            ligne = np.repeat(np.arange(fin - debut), nombres)
+            ligne = np.repeat(np.arange(fin - debut, dtype=np.int32), nombres)
             avant = np.cumsum(nombres) - nombres
             rang = np.arange(total) - np.repeat(avant, nombres)
             position = self.ordre[np.repeat(self.debuts[morceaux[debut:fin]], nombres) + rang]

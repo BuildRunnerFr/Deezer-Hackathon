@@ -119,6 +119,56 @@ class Voisinage:
             return creux.matrice(large_indptr, large, self.n_colonnes, valeurs)
         return creux.matrice(indptr, indices, self.n_colonnes, requete[indices] * position)
 
+    def _voisines(self, q_lot, soi_lot, r: Reglages, inverse):
+        """Les `k` playlists les plus proches de chaque requête du lot, leur poids de vote
+        (ressemblance / maximum)^puissance en valeur : matrice requêtes × playlists."""
+        sim = (q_lot @ self.xt).tocsr()
+        sim.data *= inverse[sim.indices]
+        sim = creux.garder_top(sim, r.k + 1)
+        sim.data[sim.indices == soi_lot[creux.lignes_de(sim)]] = 0
+        sim = creux.garder_top(creux.sans_zeros(sim), r.k)
+        maxi = creux.max_par_ligne(sim)
+        sim.data = (sim.data / maxi[creux.lignes_de(sim)]) ** np.float32(r.puissance)
+        return sim
+
+    def par_lots(
+        self,
+        visibles_indptr,
+        visibles_indices,
+        reglages: Reglages | None = None,
+        lignes=None,
+        titres=None,
+        ordonnee=None,
+        n_candidats: int = 300,
+        lot: int | None = None,
+    ):
+        """Comme `candidats`, mais rend les triplets lot par lot (générateur) : pour les listes
+        longues (1 000 ou 3 000 candidats par playlist) qu'on ne veut pas toutes en mémoire.
+
+        Chaque lot : (playlist_idx, track_idx, score) en int32 / int32 / float32, triés par
+        playlist puis score décroissant, sans morceau visible ni doublon.
+        """
+        r = reglages or Reglages()
+        n = len(visibles_indptr) - 1
+        soi = np.full(n, -1, dtype=np.int64) if lignes is None else np.asarray(lignes)
+        requete, inverse, cible = self._poids(r)
+        q = self._requetes(visibles_indptr, visibles_indices, r, requete, titres, ordonnee)
+        lot = lot or max(50, min(300, 400_000 // max(r.k, 1)))
+        marge = int(np.diff(visibles_indptr).max()) if n else 0
+        for debut in range(0, n, lot):
+            fin = min(n, debut + lot)
+            sim = self._voisines(q[debut:fin], soi[debut:fin], r, inverse)
+            votes = (sim @ self.x).tocsr()
+            if self.n_colonnes > self.n_morceaux:
+                votes.data[votes.indices >= self.n_morceaux] = 0
+            if cible is not None:
+                votes.data *= cible[votes.indices]
+            votes = creux.garder_top(votes, n_candidats + marge)
+            votes = creux.retirer_cases(votes, visibles_indptr, visibles_indices, debut)
+            votes = creux.garder_top(votes, n_candidats)
+            p, t, s = creux.triplets_tries(votes)
+            yield (p + debut).astype(np.int32), t.astype(np.int32), s.astype(np.float32)
+
     def candidats(
         self,
         visibles_indptr,
@@ -135,44 +185,69 @@ class Voisinage:
 
         `lignes[i]` : ligne de la playlist `i` dans la matrice (elle ne vote pas pour
         elle-même), -1 si elle n'y est pas. `titres[i]` : son titre visible ou None.
+        `n_candidats` peut dépasser 300 (liste longue) ; au-delà de quelques millions de
+        lignes, préférer `par_lots`.
         """
-        r = reglages or Reglages()
         n = len(visibles_indptr) - 1
-        soi = np.full(n, -1, dtype=np.int64) if lignes is None else np.asarray(lignes)
-        requete, inverse, cible = self._poids(r)
-        q = self._requetes(visibles_indptr, visibles_indices, r, requete, titres, ordonnee)
-        lot = lot or max(50, min(300, 400_000 // max(r.k, 1)))
-        marge = int(np.diff(visibles_indptr).max()) if n else 0
         sorties = []
-        for debut in range(0, n, lot):
-            fin = min(n, debut + lot)
-            sim = (q[debut:fin] @ self.xt).tocsr()
-            sim.data *= inverse[sim.indices]
-            sim = creux.garder_top(sim, r.k + 1)
-            sim.data[sim.indices == soi[debut:fin][creux.lignes_de(sim)]] = 0
-            sim = creux.garder_top(creux.sans_zeros(sim), r.k)
-            maxi = creux.max_par_ligne(sim)
-            sim.data = (sim.data / maxi[creux.lignes_de(sim)]) ** np.float32(r.puissance)
-            votes = (sim @ self.x).tocsr()
-            if self.n_colonnes > self.n_morceaux:
-                votes.data[votes.indices >= self.n_morceaux] = 0
-            if cible is not None:
-                votes.data *= cible[votes.indices]
-            votes = creux.garder_top(votes, n_candidats + marge)
-            votes = creux.retirer_cases(votes, visibles_indptr, visibles_indices, debut)
-            votes = creux.garder_top(votes, n_candidats)
-            p, t, s = creux.triplets_tries(votes)
-            sorties.append((p + debut, t, s))
-            if dire:
-                dire(f"voisins : {fin}/{n} playlists")
+        for morceau in self.par_lots(
+            visibles_indptr, visibles_indices, reglages, lignes, titres, ordonnee, n_candidats, lot
+        ):
+            sorties.append(morceau)
+            if dire and len(morceau[0]):
+                dire(f"voisins : {int(morceau[0][-1]) + 1}/{n} playlists")
         if not sorties:
             vide = np.zeros(0, dtype=np.int32)
             return vide, vide, np.zeros(0, dtype=np.float32)
-        return (
-            np.concatenate([x[0] for x in sorties]).astype(np.int32),
-            np.concatenate([x[1] for x in sorties]).astype(np.int32),
-            np.concatenate([x[2] for x in sorties]).astype(np.float32),
+        return tuple(np.concatenate([x[i] for x in sorties]) for i in range(3))
+
+    def votes_groupes(
+        self,
+        visibles_indptr,
+        visibles_indices,
+        groupe,
+        reglages: Reglages | None = None,
+        lignes=None,
+        titres=None,
+        ordonnee=None,
+        n_groupes: int = 300,
+        lot: int | None = None,
+    ):
+        """Vote des playlists voisines pour des GROUPES de morceaux (artistes, albums) :
+
+            vote(g) = Σ_{voisines n} poids(n) · nombre de morceaux du groupe g dans n
+
+        `groupe[t]` : entier du groupe du morceau t (-1 = inconnu). Rend (playlist_idx, groupe,
+        vote), triés par playlist puis vote décroissant, `n_groupes` au plus par playlist. Les
+        groupes des morceaux visibles ne sont PAS retirés (on veut le rang de tout groupe).
+        """
+        from scipy import sparse
+
+        r = reglages or Reglages()
+        groupe = np.asarray(groupe)[: self.n_morceaux]
+        connus = np.flatnonzero(groupe >= 0)
+        n_g = int(groupe.max()) + 1
+        appartenance = sparse.csr_matrix(
+            (np.ones(len(connus), dtype=np.float32), (connus, groupe[connus])),
+            shape=(self.n_colonnes, n_g),
         )
+        par_playlist = (self.x @ appartenance).tocsr()  # playlists × groupes, en morceaux
+        n = len(visibles_indptr) - 1
+        soi = np.full(n, -1, dtype=np.int64) if lignes is None else np.asarray(lignes)
+        requete, inverse, _ = self._poids(r)
+        q = self._requetes(visibles_indptr, visibles_indices, r, requete, titres, ordonnee)
+        lot = lot or max(50, min(300, 400_000 // max(r.k, 1)))
+        sorties = []
+        for debut in range(0, n, lot):
+            fin = min(n, debut + lot)
+            sim = self._voisines(q[debut:fin], soi[debut:fin], r, inverse)
+            votes = creux.garder_top((sim @ par_playlist).tocsr(), n_groupes)
+            p, g, v = creux.triplets_tries(votes)
+            sorties.append(((p + debut).astype(np.int32), g.astype(np.int32), v.astype(np.float32)))
+        if not sorties:
+            vide = np.zeros(0, dtype=np.int32)
+            return vide, vide, np.zeros(0, dtype=np.float32)
+        return tuple(np.concatenate([x[i] for x in sorties]) for i in range(3))
 
 
 def entrainer(entrainement: list[Playlist], **reglages):
