@@ -8,8 +8,10 @@
 // Lecture : dz.play(track) dans la réplique Deezer (/socle/), sinon window.player.play(trackId), sinon l'extrait Deezer de 30 s.
 import { levelsFromMedia, levelsFake } from '/brand/kit/beat.js';
 import { encodeWav } from './audio.js';
+import { fullPlayerStatus, pauseFull, duckFull } from './sdk.js';
 
 export const DEMO_TRACK = '3045191821';
+export { fullPlayerStatus, pauseFull };
 const here = (f) => new URL(f, import.meta.url).href;
 
 /** Élément audio unique, débloqué pendant le geste de l'utilisateur, et ses niveaux réels pour le beat. */
@@ -63,10 +65,18 @@ async function voiceFromRoute(text) {
  */
 export async function speakText(text, speaker, opts = {}) {
   const dz = opts.dz;
-  const vol = dz?.audio ? dz.audio.volume : null;
-  if (dz?.audio && !dz.audio.paused) dz.audio.volume = 0.25; // la musique baisse pendant la phrase
-  try { return await speakInner(text, speaker, opts); } finally { if (dz?.audio && vol != null) dz.audio.volume = 1; }
+  // la musique baisse pendant la phrase : dz.duck() du socle s'il existe (il couvre aussi le SDK, dont dz.audio reste en pause),
+  // sinon le volume de dz.audio, remis ensuite à sa valeur d'avant
+  const socleDuck = typeof dz?.duck === 'function';
+  const vol = !socleDuck && dz?.audio && !dz.audio.paused ? dz.audio.volume : null;
+  if (socleDuck) { try { dz.duck(true); } catch {} } else if (vol != null) dz.audio.volume = Math.min(vol, 0.25);
+  duckFull(true);
+  try { return await speakInner(text, speaker, opts); } finally {
+    if (socleDuck) { try { dz.duck(false); } catch {} } else if (vol != null) dz.audio.volume = vol;
+    duckFull(false);
+  }
 }
+
 async function speakInner(text, speaker, { say, fallbackFile, onLevels } = {}) {
   try { if (say) { await say(text); return 'injected'; } } catch (e) { console.error(e); }
   try { if (window.voice?.say) { await window.voice.say(text); return 'voice'; } } catch (e) { console.warn('voice.say', e); }
@@ -128,11 +138,38 @@ export function previewSources(c, fresh) {
 }
 
 /** Lance le titre. Ne lève jamais. */
+// Démarrer au passage fredonné (`startMs`, position dans le morceau COMPLET d'après ACRCloud) n'a de sens qu'avec
+// un lecteur complet. Coutures reconnues : window.player.seek(secondes) (lecteur SDK) ou dz.seekMs(ms) si la
+// réplique l'expose un jour. Un extrait de 30 s part du début : on ne connaît pas sa place dans le morceau.
+const fullSeek = (dz) => (typeof window.player?.play === 'function' && typeof window.player.seek === 'function') ? 'player'
+  : (typeof dz?.seekMs === 'function' ? 'dz' : null);
+
 export async function playCandidate(c, speaker, { dz } = {}) {
+  // 1. Lecteur complet du SDK Deezer (connecté, SDK installé) : titre entier, saut au passage fredonné
+  const full = (await fullPlayerStatus()).player;
+  if (full) {
+    try {
+      try { dz?.pause?.(); } catch {} // un seul lecteur à la fois
+      try { speaker?.audio.pause(); } catch {}
+      const { jumped } = await full.play(c.trackId, c.startMs);
+      return { source: 'full', startMs: jumped ? c.startMs : undefined, levels: levelsFake(),
+        stop() { full.pause(); }, toggle() { full.toggle(); }, get paused() { return full.paused; } };
+    } catch (e) { console.warn('lecteur complet', e); }
+  }
+  const jump = c.startMs > 0 ? fullSeek(dz) : null;
+  if (jump === 'player') { // lecteur complet du SDK : titre entier, au passage fredonné
+    try {
+      await window.player.play(c.trackId);
+      await window.player.seek(c.startMs / 1000);
+      return { source: 'player', startMs: c.startMs, levels: levelsFake(), stop() { try { window.player?.pause?.(); } catch {} }, toggle() { try { window.player?.pause?.(); } catch {} } };
+    } catch (e) { console.warn('player.seek', e); }
+  }
   if (dz?.play) {
     try {
       await dz.play(await socleTrack(c, dz)); // lecteur du bas de la réplique Deezer
-      return { source: 'socle', levels: levelsFake(), stop() { dz.pause(); }, toggle() { dz.toggle(); }, get paused() { return !dz.isPlaying(); } };
+      let startMs;
+      if (jump === 'dz') { try { await dz.seekMs(c.startMs); startMs = c.startMs; } catch (e) { console.warn('dz.seekMs', e); } }
+      return { source: 'socle', startMs, levels: levelsFake(), stop() { dz.pause(); }, toggle() { dz.toggle(); }, get paused() { return !dz.isPlaying(); } };
     } catch (e) { console.warn('dz.play', e); }
   }
   try {

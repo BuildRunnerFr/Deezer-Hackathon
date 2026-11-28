@@ -8,7 +8,8 @@ import {join} from 'node:path';
 // Un candidat : toujours un identifiant de titre Deezer. confidence entre 0 et 1.
 // preview : URL de l'extrait Deezer de 30 s ; elle expire au bout d'environ 15 min, donc jamais gardée en cache disque.
 // isrc : code ISRC de l'enregistrement reconnu, s'il est connu ; originalOf : identifiant de la reprise remplacée par la version de référence.
-export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; isrc?: string; originalOf?: number; confidence: number; source: 'acr' | 'local'};
+// startMs : où démarrer le morceau complet (passage fredonné moins 2 s), seulement sur le 1er candidat et si ACRCloud l'a donné.
+export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; isrc?: string; originalOf?: number; startMs?: number; confidence: number; source: 'acr' | 'local'};
 export type MelodyMatch = {trackId: number; score: number};
 // Index des contours mélodiques (fabriqué par le lot mélodie), dans <dépôt>/data/hum/index.json.
 export type HumIndex = {version: 1; tracks: {trackId: number; title: string; artist: string; contours: number[][]}[]};
@@ -124,6 +125,8 @@ export type Deezer = {
   trackDetails(id: number): Promise<TrackInfo | null>;    // + genre de l'album et fans de l'artiste
   search(query: string, limit?: number): Promise<TrackInfo[]>;
   related(artistId: number): Promise<RelatedArtist[]>;
+  searchArtist(name: string): Promise<RelatedArtist[]>;          // /search/artist
+  artistTop(artistId: number, limit?: number): Promise<TrackInfo[]>; // /artist/{id}/top, avec les contributeurs
 };
 
 const API = 'https://api.deezer.com';
@@ -177,6 +180,14 @@ export function createDeezer(fetchJson: (path: string) => Promise<any> = getJson
     }),
     search: (query, limit = 10) => once(`s${limit}:${query}`, async () => {
       const r = await get(`/search?${new URLSearchParams({q: query, limit: String(limit)})}`);
+      return Array.isArray(r?.data) ? r.data.map(basic) : [];
+    }),
+    searchArtist: name => once(`a:${name}`, async () => {
+      const r = await get(`/search/artist?${new URLSearchParams({q: name, limit: '5'})}`);
+      return Array.isArray(r?.data) ? r.data.map((a: any) => ({artistId: Number(a.id), name: String(a.name), fans: a.nb_fan ? Number(a.nb_fan) : undefined})) : [];
+    }),
+    artistTop: (artistId, limit = 50) => once(`top${limit}:${artistId}`, async () => {
+      const r = await get(`/artist/${artistId}/top?limit=${limit}`);
       return Array.isArray(r?.data) ? r.data.map(basic) : [];
     }),
     related: artistId => once(`r${artistId}`, async () => {
