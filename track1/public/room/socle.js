@@ -872,10 +872,8 @@ export function mount(root, dz) {
       const wrap = rowsBox.parentElement;
       if (first && wrap) wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - wrap.clientHeight / 3), behavior: 'smooth'});
     });
-    const placed = items.some((it) => Number.isInteger(it.after));
-    summary.textContent = added
-      ? `${added} titre${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} pour plaire à tout le monde, ${placed ? 'chacun à côté du titre du voyage qui lui ressemble le plus' : 'répartis dans la playlist'}.`
-      : '';
+    // Une ligne qui tient en entier (revue UI : pas de phrase coupée par des points de suspension).
+    summary.textContent = added ? `${added} titre${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} pour tout le monde` : '';
     summary.dataset.kind = '';
   }
 
@@ -905,7 +903,7 @@ export function mount(root, dz) {
         h('span', {class: 'al-row__artist'}, it.track.artist?.name || '', tag ? h('span', {class: 'al-row__tag'}, `  ·  ${tag}`) : null)),
       on ? h('span', {class: 'al-eq'}, h('i'), h('i'), h('i'), h('i')) : h('span', {class: 'al-row__dur'}, fmtDur(it.track.duration)));
     }));
-    summary.textContent = items.length ? (state.result?.summary || '') : '';
+    summary.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''} pour plaire à tout le monde` : ''; // tient sur une ligne
     summary.dataset.kind = '';
   }
 
