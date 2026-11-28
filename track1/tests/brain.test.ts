@@ -215,3 +215,16 @@ test('artiste connu du seul catalogue : une fiche dite à partir des chiffres de
   const bare = spokenCatalog({artistId: '1', name: 'Inconnu', facts: {fans: 12, genres: [], topTracks: [], related: [], firstRelease: null, lastRelease: null}});
   assert.equal(bare, 'Inconnu est sur Deezer.');
 });
+
+test('une fiche relue à la main ne se remplace pas : ni par la biographie Deezer, ni par un fichier gardé', async () => {
+  const {createFiches} = await import('../src/fiche/fiche.ts');
+  const {PREPARED} = await import('../src/fiche/preparees.ts');
+  const offline = (async () => { throw new Error('hors ligne'); }) as typeof fetch;
+  const fiches = createFiches({fetcher: offline, retryMs: 0, prepared: PREPARED});
+  const before = await fiches.fiche('121890');
+  assert.equal(before?.prepared, true);
+  const after = await fiches.remember('121890', 'Eduardo Gudin', 'Un résumé écrit par un modèle, à ne pas lire devant le jury.');
+  assert.equal(after.bio20s, PREPARED['121890'].bio20s);
+  assert.equal((await fiches.fiche('121890'))?.bio20s, PREPARED['121890'].bio20s);
+  assert.deepEqual(after.sources, PREPARED['121890'].sources);
+});

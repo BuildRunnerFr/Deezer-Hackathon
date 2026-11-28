@@ -142,6 +142,7 @@ export type AlchemyRequest = {
   words?: WordRef[];
   deezerMix?: PairMix[]; // trackMix demandé par la page, si elle a la session (le serveur le demande lui-même s'il a le jeton)
   size?: number; // titres du mélange, 6 par défaut
+  base?: Track[]; // la playlist enrichie (« Inviter des amis ») : ses titres ne reviennent pas, le mélange s'y insère
 };
 
 /** L'étiquette d'un titre du mélange : la part de chaque pote, ou le mot qui l'a fait monter (level 2 = « cuivres ++ »). */
@@ -149,7 +150,9 @@ export type AlchemyTag =
   | {kind: 'shares'; shares: {memberId: string; pct: number}[]}
   | {kind: 'word'; word: string; label: string; level: 1 | 2};
 
-export type AlchemyItem = {track: Track; tag: AlchemyTag; reason: string};
+// after : avec une playlist de base, l'indice du titre de base après lequel ce titre s'insère (le plus proche à
+// l'écoute) ; absent sans base ou sans écoute (la page répartit alors les titres).
+export type AlchemyItem = {track: Track; tag: AlchemyTag; reason: string; after?: number};
 
 export type AlchemyResponse = {
   items: AlchemyItem[];
