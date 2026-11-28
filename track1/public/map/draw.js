@@ -595,11 +595,9 @@ export function createRenderer(o) {
     const nameBoxes = [];
     for (let k = placed.length - 1; k >= 0; k--) {
       const p = placed[k], n = N[p.idx];
-      const fin = fset && fset.has(p.idx); // retenue par le filtre : déjà à sa taille (placeFiltered), halo violet
       const size = p.size, x = p.sx - size / 2, y = p.sy - size / 2;
       const keep = p.idx === hl || (lit && lit.has(p.idx));
       const alpha = p.a * (keep ? 1 : 1 - dim * 0.7) * fout(p.idx);
-      if (fin) { const R = size * 1.05, g = glowSprite(colors.purple); c.globalAlpha = fa * p.a; c.drawImage(g, p.sx - R, p.sy - R, 2 * R, 2 * R); }
       const s = sprite(n.c, size * dpr, budget);
       if (!s) { drawMisses++; continue; }
       const sc = size / s.tier;
@@ -633,10 +631,10 @@ export function createRenderer(o) {
     if (ca > 0.01) {
       for (const t of continentsBySize) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
-        // étiquette en cartouche (pastille sombre, capitales espacées)
+        // étiquette : capitales espacées, ombre courte et nette (far.pill)
         const pl = far.pill(t.name, dpr);
         if (x + pl.w < 0 || x - pl.w > W || y + pl.h < 0 || y - pl.h > H) continue;
-        const bx = [x - pl.w / 2 - 4, y - pl.h / 2 - 3, x + pl.w / 2 + 4, y + pl.h / 2 + 3];
+        const bx = [x - pl.w / 2 - 6, y - pl.h / 2 - 6, x + pl.w / 2 + 6, y + pl.h / 2 + 6]; // 6 px d'air autour de chaque étiquette
         if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
         taken.push(bx);
         c.globalAlpha = ca * 0.95; c.drawImage(pl.cv, x - pl.w / 2, y - pl.h / 2, pl.w, pl.h);
@@ -649,8 +647,9 @@ export function createRenderer(o) {
       for (const t of districtsBySize) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z - 4;
         if (x < -200 || x > W + 200 || y < -60 || y > H + 60) continue;
-        const s = textSprite(t.name.toUpperCase(), `800 ${fs}px ${TITLE}`, '#FFFFFF', 5, dpr, 'rgba(0,0,0,0.85)');
-        const bx = [x - s.textW / 2 - 8, y - s.cy + s.pad - 3, x + s.textW / 2 + 8, y - s.cy + s.h - s.pad + 3];
+        // ombre courte et nette (pas de plaque floue) ; 6 px d'air autour de chaque étiquette
+        const s = textSprite(t.name.toUpperCase(), `800 ${fs}px ${TITLE}`, '#FFFFFF', 2, dpr, 'rgba(0,0,0,0.6)');
+        const bx = [x - s.textW / 2 - 8, y - s.cy + s.pad - 6, x + s.textW / 2 + 8, y - s.cy + s.h - s.pad + 6];
         if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
         taken.push(bx);
         c.globalAlpha = da * 0.95; c.drawImage(s.cv, x - s.cx, y - s.cy, s.w, s.h);

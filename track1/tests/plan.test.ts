@@ -248,3 +248,9 @@ test('sans underground dans le dernier tiers, un voisin peu suivi de la destinat
   const unverified = await plan({from: 'Rap US', to: 'Bossa Nova'}, {graph: withMike, verify: humans([8]), preferred: []});
   assert.ok(!unverified.tracks.some((t) => t.artist === 'Mike'), 'jamais sans confirmation humaine');
 });
+
+test('le nom exact d\'une zone s\'écrit en minuscules quelle que soit la casse reçue ; les mots de l\'auditeur restent', () => {
+  assert.equal(resolve(graph, 'Rap Français')?.label, 'rap français');
+  assert.equal(resolve(graph, 'rap US')?.label, 'rap US');
+  assert.equal(resolve(graph, 'Paris')?.label, 'Paris');
+});

@@ -23,12 +23,10 @@
 .voyage-page__playlist > .pl-mini { flex: 1; min-height: 0; }
 .voyage-page__playlist .track[hidden] { display: none; }
 .voyage-page__playlist .track.voyage-in { animation: voyage-in 360ms var(--dz-ease-out, ease-out) both; }
-/* « Voir la playlist » : un lien discret sous le nombre de titres. */
-.voyage-page__open {
-  margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer;
-  color: var(--dz-purple-300, #C99BFF); font: 600 13px "Inter", var(--dz-font-ui), system-ui, sans-serif;
-}
-.voyage-page__open:hover { text-decoration: underline; color: var(--dz-white); }
+/* « Voir la playlist » : un .pill-btn du socle (32 px, rayon 12, bordure --n140), à côté du bouton lecture. */
+.voyage-page__playlist .pl-mini__head { flex-wrap: wrap; row-gap: 12px; }
+.voyage-page__actions { flex: 1 0 100%; display: flex; align-items: center; gap: 12px; }
+.voyage-page__open { flex: none; white-space: nowrap; }
 .voyage-page__open:disabled { opacity: 0.6; cursor: progress; }
 .voyage-page__empty { margin: 0; padding: 24px; color: var(--dz-mute); }
 
