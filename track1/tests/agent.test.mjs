@@ -247,3 +247,12 @@ test('caméra de la carte : un seul showRoute au départ, file décalée de 1,2 
   await animate(plan, { map, camera: 'C', stepMs: 5, firstDelayMs: 0 });
   assert.deepEqual(calls[0][2].focus, [10, 30]);
 });
+
+test('avec une caméra, les titres entrent au rythme du trait (distance entre étoiles)', async () => {
+  const { arrivalGaps } = await import('../public/agent/voyage.js');
+  const gaps = arrivalGaps([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 0 }], 1000);
+  assert.equal(gaps.length, 3);
+  assert.ok(Math.abs(gaps.reduce((a, b) => a + b, 0) - 1000) < 1e-6);
+  assert.ok(gaps[1] > gaps[0] * 5); // le long saut prend plus de temps
+  assert.ok(gaps[2] >= 100); // deux étoiles au même endroit : un écart minimal, pas zéro
+});
