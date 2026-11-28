@@ -1,0 +1,141 @@
+Skip to main content
+Current page:
+Brand Guidelines
+Resources
+Log in
+external link
+Terms of use
+Overview
+Logo
+Current page:
+Colours
+Primary colours
+(active)
+Secondary colours
+Tertiary colours
+Typography
+Photography
+Illustrations
+Motion
+Shapes
+Tone of voice
+Colours
+
+Our signature colours, Deezer Purple, Black, and White, alongside our secondary palette, form the foundation of our brand communications, ensuring consistency and recognition across all touchpoints.
+
+Primary colours
+
+We use Deezer Purple, Black, and White for the majority of our brand communications. This palette creates consistency and builds recognition across everything we do.
+
+Primary colour palette
+Deezer Purple
+RGBA
+162, 56, 255, 1
+HEX
+#A238FF
+PMS
+ 265 C
+CMYK
+52, 66, 0, 0
+Black
+RGBA
+0, 0, 0, 1
+HEX
+#000000
+PMS
+BLACK
+CMYK
+30, 0, 0, 100
+White
+RGBA
+255, 255, 255, 1
+HEX
+#FFFFFF
+PMS
+WHITE
+CMYK
+0, 0, 0, 0
+Primary colour usage
+
+In external marketing communications, such as OOH, where brand familiarity is low, we use only colours from our primary palette. Deezer Purple should be the dominant colour in these layouts.
+
+Fnac POSA card
+
+
+
+
+OOH campaign
+
+
+
+
+Secondary colours
+
+A lively supporting palette with zesty, slightly clashing tones, offset with Black and White to create striking combinations.
+
+Secondary colour palette
+Orange
+RGBA
+255, 103, 61, 1
+HEX
+#FF673D
+PMS
+1645 C
+CMYK
+0, 63, 75, 0
+Teal
+RGBA
+150, 249, 243, 1
+HEX
+#96F9F3
+PMS
+318 C
+CMYK
+40, 0, 14, 0
+Acid
+RGBA
+252, 255, 96, 1
+HEX
+#FCFF60
+PMS
+101 C
+CMYK
+0, 0, 70, 0
+Secondary colour usage
+
+For audiences already familiar with the brand, such as those reached through email or social media, we can introduce our secondary palette. No secondary colour should exceed 30% coverage in any communication.
+
+Tertiary colours
+
+Our tertiary palette is reserved for use within our product and editorial materials.
+
+﻿
+
+Purple
+Purple
+Pink
+Pink
+Red
+Red
+Orange
+Orange
+Acid
+Acid
+Teal
+Teal
+Blue
+Blue
+Grey
+Grey
+Tertiary colour usage
+
+For users who regularly interact with our brand, such as in-app, we can be more expressive with our colour selection. This is especially true for editorial playlists, where our core palette can take a back seat, allowing the tertiary palette to dominate the layout.
+
+BRAND GUIDELINES
+Logo
+BRAND GUIDELINES
+Typography
+
+Last modified on October 14, 2026 at 2:26 PM
+
+Cookie management
