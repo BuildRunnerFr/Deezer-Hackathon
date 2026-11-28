@@ -147,3 +147,15 @@ test('ouvrir une page : seules les pages connues passent', async () => {
   const odd = await createBrain({apiKey: 'k', fetcher: gemini(() => call('ouvrir', {page: '../admin'})).fetcher}).understand({text: 'ouvre admin'});
   assert.deepEqual(odd.intent, {intent: 'inconnu'});
 });
+
+test('artiste sans fiche vérifiée : le modèle reçoit les faits du catalogue, sans bio ni pays, avec la consigne de ne rien affirmer', async () => {
+  const catalog = {artistId: '4346637', name: 'MA2X', facts: {fans: 85687, genres: ['Rap/Hip Hop'], topTracks: [{id: 9, title: 'Te quiero'}], related: [{id: 1, name: 'RIDSA'}], firstRelease: '2014', lastRelease: '2025'}};
+  const facts = factsOf(catalog);
+  assert.equal(facts.bio, null); assert.equal(facts.pays, null);
+  assert.match(String(facts.note), /Pas de biographie vérifiée/);
+  assert.deepEqual(facts.titres_phares, ['Te quiero']);
+  const {fetcher, seen} = gemini((_m, body) => (body.contents.length === 1 ? call('question_artiste', {artiste: 'Ma2x'}) : say('MA2X fait du rap, son titre le plus écouté est Te quiero.')));
+  const out = await createBrain({apiKey: 'k', fetcher, lookupArtist: async () => catalog}).understand({text: 'c\'est qui Ma2x ?'});
+  assert.deepEqual(out.intent, {intent: 'question', artistId: '4346637', artist: 'MA2X', answer: 'MA2X fait du rap, son titre le plus écouté est Te quiero.'});
+  assert.equal(seen[1].body.contents[2].parts[0].functionResponse.response.faits.bio, null);
+});
