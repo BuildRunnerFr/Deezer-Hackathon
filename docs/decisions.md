@@ -24,3 +24,8 @@
 - Adem : plus aucun dépôt avant 3 h du matin sans un grand saut (lu comme 0,25 ou plus en local, à corriger s'il précise).
 - Adem : on part du principe que l'API publique de Deezer est autorisée pour le track 2 (question posée à la mentor Clémence Vast à 15h35, sans réponse). Limite gardée par la session : jamais d'interrogation de playlists d'utilisateurs ni de recherche des playlists du test ; seulement artistes, albums, genres, classements et playlists éditoriales.
 - Mac de Titouan : source par œuvre arrêtée (+0,7 point), vote des artistes livré (artiste du caché dans les 300 premiers votés : 70,9 %). Mac d'Ethan : tri en deux étages sur 3 000 candidats (plafond 0,53 contre 0,43).
+
+## 28 nov., 18h15 : données externes pour le track 2
+- Décision d'Adem (dite dans la session principale dans l'après-midi, rappelée ici par écrit) : les données externes publiques sont autorisées pour le track 2 (jeux Kaggle, Zenodo, MusicBrainz, classements). Le règlement autorise bibliothèques, API et modèles open source ; la mentor Clémence Vast a été interrogée à 15h35 et n'a pas répondu à 18h15.
+- Limites : jamais une collection de playlists Deezer ni un jeu qui pourrait contenir des playlists du test ; jamais de sondage du classement public ; données sous `data/externe/` (hors git).
+- Mesures du soir : modèles séparés par catégorie de playlist, profondeur à 2 000 candidats, morceaux orphelins, playlists éditoriales : pistes fermées par la mesure (rapports dans `reports/track2/`).

@@ -369,3 +369,6 @@ Sur V (14 000 playlists), part de chaque type et score du classement de l'arbitr
 | Playlists « rangées » | 13,5 % | 13,3 % | 18,0 % | 20,4 % | 18,2 % |
 
 Trois chiffres expliquent l'écart : le rappel des candidats (0,267 contre 0,405 à 300), l'éclectisme (13,9 % des cachés d'un artiste déjà visible contre 22,1 %), la part de playlists sans règle (44,8 % contre 29,9 %). Contre-épreuve : sur les playlists « rangées », la France fait 0,312 et le Brésil 0,293 ; sur le genre, 0,164 contre 0,247. À part de morceaux rares égale l'écart demeure (0,186 contre 0,266 dans la tranche la moins rare). La France manque de candidats, pas de tri.
+
+## 16. Des reclasseurs séparés par catégorie ? Non (18:08)
+Appris sur B (table propre `c8_pas4`), notés sur V, écart apparié avec `arbitre-c8` (0,1962). Un seul modèle avec le type et les variables brutes : +0,0003 [−0,0001 ; +0,0006], seul gain net sur les playlists « rangées » (+0,0014). Cinq modèles séparés par catégorie : −0,0038 ; par marché : −0,0037 ; modèle global poursuivi de 75 arbres sur chaque groupe : −0,0009. Aucun groupe ne gagne en séparé ; les plus petits perdent le plus (ambiance −0,008, hispanique −0,007). Le reclasseur connaissait déjà, par ses variables d'artiste et d'album, presque tout ce que dit le type. Tableau complet : `reports/track2/etat/titres.md`.

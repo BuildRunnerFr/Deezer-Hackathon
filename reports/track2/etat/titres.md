@@ -1,4 +1,25 @@
-**RECLASSEURS SÉPARÉS PAR CATÉGORIE : EXPÉRIENCE LANCÉE À 17:30** (`uv run --no-sync python -X utf8 -m banc.titres.separes`, tables propres `B/c8_pas4` et `V/c8_pair` + `c8_impair`, référence = `arbitre-c8`). Quatre montages, nombres d'arbres fixés d'avance (300 ; 300 ; 300 par groupe ; 300 + 75), réglages de l'arbitre inchangés, rien n'est réglé sur V. Le tableau montage × catégorie arrive ici dès la fin du calcul (environ 30 min, plus la file d'attente).
+**RECLASSEURS SÉPARÉS : RÉSULTAT (18:08). Verdict : un seul modèle. Séparer fait perdre partout.**
+Appris sur B (`c8_pas4`, 15 000 playlists, tables propres), notés sur V (14 000), jamais V2. Écart apparié avec la référence (a) = `arbitre-c8`, **0,1962** sur V ; intervalle à 95 %. Arbres fixés d'avance : (b) 300, (c) 300 par groupe, (d) 300 + 75 ; réglages de l'arbitre inchangés.
+
+| Catégorie (playlists de V) | (b) un modèle + type | (c) séparés par catégorie | (c') séparés par marché | (d) global puis 75 arbres par groupe |
+|---|---|---|---|---|
+| **Tout V** (14 000) | **+0,0003** [−0,0001 ; +0,0006] | −0,0038 [−0,0043 ; −0,0032] | −0,0037 [−0,0042 ; −0,0031] | −0,0009 [−0,0013 ; −0,0005] |
+| Moitié paire / impaire | +0,0002 / +0,0003 | −0,0037 / −0,0038 | −0,0038 / −0,0035 | −0,0008 / −0,0010 |
+| Rangées (2 306) | **+0,0014** [+0,0004 ; +0,0025] | −0,0028 | −0,0030 | +0,0004 [−0,0007 ; +0,0015] |
+| Genre (3 801) | −0,0001 | −0,0035 | −0,0043 | −0,0008 |
+| Ambiance (1 534) | +0,0004 | **−0,0081** | −0,0027 | −0,0021 |
+| Personnel (4 135) | +0,0002 | −0,0023 | −0,0034 | −0,0008 |
+| Sans titre (2 224) | −0,0001 | −0,0050 | −0,0046 | −0,0016 |
+| France (5 587) | +0,0002 | −0,0036 | −0,0023 | −0,0007 |
+| Brésil (2 218) | −0,0005 | −0,0046 | −0,0042 | −0,0021 |
+| Hispanique (1 640) | +0,0009 | −0,0031 | **−0,0072** | −0,0005 |
+| Anglophone (3 332) | +0,0009 [+0,0001 ; +0,0017] | −0,0034 | −0,0026 | −0,0003 |
+| Reste (1 223) | −0,0004 | −0,0045 | −0,0072 | −0,0015 |
+
+- **(c) et (d) : rejetés.** Aucun groupe ne gagne en séparé (seuil demandé : +0,002 sur ses playlists) ; les plus petits groupes perdent le plus (ambiance −0,008, hispanique −0,007) : un modèle appris sur 1 600 à 2 400 playlists voit trop peu d'exemples. Poursuivre le modèle global sur chaque groupe perd aussi (−0,0009, deux moitiés dans le même sens).
+- **(b) : sous le seuil de 0,0005** au global (+0,0003, intervalle qui touche 0). Seul gain net : les playlists « rangées » (un artiste, albums, univers, machine), +0,0014 [+0,0004 ; +0,0025], et l'anglophone +0,0009. Variables de type les plus utilisées : `x_albums_estimes` 0,91 % du gain, `x_type` 0,69 %, `x_type_titre` 0,46 %, `x_suite_album` 0,39 % : le reclasseur savait déjà presque tout ce que le type dit, par ses propres variables d'artiste et d'album.
+- Ce que ça dit : le type n'est pas l'information qui manque. Le manque est dans les candidats (France : rappel sur 300 de 0,267 contre 0,405 au Brésil, voir plus bas).
+- Coût : 40 min de calcul, **pic de 5,9 Go** (j'avais réservé 3,5 Go : la mémoire de LightGBM sur 15,6 millions de lignes est sous-estimée par le verrou). Résultats complets : `C:\Users\Adem\deezer-cache\titres\separes_resultats.json` ; journal commun sous `reclasseur_b`, `reclasseur_c_categorie`, `reclasseur_c_marche`, `reclasseur_d`. Code : `banc/titres/separes.py` (importe `banc.arbitre` en lecture seule, ne modifie pas ses tables).
 
 **POURQUOI LA FRANCE EST À 0,179 ET LE BRÉSIL À 0,246 (V, mesuré à 17:25) : trois chiffres.**
 1. **Les bons morceaux ne sont pas dans les candidats.** Rappel sur 300 candidats de `voisins` : **0,267 en France contre 0,405 au Brésil** (union de cinq sources : 0,333 contre 0,481 ; rappel sur 50 : 0,121 contre 0,187). L'écart existe avant tout classement : le reclasseur ne peut pas le rattraper.
