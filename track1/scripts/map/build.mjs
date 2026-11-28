@@ -41,5 +41,16 @@ for (const [genre, sub, names, weight] of EXTRA) {
   });
   console.log(`${genre} · ${sub} : ${row.join(', ')}`);
 }
+// Sons de la démo (seeds.mjs) : chaque artiste présent, avec le titre de la démo comme titre phare.
+const demo = readJson('cache/demo.json', {});
+const byId = new Map(map.nodes.map((n) => [n.id, n]));
+const demoMissing = [];
+for (const [id, tids] of Object.entries(demo)) {
+  const n = byId.get(Number(id));
+  if (!n) demoMissing.push(`artiste ${id} absent`);
+  else if (tids.length && !tids.includes(n.tid)) demoMissing.push(`${n.n} : titre phare ${n.tid} au lieu de ${tids[0]}`);
+}
+console.log(`sons de la démo : ${Object.keys(demo).length} artistes${demoMissing.length ? ', problèmes : ' + demoMissing.join(' ; ') : ', tous présents avec leur titre'}`);
+absent += demoMissing.length;
 console.log(`${map.nodes.length} artistes, ${map.links.length} liens, ${map.nodes.filter((n) => n.c).length} pochettes · artistes du pitch absents : ${absent}`);
 process.exit(absent ? 1 : 0);

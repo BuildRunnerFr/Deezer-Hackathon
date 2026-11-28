@@ -3,7 +3,7 @@
 // Voisins = /artist/{id}/related. (/genre/{id}/artists renvoie le même top France pour tous les genres.)
 // Écrit data/map/cache/graph-raw.json.
 import { dz, pool, writeJson } from './dz.mjs';
-import { RADIOS, EXTRA } from './seeds.mjs';
+import { RADIOS, EXTRA, DEMO_TRACKS, DEMO_ARTISTS } from './seeds.mjs';
 
 
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
@@ -35,6 +35,23 @@ for (const [k, [genre, sub, names, w]] of EXTRA.entries()) for (const q of names
   groups[k].push(hit.id);
 }
 if (missing.length) console.warn('introuvables :', missing.join(', '));
+// Sons de la démo : l'artiste de chaque titre devient une graine ; cache/demo.json garde { artiste: [titres] }
+// pour que fetch-tops en fasse le titre phare et que build.mjs --check vérifie leur présence.
+const demo = {};
+for (const [genre, sub, tid] of DEMO_TRACKS) {
+  const t = await dz(`/track/${tid}`);
+  if (!t?.artist) { console.warn(`  titre de démo ${tid} introuvable`); continue; }
+  addSeed(t.artist, genre, sub, 5);
+  (demo[t.artist.id] ??= []).push(tid);
+}
+for (const [genre, sub, id] of DEMO_ARTISTS) {
+  const a = await dz(`/artist/${id}`);
+  if (!a?.id) { console.warn(`  artiste de démo ${id} introuvable`); continue; }
+  addSeed(a, genre, sub, 5);
+  demo[a.id] ??= [];
+}
+writeJson('cache/demo.json', demo);
+console.log('sons de la démo', Object.keys(demo).length, 'artistes');
 
 const seeds = [...nodes.values()];
 const noRelated = new Set();
