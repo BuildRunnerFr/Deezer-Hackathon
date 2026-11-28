@@ -122,6 +122,18 @@ def test_lignes_triees_comme_le_test(decoupe):
         assert d.rang_relatif[0] == 0.5 / len(d) and d.rang_relatif[-1] < 1
 
 
+def test_cache_neuf_cree_la_version_1(tmp_path, monkeypatch):
+    """Sur une machine neuve, `VERSION.txt` n'existe pas : la découpe part en version 1."""
+    monkeypatch.delenv("BANC_DATA", raising=False)
+    monkeypatch.setattr(cache, "RACINE", tmp_path / "deezer-cache")
+    assert cache.version_decoupe() == 1
+    assert (tmp_path / "deezer-cache" / "decoupe" / "VERSION.txt").read_text().strip() == "1"
+    assert cache.dossier_decoupe() == tmp_path / "deezer-cache" / "decoupe" / "v1"
+    assert cache.dossier_decoupe(version=2).name == "v2"
+    (tmp_path / "deezer-cache" / "decoupe" / "VERSION.txt").write_text("2\n")
+    assert cache.dossier_decoupe().name == "v2"
+
+
 def test_regle_retenue():
     bornes = masquage.REGLE_RETENUE.bornes
     assert bornes["titre_25_hasard"][0] == 35

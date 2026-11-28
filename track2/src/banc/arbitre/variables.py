@@ -16,7 +16,9 @@ Familles (noms entre parenthèses, pour mesurer le gain de chacune) :
                 `artiste_dernier`, `album_dernier`, `conc_artistes`, `conc_albums` ;
 - `vecteurs`  : `cos_moy`, `cos_max`, `cos_dernier` (vecteur collaboratif Deezer du candidat
                 contre ceux des morceaux visibles) ;
-- `oeuvres`   : `version_principale`, `oeuvre_visible` (dès que la table des œuvres existe).
+- `oeuvres`   : `version_part` (part de cette version dans son œuvre, comptée sur la vue sans
+                fuite), `version_nb` (log du nombre de versions), `oeuvre_visible` (une version
+                de la même œuvre est déjà visible), dès que `cache/oeuvres.parquet` existe.
 """
 
 from dataclasses import dataclass
@@ -84,7 +86,8 @@ class Contexte:
     vecteurs: np.ndarray | None  # int8 (n_morceaux, 128), mappé
     echelles: np.ndarray | None
     oeuvre: np.ndarray | None = None  # entier d'œuvre par morceau (-1 = inconnue)
-    principale: np.ndarray | None = None  # vrai si version la plus fréquente de son œuvre
+    part_version: np.ndarray | None = None  # part de la version dans son œuvre (sur la vue)
+    nb_versions: np.ndarray | None = None  # log1p du nombre de versions de l'œuvre
 
 
 def _frequences(decoupe: str, socle) -> np.ndarray:
@@ -126,9 +129,11 @@ def contexte(decoupe: str, dossier_memo: Path | None = None) -> Contexte:
     chemin_oeuvres = socle.dossier / "oeuvres.parquet"
     if chemin_oeuvres.exists():
         o = pl.read_parquet(chemin_oeuvres)
-        if {"oeuvre", "principale"} <= set(o.columns) and len(o) == len(freq):
+        part = "part_test" if vue == "test" else "part_validation"  # jamais la part du test
+        if {"oeuvre", part, "nb_versions"} <= set(o.columns) and len(o) == len(freq):
             ctx.oeuvre = o["oeuvre"].to_numpy().astype(np.int32)
-            ctx.principale = o["principale"].to_numpy().astype(bool)
+            ctx.part_version = o[part].to_numpy().astype(np.float32)
+            ctx.nb_versions = np.log1p(o["nb_versions"].to_numpy()).astype(np.float32)
     return ctx
 
 
@@ -162,9 +167,7 @@ def _sources(u: pl.DataFrame, sortie: dict) -> None:
         sortie[f"m_{x}"] = par_playlist["m"].to_numpy()
         sortie[f"c_{x}"] = par_playlist["c"].to_numpy()
         nb += ~absent
-        rrf += np.where(absent, 0.0, 1.0 / (60.0 + np.nan_to_num(rang, nan=1e9))).astype(
-            np.float32
-        )
+        rrf += np.where(absent, 0.0, 1.0 / (60.0 + np.nan_to_num(rang, nan=1e9))).astype(np.float32)
     sortie["nb_sources"] = nb
     sortie["rrf"] = rrf
 
@@ -245,9 +248,9 @@ def calculer(u: pl.DataFrame, sit: Situation, ctx: Contexte, familles=FAMILLES) 
             meme = (dernier[p_local] == du_cand).astype(np.float32)
             sortie[f"{nom}_dernier"] = np.where(nb_ligne > 0, meme, np.nan).astype(np.float32)
             tri = np.sort(des_vis, axis=1)
-            distincts = (
-                (tri[:, 1:] != tri[:, :-1]) & (tri[:, 1:] >= 0)
-            ).sum(axis=1) + (tri[:, 0] >= 0)
+            distincts = ((tri[:, 1:] != tri[:, :-1]) & (tri[:, 1:] >= 0)).sum(axis=1) + (
+                tri[:, 0] >= 0
+            )
             conc = np.where(nb_vis > 0, distincts / np.maximum(nb_vis, 1), np.nan)
             sortie[f"conc_{nom}s"] = conc[p_local].astype(np.float32)
     if "vecteurs" in familles:
@@ -256,7 +259,8 @@ def calculer(u: pl.DataFrame, sit: Situation, ctx: Contexte, familles=FAMILLES) 
         oeuvre = ctx.oeuvre[t].astype(np.int64)
         oeuvre = np.where(oeuvre < 0, -3, oeuvre)
         des_vis = np.where(plein, ctx.oeuvre[np.where(plein, vis, 0)], -2)
-        sortie["version_principale"] = ctx.principale[t].astype(np.int8)
+        sortie["version_part"] = ctx.part_version[t]
+        sortie["version_nb"] = ctx.nb_versions[t]
         sortie["oeuvre_visible"] = (des_vis[p_local] == oeuvre[:, None]).any(axis=1).astype(np.int8)
     return sortie
 
@@ -267,8 +271,10 @@ def famille_de(colonne: str) -> str:
         return "playlist"
     if colonne in ("freq", "pop", "a_vecteur", "freq_ecart"):
         return "morceau"
-    if colonne.startswith(("part_", "conc_")) or colonne.endswith("_dernier") and (
-        colonne.startswith(("artiste", "album"))
+    if (
+        colonne.startswith(("part_", "conc_"))
+        or colonne.endswith("_dernier")
+        and (colonne.startswith(("artiste", "album")))
     ):
         return "artiste"
     if colonne.startswith("cos_"):
@@ -277,6 +283,6 @@ def famille_de(colonne: str) -> str:
         return "paires"
     if colonne.startswith("t_"):
         return "titres"
-    if colonne in ("version_principale", "oeuvre_visible"):
+    if colonne in ("version_part", "version_nb", "oeuvre_visible"):
         return "oeuvres"
     return "sources"

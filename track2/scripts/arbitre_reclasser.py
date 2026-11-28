@@ -22,11 +22,7 @@ REFERENCE = "voisins"
 
 def colonnes_gardees(decoupe: str, nom: str, sans: list[str], sans_colonnes: list[str]):
     toutes = table.noms_variables(decoupe, nom)
-    return [
-        c
-        for c in toutes
-        if variables.famille_de(c) not in sans and c not in sans_colonnes
-    ]
+    return [c for c in toutes if variables.famille_de(c) not in sans and c not in sans_colonnes]
 
 
 def parametres(a) -> dict:
@@ -97,9 +93,7 @@ def croise(a) -> None:
     parts = []
     with journal.Chrono() as chrono:
         for train, autre in (("pair", "impair"), ("impair", "pair")):
-            booster = reclasseur.entrainer(
-                table.lots("V", train), colonnes, parametres(a), a.tours
-            )
+            booster = reclasseur.entrainer(table.lots("V", train), colonnes, parametres(a), a.tours)
             parts.append(reclasseur.predire(booster, table.lots("V", autre), colonnes))
             if train == "pair":
                 print("  importance (gain, %) :")

@@ -267,17 +267,27 @@ ESSAIS = {
     "gamma0.5": ("graines plus plates : ±0,002", Reglages(gamma=0.5)),
     "rang": ("poids selon le rang : proche de « score »", Reglages(forme="rang", gamma=0.5)),
     "sans_mots": ("sans les mots du titre dans le voisinage : −0,003", Reglages(poids_titre=0.0)),
-    "poids1": ("graines aussi fortes qu'un morceau visible : titre_1 baisse",
-               Reglages(poids=1.0)),  # fmt: skip
-    "poids0.1": ("graines très faibles : titre_1 monte vers voisins (0,148)",
-                 Reglages(poids=0.1)),  # fmt: skip
-    "part0.5": ("score titre gardé pour moitié : le meilleur des deux, +0,002",
-                Reglages(part_titre=0.5)),  # fmt: skip
+    "poids1": (
+        "graines aussi fortes qu'un morceau visible : titre_1 baisse",
+        Reglages(poids=1.0),
+    ),  # fmt: skip
+    "poids0.1": (
+        "graines très faibles : titre_1 monte vers voisins (0,148)",
+        Reglages(poids=0.1),
+    ),  # fmt: skip
+    "part0.5": (
+        "score titre gardé pour moitié : le meilleur des deux, +0,002",
+        Reglages(part_titre=0.5),
+    ),  # fmt: skip
     "part1": ("score titre à égalité : +0,002", Reglages(part_titre=1.0)),
-    "cooc": ("morceaux souvent réunis à la place du voisinage : un peu moins bien",
-             Reglages(moteur="cooc")),  # fmt: skip
-    "p01_part03": ("graines très faibles + un peu du score titre : titre_1 0,152 à 0,156",
-                   Reglages(poids=0.1, part_titre=0.3)),  # fmt: skip
+    "cooc": (
+        "morceaux souvent réunis à la place du voisinage : un peu moins bien",
+        Reglages(moteur="cooc"),
+    ),  # fmt: skip
+    "p01_part03": (
+        "graines très faibles + un peu du score titre : titre_1 0,152 à 0,156",
+        Reglages(poids=0.1, part_titre=0.3),
+    ),  # fmt: skip
 }
 
 

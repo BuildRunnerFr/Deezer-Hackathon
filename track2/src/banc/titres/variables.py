@@ -225,8 +225,9 @@ def main(arguments: list[str]) -> None:
             print(f"{par_playlist} écrit, {time.perf_counter() - debut:.0f} s", flush=True)
             titre = candidats.lire("titre", decoupe)
             paires = variables_paires(modele, e, titre["playlist_idx"], titre["track_idx"])
-            pl.concat([titre.select("playlist_idx", "track_idx"), paires], how="horizontal") \
-                .write_parquet(par_paire, compression="zstd")
+            pl.concat(
+                [titre.select("playlist_idx", "track_idx"), paires], how="horizontal"
+            ).write_parquet(par_paire, compression="zstd")
             print(f"{par_paire} écrit ({len(paires)} lignes), {time.perf_counter() - debut:.0f} s,"
                   f" pic {journal.memoire_max_mo():.0f} Mo", flush=True)  # fmt: skip
             del modele
