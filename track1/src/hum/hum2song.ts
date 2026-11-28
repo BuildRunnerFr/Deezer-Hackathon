@@ -1,7 +1,7 @@
 // hum2song : second avis local du fredonnement. Le serveur Python (scripts/hum/h2s.py serveur, `npm run hum2song`)
 // garde les modèles en mémoire et compare l'air à l'index de mélodies. Serveur absent, lent ou en erreur : liste vide,
-// et la route répond comme sans lui. Réglage : HUM2SONG_URL (défaut http://127.0.0.1:3311 ; « off » le coupe).
-export const HUM2SONG_URL = 'http://127.0.0.1:3311';
+// et la route répond comme sans lui. Réglage : HUM2SONG_URL (défaut http://127.0.0.1:3317 ; « off » le coupe).
+export const HUM2SONG_URL = 'http://127.0.0.1:3317';
 export const HUM2SONG_TIMEOUT_MS = 3000;
 
 // score : similarité cosinus entre le vecteur du fredonnement et la meilleure fenêtre du titre (1 = identique).

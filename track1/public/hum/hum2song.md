@@ -10,7 +10,7 @@ Depuis `track1/`, dans un second terminal à côté de `npm start` :
 npm run hum2song
 ```
 
-Il écoute sur `http://127.0.0.1:3311`, garde les modèles en mémoire et relit l'index dès qu'il change. L'application
+Il écoute sur `http://127.0.0.1:3317`, garde les modèles en mémoire et relit l'index dès qu'il change. L'application
 l'appelle avec un délai de 3 s. `HUM2SONG_URL` change l'adresse ; `HUM2SONG_URL=off` le coupe.
 
 ## Installation et catalogue (une fois, hors git, dans `data/hum/`)
