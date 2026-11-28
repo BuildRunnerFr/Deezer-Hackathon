@@ -1,0 +1,54 @@
+// Routes du socle : relais de l'API publique Deezer et des images du CDN, sans réseau (transport simulé).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {apiUrl, imageUrl, createSocleRoutes, type Upstream} from '../src/socle/routes.ts';
+
+function fakeRes() {
+  const headers: Record<string, string> = {};
+  return {statusCode: 200, headers, body: '' as string | Buffer, setHeader(k: string, v: string) {headers[k.toLowerCase()] = v;}, end(b: string | Buffer = '') {this.body = b;}};
+}
+async function call(serve: ReturnType<typeof createSocleRoutes>, href: string, method = 'GET') {
+  const url = new URL(href, 'http://localhost:3000');
+  const res = fakeRes();
+  const handled = await serve({path: url.pathname, url, req: {method} as any, res: res as any, root: '/x'});
+  return {handled, res};
+}
+
+test('apiUrl accepte les chemins de catalogue et refuse le reste', () => {
+  assert.equal(apiUrl('search', new URLSearchParams('q=aya nakamura&limit=5')), 'https://api.deezer.com/search?q=aya+nakamura&limit=5');
+  assert.equal(apiUrl('artist/27/top', new URLSearchParams('limit=10')), 'https://api.deezer.com/artist/27/top?limit=10');
+  assert.equal(apiUrl('playlist/1109890291', new URLSearchParams()), 'https://api.deezer.com/playlist/1109890291');
+  assert.equal(apiUrl('chart/0/tracks', new URLSearchParams()), 'https://api.deezer.com/chart/0/tracks');
+  for (const bad of ['user/me', 'user/6979127043/flow', 'artist/0', 'artist/27/../../user/me', 'oauth/token', '', 'search?x']) assert.equal(apiUrl(bad, new URLSearchParams()), '', bad);
+  assert.equal(apiUrl('search', new URLSearchParams('q=a&access_token=x')), '');
+});
+
+test('imageUrl ne garde que le CDN Deezer en https', () => {
+  assert.equal(imageUrl('https://cdn-images.dzcdn.net/images/cover/abc/250x250-000000-80-0-0.jpg'), 'https://cdn-images.dzcdn.net/images/cover/abc/250x250-000000-80-0-0.jpg');
+  for (const bad of [null, '', 'http://cdn-images.dzcdn.net/a.jpg', 'https://evil.com/a.jpg', 'https://dzcdn.net.evil.com/a.jpg', 'https://u:p@e-cdns-images.dzcdn.net/a.jpg', 'https://e-cdns-images.dzcdn.net:8443/a.jpg', 'javascript:alert(1)']) assert.equal(imageUrl(bad), '', String(bad));
+});
+
+test('relais API : appelle Deezer, met en cache, ignore les autres chemins', async () => {
+  const calls: string[] = [];
+  const serve = createSocleRoutes({transport: async (url) => {calls.push(url); return {status: 200, type: 'application/json', body: Buffer.from('{"data":[1]}')};}});
+  assert.equal((await call(serve, '/map/data/map.json')).handled, false);
+  const a = await call(serve, '/socle/api/search?q=jul');
+  assert.equal(a.handled, true); assert.equal(a.res.statusCode, 200); assert.equal(String(a.res.body), '{"data":[1]}');
+  await call(serve, '/socle/api/search?q=jul');
+  assert.deepEqual(calls, ['https://api.deezer.com/search?q=jul']);
+  assert.equal((await call(serve, '/socle/api/user/me')).res.statusCode, 400);
+  assert.equal((await call(serve, '/socle/api/search?q=jul', 'POST')).res.statusCode, 405);
+});
+
+test('relais image : type image exigé, erreurs amont en 502', async () => {
+  let reply: Upstream = {status: 200, type: 'image/jpeg', body: Buffer.from([0xff, 0xd8])};
+  const serve = createSocleRoutes({transport: async () => reply});
+  const u = encodeURIComponent('https://cdn-images.dzcdn.net/images/artist/x/250x250-000000-80-0-0.jpg');
+  const ok = await call(serve, `/socle/img?u=${u}`);
+  assert.equal(ok.res.statusCode, 200); assert.equal(ok.res.headers['content-type'], 'image/jpeg');
+  assert.equal((await call(serve, '/socle/img?u=' + encodeURIComponent('https://evil.com/a.jpg'))).res.statusCode, 400);
+  reply = {status: 200, type: 'text/html', body: Buffer.from('<h1>')};
+  assert.equal((await call(serve, '/socle/img?u=' + encodeURIComponent('https://cdn-images.dzcdn.net/images/artist/y/56x56.jpg'))).res.statusCode, 502);
+  const failing = createSocleRoutes({transport: async () => {throw new Error('réseau');}});
+  assert.equal((await call(failing, '/socle/api/chart')).res.statusCode, 502);
+});
