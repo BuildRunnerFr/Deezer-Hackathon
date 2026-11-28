@@ -7,6 +7,7 @@
 //   GET  /api/voice/status                   → {configured, brain, voice, voices}
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
 //        (cached=1 : seulement une fiche déjà gardée, sans interroger Wikidata ; sert à donner la priorité à la bio Deezer)
+//        (catalog=1 : sans fiche vérifiée, rend une fiche bâtie sur le catalogue Deezer, marquée catalog: true, human: false)
 //   POST /api/fiche/:artistId/bio {name, bio} → fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté), réduite pour la voix
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
@@ -15,7 +16,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {tightenPauses, type Gradium} from './gradium.ts';
-import {spokenBio, type Fiche} from '../fiche/fiche.ts';
+import {spokenBio, catalogFiche, type Fiche, type Catalog} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 
 const ORIGIN = 'http://localhost:3000';
@@ -36,7 +37,7 @@ export type VoiceOptions = {
   pace?: {paddingBonus?: number; maxPause?: number};
   /** Voix personnalisée du compte Gradium (GRADIUM_VOICE_ID) : elle devient la voix par défaut, sous le nom « maison ». */
   customVoiceId?: string;
-  fiches?: {fiche(artistId: string, options?: {cachedOnly?: boolean}): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string): Promise<Fiche>};
+  fiches?: {fiche(artistId: string, options?: {cachedOnly?: boolean}): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string): Promise<Fiche>; catalog?(artistId: string): Promise<Catalog | null>};
   brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
@@ -134,7 +135,10 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
           const cachedOnly = new URL(req.url || '/', ORIGIN).searchParams.get('cached') === '1';
           const fiche = await options.fiches.fiche(match[1], cachedOnly ? {cachedOnly: true} : undefined);
-          return fiche ? send(200, fiche) : send(404, {error: 'not_verified'});
+          if (fiche) return send(200, fiche);
+          // catalog=1 : pas de fiche vérifiée, mais l'artiste est au catalogue : on rend ce que Deezer en montre (style, fans, titres, proches).
+          const known = new URL(req.url || '/', ORIGIN).searchParams.get('catalog') === '1' && options.fiches.catalog ? await options.fiches.catalog(match[1]).catch(() => null) : null;
+          return known ? send(200, catalogFiche(known)) : send(404, {error: 'not_verified'});
         }
         return send(404, {error: 'not_found'});
       }

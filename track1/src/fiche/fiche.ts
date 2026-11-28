@@ -71,6 +71,33 @@ export function sameName(a: string, b: string): boolean {
   return Boolean(x) && x === y;
 }
 
+const roundDown = (n: number) => { const unit = 10 ** Math.max(0, String(Math.floor(n)).length - 2); return Math.floor(n / unit) * unit; };
+const spaced = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');
+const eitherOr = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ou ${names.at(-1)}` : names[0]);
+/**
+ * Ce qu'on peut dire à voix haute d'un artiste connu du seul catalogue : son style, son audience, ses titres, ses
+ * voisins. Phrases bâties sur les chiffres de Deezer, sans modèle de langage : rien n'est inventé, et rien n'est dit
+ * de sa vie ni de son origine, qu'on ne connaît pas.
+ */
+export function spokenCatalog(found: Catalog): string {
+  const f = found.facts, parts: string[] = [];
+  // « classé en pop » : tournure sans article, le genre d'un style (la pop, le rap) n'est pas connu d'avance.
+  const genre = f.genres[0]?.toLowerCase().replace(/\s*\/\s*/g, ' et ');
+  const fans = f.fans != null && f.fans >= 100 ? `plus de ${spaced(roundDown(f.fans))} fans` : '';
+  parts.push(genre ? `${found.name} est classé en ${genre} sur Deezer${fans ? `, avec ${fans}` : ''}.` : `${found.name} est sur Deezer${fans ? `, avec ${fans}` : ''}.`);
+  const titles = f.topTracks.slice(0, 2).map(t => t.title);
+  if (titles.length) parts.push(titles.length > 1 ? `Ses titres les plus écoutés : ${titles[0]} et ${titles[1]}.` : `Son titre le plus écouté : ${titles[0]}.`);
+  const near = f.related.slice(0, 2).map(a => a.name);
+  if (near.length) parts.push(`Si tu aimes ${eitherOr(near)}, ça devrait te parler.`);
+  parts.push("Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
+  return parts.join(' ');
+}
+/** La fiche d'un artiste connu du seul catalogue : même forme qu'une fiche vérifiée, marquée `catalog`, sans pays ni source. */
+export type CatalogFiche = Omit<Fiche, 'human'> & {human: false; catalog: true};
+export function catalogFiche(found: Catalog): CatalogFiche {
+  return {artistId: found.artistId, name: found.name, country: null, bio20s: spokenCatalog(found), human: false, catalog: true, sources: [], facts: found.facts};
+}
+
 /** Coupe un texte à la dernière phrase entière qui tient dans `max` caractères, sans les parenthèses (illisibles à voix haute). */
 export function spokenBio(extract: string, max = BIO_MAX): string {
   let text = extract.replace(/\s+/g, ' ').trim();
@@ -164,9 +191,23 @@ export function createFiches(options: FicheOptions = {}) {
   }
 
   /** Faits du catalogue Deezer (API publique, sans clé). `null` si l'artiste est inconnu ou si l'API ne répond pas. */
+  /**
+   * Un appel à l'API publique de Deezer. Elle répond 200 même en erreur, avec un champ `error` ; le code 4 veut dire
+   * « quota dépassé » (50 appels par 5 s et par adresse, que la page consomme aussi) : on patiente et on réessaie, trois fois.
+   * Rend `null` si l'appel échoue pour de bon.
+   */
+  async function deezerGet(path: string): Promise<any | null> {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const d = await getJson('https://api.deezer.com/' + path).catch(() => null);
+      if (d && !d.error) return d;
+      if (Number(d?.error?.code) !== 4 || attempt === 3) return null;
+      await new Promise(resolve => setTimeout(resolve, Math.min(retryMs, 800 * 2 ** attempt))); // 0,8 s, 1,6 s, 3,2 s
+    }
+    return null;
+  }
+
   async function deezerFacts(artistId: string): Promise<Facts | null> {
-    // L'API publique répond 200 même en erreur, avec un champ `error`.
-    const get = async (path: string) => { const d = await getJson('https://api.deezer.com/' + path).catch(() => null); return d && !d.error ? d : null; };
+    const get = deezerGet;
     const [artist, top, related, albums] = await Promise.all([get(`artist/${artistId}`), get(`artist/${artistId}/top?limit=3`), get(`artist/${artistId}/related?limit=5`), get(`artist/${artistId}/albums?limit=50`)]);
     if (!artist) return null;
     const list = (d: any): any[] => (Array.isArray(d?.data) ? d.data : []);
@@ -242,12 +283,18 @@ export function createFiches(options: FicheOptions = {}) {
    * Ce que le catalogue Deezer dit d'un artiste sans fiche vérifiée : son nom et ses faits (fans, genres, titres, proches).
    * Pas de bio, pas de pays : on ne raconte pas qui il est, on dit seulement ce que le catalogue montre.
    */
+  const catalogs = new Map<string, {at: number; value: Catalog}>();
   async function catalog(artistId: string): Promise<Catalog | null> {
     if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
-    const artist = await getJson(`https://api.deezer.com/artist/${artistId}`).catch(() => null);
-    if (!artist || artist.error || typeof artist.name !== 'string' || !artist.name) return null;
+    const kept = catalogs.get(artistId);
+    if (kept && Date.now() - kept.at < 30 * 60_000) return kept.value;
+    const artist = await deezerGet(`artist/${artistId}`);
+    if (!artist || typeof artist.name !== 'string' || !artist.name) return null;
     const facts = await deezerFacts(artistId).catch(() => null);
-    return facts ? {artistId, name: artist.name, facts} : null;
+    if (!facts) return null;
+    const value = {artistId, name: artist.name, facts};
+    catalogs.set(artistId, {at: Date.now(), value}); // gardé une demi-heure : la même question ne recompte pas dans le quota
+    return value;
   }
 
   /**
