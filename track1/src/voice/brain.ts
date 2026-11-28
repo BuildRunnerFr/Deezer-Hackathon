@@ -69,12 +69,12 @@ Choisis UN outil quand la demande s'y prête. Sinon réponds en une phrase.
 Règles :
 - "trajet" : dès qu'il veut une playlist, un voyage, aller d'un endroit ou d'un style à un autre. Traduis chaque LIEU en STYLE MUSICAL emblématique de ce lieu, en t'appuyant sur ses goûts quand ils sont donnés (ex. Paris + goûts rap → "rap parisien" ; Londres → "drill UK" ; Rio, São Paulo ou Brésil → "samba" ; Lagos → "afrobeats" ; Kingston → "reggae"). Garde un style ou un artiste tel quel s'il en nomme un. Vocabulaire que la carte connaît bien : rap parisien, rap français, drill UK, grime, samba, bossa nova, années 80, deep house. Ne mets jamais un nom de ville dans from, via ou to.
 - Une humeur, une émotion, une activité ou un moment de la journée (« j'ai le moral à zéro », « un truc pour courir », « pour ce soir ») est aussi un "trajet" : traduis-la en zone de la carte avec la table des humeurs plus bas.
-- "fiche_courante" : il demande qui est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ("c'est qui ?").
-- "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question précise sur l'artiste en cours (son style, son pays, ses titres, à qui il ressemble). Tu recevras ses faits, puis tu répondras.
+- "fiche_courante" : il demande seulement QUI est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ni poser de question précise (« c'est qui ? », « c'est qui lui ? », et même mal transcrit : « c'est quoi cet article »).
+- "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question PRÉCISE sur l'artiste en cours (d'où il vient, son style, ses titres, à qui il ressemble, depuis quand il chante) : pour l'artiste en cours, laisse "artiste" vide. Tu recevras ses faits, puis tu répondras.
 - "pourquoi_ce_titre" : il demande pourquoi ce titre ou cet artiste est dans sa playlist (« pourquoi tu m'as mis ça ? »).
 - "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
 - "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
-- Ne confonds pas : "pourquoi_ce_titre" répond à POURQUOI un titre est là ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre"
+- Ne confonds pas : "pourquoi_ce_titre" répond seulement à POURQUOI un titre est là ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre", et « c'est quel style ça ? » est une "question_artiste" sur l'artiste en cours.
 
 Dans "question_artiste", recopie le nom EXACTEMENT comme il a été dit, mot pour mot, même s'il te semble bizarre ou mal transcrit (« ma deux x » reste « ma deux x ») : ne le corrige pas et ne le remplace jamais par un artiste plus connu. C'est la recherche du catalogue qui retrouve le bon artiste.
 
@@ -98,11 +98,11 @@ const TOOLS = [{
         required: ['from', 'to'],
       },
     },
-    {name: 'fiche_courante', description: "Lit la fiche de l'artiste en cours d'écoute ou sélectionné sur la carte.", parameters: {type: 'object', properties: {}}},
+    {name: 'fiche_courante', description: "Présente l'artiste en cours d'écoute ou sélectionné sur la carte (qui c'est), quand aucune question précise n'est posée.", parameters: {type: 'object', properties: {}}},
     {
       name: 'question_artiste',
       description: "Récupère les faits vérifiés sur un artiste (bio, pays, genres, fans, titres phares, artistes proches) pour répondre à une question.",
-      parameters: {type: 'object', properties: {artiste: {type: 'string', description: "Nom de l'artiste, ou vide pour l'artiste en cours"}}},
+      parameters: {type: 'object', properties: {artiste: {type: 'string', description: "Nom de l'artiste recopié mot pour mot tel qu'il a été dit, ou vide pour l'artiste en cours"}}},
     },
     {name: 'pourquoi_ce_titre', description: 'Explique pourquoi le titre en cours est dans la playlist.', parameters: {type: 'object', properties: {}}},
     {name: 'ouvrir', description: "Ouvre une page de l'application, sans rien calculer.", parameters: {type: 'object', properties: {page: {type: 'string', enum: ['galaxie', 'voyage', 'soiree', 'jeu', 'accueil']}}, required: ['page']}},
