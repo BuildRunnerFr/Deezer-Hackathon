@@ -387,24 +387,253 @@ def cmd_contours_locaux(_args) -> None:
     print(f"{len(tracks)} titres → {out}")
 
 
+# ---------- gros catalogue ----------
+BIG_TITLES = H2S / "titres-gros.json"
+VECTORS = H2S / "vecteurs"            # un fichier par titre : courbe de hauteur et vecteurs, le cache de reprise
+DATASET_TOP = H2S / "dataset-top.json"
+SHARD = 500                           # titres par fichier d'index
+CHART_GENRES = (132, 116, 152, 113, 165, 85, 106, 466, 144, 52, 169, 197, 2, 12, 75, 464, 84)  # /genre de Deezer
+
+
+def cmd_grande_liste(args) -> None:
+    """data/hum/h2s/titres-gros.json : les 320 déjà faits, puis les titres les plus écoutés des artistes de
+    h2s_artistes.py, les classements Deezer (France et genres), puis le dataset par popularité. Reprenable."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from h2s_artistes import FRANCAIS, INTERNATIONAUX, names
+    titles: dict[int, dict] = {}
+    works: set[str] = set()
+
+    def add(t: dict | None, why: str) -> None:
+        if len(titles) >= args.cible or not t or not t.get("id") or t["id"] in titles:
+            return
+        title, artist = t.get("title", ""), t.get("artist", {}).get("name", "")
+        key = work_key(title, artist)
+        if key not in works:
+            works.add(key)
+            titles[t["id"]] = {"trackId": t["id"], "title": title, "artist": artist, "source": why}
+
+    def save() -> None:
+        part = BIG_TITLES.with_suffix(".part")
+        part.write_text(json.dumps(list(titles.values()), ensure_ascii=False))
+        part.replace(BIG_TITLES)
+        print(f"{len(titles)} titres", flush=True)
+
+    for f in (TITLES, BIG_TITLES):
+        if f.exists():
+            for t in json.loads(f.read_text()):
+                add({"id": t["trackId"], "title": t["title"], "artist": {"name": t["artist"]}}, t.get("source", ""))
+
+    def safe(path: str) -> list[dict]:
+        try:
+            return deezer(path).get("data", [])
+        except Exception as e:
+            print(f"✗ {path} : {str(e)[:100]}", file=sys.stderr)
+            return []
+
+    for k, (name, top) in enumerate([(n, 10) for n in names(FRANCAIS)] + [(n, 7) for n in names(INTERNATIONAUX)]):
+        if len(titles) >= args.cible:
+            break
+        found = [a for a in safe(f"/search/artist?q={urllib.parse.quote(name)}&limit=5") if _norm(a.get("name", "")) == _norm(name)]
+        if not found:
+            print(f"artiste introuvable : {name}", file=sys.stderr)
+            continue
+        artist = max(found, key=lambda a: a.get("nb_fan", 0))
+        for t in safe(f"/artist/{artist['id']}/top?limit={top}"):
+            add(t, "artiste")
+        if k % 40 == 39:
+            save()
+    for t in safe("/chart/0/tracks?limit=300"):
+        add(t, "classement")
+    for genre in CHART_GENRES:
+        for t in safe(f"/chart/{genre}/tracks?limit=45"):
+            add(t, "classement")
+    save()
+    if DATASET_TOP.exists():
+        for k, (artist, title) in enumerate(json.loads(DATASET_TOP.read_text())):
+            if len(titles) >= args.cible:
+                break
+            if work_key(title, artist) in works:
+                continue
+            try:
+                add(resolve(artist, title), "dataset")
+            except Exception as e:
+                print(f"✗ {artist} — {title} : {str(e)[:100]}", file=sys.stderr)
+            if k % 200 == 199:
+                save()
+    else:
+        print(f"{DATASET_TOP} absent : liste sans le dataset (voir h2s_dataset_top.py)", file=sys.stderr)
+    save()
+
+
+def _vector_work(task: tuple[int, bool]) -> dict:
+    """Un processus de calcul : aperçu → (voix isolée si demandée) → RMVPE → fenêtres → vecteurs, mis en cache."""
+    tid, voice = task
+    t0 = time.time()
+    mp3 = PREVIEWS / f"{tid}.mp3"
+    try:
+        if not mp3.exists():
+            t = deezer(f"/track/{tid}")
+            if not t.get("preview"):
+                return {"trackId": tid, "ok": False, "error": "pas d'aperçu", "final": True}
+            with urllib.request.urlopen(t["preview"], timeout=30) as r:  # aussitôt : l'URL expire
+                part = PREVIEWS / f"{tid}.part"
+                part.write_bytes(r.read())
+                part.replace(mp3)
+    except Exception as e:  # réseau : retenté à la prochaine relance
+        return {"trackId": tid, "ok": False, "error": str(e)[:120], "final": False}
+    try:
+        audio = vocals_16k(decode(mp3, DEMUCS_RATE)) if voice else decode(mp3, RATE)
+        track = f0_track(audio)
+        wins = windows(contour_of(track))
+        vecs = embed([c for _, c in wins]) if wins else np.zeros((0, 256), dtype=np.float32)
+        part = VECTORS / f"{tid}.part.npz"
+        np.savez(part, starts=np.array([s for s, _ in wins], dtype=np.float32), vectors=vecs.astype(np.float32),
+                 f0=track.astype(np.float32), method="voix" if voice else "melange")
+        part.replace(VECTORS / f"{tid}.npz")
+        mp3.unlink(missing_ok=True)  # le cache de reprise est le vecteur : l'extrait ne reste pas sur le disque
+        return {"trackId": tid, "ok": True, "s": time.time() - t0}
+    except Exception as e:
+        return {"trackId": tid, "ok": False, "error": str(e)[:120], "final": False}
+
+
+def write_shard(path: Path, tracks: list[dict]) -> int:
+    ids, starts, vecs, meta = [], [], [], []
+    for t in tracks:
+        f = VECTORS / f"{t['trackId']}.npz"
+        if not f.exists():
+            continue
+        with np.load(f) as z:
+            if len(z["starts"]):
+                ids += [t["trackId"]] * len(z["starts"])
+                starts.append(z["starts"])
+                vecs.append(z["vectors"])
+                meta.append({**t, "method": str(z["method"])})
+    if not meta:
+        return 0
+    part = path.with_name(path.stem + ".part.npz")
+    np.savez(part, ids=np.array(ids, dtype=np.int64), starts=np.concatenate(starts), vectors=np.concatenate(vecs),
+             meta=json.dumps(meta, ensure_ascii=False))
+    part.replace(path)
+    return len(meta)
+
+
+def cmd_gros(args) -> None:
+    """Gros catalogue : data/hum/h2s/index-<nom>-NNN.npz, réécrits au fil de l'eau (le serveur les relit seul).
+    Les titres déjà dans index.npz sont sautés. Relancer la même commande reprend où elle s'était arrêtée."""
+    import multiprocessing as mp
+    from concurrent.futures import FIRST_COMPLETED, wait
+    PREVIEWS.mkdir(parents=True, exist_ok=True)
+    VECTORS.mkdir(parents=True, exist_ok=True)
+    titles = json.loads(Path(args.liste).read_text()) if args.liste else json.loads(BIG_TITLES.read_text())
+    done_before: set[int] = set()
+    if (H2S / "index.npz").exists():
+        with np.load(H2S / "index.npz") as z:
+            done_before = {int(i) for i in z["ids"]}
+    titles = [t for t in titles[args.sauter:] if t["trackId"] not in done_before]
+    if args.tranche:
+        k, n = (int(x) for x in args.tranche.split("/"))
+        titles = titles[k - 1::n]
+    shards = [titles[i:i + SHARD] for i in range(0, len(titles), SHARD)]
+    shard_of = {t["trackId"]: k for k, group in enumerate(shards) for t in group}
+    todo = [t["trackId"] for t in titles if not (VECTORS / f"{t['trackId']}.npz").exists()]
+    print(f"{len(titles)} titres hors index.npz, {len(todo)} à calculer ({'voix isolée' if args.voix else 'mélange'},"
+          f" {args.workers} processus)", flush=True)
+
+    def flush(changed: set[int]) -> None:
+        for k in sorted(changed):
+            write_shard(H2S / f"index-{args.nom}-{k:03d}.npz", shards[k])
+        changed.clear()
+
+    flush(set(range(len(shards))))  # ce qui est déjà en cache est servi tout de suite
+    os.environ.setdefault("H2S_THREADS", str(args.threads))
+    started = last_flush = time.time()
+    done = failed = 0
+    changed: set[int] = set()
+    queue = iter(todo)
+    running: set = set()
+    with ProcessPoolExecutor(max_workers=args.workers, mp_context=mp.get_context("spawn")) as pool:
+        while True:
+            # Machine chargée (le son grésille) : un seul calcul à la fois jusqu'à ce que la charge redescende.
+            limit = 1 if args.charge_max and os.getloadavg()[0] > args.charge_max else args.workers
+            while len(running) < limit:
+                tid = next(queue, None)
+                if tid is None:
+                    break
+                running.add(pool.submit(_vector_work, (tid, args.voix)))
+            if not running:
+                break
+            finished, running = wait(running, timeout=30, return_when=FIRST_COMPLETED)
+            for f in finished:
+                r = f.result()
+                done += 1
+                if r["ok"]:
+                    changed.add(shard_of[r["trackId"]])
+                else:
+                    failed += 1
+                    print(f"✗ {r['trackId']} : {r['error']}", flush=True)
+                if done % 25 == 0 or done == len(todo):
+                    rate = done / max(time.time() - started, 1) * 60
+                    left = (len(todo) - done) / max(rate, 0.01)
+                    print(f"{time.strftime('%H:%M:%S')} {done}/{len(todo)} · {rate:.1f} titres/min · fin vers "
+                          f"{time.strftime('%H:%M', time.localtime(time.time() + 60 * left))} · {failed} échecs · charge "
+                          f"{os.getloadavg()[0]:.1f}", flush=True)
+            if changed and time.time() - last_flush > 90:
+                flush(changed)
+                last_flush = time.time()
+    flush(changed)
+    print(f"fini : {done - failed} titres calculés, {failed} échecs, {(time.time() - started) / 60:.1f} min", flush=True)
+
+
 # ---------- recherche ----------
 _index = None
 _index_stamp = None
+_groups = None  # (identifiants des titres, début de chaque titre dans les vecteurs triés)
+
+
+def index_files() -> list[Path]:
+    """Tous les index à charger ensemble : INDEX lui-même, ou, à côté de index.npz, tous les index*.npz (gros
+    catalogue par tranches, index fabriqués sur une autre machine, index tirés de MIDI). Les fichiers en cours
+    d'écriture (*.part.npz) sont ignorés."""
+    if INDEX.name != "index.npz":
+        return [INDEX]
+    return sorted(f for f in INDEX.parent.glob("index*.npz") if not f.name.endswith(".part.npz"))
 
 
 def load_index():
-    """L'index, relu dès que le fichier change : le serveur voit le catalogue s'enrichir sans redémarrer."""
-    global _index, _index_stamp
-    try:
-        st = INDEX.stat()
-        stamp = (str(INDEX), st.st_mtime_ns, st.st_size)
-        if _index is None or stamp != _index_stamp:
-            with np.load(INDEX) as z:
-                _index = (z["ids"], z["starts"], z["vectors"], {m["trackId"]: m for m in json.loads(str(z["meta"]))})
-            _index_stamp = stamp
-    except Exception:
+    """(ids, starts, vectors, meta) de tous les index réunis, triés par titre ; relu dès qu'un fichier change, est
+    ajouté ou retiré : le serveur voit le catalogue s'enrichir sans redémarrer. Un titre présent dans plusieurs index
+    garde toutes ses fenêtres ; sa fiche vient de l'audio plutôt que d'un MIDI. Un fichier illisible est sauté."""
+    global _index, _index_stamp, _groups
+    stamp = []
+    for f in index_files():
+        try:
+            st = f.stat()
+            stamp.append((str(f), st.st_mtime_ns, st.st_size))
+        except OSError:
+            pass
+    if _index is not None and tuple(stamp) == _index_stamp:
+        return _index
+    parts, meta = [], {}
+    for path, _, _ in stamp:
+        try:
+            with np.load(path) as z:
+                part = (z["ids"].astype(np.int64), z["starts"].astype(np.float32), z["vectors"].astype(np.float32))
+                for m in json.loads(str(z["meta"])):
+                    known = meta.get(m["trackId"])
+                    if known is None or (known.get("source") == "midi" and m.get("source") != "midi"):
+                        meta[m["trackId"]] = m
+            parts.append(part)
+        except Exception as e:
+            print(f"index illisible, sauté : {Path(path).name} ({str(e)[:100]})", file=sys.stderr, flush=True)
+    if not parts:
         if _index is None:
-            raise
+            raise FileNotFoundError(f"aucun index lisible dans {INDEX.parent}")
+        return _index
+    ids, starts, vectors = (np.concatenate([p[k] for p in parts]) for k in range(3))
+    order = np.argsort(ids, kind="stable")
+    ids, starts, vectors = ids[order], starts[order], vectors[order]
+    _groups = np.unique(ids, return_index=True)
+    _index, _index_stamp = (ids, starts, vectors, meta), tuple(stamp)
     return _index
 
 
@@ -431,18 +660,16 @@ def rank_contour(contour: np.ndarray, top: int = 5) -> list[dict]:
     if np.sum(~np.isnan(q)) * FRAME_S < QUERY_MIN_VOICED_S:
         return []
     ids, starts, vecs, meta = load_index()
+    tids, first = _groups
     # Score d'un titre : moyenne de (meilleure fenêtre du titre pour la requête entière) et (moyenne de cette
-    # meilleure fenêtre sur la requête entière et ses sous-fenêtres).
+    # meilleure fenêtre sur la requête entière et ses sous-fenêtres). Les vecteurs sont triés par titre : le maximum
+    # par titre se calcule d'un bloc, ce qui tient pour des centaines de milliers de fenêtres.
     sims = embed(query_windows(q)) @ vecs.T
-    tids, column = np.unique(ids, return_inverse=True)
-    per_track = np.full((len(sims), len(tids)), -np.inf, dtype=np.float32)
-    for row, values in zip(per_track, sims):
-        np.maximum.at(row, column, values)
+    per_track = np.maximum.reduceat(sims, first, axis=1)
     scores = (per_track[0] + per_track.mean(axis=0)) / 2
-    best: dict[int, tuple[float, float]] = {}
-    for k, tid in enumerate(tids):
-        own = np.flatnonzero(column == k)
-        best[int(tid)] = (float(scores[k]), float(starts[own[np.argmax(sims[0][own])]]))
+    keep = np.argsort(-scores, kind="stable")[:top]
+    ends = np.append(first[1:], len(ids))
+    best = {int(tids[k]): (float(scores[k]), float(starts[first[k] + np.argmax(sims[0, first[k]:ends[k]])])) for k in keep}
     ranked = sorted(best.items(), key=lambda kv: -kv[1][0])
     return [{"trackId": tid, "title": meta[tid]["title"], "artist": meta[tid]["artist"], "score": round(s, 4),
              "startS": round(st, 1)} for tid, (s, st) in ranked[:top]]
@@ -545,7 +772,7 @@ def cmd_serveur(args) -> None:
             pass
 
         def do_GET(self):
-            self._send(200, {"ok": True, "titres": len(load_index()[3])})
+            self._send(200, {"ok": True, "titres": len(load_index()[3]), "index": len(index_files())})
 
         def do_POST(self):
             if self.path != "/chercher":
@@ -597,11 +824,22 @@ def main() -> None:
     b.add_argument("--coherence", type=int, default=0)
     b.add_argument("--deforme", action="store_true")
     sub.add_parser("contours-locaux")
+    g = sub.add_parser("grande-liste")
+    g.add_argument("--cible", type=int, default=3000)
+    g = sub.add_parser("gros")
+    g.add_argument("--nom", default="gros", help="les index s'appellent index-<nom>-NNN.npz")
+    g.add_argument("--liste", help="liste de titres (défaut : data/hum/h2s/titres-gros.json)")
+    g.add_argument("--workers", type=int, default=2)
+    g.add_argument("--threads", type=int, default=2, help="fils de calcul par processus")
+    g.add_argument("--charge-max", type=float, default=20, help="au-delà de cette charge, un seul calcul (0 : jamais)")
+    g.add_argument("--sauter", type=int, default=0, help="ignorer les N premiers titres de la liste (déjà faits ailleurs)")
+    g.add_argument("--tranche", help="k/n : ne calculer qu'un titre sur n, à partir du k-ième (partage entre machines)")
+    g.add_argument("--voix", action="store_true", help="isoler la voix (htdemucs, environ 3 fois plus lent)")
     s = sub.add_parser("serveur")
     s.add_argument("--port", type=int, default=3317)
     a = p.parse_args()
     {"liste": cmd_liste, "catalogue": cmd_catalogue, "index": lambda _a: build_index(), "chercher": cmd_chercher,
-     "contours-locaux": cmd_contours_locaux,
+     "contours-locaux": cmd_contours_locaux, "grande-liste": cmd_grande_liste, "gros": cmd_gros,
      "banc": cmd_banc, "serveur": cmd_serveur}[a.cmd](a)
 
 

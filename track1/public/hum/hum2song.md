@@ -22,6 +22,37 @@ data/hum/py/bin/python track1/scripts/hum/h2s.py liste
 nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py catalogue
 ```
 
+## Gros catalogue (3 000 titres et plus)
+Le serveur charge ensemble tous les `data/hum/h2s/index*.npz` et les relit dès qu'un fichier change ou arrive. Format
+d'un index : `ids` (identifiant Deezer par fenêtre), `starts` (début en secondes), `vectors` (256 nombres, norme 1),
+`meta` (JSON : `trackId`, `title`, `artist`, `source`, `method`). Pour un titre présent deux fois, toutes les fenêtres
+comptent et la fiche tirée de l'audio l'emporte sur celle d'un MIDI.
+
+Les titres nouveaux sont calculés sur le mélange (sans htdemucs, bien plus rapide). Mesuré sur 318 titres, contre la
+voix isolée : vrais essais top 1 3/10 dans les deux cas ; synthèse 84 % contre 71 % ; requêtes tirées d'une courbe,
+chaque index gagne sur les siennes (96 % contre 69 à 76 %).
+
+```sh
+uv run --project track2 python -I track1/scripts/hum/h2s_dataset_top.py 8000
+data/hum/py/bin/python track1/scripts/hum/h2s.py grande-liste --cible 3000
+nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py gros --nom titouan --workers 2
+```
+
+Relancer `gros` reprend où il s'était arrêté (cache dans `vecteurs/`). Au-delà d'une charge de 20, un seul calcul.
+
+### Sur le PC de Nicolas (au-delà des 3 000 premiers titres)
+Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
+poids déjà installés et le dataset du hack dans `data/tracks/` :
+
+```sh
+uv run --project track2 python -I track1/scripts/hum/h2s_dataset_top.py 60000
+data/hum/py/bin/python track1/scripts/hum/h2s.py grande-liste --cible 20000
+data/hum/py/bin/python track1/scripts/hum/h2s.py gros --nom nicolas --sauter 3000 --workers 8 --threads 2 --charge-max 0
+```
+
+Copier ensuite les `data/hum/h2s/index-nicolas-*.npz` dans le même dossier du Mac de Titouan (clé ou AirDrop, jamais
+par git) : le serveur les prend sans redémarrer.
+
 ## Fusion avec ACRCloud (`src/hum/routes.ts`, `blendHum2song`)
 1. ACRCloud sûr : il reste premier ; hum2song renforce seulement les titres sur lesquels il est d'accord.
 2. Sinon, un titre cité par les deux voit ses confiances réunies : 1 − (1 − a)(1 − b).
