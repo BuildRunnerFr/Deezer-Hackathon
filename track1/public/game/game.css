@@ -116,7 +116,6 @@ body.dz-app { margin: 0; min-height: 100vh; background: var(--dz-black, #000); c
 /* Réponse du présentateur */
 .answer { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 999px; background: var(--dz-surface, #141218); width: min(720px, 100%); margin: 8px 0 0; }
 .answer__field { flex: 1; min-width: 0; font-size: 1.1rem; }
-.answer.is-locked .answer__field { opacity: 0.6; }
 .reveal-row { display: flex; align-items: center; gap: 24px; margin-top: 18px; }
 .result { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: 2.2rem; margin: 0; }
 .end { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
