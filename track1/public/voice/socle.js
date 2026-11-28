@@ -455,6 +455,26 @@ export function setup(dz = window.dz) {
   return ready;
 }
 
+/**
+ * Ajoute à la bibliothèque locale de la réplique les titres aimés et les playlists du profil de démo
+ * (/voice/profil-demo.json), par l'API du socle : dz.like et dz.playlists.create. Sans effet en double : un titre déjà
+ * aimé le reste, une playlist du même titre n'est pas recréée. Rend le nombre d'ajouts.
+ */
+export async function loadDemoProfile(dz, fetcher = fetch) {
+  const profile = await fetcher('/voice/profil-demo.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : Promise.reject(new Error('profil_absent'))));
+  const byId = new Map((profile.likes || []).map((track) => [track.id, track]));
+  let likes = 0, playlists = 0;
+  for (const track of byId.values()) { if (!dz.isLiked?.(track)) { dz.like(track, true); likes++; } }
+  const existing = new Set((dz.playlists?.list?.() || []).map((p) => p.title));
+  for (const playlist of profile.playlists || []) {
+    const tracks = (playlist.tracks || []).map((id) => byId.get(id)).filter(Boolean);
+    if (!tracks.length || existing.has(playlist.title) || !dz.playlists?.create) continue;
+    dz.playlists.create({ title: playlist.title, tracks, sub: playlist.sub || '', kind: 'playlist' });
+    playlists++;
+  }
+  return { likes, playlists };
+}
+
 export function mount(root, dz) {
   setup(dz);
   const page = el('div', 'vx-page');
@@ -465,5 +485,16 @@ export function mount(root, dz) {
   const demo = el('button', 'vx-page__btn', `C'est qui, ${DEMO_ARTIST.name} ?`); demo.type = 'button'; demo.dataset.demoFiche = String(DEMO_ARTIST.id);
   demo.addEventListener('click', () => cestQui(DEMO_ARTIST.id));
   page.append(examples, demo);
+  // Le profil de démo dans la réplique locale : les titres aimés et les playlists du profil qui a rempli le compte Deezer
+  // de l'équipe. La bibliothèque de la réplique est locale (elle ne lit pas le compte) : sans cela, elle est vide.
+  const load = el('button', 'vx-page__btn', 'Charger le profil de démo (titres aimés et playlists)'); load.type = 'button'; load.dataset.demoProfil = 'true';
+  const status = el('p', 'vx-page__text'); status.setAttribute('role', 'status');
+  load.addEventListener('click', async () => {
+    load.disabled = true; status.textContent = 'Chargement…';
+    try { const done = await loadDemoProfile(dz); status.textContent = `${done.likes} titres aimés et ${done.playlists} playlists ajoutés à ta bibliothèque. Ouvre « Coups de cœur » ou la barre de gauche.`; }
+    catch { status.textContent = 'Le profil de démo n’a pas pu être chargé.'; }
+    load.disabled = false;
+  });
+  page.append(load, status);
   root.replaceChildren(page);
 }
