@@ -23,6 +23,7 @@ Trois « rabatteurs » proposent chacun 300 morceaux par playlist (playlists voi
 | **Reclasseur PROPRE appris sur B (71 variables, candidats « jamais vus » retirés)** (fichier `1728-arbitre-c8.csv`) | 8 sources | **0,1964** | 0,2403 | 0,1661 | **+0,0262 [+0,0250 ; +0,0273]** | +0,0262 / +0,0261 |
 | Contrôle V2 du même modèle | 8 sources | **0,1954** | 0,2391 | 0,1651 | +0,0251 [+0,0235 ; +0,0268] | +0,0265 / +0,0238 |
 | **Le même sans les 8 variables `m_<source>`** (63 variables ; fichier `1738-arbitre-c8m.csv`) | 8 sources | **0,1961** | 0,2397 | 0,1659 | +0,0258 [+0,0246 ; +0,0271] | +0,0255 / +0,0262 |
+| Le même + 9 variables de signaux (votes d'artistes, récence, année, audio, artiste du titre, type de playlist ; fichier `1758-arbitre-c8s.csv`) | 8 sources | 0,1970 | 0,2409 | 0,1667 | +0,0268 [+0,0256 ; +0,0280] ; +0,0009 [+0,0005 ; +0,0014] contre la ligne précédente, sous le seuil de +0,002 | +0,0266 / +0,0270 |
 
 Mélange : poids réglés sur une moitié de V (lignes paires), notés sur l'autre, et inversement. Les deux dernières lignes : modèle appris sur 15 000 playlists de B (une sur quatre), qui n'a jamais vu ni V ni V2. Les lignes « reclasseur » d'avant : « deux moitiés croisées », chaque moitié de V est classée par un modèle appris sur l'autre moitié seulement, sans aucun réglage fait sur V (paramètres du rapport E pris tels quels).
 
@@ -119,6 +120,7 @@ La table des œuvres sert donc comme variables (part de la version dans son œuv
 | `1641-arbitre-b8.csv` (déposé à 16h53 : **0,199 public, 1er**) | reclasseur appris sur 15 000 playlists de B, 8 sources, 71 variables ; mélange pour « titre seul » | 0,2017 (gonflé de 0,0054 par la fuite) | 0,2002 (gonflé) |
 | `1728-arbitre-c8.csv` | le même, candidats « jamais vus » retirés | **0,1964** | **0,1954** |
 | **`1738-arbitre-c8m.csv`** (recommandé pour 17h53) | le même, sans les variables `m_<source>` | **0,1961** | non regardé |
+| `1758-arbitre-c8s.csv` | + 9 variables de signaux | 0,1970 | non regardé |
 
 Avant chaque dépôt, contrôle de dérive entre la table d'apprentissage et celle du test (moyenne et part de valeurs vides de chaque variable, nombre de candidats, recouvrement avec `voisins`) : pour `1641-arbitre-b8.csv`, aucune part de vides ne diffère, plus gros écart de moyenne 0,11 écart-type (`m_voisins`, attendu : le test est calculé sur 8 % de playlists en plus).
 
@@ -135,4 +137,4 @@ Le gain entre deux dépôts se lit à ±0,003 près sur le classement public (é
 - Le fichier `1738-arbitre-c8m.csv` n'a pas été contrôlé sur V2 (son jumeau avec les `m_` l'a été) et n'a pas encore de score public au moment où ce rapport est écrit.
 - Les 0,003 qui manquent encore au dépôt de 16h53 après correction de la fuite ne sont pas expliqués (décalage des `m_`, ou bruit du classement public).
 - Pas de modèle par groupe de scénarios de mon côté : la session Titres mesure des reclasseurs séparés par catégorie sur mes tables.
-- Pas de ré-entraînement final sur B + V.
+- Pas de ré-entraînement final sur B + V, pas de moyenne de modèles (script prêt).
