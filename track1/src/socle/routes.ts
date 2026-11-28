@@ -53,19 +53,33 @@ export function imageUrl(value: string | null): string {
   } catch {return '';}
 }
 
+/** Code de l'erreur que Deezer glisse dans une réponse 200 ({error: {code, message}}), ou null si c'en n'est pas une. */
+export function deezerError(up: {status: number; type?: string; body: Buffer}): number | null {
+  if (up.status !== 200 || up.body.length > 600 || !/json/i.test(up.type || '')) return null;
+  try {
+    const e = JSON.parse(up.body.toString('utf8'))?.error;
+    return e && typeof e === 'object' ? Number(e.code) || 0 : null;
+  } catch {return null;}
+}
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 const DATA_FILES = new Set(['home', 'artists', 'playlists', 'library', 'search']);
 
-export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number; dataDir?: string} = {}) {
+export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number; dataDir?: string; retryMs?: number} = {}) {
   const transport = options.transport || fetchUpstream;
   const now = options.now || Date.now;
   const ttl = options.ttlMs ?? 5 * 60_000;
+  const retryMs = options.retryMs ?? 1500;
   const max = options.maxEntries ?? 1500;
   const cache = new Map<string, {at: number; value: Upstream}>();
   const get = async (url: string, maxBytes: number) => {
     const hit = cache.get(url);
     if (hit && now() - hit.at < ttl) return hit.value;
-    const value = await transport(url, maxBytes);
-    if (value.status === 200) {
+    let value = await transport(url, maxBytes);
+    // Deezer répond « Quota limit exceeded » en 200 avec un corps {error} : on réessaie une fois après une pause,
+    // et une erreur n'est jamais gardée en cache (elle resterait servie 5 minutes).
+    if (deezerError(value) === 4) { await wait(retryMs); value = await transport(url, maxBytes); }
+    if (value.status === 200 && deezerError(value) === null) {
       if (cache.size >= max) cache.delete(cache.keys().next().value!);
       cache.set(url, {at: now(), value});
     }
