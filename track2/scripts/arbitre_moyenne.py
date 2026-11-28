@@ -50,6 +50,8 @@ def moyenne(classements: dict, poids: dict | None = None) -> pl.DataFrame:
 EXTERNES = {  # classements venus d'une autre machine (colonnes playlist_idx, track_idx, score)
     "b240": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240.parquet",
     "b240p": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240p.parquet",
+    "b240g": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240g.parquet",
+    "b240h": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240h.parquet",
 }
 
 
