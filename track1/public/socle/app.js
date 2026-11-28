@@ -5,6 +5,9 @@ import * as V from './js/views.js';
 import { esc, icon, mmss, hydrateIcons, toast } from './js/util.js';
 import { initMenu, openMenu, menuApi, close as closeMenu } from './js/menu.js';
 import { agentApi, initAgent } from './js/agent.js';
+import { fxApi, initFx, queued as fxQueued } from './js/fx.js';
+import { initMeter } from './js/meter.js';
+import { initFound } from './js/found.js';
 import { initFullPlayer, openQueue, closeQueue, toggleQueue, queueOpen } from './js/fullplayer.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -218,20 +221,31 @@ P.on('like', ({ track }) => {
 });
 P.on('mode', ({ shuffle, repeat }) => { plEls.shuffle.classList.toggle('is-on', shuffle); plEls.repeat.classList.toggle('is-on', repeat); });
 P.on('queue', () => { plEls.prev.classList.toggle('is-dim', P.player.state.index <= 0); });
+// Source du son : « Morceau complet » (SDK) ou « Extrait », et le lien de connexion du kit quand on n'est pas connecté.
+function paintSource(src) {
+  const el = $('#pl-src'), form = $('#pl-login');
+  if (!src || !el) return;
+  el.hidden = false;
+  el.textContent = src.full ? 'Morceau complet' : 'Extrait';
+  el.classList.toggle('is-full', !!src.full);
+  el.title = src.full ? 'Lecture complète avec ton compte Deezer' : (src.reason || 'Extrait de 30 s');
+  form.hidden = !src.canLogin;
+  if (src.canLogin) $('#pl-login-csrf').value = P.loginCsrf();
+}
+P.on('source', paintSource);
 P.on('error', ({ message }) => toast(message.includes('extrait') ? message : 'Extrait indisponible pour ce titre'));
 
 let dragging = false;
 function seekFromEvent(e) {
   const r = plEls.bar.getBoundingClientRect();
-  P.seek((e.clientX - r.left) / r.width);
+  P.seekRatio((e.clientX - r.left) / r.width);
 }
 plEls.bar.addEventListener('pointerdown', (e) => { dragging = true; plEls.bar.setPointerCapture(e.pointerId); seekFromEvent(e); });
 plEls.bar.addEventListener('pointermove', (e) => { if (dragging) seekFromEvent(e); });
 plEls.bar.addEventListener('pointerup', () => { dragging = false; });
 plEls.bar.addEventListener('keydown', (e) => {
-  const a = P.player.audio;
-  if (e.key === 'ArrowRight') a.currentTime = Math.min(a.duration || 0, a.currentTime + 5);
-  if (e.key === 'ArrowLeft') a.currentTime = Math.max(0, a.currentTime - 5);
+  if (e.key === 'ArrowRight') P.seekBy(5);
+  if (e.key === 'ArrowLeft') P.seekBy(-5);
 });
 
 // ---------------- Délégation des clics ----------------
@@ -343,14 +357,25 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------------- API pour nos fonctions ----------------
+const withFx = (tracks, fx, result) => { if (fx && tracks) fxQueued(tracks, fx === true ? null : fx); return result; };
 window.dz = Object.freeze({
-  /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file. */
-  play: (track, list, index) => P.play(track, list, index),
-  /** Remplace la file d'attente ; sans argument, renvoie la file. Options : { play: true, startIndex }. */
-  queue: (tracks, opts) => P.queue(tracks, opts),
-  addToQueue: (tracks) => P.addToQueue(tracks),
-  playNext: (tracks) => P.playNext(tracks),
-  /** Événements : track, play, pause, time, ended, queue, like, mode, error. Renvoie une fonction de désabonnement. */
+  /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file.
+   *  opts.startMs : démarre à cette position (morceau complet du SDK ; un extrait part du début). */
+  play: (track, list, index, opts) => P.play(track, list, index, opts),
+  /** Va à `ms` millisecondes dans le titre en cours. */
+  seek: (ms) => P.seek(ms),
+  /** Position du titre en cours, en millisecondes (morceau complet du SDK ou extrait). */
+  position: () => Math.round(P.position() * 1000),
+  /** Baisse (true) ou remet (false) la musique, SDK ou extrait. level : volume pendant la baisse (0.25). */
+  duck: (on, level) => P.duck(on, level),
+  /** { full, connected, canLogin, reason } : morceau complet (SDK) ou extrait de 30 s. Événement « source ». */
+  source: () => P.source(),
+  /** Remplace la file d'attente ; sans argument, renvoie la file. Options : { play: true, startIndex, fx }.
+   *  fx (facultatif) : true ou un élément de départ, les pochettes volent vers l'icône de la file (dz.fx.queued). */
+  queue: (tracks, opts) => withFx(tracks, opts?.fx, P.queue(tracks, opts)),
+  addToQueue: (tracks, opts) => withFx(tracks, opts?.fx, P.addToQueue(tracks)),
+  playNext: (tracks, opts) => withFx(tracks, opts?.fx, P.playNext(tracks)),
+  /** Événements : track, play, pause, time, ended, queue, like, mode, error, source. Renvoie une fonction de désabonnement. */
   on: (event, fn) => P.on(event, fn),
   pause: () => P.pause(),
   resume: () => P.resume(),
@@ -366,12 +391,16 @@ window.dz = Object.freeze({
   navigate: (hash) => { location.hash = hash.startsWith('#') ? hash : `#${hash}`; },
   menu: menuApi,
   agent: agentApi,
+  fx: fxApi,
   data: D,
   audio: P.player.audio,
 });
 
 // ---------------- Démarrage ----------------
 hydrateIcons(document);
+initMeter(P.player.audio, P.isPlaying);
+initFx(window.dz);
+initFound(window.dz);
 initMenu();
 initFullPlayer();
 (async () => {
