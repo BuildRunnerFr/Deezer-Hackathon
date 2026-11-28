@@ -223,9 +223,9 @@ test('nouvelles intentions du modèle : fredonner et question sur un artiste', a
 test('Claude Code en local comprend ce que la grammaire et le lot voix ne comprennent pas', async () => {
   const calls = [];
   const fetch = async (url, init) => { calls.push([url, JSON.parse(init.body).text]); return { ok: true, json: async () => ({ intent: { intent: 'plan', from: 'Jazz', to: 'Techno', minutes: 20 } }) }; };
-  const r = await understand('Emmène-moi du jazz à la techno en 20 minutes', {}, { fetch });
+  const r = await understand('Envie de jazz puis de techno pendant 20 minutes', {}, { fetch });
   assert.equal(r.source, 'claude');
-  assert.deepEqual(calls, [['/plan/api/understand', 'Emmène-moi du jazz à la techno en 20 minutes']]);
+  assert.deepEqual(calls, [['/plan/api/understand', 'Envie de jazz puis de techno pendant 20 minutes']]);
   assert.deepEqual(handle({ text: '', intent: r.intent }).calls[0].args, { from: 'Jazz', via: [], to: 'Techno', minutes: 20 });
   // Phrase comprise en entier par la grammaire : aucun modèle appelé.
   calls.length = 0;
