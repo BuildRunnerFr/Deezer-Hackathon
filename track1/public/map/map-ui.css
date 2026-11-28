@@ -3,39 +3,23 @@
 .map-root canvas[data-map]:focus { outline: none; }
 .map-root canvas[data-map]:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: -3px; }
 
-.map-root .map-home {
+.map-root .map-actions {
   position: absolute; top: 16px; right: 16px; z-index: 2;
-  display: inline-flex; align-items: center; gap: 6px;
-  font: 700 13px/1 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif);
-  color: var(--dz-white, #fff); background: rgba(10, 9, 13, 0.72);
-  border: 0; border-radius: 999px; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.18);
-  padding: 9px 14px; cursor: pointer;
-  opacity: 0; pointer-events: none; transform: translateY(-4px);
-  transition: opacity 180ms ease, transform 180ms ease, background 120ms ease;
+  display: flex; align-items: center; gap: 8px;
 }
-/* « Ma galaxie » : bouton « Toute la galaxie » en haut à droite ; « Vue d'ensemble » passe dessous */
-.map-root .map-moi {
-  position: absolute; top: 16px; right: 16px; z-index: 2;
-  font: 700 13px/1 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif);
-  color: var(--dz-white, #fff); background: rgba(10, 9, 13, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px; padding: 10px 14px; cursor: pointer;
+/* boutons de la carte : le .pill-btn de l'appli (32 px, rayon 12, Inter 13 px 550, bordure --n140), sur fond sombre
+   pour rester lisibles sur les pochettes ; « Partager en story » en contour aussi, avec l'icône partager */
+.map-root .map-actions .pill-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 16px; box-sizing: border-box;
+  border-radius: 12px; border: 1px solid var(--n140, #4e4c51); background: rgba(20, 18, 22, 0.88);
+  font: 550 13px/1 var(--font, Inter, Arial, sans-serif); color: var(--white, #fff); cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background-color .15s ease, border-color .15s ease;
 }
-.map-root .map-moi:hover { background: rgba(40, 36, 48, 0.9); }
-.map-root .map-moi:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: 3px; }
-.map-root:has(.map-moi) .map-home { top: 64px; }
-.map-root .map-home.is-shown { opacity: 1; pointer-events: auto; transform: none; }
-.map-root .map-home:hover { background: rgba(40, 36, 48, 0.9); }
-.map-root .map-home:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: 3px; }
-
-.map-root .map-hint {
-  position: absolute; left: 50%; top: 18px; z-index: 1; transform: translateX(-50%);
-  max-width: calc(100% - 32px); box-sizing: border-box;
-  font: 500 13px/1.3 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif);
-  color: rgba(255, 255, 255, 0.62); background: rgba(10, 9, 13, 0.55);
-  border-radius: 999px; padding: 7px 14px; text-align: center; pointer-events: none;
-  opacity: 0; transition: opacity 400ms ease;
-}
-.map-root .map-hint.is-shown { opacity: 1; transition-delay: 600ms; }
+.map-root .map-actions .pill-btn:hover { background: var(--n180, #242326); border-color: var(--n110, #77757a); }
+.map-root .map-actions .pill-btn:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 2px; }
+.map-root .map-actions .pill-btn svg { width: 18px; height: 18px; margin-left: -4px; }
+.map-root .map-actions .map-home:not(.is-shown), .map-root .map-actions .map-story:not(.is-shown) { display: none; }
 
 .map-root .map-status {
   position: absolute; inset: 0; z-index: 3;
@@ -66,22 +50,11 @@
 @keyframes map-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .map-root .map-home, .map-root .map-hint { transition: none; }
+  .map-root .map-actions .pill-btn { transition: none; }
   .map-root .map-status[data-kind="loading"] .map-status__text { animation: none; }
 }
 
 /* Story (étape 6) : bouton « Partager en story », puis aperçu dans un cadre de téléphone par-dessus la carte */
-.map-root .map-story {
-  position: absolute; left: 16px; bottom: 16px; z-index: 2;
-  font: 700 14px/1 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif);
-  color: var(--dz-white, #fff); background: var(--dz-purple, #A238FF);
-  border: 0; border-radius: 999px; padding: 12px 18px; cursor: pointer;
-  opacity: 0; pointer-events: none; transform: translateY(4px);
-  transition: opacity 180ms ease, transform 180ms ease, background 120ms ease;
-}
-.map-root .map-story.is-shown { opacity: 1; pointer-events: auto; transform: none; }
-.map-root .map-story:hover { background: var(--dz-purple-700, #6E14BD); }
-.map-root .map-story:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: 3px; }
 .map-root .map-story-sheet {
   position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
   background: rgba(10, 9, 13, 0.78); padding: 24px 16px; box-sizing: border-box;

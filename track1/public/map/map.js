@@ -11,7 +11,7 @@ import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
 const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
-import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, covering, EXTRA_KINDS } from './perso.js';
+import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, EXTRA_KINDS } from './perso.js';
 
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
 const HOVER_DELAY = 250; // ms de survol avant l'extrait
@@ -21,7 +21,6 @@ const SELECT_REPEAT_MS = 400; // un double-clic sur le même artiste ne lance pa
 const TAP_TIP_MS = 1500; // au doigt, l'info-bulle reste visible après le toucher
 const screenDpr = () => Math.min(DPR_MAX, window.devicePixelRatio || 1);
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 /**
  * @typedef {object} MapApi
@@ -82,32 +81,31 @@ export function createMap(container, options = {}) {
   const tip = document.createElement('div');
   Object.assign(tip.style, {
     position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 140ms ease',
-    background: 'rgba(0,0,0,0.88)', color: colors.white, borderRadius: '999px', padding: '8px 16px 9px', whiteSpace: 'nowrap',
-    boxShadow: '0 6px 24px rgba(0,0,0,0.5)', border: `1px solid ${colors.line}`, maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis',
+    // comme les menus de l'appli : Inter, fond --n190, rayon 8 px
+    background: 'var(--n190, #141216)', color: '#FFFFFF', borderRadius: '8px', padding: '8px 12px 9px', whiteSpace: 'nowrap',
+    boxShadow: '0 6px 24px rgba(0,0,0,0.5)', border: '1px solid var(--n170, #2e2c30)', maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis',
   });
   const tipName = document.createElement('div');
-  Object.assign(tipName.style, { font: `700 15px ${fonts.ui}, system-ui, sans-serif`, lineHeight: '1.2' });
+  Object.assign(tipName.style, { font: '550 14px var(--font, Inter, Arial, sans-serif)', lineHeight: '1.25' });
   const tipTitle = document.createElement('div');
-  Object.assign(tipTitle.style, { font: `500 13px ${fonts.ui}, system-ui, sans-serif`, color: colors.mute, lineHeight: '1.25', overflow: 'hidden', textOverflow: 'ellipsis' });
+  Object.assign(tipTitle.style, { font: '450 13px var(--font, Inter, Arial, sans-serif)', color: 'var(--n70, #a19fa4)', lineHeight: '1.3', overflow: 'hidden', textOverflow: 'ellipsis' });
   tip.append(tipName, tipTitle);
   // annonce de l'artiste survolé pour les lecteurs d'écran
   const live = document.createElement('div');
   live.className = 'map-sr'; live.setAttribute('aria-live', 'polite'); live.setAttribute('aria-atomic', 'true');
   // retour à la vue d'ensemble : bouton discret, visible dès qu'on s'en éloigne
   const homeBtn = document.createElement('button');
-  homeBtn.type = 'button'; homeBtn.className = 'dz-btn dz-btn--ghost map-home'; homeBtn.textContent = 'Vue d’ensemble';
+  homeBtn.type = 'button'; homeBtn.className = 'pill-btn map-home'; homeBtn.textContent = 'Vue d’ensemble';
   homeBtn.title = 'Vue d’ensemble (Échap)';
   // story (étape 6) : visible après un trajet dessiné ou une étoile née
   const storyBtn = document.createElement('button');
-  storyBtn.type = 'button'; storyBtn.className = 'dz-btn map-story'; storyBtn.textContent = 'Partager en story';
-  // indice d'usage, effacé au premier geste
-  const hint = document.createElement('div');
-  hint.className = 'map-hint';
-  const HINT_LONG = coarsePointer() ? 'Glisser pour explorer · pincer pour zoomer · toucher pour écouter' : 'Glisser pour explorer · molette pour zoomer · survoler pour écouter';
-  const HINT_SHORT = coarsePointer() ? 'Glisser · pincer · toucher' : 'Glisser · molette · survoler';
-  const HINT_MS = 7000;
-  let hintTimer = 0;
-  hint.textContent = HINT_LONG;
+  storyBtn.type = 'button'; storyBtn.className = 'pill-btn map-story';
+  // icône « partager » de l'appli (socle/js/icons.js)
+  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 5.5 20 12l-7 6.5v-3.8c-4.5 0-7.4 1.3-9.5 4.3.6-5 3.2-8.8 9.5-9.6z"/></svg><span>Partager en story</span>';
+  // les commandes de la carte, regroupées en haut à droite (socle.js y ajoute « Toute la galaxie »)
+  const actions = document.createElement('div');
+  actions.className = 'map-actions';
+  actions.append(homeBtn, storyBtn);
   // chargement et échec
   const status = document.createElement('div');
   status.className = 'map-status'; status.setAttribute('role', 'status');
@@ -116,9 +114,9 @@ export function createMap(container, options = {}) {
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button'; retryBtn.className = 'dz-btn map-status__retry'; retryBtn.textContent = 'Réessayer';
   status.append(statusText, retryBtn);
-  root.append(canvas, tip, homeBtn, storyBtn, hint, status, live);
+  root.append(canvas, tip, actions, status, live);
   // tant que map-ui.css n'est pas arrivé, ces commandes restent masquées (sinon elles s'affichent puis s'effacent en fondu)
-  const uiParts = [homeBtn, storyBtn, hint, status];
+  const uiParts = [actions, status];
   const uiReady = () => { for (const el of uiParts) el.hidden = false; };
   if (uiLink.sheet) uiReady();
   else { for (const el of uiParts) el.hidden = true; uiLink.addEventListener('load', uiReady, { once: true }); uiLink.addEventListener('error', uiReady, { once: true }); }
@@ -131,7 +129,7 @@ export function createMap(container, options = {}) {
   let cam = { x: 0, y: 0, z: 1 }, limits = { min: 0.1, max: 20 };
   let fitted = false;
   let moved = false; // l'utilisateur (ou un vol) a quitté la vue d'ensemble : un redimensionnement ne recadre plus
-  let hintGone = false, lastSelect = { idx: -1, at: 0 }, tapTimer = 0, inertia = null, gestureUntil = 0, gestureTimer = 0;
+  let lastSelect = { idx: -1, at: 0 }, tapTimer = 0, inertia = null, gestureUntil = 0, gestureTimer = 0;
   let tipW = 0, tipH = 0;
   let base = makeCanvas(1, 1), baseCtx = base.getContext('2d');
   let baseDirty = true, raf = 0, destroyed = false;
@@ -283,16 +281,15 @@ export function createMap(container, options = {}) {
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
     storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
-    const relief = covering(scene.perso);
-    if (visible && !hintGone && !hintTimer) hintTimer = setTimeout(dismissHint, HINT_MS); // un indice, pas un bandeau
-    hint.textContent = W && W < 720 ? HINT_SHORT : HINT_LONG;
-    hint.classList.toggle('is-shown', visible && !hintGone && !relief);
-    // 5 : le bouton « Partager en story » réserve sa place, les étiquettes de genre ne passent pas dessous
-    const shown = storyBtn.classList.contains('is-shown') && storyBtn.offsetWidth > 0;
-    const res = shown ? [[storyBtn.offsetLeft - 8, storyBtn.offsetTop - 8, storyBtn.offsetLeft + storyBtn.offsetWidth + 8, storyBtn.offsetTop + storyBtn.offsetHeight + 8]] : [];
+    // les commandes réservent leur place : les étiquettes de genre ne passent pas dessous
+    const rr = root.getBoundingClientRect(), res = [];
+    for (const b of actions.children) {
+      if (!b.offsetWidth) continue;
+      const q = b.getBoundingClientRect();
+      res.push([Math.round(q.left - rr.left - 8), Math.round(q.top - rr.top - 8), Math.round(q.right - rr.left + 8), Math.round(q.bottom - rr.top + 8)]);
+    }
     if (JSON.stringify(res) !== JSON.stringify(scene.reserved || [])) { scene.reserved = res; invalidate(); }
   }
-  function dismissHint() { if (!hintGone) { hintGone = true; updateUi(); } }
 
   function render(now, flush = false) {
     const t0 = performance.now();
@@ -585,7 +582,6 @@ export function createMap(container, options = {}) {
   }
   function onDown(e) {
     if (!data || scene.hidden || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    dismissHint();
     inertia = null;
     try { canvas.setPointerCapture(e.pointerId); } catch {} // pointeur déjà relâché ou synthétique
     pointers.set(e.pointerId, local(e));
@@ -651,7 +647,6 @@ export function createMap(container, options = {}) {
     if (!data) return;
     e.preventDefault();
     if (scene.hidden) return;
-    dismissHint();
     const [sx, sy] = local(e);
     if (flightState) { const f = flightState; flightState = null; f.done(false); }
     inertia = null; moved = true;
@@ -716,11 +711,11 @@ export function createMap(container, options = {}) {
       }
       default: return;
     }
-    e.preventDefault(); dismissHint();
+    e.preventDefault();
   }
   root.addEventListener('keydown', onKey);
-  homeBtn.addEventListener('click', () => { dismissHint(); goOverview(); canvas.focus({ preventScroll: true }); });
-  storyBtn.addEventListener('click', () => { dismissHint(); openStoryNow(); });
+  homeBtn.addEventListener('click', () => { goOverview(); canvas.focus({ preventScroll: true }); });
+  storyBtn.addEventListener('click', () => { openStoryNow(); });
   // proposition en module qui tourne en boucle : un clic, un glisser ou la molette la met en pause (voir interact)
   const persoInteract = () => { const P = scene.perso; if (P?.mod?.interact) P.mod.interact(P, performance.now()); };
   canvas.addEventListener('pointerdown', persoInteract);
@@ -1167,7 +1162,6 @@ export function createMap(container, options = {}) {
   }
 
   function destroy() {
-    clearTimeout(hintTimer);
     if (destroyed) return;
     destroyed = true;
     cancelAnimationFrame(raf); raf = 0; clearTimeout(hoverTimer); clearTimeout(tapTimer); clearTimeout(gestureTimer);
