@@ -100,7 +100,7 @@ Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredo
 dz.play(track, list?, index?, { startMs }?)   // joue un titre ; `list` devient la file d'attente ; startMs : départ à cette position
 dz.seek(ms)                     // va à `ms` millisecondes dans le titre en cours
 dz.position()                   // position du titre en cours, en ms (SDK ou extrait)
-dz.duck(on, level = 0.25)       // baisse (true) ou remet (false) la musique pendant une voix, SDK ou extrait
+dz.duck(on, level = 0.25, who = 'socle')  // baisse (true) ou remet (false) la musique pendant une voix, SDK ou extrait ; chaque `who` tient sa demande, le volume ne remonte que quand plus personne ne tient
 dz.source()                     // { full, connected, canLogin, reason } : morceau complet ou extrait (événement « source »)
 dz.queue(tracks, {play, startIndex}?)  // remplace la file ; sans argument, la renvoie
 dz.addToQueue(tracks) · dz.playNext(tracks)
