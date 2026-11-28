@@ -101,10 +101,35 @@ async function shareTeamToken() {
       method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({access_token: (await tokenResponse.json()).access_token}),
     });
+    await handed.arrayBuffer().catch(() => {});
     return handed.ok ? 'server' : 'anonymous';
   } catch { return 'anonymous'; }
 }
-const warm = (trackId) => fetch('/room/api/alchemy/warm', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trackId})}).catch(() => {});
+// Préchauffage : un seul appel à la fois, réponse lue, doublons ignorés. Cinq appels lancés d'un coup et jamais lus
+// occupaient les connexions du navigateur (6 par hôte) : le POST du mélange restait en file (vitrine, 28 nov.).
+const warmQueue = [];
+const warmSeen = new Set();
+let warming = false;
+function warm(trackId) {
+  if (warmSeen.has(trackId)) return;
+  warmSeen.add(trackId);
+  warmQueue.push(trackId);
+  if (warming) return;
+  warming = true;
+  (async () => {
+    while (warmQueue.length) {
+      const id = warmQueue.shift();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3000);
+      try {
+        const r = await fetch('/room/api/alchemy/warm', {method: 'POST', credentials: 'same-origin', signal: ctrl.signal, headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trackId: id})});
+        await r.arrayBuffer();
+      } catch { warmSeen.delete(id); /* le prochain geste retentera */ }
+      clearTimeout(timer);
+    }
+    warming = false;
+  })();
+}
 
 export function mount(root, dz) {
   const img = (url) => (url ? dz.data.img(url) : '');

@@ -69,6 +69,7 @@ export type AlchemyInput = {
 
 export type AlchemyDeps = {
   catalog: Catalog;
+  background?: Catalog; // voie lente du même catalogue, pour le préchauffage (par défaut, le catalogue lui-même)
   mixes: JsonStore; // data/room/trackmix.json
   space?: AudioSpace;
   team?: Team;
@@ -93,21 +94,22 @@ export const mixKey = (ids: number[]) => [...new Set(ids)].sort((a, b) => a - b)
 
 export function createAlchemy(deps: AlchemyDeps): Alchemy {
   const {catalog, mixes, space, team} = deps;
+  const slow = deps.background ?? catalog;
   const log = deps.log ?? (() => {});
   const now = deps.now ?? Date.now;
   const budgetMs = deps.budgetMs ?? ALCHEMY.budgetMs;
   const warmed = new Set<number>();
 
   /** Les candidats autour d'un son : titres phares de ses artistes similaires, ou sa radio s'il n'en a pas. */
-  async function around(seed: Track): Promise<Track[]> {
-    const related = (await catalog.relatedArtists(seed.artist.id).catch(() => [])).slice(0, ALCHEMY.related);
+  async function around(seed: Track, cat: Catalog = catalog): Promise<Track[]> {
+    const related = (await cat.relatedArtists(seed.artist.id).catch(() => [])).slice(0, ALCHEMY.related);
     if (related.length) {
-      const tops = await Promise.all(related.map((a) => catalog.topTracks(a.id).catch(() => [] as Track[])));
+      const tops = await Promise.all(related.map((a) => cat.topTracks(a.id).catch(() => [] as Track[])));
       return tops.flatMap((list, i) => list.filter((t) => t.artist.id === related[i].id).slice(0, ALCHEMY.perArtist));
     }
-    const radio = catalog.artistRadio ? await catalog.artistRadio(seed.artist.id).catch(() => [] as Track[]) : [];
+    const radio = cat.artistRadio ? await cat.artistRadio(seed.artist.id).catch(() => [] as Track[]) : [];
     if (radio.length) return radio.slice(0, ALCHEMY.radio);
-    return (await catalog.topTracks(seed.artist.id).catch(() => [] as Track[])).slice(0, ALCHEMY.perArtist);
+    return (await cat.topTracks(seed.artist.id).catch(() => [] as Track[])).slice(0, ALCHEMY.perArtist);
   }
 
   /** trackMix de tous les ingrédients : la page, le cache, ou le serveur avec le jeton. Jamais rien de faux en cache. */
@@ -215,7 +217,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     if (!space || warmed.has(track.id)) return;
     warmed.add(track.id);
     void (async () => {
-      const near = await around(track);
+      const near = await around(track, slow);
       await space.tracks([track, ...near], {waitMs: 0});
     })().catch((error) => { warmed.delete(track.id); log('préchauffage du creuset impossible', error); });
   }
