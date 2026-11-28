@@ -28,7 +28,7 @@ const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380,
  * @param {any} map API de la carte (createMap)
  * @param {HTMLElement} box conteneur de la carte (le canvas de l'astéroïde s'y pose par-dessus)
  * @param {{ track: any, cover?: string, from?: { x: number, y: number, width: number, height: number }, handoff?: HTMLElement }} detail
- * @param {{ trajet?: string, zoom?: number, plongee?: number, nom?: string, signal?: { gone: boolean } }} [opts]
+ * @param {{ trajet?: string, zoom?: number, plongee?: number, nom?: string, signal?: { gone: boolean }, ready?: Promise<any> }} [opts] ready : l’artiste est sur la carte (attendu avant de viser)
  * @returns {Promise<{ at: { x: number, y: number, zoom: number }, lead: number, cover?: number } | null>} options de reveal à l'impact, null si abandon
  */
 export async function arrive(map, box, detail, opts = {}) {
@@ -52,7 +52,9 @@ export async function arrive(map, box, detail, opts = {}) {
     { transform: `scale(${chip / a.width}) rotate(-200deg)`, borderRadius: '50%', filter: 'brightness(1.6)', boxShadow: '0 0 60px 22px rgba(208,154,255,.85)' },
   ], { duration: TIMING.squeeze, easing: 'cubic-bezier(.6,0,.4,1)', fill: 'forwards' }) : null;
   // atterrissage en plan large (vue d'ensemble), puis plongée de la caméra jusqu'au cadrage serré
-  const [wide, close] = await Promise.all([map.revealSpot(id, 'fit'), map.revealSpot(id, at), sq?.finished.catch(() => {})]);
+  // opts.ready : l'artiste est sur la carte (invité ajouté par socle.js s'il n'y était pas)
+  await Promise.all([Promise.resolve(opts.ready).catch(() => {}), sq?.finished.catch(() => {})]);
+  const [wide, close] = await Promise.all([map.revealSpot(id, 'fit'), map.revealSpot(id, at)]);
   if (!wide || !close || signal.gone || reduced || !clone) {
     if (clone) clone.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced ? 200 : 400, fill: 'forwards' }).onfinish = () => clone.remove();
     return close && !signal.gone ? { at, lead: 300, label } : null;

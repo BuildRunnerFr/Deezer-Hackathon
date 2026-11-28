@@ -26,12 +26,16 @@ const tierFor = (dev) => (dev <= 56 ? 48 : dev <= 112 ? 96 : 192);
 /**
  * @param {{ data: any, colors: Record<string,string>, fonts: Record<string,string>, coverUrl: (albumId:number)=>string, onChange?: ()=>void }} o
  */
+/** Nombre maximal d'artistes invités (absents de la carte, ajoutés par map.addGuest). */
+export const GUEST_ROOM = 16;
+
 export function createRenderer(o) {
   const { data, colors } = o;
   const N = data.nodes;
   const font = (role) => `${o.fonts[role] || 'sans-serif'}, system-ui, sans-serif`;
   const UI = font('ui'), TITLE = font('title');
-  const S = new Float32Array(N.length * 2);
+  // GUEST_ROOM places de plus : les artistes invités (map.addGuest) s'ajoutent à N après la création du dessin
+  const S = new Float32Array((N.length + GUEST_ROOM) * 2);
   let terrain = null;
   const continentsBySize = [...data.continents].sort((a, b) => (b.n || 0) - (a.n || 0));
   const districtsBySize = [...data.districts].sort((a, b) => (b.n || 0) - (a.n || 0));
@@ -275,7 +279,7 @@ export function createRenderer(o) {
   const visible = [];
   const pointLots = [];
   let lastPlacements = [], lastSmall = [], lastTaken = [];
-  const covered = new Uint8Array(N.length);
+  const covered = new Uint8Array(N.length + GUEST_ROOM);
   // Liens dessinés : pour chaque artiste, ses 3 liens vers les voisins les plus suivis (union). À 6 400 artistes, la toile
   // garde son allure avec 30 % de traits en moins ; les voisins mis en lumière au survol et au clic utilisent tous les liens.
   const shownLinks = (() => {
