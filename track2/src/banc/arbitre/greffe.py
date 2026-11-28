@@ -143,3 +143,21 @@ LIVRAISONS = {
         ["i2v_cos_dernier", "i2v_cos_3derniers", "i2v_cos_max", "i2v_cos_moy"],
     ),
 }
+
+
+def livraison(nom: str) -> Livraison:
+    """Livraison connue (`LIVRAISONS`), ou fichier d'un agent du PC : `labo:<nom>` pour
+    `tmp-echanges/pc-labo-<jeu>-<nom>.parquet`, `ext:<nom>` pour `pc-ext-<jeu>-<nom>.parquet`.
+    Les colonnes sont toutes celles du fichier de V hors des clés."""
+    if nom in LIVRAISONS:
+        return LIVRAISONS[nom]
+    genre, _, court = nom.partition(":")
+    if genre not in ("labo", "ext") or not court:
+        raise ValueError(f"Livraison inconnue : {nom!r}")
+    motif = rf"C:\Users\Adem\deezer-cache\tmp-echanges\pc-{genre}-{{decoupe}}-{court}.parquet"
+    colonnes = [
+        c
+        for c in pl.read_parquet_schema(motif.format(decoupe="V"))
+        if c not in ("playlist_idx", "track_idx")
+    ]
+    return Livraison(nom, motif, colonnes)

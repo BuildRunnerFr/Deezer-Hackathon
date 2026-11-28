@@ -107,7 +107,7 @@ def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
     for livraison in a.mac:
         from banc.arbitre import greffe
 
-        liv = greffe.LIVRAISONS[livraison]
+        liv = greffe.livraison(livraison)
         if greffe.nom_colonne(liv.colonnes[0]) not in table.noms_variables(decoupe, nom):
             with journal.Chrono() as c:
                 greffe.ajouter(liv, decoupe, nom, **SILENCE)
