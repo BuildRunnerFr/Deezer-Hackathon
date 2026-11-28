@@ -2,13 +2,14 @@
 // L'état (membres, sons, playlist) vit dans la page et dans localStorage ; le serveur cherche et mixe.
 import {colors, genreColors} from '/room/brand/kit/tokens.js';
 import {mountBeat, levelsFake} from '/room/brand/kit/beat.js';
-import {createPlayer} from '/room/player.js';
+import {createPlayer, deezerMixes} from '/room/player.js';
 
 const STORE_KEY = 'deezer-room-v1';
 const MAX_MEMBERS = 12;
 const MAX_TRACKS = 5;
 const MAX_NAME = 24;
-const SOURCES = {'deezer-related': 'similaires Deezer', 'map-graph': 'carte', 'embeddings': 'embeddings'};
+const SOURCES = {'deezer-mix': 'mix Deezer par paire', 'map-graph': 'carte', 'deezer-related': 'similaires Deezer'};
+const MIX_TIMEOUT = 5000; // trackMix ne doit pas retarder le mix plus de 5 s
 const EMPTY_SUMMARY = 'Ajoutez un son chacun : la playlist se compose ici.';
 
 // Couleurs des membres, prises dans les jetons du kit, les plus distinctes d'abord.
@@ -175,7 +176,7 @@ function renderMix() {
   $('summary').textContent = summary;
   $('summary').classList.toggle('is-placeholder', !state.summary);
   $('summary').classList.toggle('is-long', summary.length > 70);
-  $('source').textContent = state.playlist.length && SOURCES[state.source] ? `source : ${SOURCES[state.source]}` : '';
+  $('source').textContent = state.playlist.length && SOURCES[state.source] ? `ponts : ${SOURCES[state.source]}` : '';
   $('play').disabled = !state.playlist.length;
   $('next').disabled = !state.playlist.length;
 
@@ -321,11 +322,17 @@ async function remix() {
   mixController = controller;
   setMixing(true);
   try {
-    const response = await fetch('/room/api/mix', {
-      method: 'POST', signal: controller.signal, credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({members: state.members, seeds: state.seeds.map((s) => ({trackId: s.track.id, memberId: s.memberId}))}),
-    });
+    // Les ponts : trackMix par paire de voisins, demandé avec la session Deezer pour les paires que le serveur n'a pas
+    // encore en cache. Sans session, le serveur rejoue son cache, ou repasse à la carte et aux similaires.
+    const room = {members: state.members, seeds: state.seeds.map((s) => ({trackId: s.track.id, memberId: s.memberId}))};
+    const post = (path, body) => fetch(path, {method: 'POST', signal: controller.signal, credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    await sessionReady;
+    const pairs = await post('/room/api/pairs', room).then((r) => r.json()).then((d) => (Array.isArray(d.pairs) ? d.pairs : [])).catch(() => []);
+    if (version !== mixVersion) return;
+    const wanted = pairs.filter((p) => !p.cached);
+    const deezerMix = await Promise.race([deezerMixes(wanted), new Promise((resolve) => setTimeout(() => resolve([]), MIX_TIMEOUT))]);
+    if (version !== mixVersion) return;
+    const response = await post('/room/api/mix', {...room, deezerMix});
     const data = await response.json().catch(() => ({}));
     if (version !== mixVersion) return; // une demande plus récente est partie
     if (!response.ok || !Array.isArray(data.playlist)) throw new Error(typeof data.error === 'string' ? data.error : 'Le mix n’a pas abouti.');
@@ -416,7 +423,8 @@ document.addEventListener('keydown', (event) => {
 });
 
 render();
-player.loadSession().then((session) => { if (session?.csrf) $('csrf').value = session.csrf; });
+// Le premier mix attend la session : sans elle, trackMix serait sauté au rechargement.
+const sessionReady = player.loadSession().then((session) => { if (session?.csrf) $('csrf').value = session.csrf; }).catch(() => {});
 // Les extraits signés expirent : on recalcule le mix au rechargement.
 if (state.seeds.length) remix();
 (turnMember() ? $('query') : $('name')).focus();

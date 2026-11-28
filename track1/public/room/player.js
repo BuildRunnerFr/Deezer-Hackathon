@@ -7,8 +7,8 @@ let session = null;
 const MESSAGES = {
   sdk: 'Titres complets avec ton compte Deezer',
   previewLogin: 'Extraits de 30 s : connecte-toi pour les titres complets',
-  previewNoSdk: 'Extraits de 30 s : lecteur Deezer absent (npm run sdk:install)',
-  previewNoApp: 'Extraits de 30 s : DEEZER_APP_ID manque dans .env',
+  previewNoSdk: 'Extraits de 30 s : lecteur Deezer indisponible',
+  previewNoApp: 'Extraits de 30 s : lecteur Deezer indisponible',
   previewFailed: 'Extraits de 30 s : lecture complète refusée (Premium ?)',
   previewOffline: 'Extraits de 30 s : session Deezer indisponible',
 };
@@ -55,6 +55,25 @@ function loadSdk() {
     document.head.append(script);
   });
   return sdkLoading;
+}
+
+// trackMix (GraphQL) par paire de membres : Deezer calcule un mix à partir des sons des deux, ce qui fait les ponts.
+// Demande la session Deezer du navigateur. Sans connexion, renvoie une liste vide : le serveur rejoue son cache,
+// ou repasse à la carte et aux similaires. `pairs` : [{key, seedIds}] venus de POST /room/api/pairs.
+export async function deezerMixes(pairs, limit = 40) {
+  if (!session?.authenticated || !pairs.length) return [];
+  const one = async ({key, seedIds}) => {
+    try {
+      const data = await gql('query RoomPairMix($ids: [String!]!, $limit: Int!) { trackMix(trackIds: $ids, limit: $limit, startWithInputTrack: false) { tracks { track { id } } } }',
+        {ids: seedIds.map(String), limit});
+      const trackIds = (data.trackMix?.tracks || []).map((t) => Number(t?.track?.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+      return trackIds.length ? {key, trackIds} : null;
+    } catch (error) {
+      console.warn('trackMix indisponible pour la paire', key, error);
+      return null;
+    }
+  };
+  return (await Promise.all(pairs.map(one))).filter(Boolean);
 }
 
 /**
