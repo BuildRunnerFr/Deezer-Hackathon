@@ -102,6 +102,11 @@ export function createMap(container, options = {}) {
   retryBtn.type = 'button'; retryBtn.className = 'dz-btn map-status__retry'; retryBtn.textContent = 'Réessayer';
   status.append(statusText, retryBtn);
   root.append(canvas, tip, homeBtn, hint, status, live);
+  // tant que map-ui.css n'est pas arrivé, ces commandes restent masquées (sinon elles s'affichent puis s'effacent en fondu)
+  const uiParts = [homeBtn, hint, status];
+  const uiReady = () => { for (const el of uiParts) el.hidden = false; };
+  if (uiLink.sheet) uiReady();
+  else { for (const el of uiParts) el.hidden = true; uiLink.addEventListener('load', uiReady, { once: true }); uiLink.addEventListener('error', uiReady, { once: true }); }
   container.append(root);
   const ctx = canvas.getContext('2d');
 
@@ -237,7 +242,8 @@ export function createMap(container, options = {}) {
     if (active) kick();
   }
   /** En mouvement : le rendu reprend le calque du plan large au lieu de tout redessiner. */
-  const moving = () => Boolean(flightState || wheel || pinch || inertia || drag?.moved || performance.now() < gestureUntil);
+  let forceMotion = false; // banc : mesurer les images d'un glisser
+  const moving = () => Boolean(forceMotion || flightState || wheel || pinch || inertia || drag?.moved || performance.now() < gestureUntil);
   /** Bouton « Vue d'ensemble » et indice d'usage, selon l'état. */
   function updateUi() {
     const visible = Boolean(data) && !scene.hidden && !scene.reveal;
@@ -571,7 +577,7 @@ export function createMap(container, options = {}) {
     const pt = local(e);
     const wasClick = !cancelled && drag && !drag.moved && pointers.size === 1;
     // élan : vitesse des 100 dernières ms du glisser, si le doigt (ou la souris) bougeait encore au relâché
-    if (!cancelled && drag?.moved && pointers.size === 1 && drag.trail.length > 1 && !reducedMotion()) {
+    if (!cancelled && drag?.moved && pointers.size === 1 && drag.trail?.length > 1 && !reducedMotion()) {
       const now = performance.now(), a = drag.trail[0], dt = now - a[0];
       if (dt > 0 && dt < 160) {
         const vx = (pt[0] - a[1]) / dt, vy = (pt[1] - a[2]) / dt;
@@ -587,7 +593,7 @@ export function createMap(container, options = {}) {
     if (pointers.size === 1) {
       // On lève un doigt d'un pincement : l'autre continue de glisser, sans compter comme un clic.
       pinch = null; const [x, y] = [...pointers.values()][0];
-      drag = { x, y, cam: { ...cam }, moved: true, slop: 0 };
+      drag = { x, y, cam: { ...cam }, moved: true, slop: 0, trail: [[performance.now(), x, y]] };
     } else if (!pointers.size) { drag = null; pinch = null; canvas.style.cursor = scene.hover ? 'pointer' : 'grab'; invalidate(); }
   }
   /** Au doigt, pas de survol : l'info-bulle de l'artiste touché reste visible un instant. */
@@ -919,9 +925,12 @@ export function createMap(container, options = {}) {
    * mode 'full' : la caméra bouge d'un demi-pixel à chaque image, tout est redessiné (pire cas, glisser ou zoomer) ;
    * mode 'overlay' : caméra fixe, seule la passe animée est refaite (survol, trajet, scintillement).
    */
-  function benchmark({ frames = 120, mode = 'full', deep = true } = {}) {
+  function benchmark({ frames = 120, mode = 'full', deep = true, motion = false } = {}) {
     const s = new FrameStats(frames);
     const c0 = { ...cam };
+    // motion : images d'un glisser (calque du plan large préparé au repos, puis décalé)
+    forceMotion = motion;
+    if (motion) renderer.buildStill(scene, view());
     const deep0 = scene.deep;
     scene.deep = deep; // deep: false mesure la carte sans le ciel en profondeur ni le vignettage
     // une image d'échauffement, sprites préparés sans limite
@@ -937,7 +946,7 @@ export function createMap(container, options = {}) {
       for (let i = 0; i < n; i++) renderer.drawBase(baseCtx, scene, view(), { profile: prof });
       layersMs = Object.fromEntries(Object.entries(prof).map(([k, v]) => [k, Math.round((v / n) * 100) / 100]));
     }
-    cam = c0; scene.deep = deep0; invalidate();
+    cam = c0; scene.deep = deep0; forceMotion = false; invalidate();
     return { ...s.summary(), covers: renderer.placements.length, small: renderer.smallPlacements.length, cap: COVER_CAP, width: W, height: H, dpr, layersMs };
   }
 
@@ -950,6 +959,8 @@ export function createMap(container, options = {}) {
     get revealing() { return Boolean(scene.reveal); },
     stats: () => ({ ...stats.summary(), covers: renderer ? renderer.placements.length : 0, small: renderer ? renderer.smallPlacements.length : 0, prepMs, firstMs }),
     camera, setCamera, whenIdle, benchmark,
+    /** Bornes de la galaxie en coordonnées monde (banc). */
+    bounds: () => (data ? { ...data.bounds } : null),
     get canvas() { return canvas; },
   };
   return api;
