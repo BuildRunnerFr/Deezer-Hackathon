@@ -5,6 +5,11 @@
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
 import { voice, trimWav, shortcut } from '/voice/voice.js';
 
+const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
+// Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
+// 13 s, trouvé à 0,97). L'arrêt automatique coupe à la première respiration : on redemande alors l'air, 11 s sans arrêt automatique.
+const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000;
+const wavSeconds = (wav) => Math.max(0, ((wav?.size || 0) - 44) / (24000 * 2));
 const DUCKED = 0.25; // volume de la musique pendant que la voix parle ou écoute
 const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste underground du trajet du pitch (étape 3)
 let ready = null;
@@ -75,7 +80,7 @@ async function cestQuiPanelOnly(artistId) {
 async function recognise(heard, dz) {
   const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
   const form = new FormData();
-  form.append('audio', await trimWav(heard.wav, heard.speechEnd), 'fredonnement.wav');
+  form.append('audio', heard.speechEnd ? await trimWav(heard.wav, heard.speechEnd) : heard.wav, 'fredonnement.wav');
   const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
   const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
   if (!response.ok) throw new Error('hum_failed');
@@ -91,7 +96,7 @@ const toTracks = (candidates, socleTrack, dz) => Promise.all(candidates.map(asyn
  * le lot fredonnement resserre la recherche (POST /api/hum/refine) et la fiche se met à jour.
  */
 async function refineByVoice(candidates, dz) {
-  const heard = await voice.listen({ autoStop: true, maxMs: 9000, onLevel: (v) => dz.agent.level(Math.min(1, v * 4)) });
+  const heard = await voice.listen({ autoStop: true, maxMs: 9000, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
   if (!heard.text) return void voice.say('Je n’ai rien entendu. Rappuie sur Préciser et dis-moi le style ou l’époque.').catch(() => {});
   const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
   const before = candidates.map((t) => t._hum || { trackId: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: t.artist?.id != null ? String(t.artist.id) : undefined, confidence: Number(t.confidence) || 0, source: 'acr' });
@@ -114,13 +119,24 @@ async function refineByVoice(candidates, dz) {
 function wireAgent(dz) {
   let run = 0;
   const hum = async (heard) => {
+    const mine = run;
+    if (wavSeconds(heard.wav) - (heard.speechEnd || 0) < HUM_MIN_SECONDS) {
+      // Pas assez d'air dans la première prise (une phrase seule, ou un air coupé à la première respiration) :
+      // on l'enregistre à part, sans arrêt automatique. « J'ai fini » ou Entrée coupe plus tôt.
+      dz.agent.state('ecoute', 'Vas-y, fredonne une dizaine de secondes.');
+      const take = await voice.listen({ maxMs: HUM_TAKE_MS, transcribe: false, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
+      if (mine !== run) return;
+      heard = { text: heard.text, words: heard.words, wav: take.wav, speechEnd: 0, early: null };
+    }
     dz.agent.state('cherche', heard.text || '♪ …');
     // Le lot fredonnement peut prendre la main : s'il écoute `agent:hum` et appelle preventDefault(), on s'arrête là.
     const event = new CustomEvent('agent:hum', { cancelable: true, detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } });
     if (!window.dispatchEvent(event)) return;
-    const mine = run;
     try {
-      const found = await recognise(heard, dz);
+      // La recherche lancée pendant la transcription n'est gardée que pour un air sans phrase devant : sinon la voix
+      // parlée se mêle à l'air, et on cherche sur l'air seul, coupé à la fin du dernier mot.
+      const early = heard.speechEnd < 1 ? await (heard.early || Promise.resolve([])).catch(() => []) : [];
+      const found = early.length ? early : await recognise(heard, dz);
       if (mine !== run) return;
       if (!found.length) {
         const sorry = 'Je ne trouve pas. Aide-moi : c’était plutôt quel style ?';
@@ -141,7 +157,12 @@ function wireAgent(dz) {
     const still = () => mine === run;
     try {
       dz.agent.state('ecoute');
-      const heard = await voice.listen({ autoStop: true, maxMs: 14000, onLevel: (v) => dz.agent.level(Math.min(1, v * 4)) });
+      // Une prise longue est sans doute un air fredonné : on l'envoie à la reconnaissance pendant la transcription, au lieu
+      // d'attendre l'une puis l'autre (jusqu'à 13 s d'attente mesurées par Nicolas). Une phrase courte ne déclenche rien.
+      let early = null;
+      const onWav = (wav) => { if (wav.size > 44 + PARALLEL_HUM_SECONDS * 24000 * 2) early = recognise({ wav, speechEnd: 0 }, dz).catch(() => []); };
+      const heard = await voice.listen({ autoStop: true, maxMs: 14000, onWav, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
+      heard.early = early;
       if (!still()) return;
       if (!heard.text) return hum(heard); // rien de dit : c'est un air
       dz.agent.state('parle', heard.text);

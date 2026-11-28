@@ -3,6 +3,7 @@
 //   await voice.say(texte, { voice?, onWord? })   la voix lit le texte ; la musique baisse pendant la phrase (player.duck)
 //   await voice.listen({ maxMs?, onLevel?, autoStop? })  écoute le micro jusqu'à voice.stop(), ou jusqu'au silence si autoStop
 //                                                  → { text, words: [{text, start, stop}], wav (Blob), speechEnd (s) }
+//                                                  onWav(wav) est appelé dès que l'enregistrement est prêt, avant la transcription
 //   voice.stop()                                   termine l'écoute en cours (ou coupe la phrase en cours)
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
 //   await voice.openFiche(artistId, { why? })      lit la fiche à voix haute et émet `fiche:open` / `fiche:close`
@@ -137,7 +138,7 @@ async function say(text, { voice, onWord } = {}) {
   return { cancelled };
 }
 
-async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000 } = {}) {
+async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
   stop();
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const recorder = new MediaRecorder(stream);
@@ -147,18 +148,22 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   const context = new AudioContext();
   const analyser = context.createAnalyser(); analyser.fftSize = 256;
   context.createMediaStreamSource(stream).connect(analyser);
-  const levels = new Uint8Array(analyser.frequencyBinCount);
+  const samples = new Float32Array(analyser.fftSize);
   let frame = 0;
   // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
   let peak = 0, heardAt = 0, quietSince = 0;
   const meter = () => {
-    analyser.getByteFrequencyData(levels);
-    const level = levels.reduce((a, b) => a + b, 0) / (levels.length * 255);
-    onLevel?.(level);
+    // Niveau = énergie du signal (RMS). Une moyenne du spectre sous-estime un son tenu : un air fredonné paraissait
+    // « silencieux » à côté de la parole, et l'écoute s'arrêtait avant la fin de l'air.
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    const level = Math.sqrt(sum / samples.length);
+    onLevel?.(Math.min(1, level * 2));
     if (autoStop && recorder.state === 'recording') {
       const now = performance.now();
       peak = Math.max(peak, level);
-      const loud = level > Math.max(0.02, peak * 0.25);
+      const loud = level > Math.max(0.008, peak * 0.15); // au-dessus du fond sonore, y compris pour un fredonnement doux
       if (loud) { heardAt ||= now; quietSince = 0; } else if (heardAt) quietSince ||= now;
       if (heardAt && quietSince && now - quietSince > silenceMs && now - heardAt > 1200) recorder.stop();
     }
@@ -175,6 +180,10 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     await stopped;
     setState('thinking');
     const wav = await toWav(new Blob(chunks, { type: recorder.mimeType }));
+    // L'enregistrement est prêt avant sa transcription : l'appelant peut lancer autre chose en parallèle (reconnaissance d'un air).
+    try { onWav?.(wav); } catch { /* l'appelant gère ses erreurs */ }
+    // Une prise faite pour un air n'a rien à transcrire : on rend le son seul, deux à trois secondes plus tôt.
+    if (!transcribe) return { text: '', words: [], wav, speechEnd: 0 };
     const heard = await (await post('/api/voice/listen', wav, { 'Content-Type': 'audio/wav' })).json();
     // L'enregistrement lui-même, et la fin du dernier mot : le lot fredonnement s'en sert pour ne garder que l'air.
     heard.wav = wav;
