@@ -9,7 +9,20 @@
 export const PERSO_KINDS = ['A', 'B', 'C', 'D'];
 /** Propositions qui couvrent toute la carte (relief) et peuvent tourner en boucle dans la story. */
 export const isRelief = (kind) => kind === 'C' || kind === 'D';
-export const persoKind = (v) => (v && PERSO_KINDS.includes(String(v).toUpperCase()) ? String(v).toUpperCase() : null);
+/**
+ * Propositions en module, un fichier chacune : public/map/perso-<lettre>.js, chargé à la demande (?perso=E…H).
+ * Contrat du module : name (texte du bouton), covers (true s'il couvre toute la carte), loop (true si sa story tourne
+ * avec P.theta), title(model, P) et stats(model, P) pour la story, draw(c, P, view, now, h) qui renvoie true tant qu'il
+ * s'anime. P.flat est l'image 2D de la vue d'ensemble prise juste avant (point de départ de la transition) et P.t0
+ * l'heure de son début ; h donne N, data, colors, fonts, makeCanvas, hexA, glow, cover(i) et drawLegend.
+ */
+export const EXTRA_KINDS = ['E', 'F', 'G', 'H'];
+export const persoKind = (v) => {
+  const k = v ? String(v).toUpperCase() : '';
+  return PERSO_KINDS.includes(k) || EXTRA_KINDS.includes(k) ? k : null;
+};
+/** La proposition couvre toute la carte (relief, module couvrant) : pas d'indice d'usage ni d'étoile du son par-dessus. */
+export const covering = (P) => Boolean(P && (P.kind === 'C' || P.kind === 'D' || P.mod?.covers));
 
 /** Arbre couvrant minimal (Prim, distance euclidienne) des indices idxs : arêtes [a, b]. */
 export function spanningTree(nodes, idxs) {
@@ -87,7 +100,7 @@ export function heightField(data, model, gw = 96, gh = 72, sigma = 55) {
 }
 
 /** Hauteur du champ en (x, y) monde, interpolée. */
-function sampleField(F, x, y) {
+export function sampleField(F, x, y) {
   const fx = (x - F.x0) / F.sx, fy = (y - F.y0) / F.sy;
   if (fx < 0 || fy < 0 || fx >= F.gw - 1 || fy >= F.gh - 1) return 0;
   const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy, k = iy * F.gw + ix;
@@ -104,6 +117,22 @@ export function persoTitle(kind, model, explored = 0) {
   return top.length ? `Mes montagnes : ${top.join(' · ')}` : 'Ma galaxie en relief';
 }
 
+/** Cartouche de légende en haut à gauche de l'écran (absente de la story, qui porte déjà son titre). */
+export function drawLegend(c, P, view, h, kicker, text) {
+  if (P.story) return;
+  const { dpr } = view;
+  const UI = `${h.fonts.ui}, system-ui, sans-serif`, TITLE = `${h.fonts.title}, "Arial Narrow", sans-serif`;
+  c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.font = `800 22px ${TITLE}`; const tw = c.measureText(text).width;
+  c.font = `700 11px ${UI}`; c.letterSpacing = '2px'; const kw = c.measureText(kicker).width;
+  const bw = Math.max(tw, kw) + 32, bh = 64, x = 16, y = 16;
+  c.globalAlpha = 1; c.fillStyle = 'rgba(10,9,13,0.78)'; c.beginPath(); c.roundRect(x, y, bw, bh, 14); c.fill();
+  c.strokeStyle = 'rgba(255,255,255,0.12)'; c.lineWidth = 1; c.stroke();
+  c.fillStyle = h.colors.purple300; c.textBaseline = 'top'; c.textAlign = 'left'; c.fillText(kicker, x + 16, y + 12);
+  c.letterSpacing = '0px'; c.font = `800 22px ${TITLE}`; c.fillStyle = '#FFFFFF'; c.fillText(text, x + 16, y + 30);
+  c.restore();
+}
+
 /**
  * Dessin de la proposition, dans la passe animée. h : { N, data, colors, fonts, sc, glow, drawDeep, hexA }.
  * Renvoie true tant qu'elle s'anime (B qui se dissipe, C qui tourne).
@@ -112,18 +141,8 @@ export function drawPerso(c, P, view, now, h) {
   const { W, H, dpr, cam } = view, z = cam.z, N = h.N, M = P.model;
   if (!M || !M.idxs.length) return false;
   const UI = `${h.fonts.ui}, system-ui, sans-serif`, TITLE = `${h.fonts.title}, "Arial Narrow", sans-serif`;
-  const legend = (kicker, text) => {
-    if (P.story) return; // la story porte déjà son titre
-    c.save(); c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.font = `800 22px ${TITLE}`; const tw = c.measureText(text).width;
-    c.font = `700 11px ${UI}`; c.letterSpacing = '2px'; const kw = c.measureText(kicker).width;
-    const bw = Math.max(tw, kw) + 32, bh = 64, x = 16, y = 16;
-    c.globalAlpha = 1; c.fillStyle = 'rgba(10,9,13,0.78)'; c.beginPath(); c.roundRect(x, y, bw, bh, 14); c.fill();
-    c.strokeStyle = 'rgba(255,255,255,0.12)'; c.lineWidth = 1; c.stroke();
-    c.fillStyle = h.colors.purple300; c.textBaseline = 'top'; c.textAlign = 'left'; c.fillText(kicker, x + 16, y + 12);
-    c.letterSpacing = '0px'; c.font = `800 22px ${TITLE}`; c.fillStyle = '#FFFFFF'; c.fillText(text, x + 16, y + 30);
-    c.restore();
-  };
+  const legend = (kicker, text) => drawLegend(c, P, view, h, kicker, text);
+  if (P.mod) return P.mod.draw(c, P, view, now, { ...h, drawLegend: (k, t) => drawLegend(c, P, view, h, k, t) });
   const sc = h.sc;
   if (P.kind === 'A') {
     // arêtes : trait fin blanc sur un liseré violet

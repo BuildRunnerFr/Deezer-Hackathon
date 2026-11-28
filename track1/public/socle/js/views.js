@@ -119,6 +119,50 @@ function trackTable(tracks, { added = true, addedLabel } = {}) {
   </div>`;
 }
 
+// ================= Liste de titres compacte, pour les lots (dz.ui.trackList) =================
+/** Les lignes du tableau d'une playlist, sur une colonne étroite : pochette, titre, artiste, cœur, « … », durée.
+ *  Un clic joue le titre et la liste devient la file ; le titre en cours est marqué comme partout ailleurs.
+ *  opts.badge(t, i) : texte court d'une pastille après le titre (ou '') ; opts.numbered : numéro à gauche.
+ *  Rend du HTML ; dz.ui.trackList en fait un élément. */
+export function trackList(tracks, { badge, numbered = false } = {}) {
+  const ts = (tracks || []).filter(Boolean);
+  const key = registerList(ts);
+  return `<div class="tracks tracks--compact${numbered ? ' tracks--numbered' : ''}" role="list">${ts.map((t, i) => {
+    const b = typeof badge === 'function' ? badge(t, i) : '';
+    return `
+    <div class="track${isCur(t) ? ' is-current' : ''}" role="listitem" data-action="row-play" data-list="${key}" data-index="${i}" data-track-id="${t.id}">
+      ${numbered ? `<span class="track__num">${i + 1}</span>` : ''}
+      <div class="track__main">
+        <div class="track__cover"><img loading="lazy" src="${t.album?.md5 ? D.cover(t.album.md5, 56) : P.trackCover(t, 56)}" alt=""><span class="track__playov">${icon(isCur(t) && P.isPlaying() ? 'pause' : 'play')}</span></div>
+        <div class="track__text">
+          <span class="track__title"><span>${esc(t.title)}</span>${explicit(t)}${b ? `<span class="track__badge">${esc(b)}</span>` : ''}</span>
+          <span class="track__by ellipsis">${esc(t.artist?.name || '')}</span>
+        </div>
+      </div>
+      <span class="track__btns">${likeBtn(t, key, i)}${moreBtn(key, i)}</span>
+      <span class="track__dur">${t.duration ? mmss(t.duration) : ''}</span>
+    </div>`; }).join('')}
+  </div>`;
+}
+
+/** L'aperçu d'une playlist pour une colonne : l'en-tête de la page playlist en petit (mosaïque, titre, nombre de titres
+ *  et durée, lecture) puis la liste compacte, qui défile seule. opts : { title, tracks, sub?, cover?, badge?, numbered? }. */
+export function playlistPreview({ title = 'Playlist', tracks = [], sub = '', cover = '', badge, numbered = false } = {}) {
+  const ts = (tracks || []).filter(Boolean);
+  const list = trackList(ts, { badge, numbered });
+  const key = [...lists.keys()].pop();
+  const dur = ts.reduce((s, t) => s + (Number(t.duration) || 0), 0);
+  const meta = `${ts.length} titre${ts.length > 1 ? 's' : ''}${dur ? `<span class="dot"></span>${longDuration(dur)}` : ''}`;
+  return `<section class="pl-mini">
+    <header class="pl-mini__head">
+      ${PL.mosaicHtml({ tracks: ts, cover }, 'pl-mini__cover', 120)}
+      <div class="pl-mini__text"><h3 class="pl-mini__title ellipsis">${esc(title)}</h3><p class="pl-mini__meta">${meta}</p>${sub ? `<p class="pl-mini__sub ellipsis">${esc(sub)}</p>` : ''}</div>
+      ${ts.length ? `<button class="pl-mini__play" type="button" data-action="play-track" data-list="${key}" data-index="0" aria-label="Écouter ${esc(title)}">${icon('play')}</button>` : ''}
+    </header>
+    <div class="pl-mini__list">${list}</div>
+  </section>`;
+}
+
 // ================= Playlist =================
 export async function playlist(id) {
   if (/^local-\d+$/.test(String(id))) return localPlaylist(id);
