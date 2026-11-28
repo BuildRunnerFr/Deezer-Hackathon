@@ -1,6 +1,6 @@
 # 06 · La playlist entre amis et son mix
 
-**Rôle** : cœur · **Étape** : 4 (le jury agit) · **Qui** : Nicolas · **Dossier de code** : `track1/src/room/`, `track1/public/room/` · **Durée estimée** : 5 h
+**Rôle** : cœur · **Étape** : 4 (le jury agit) · **Qui** : Nicolas · **Ticket** : #7 · **Dossiers** : `track1/src/room/`, `track1/public/room/`, `track1/src/server.ts` · **Durée estimée** : 5 h
 
 ## Ce que ça fait marcher
 

@@ -1,6 +1,6 @@
 # 08 · Le jeu du « pourquoi ce son ? »
 
-**Rôle** : bonus, pour la finale de 6 min · **Qui** : Nicolas · **Dossier de code** : `track1/src/room/game/`, `track1/public/room/` · **Durée estimée** : 4 h, après `collectif`
+**Rôle** : bonus, pour la finale de 6 min · **Qui** : Nicolas · **Ticket** : #8 · **Dossiers** : `track1/src/game/`, `track1/public/game/` · **Durée estimée** : 4 h, après `collectif`
 
 ## Ce que ça fait marcher
 

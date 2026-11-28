@@ -1,6 +1,6 @@
 # 02 · La carte musicale
 
-**Rôle** : cœur · **Étapes** : 1, 2, 5 · **Qui** : Nicolas · **Dossier de code** : `track1/public/map/`, `track1/scripts/map/` · **Durée estimée** : 6 h
+**Rôle** : cœur · **Étapes** : 1, 2, 5 · **Qui** : Nicolas · **Ticket** : #6 · **Dossiers** : `track1/public/map/`, `track1/src/map/`, `track1/scripts/map/`, `track1/src/app.ts` · **Durée estimée** : 6 h
 
 ## Ce que ça fait marcher
 
