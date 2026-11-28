@@ -24,7 +24,9 @@ const BLEND = 650;
 // bande réservée à la scène : au-dessus le titre, au-dessous le chiffre ; aucune pochette ni nom n'en sort
 const BAND = { top: 560, bottom: 1310, left: 60, right: W - 60 };
 const NUM_Y = 1490, LEG_Y = 1570; // ligne de base du chiffre et de sa légende (la légende touche la zone sûre du bas)
-const G_SEG = 2100, G_T0 = 300; // « Mes genres » : un genre toutes les 2,1 s, la caméra va de l'un à l'autre
+const G_SEG = 2100, G_T0 = 300;
+// pochettes d'un titre en duo qui montrent un autre artiste (celle d'Anitta montre The Weeknd) : jamais en vitrine d'un genre
+const MISLEADING_COVERS = new Set([705649321]); // « Mes genres » : un genre toutes les 2,1 s, la caméra va de l'un à l'autre
 const TOP5 = [150, 112, 104, 98, 94];
 const N1_SIZE = 100, GEM_SIZE = 78; // côté (unités de carte) des pochettes du top 5, par rang // la caméra passe d'un plan au suivant entre t0 − BLEND et t0 + BLEND
 
@@ -60,6 +62,7 @@ function plan(M, data) {
     // classé dans un genre qui n'est pas le sien sur la carte, comme Kendrick Lamar en jazz, troublerait la lecture)
     const top5set = new Set(top.slice(0, 5));
     let byW = [...g.idxs].sort((a, b) => M.w.get(b) - M.w.get(a));
+    byW = byW.filter((i) => !MISLEADING_COVERS.has(N[i].c));
     if (gi > 0 && byW.some((i) => !top5set.has(i))) byW = byW.filter((i) => !top5set.has(i));
     const sure = byW.filter((i) => dGenre.get(N[i].s) === g.name);
     (sure.length ? sure : byW).slice(0, gi ? 1 : 2).forEach((i) => gcards.push({ ...P(i), gi, r: gi ? Math.max(0.75, r(i)) : r(i) }));
@@ -191,6 +194,19 @@ function standing(t, tIn, tOut) {
 }
 
 // --- textes : entrée 350 ms (glisse + fondu), sortie 250 ms, 60 ms de décalage entre lignes ---
+// titres de chaque temps : [texte, ligne de base, corps, couleur (null = blanc, 'acc' = couleur du temps)]
+const TITLES = {
+  open: [['Ma galaxie', 520, 150], ['2026', 660, 150, 'acc']],
+  n1: [['Mon artiste n°1', 500, 130]],
+  genres: [['Mes genres', 500, 136]],
+  top5: [['Mon top 5', 500, 136]],
+  gem: [['Mon artiste', 500, 118], ['le plus rare', 612, 118]],
+  trip: [['Ma constellation', 500, 136], ['se dessine', 630, 136]],
+};
+const T_IN = -220; // un titre commence à entrer 220 ms avant la coupe, pendant la sortie du précédent
+function drawTitle(c, B, at) {
+  (TITLES[B.k] || []).forEach(([s, y, fs, col], line) => text(c, s, MX, y, TITLE(fs), col === 'acc' ? B.acc : '#FFFFFF', at(line)));
+}
 function anim(t, tIn, tOut, line = 0) {
   const a = t - (tIn + line * 60), b = t - (tOut + line * 60);
   if (a < 0 || b >= 250) return null;
@@ -265,10 +281,10 @@ export async function createRecap(M, data) {
     { const B = b('n1'), s = standing(t, B.t0 + 150, B.t1 - 380); cards.push({ id: A.n1.id, x: A.n1.x, z: A.n1.z, size: N1_SIZE, ...s, halo: 0.7 * s.alpha, haloCol: B.acc }); spots.push({ x: A.n1.x, z: A.n1.z, r: 90, a: 0.9 * s.alpha, col: B.acc }); }
     { const B = b('genres');
       const gOut = (gi) => (gi < A.cats.length - 1 ? B.t0 + G_T0 + (gi + 1) * G_SEG + 150 : B.t1 - 380);
-      A.gcards.forEach((g) => { const s = standing(t, B.t0 + G_T0 + g.gi * G_SEG + (g.gi ? 350 : 0), gOut(g.gi)); cards.push({ id: g.id, x: g.x, z: g.z, size: sz(g.r, 70, 160), ...s, halo: 0.55 * s.alpha, haloCol: B.acc }); });
-      A.cats.forEach((g, gi) => { const s = standing(t, B.t0 + G_T0 + gi * G_SEG + (gi ? 350 : 0), gOut(gi)); spots.push({ x: g.sx, z: g.sz, r: 130, a: 0.85 * Math.min(1, s.rise), col: B.acc }); }); }
+      A.gcards.forEach((g) => { const s = standing(t, B.t0 + G_T0 + g.gi * G_SEG - (g.gi ? 150 : 0), gOut(g.gi)); cards.push({ id: g.id, x: g.x, z: g.z, size: sz(g.r, 70, 160), ...s, halo: 0.55 * s.alpha, haloCol: B.acc }); });
+      A.cats.forEach((g, gi) => { const s = standing(t, B.t0 + G_T0 + gi * G_SEG - (gi ? 150 : 0), gOut(gi)); spots.push({ x: g.sx, z: g.sz, r: 130, a: 0.85 * Math.min(1, s.rise), col: B.acc }); }); }
     { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + 150 + (4 - p.k) * 120, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
-    { const B = b('gem'), s = standing(t, B.t0 + 300, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 1.0 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: s.alpha, col: B.acc }); }
+    { const B = b('gem'), s = standing(t, B.t0 + 300, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 0.65 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: 0.7 * s.alpha, col: B.acc }); }
     return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4) };
   }
 
@@ -279,8 +295,7 @@ export async function createRecap(M, data) {
     const under = (p, size) => cam.project(p.x, 0, p.z);
     switch (B.k) {
       case 'open': {
-        text(c, 'Ma galaxie', MX, 520, TITLE(150), '#FFFFFF', L(-400));
-        text(c, '2026', MX, 660, TITLE(150), acc, L(-400, 1));
+        drawTitle(c, B, (line) => L(-400, line));
         // mes artistes s'allument dans la galaxie, pour que la phrase soit vraie à l'image
         { const a = clamp01((lt - 1000) / 500) * (1 - clamp01((lt - 2700) / 300));
           if (a > 0) { c.save(); c.globalCompositeOperation = 'lighter';
@@ -292,7 +307,7 @@ export async function createRecap(M, data) {
         break;
       }
       case 'n1': {
-        text(c, 'Mon artiste n°1', MX, 500, TITLE(130), '#FFFFFF', L(-400));
+        drawTitle(c, B, (line) => L(T_IN, line));
         const p = under(A.n1); labelUnder(c, boxes, N[A.n1.i].n, p[0], p[1] + 70, TITLE(72), '#FFFFFF', L(450));
         const v = M.w.get(A.n1.i) * easeOut(clamp01((lt - 800) / 900));
         text(c, fr(v), MX, NUM_Y, TITLE(220), acc, L(800));
@@ -300,48 +315,60 @@ export async function createRecap(M, data) {
         break;
       }
       case 'genres': {
-        text(c, 'Mes genres', MX, 500, TITLE(136), '#FFFFFF', L(-400));
+        drawTitle(c, B, (line) => L(T_IN, line));
         A.cats.forEach((g, gi) => {
-          const segIn = G_T0 + gi * G_SEG + (gi ? 350 : 0), segOut = gi < A.cats.length - 1 ? G_T0 + (gi + 1) * G_SEG - 280 : tOut;
-          const a = anim(lt, segIn + 350, segOut); if (a) {
+          // fondu croisé : le chiffre du genre suivant entre 200 ms après la sortie du précédent
+          const tIn = gi ? G_T0 + gi * G_SEG + 100 : G_T0 + 450, segOut = gi < A.cats.length - 1 ? G_T0 + (gi + 1) * G_SEG - 100 : tOut;
+          const a = anim(lt, gi ? tIn : G_T0 + 350, segOut); if (a) {
             const mine = A.gcards.filter((k) => k.gi === gi).map((k) => cam.project(k.x, 0, k.z));
             const fx = mine.length ? mine.reduce((v, q) => v + q[0], 0) / mine.length : cam.project(g.sx, 0, g.sz)[0];
             const fy = mine.length ? Math.max(...mine.map((q) => q[1])) : cam.project(g.sx, 0, g.sz)[1];
             labelUnder(c, boxes, g.name.toUpperCase(), fx, fy + 62, TITLE(54), '#FFFFFF', a);
           }
-          const na = anim(lt, segIn + 450, segOut), la = anim(lt, segIn + 450, segOut, 1);
-          text(c, `${Math.round(g.share * 100 * easeOut(clamp01((lt - segIn - 450) / 800)))} %`, MX, NUM_Y, TITLE(220), acc, na);
+          const na = anim(lt, tIn, segOut), la = anim(lt, tIn, segOut, 1);
+          text(c, `${Math.round(g.share * 100 * easeOut(clamp01((lt - tIn) / 800)))} %`, MX, NUM_Y, TITLE(220), acc, na);
           text(c, `de mes coups de cœur vont au ${g.name.toLowerCase()}`, MX, LEG_Y, UI(44), '#FFFFFF', la);
         });
         break;
       }
       case 'top5': {
-        text(c, 'Mon top 5', MX, 500, TITLE(136), '#FFFFFF', L(-400));
+        drawTitle(c, B, (line) => L(T_IN, line));
         for (const p of [...A.top5].reverse()) {
           const s = standing(t, B.t0 + 150 + (4 - p.k) * 120, B.t1 - 380); if (s.alpha < 0.2) continue;
           const size = TOP5[p.k], rise = Math.min(1, s.rise);
           const q = podium(p, t, B), topP = cam.project(q.x, size * rise + size * 0.05, q.z), bot = cam.project(q.x, size * 0.05, q.z);
-          const r = Math.max(20, Math.min(44, (bot[1] - topP[1]) * 0.16));
+          const r = Math.max(20, Math.min(36, (bot[1] - topP[1]) * 0.13));
           c.save(); c.globalAlpha = s.alpha; c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = 12;
           c.fillStyle = acc; c.beginPath(); c.arc(topP[0], topP[1], r, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
           c.fillStyle = BG; c.font = TITLE(Math.round(r * 1.5)); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${p.k + 1}`, topP[0], topP[1] + r * 0.06);
           c.restore();
           const f = cam.project(q.x, 0, q.z), la = L(1100 + (4 - p.k) * 80);
           if (la) {
-            const maxW = Math.max(150, (bot[1] - topP[1]) * 1.15);
-            c.font = UI(34); const words = N[p.i].n.split(' '), lines = [''];
-            for (const w of words) { const t2 = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${w}` : w; if (c.measureText(t2).width <= maxW || !lines[lines.length - 1]) lines[lines.length - 1] = t2; else if (lines.length < 2) lines.push(w); else lines[1] += ` ${w}`; }
-            c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14;
-            lines.forEach((ln, j) => text(c, ln, f[0], Math.min(BAND.bottom - (lines.length - 1 - j) * 38, f[1] + 54 + j * 38), UI(34), '#FFFFFF', la, 'center'));
-            c.restore();
+            // largeur permise : la pochette plus l'écart avec ses voisines (deux noms voisins ne se touchent jamais)
+            const cardPx = Math.abs(bot[1] - topP[1]) / Math.max(0.05, rise), maxW = cardPx * (1 + 36 / size);
+            let fs = 34, lines;
+            for (;;) {
+              c.font = UI(fs); lines = [''];
+              for (const w of N[p.i].n.split(' ')) { const t2 = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${w}` : w; if (c.measureText(t2).width <= maxW || !lines[lines.length - 1]) lines[lines.length - 1] = t2; else if (lines.length < 2) lines.push(w); else lines[1] += ` ${w}`; }
+              if (fs <= 24 || Math.max(...lines.map((ln) => c.measureText(ln).width)) <= maxW) break;
+              fs -= 2;
+            }
+            // un nom qui toucherait le bord s'efface avant d'être coupé
+            const half = Math.max(...lines.map((ln) => c.measureText(ln).width)) / 2;
+            const edge = clamp01(Math.min(f[0] - half - 24, W - 24 - f[0] - half) / 60 + 1) * clamp01(Math.min(f[0] - half - 24, W - 24 - f[0] - half) >= 0 ? 1 : 0);
+            const lh = fs * 1.12;
+            if (edge > 0) {
+              c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14;
+              lines.forEach((ln, j) => text(c, ln, f[0], Math.min(BAND.bottom - (lines.length - 1 - j) * lh, f[1] + 50 + j * lh), UI(fs), '#FFFFFF', { ...la, alpha: la.alpha * edge }, 'center'));
+              c.restore();
+            }
           }
         }
         text(c, 'classés par coups de cœur', MX, LEG_Y, UI(44), '#FFFFFF', L(700));
         break;
       }
       case 'gem': {
-        text(c, 'Mon artiste', MX, 500, TITLE(118), '#FFFFFF', L(-400));
-        text(c, 'le plus rare', MX, 612, TITLE(118), '#FFFFFF', L(-400, 1));
+        drawTitle(c, B, (line) => L(T_IN, line));
         const f = under(A.gem); labelUnder(c, boxes, N[A.gem.i].n, f[0], f[1] + 60, TITLE(60), '#FFFFFF', L(650));
         text(c, fr(N[A.gem.i].f * easeOut(clamp01((lt - 800) / 1000))), MX, NUM_Y, TITLE(220), acc, L(800));
         text(c, "fans sur Deezer. J'en fais partie.", MX, LEG_Y, UI(42), '#FFFFFF', L(800, 1));
@@ -367,14 +394,16 @@ export async function createRecap(M, data) {
         for (const i of reached) { const p = pj(i); c.beginPath(); c.arc(p[0], p[1], 9, 0, Math.PI * 2); c.fill(); }
         c.restore();
         { const p = pj(A.stars[0]); labelUnder(c, boxes, N[A.stars[0]].n, p[0], p[1] + 52, UI(36), '#FFFFFF', L(300)); }
-        text(c, 'Ma constellation', MX, 500, TITLE(136), '#FFFFFF', L(-400));
-        text(c, 'se dessine', MX, 630, TITLE(136), '#FFFFFF', L(-400, 1));
+        drawTitle(c, B, (line) => L(T_IN, line));
         text(c, fr(A.stars.length * easeOut(clamp01((lt - 500) / 1500))), MX, NUM_Y, TITLE(220), acc, L(500));
         text(c, 'étoiles : mes artistes les plus aimés', MX, LEG_Y, UI(42), '#FFFFFF', L(500, 1));
         break;
       }
       default: break;
     }
+    // le titre du temps suivant entre pendant que celui-ci sort (et que la caméra se déplace) : jamais d'écran sans titre
+    const NB = BEATS[bi + 1], len = B.t1 - B.t0;
+    if (NB && TITLES[NB.k] && lt > len + T_IN) drawTitle(c, NB, (line) => anim(lt - len, T_IN, 1e9, line));
   }
 
   function chrome(c, t) {
