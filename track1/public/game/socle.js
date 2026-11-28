@@ -15,9 +15,10 @@ export async function mount(root, dz) {
   const audio = dz.audio;
   const before = { loop: audio.loop, volume: audio.volume };
   const player = {
-    // Un extrait de 30 s tourne en boucle le temps d'un tour, comme sur la page seule.
+    // Un extrait de 30 s (dz.audio) tourne en boucle le temps d'un tour ; avec le SDK, le titre entier suffit.
     async play(track) { audio.loop = true; await dz.play({ id: track.id, title: track.title, artist: track.artist, cover: track.cover, duration: track.duration }); },
-    duck(on) { audio.volume = on ? TOKENS.duckVolume : before.volume; },
+    // Connecté, le SDK Deezer joue le titre entier et dz.audio reste en pause : dz.duck baisse la bonne source.
+    duck(on) { if (typeof dz.duck === 'function') dz.duck(on, TOKENS.duckVolume); else audio.volume = on ? TOKENS.duckVolume : before.volume; },
     stop() { dz.pause(); },
   };
   const demo = new URLSearchParams(location.search).has('demo') || /[?&]demo\b/.test(location.hash);
@@ -27,6 +28,7 @@ export async function mount(root, dz) {
   window.game = game;
   return () => {
     game.destroy();
+    if (typeof dz.duck === 'function') dz.duck(false);
     audio.loop = before.loop; audio.volume = before.volume;
     links.forEach((l) => l.remove());
     root.classList.remove('game', 'game--socle');
