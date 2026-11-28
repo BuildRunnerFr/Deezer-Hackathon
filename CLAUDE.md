@@ -4,7 +4,7 @@ Faits et décisions propres à ce dépôt. À mettre à jour dans la minute qui 
 
 ## Le hack
 - Hackathon Deezer × Unaite, chez Deezer (Paris), partenaire Gradium (voix). 15 équipes de 4. Build du samedi 28 nov. 10h45 au dimanche 29 nov. 12h00, projets figés à 12h00. Source : https://unaite.deezer.events/ et le Discord « Hack Deezer X Unaite ». Détail mot pour mot : `kickoff/0-cadrage.md`.
-- Deux tracks, **un seul par équipe** d'après le règlement :
+- Deux tracks. Le règlement dit « chaque équipe travaille sur l'un des 2 tracks » ; **décision d'Adem (28 nov.) : l'équipe fait les deux**, `app/` et `ml/` avancent en parallèle. Reste à demander au staff sur lequel on est jugés.
   - Track 1, « Hyper-personnalisation » (GenAI, applicatif, format libre) : une expérience d'écoute qui s'adapte aux goûts, aux envies ou aux personnes avec qui on écoute.
   - Track 2, « Data catalogue » (machine learning, classement) : compléter des playlists. Score = moyenne harmonique du NDCG@50 et du Recall@50 sur 7 000 playlists de test, une soumission CSV valide par heure.
 - Rendu : lien du projet (dépôt, notebook ou démo en ligne) et quelques lignes sur Discord avant dimanche 13h00. Pitch dimanche 14h00 : 4 min de présentation, 2 min de questions, « montrez le projet qui tourne », slides facultatives. Finale à 16h00 pour 3 équipes par track : 6 min + 3 min.
@@ -14,10 +14,10 @@ Faits et décisions propres à ce dépôt. À mettre à jour dans la minute qui 
 - Le code doit être écrit pendant le hackathon. Bibliothèques, API et modèles open source autorisés.
 
 ## L'équipe
-- Adem (adembnn), Titouan (LaRacine23), Ethan Blomboud, Nicolas. Dépôt : `BuildRunnerFr/Deezer-Hackathon`.
+- Adem (adembnn), Titouan (LaRacine23), Ethan Blomboud, Nicolas (NgrimaldiN). Dépôt : `BuildRunnerFr/Deezer-Hackathon`.
 
 ## Le dépôt
-- Un seul tronc. `app/` : le produit du track 1 (web). `ml/` : le modèle du track 2 (Python, géré par uv). `data/` : données locales, jamais commitées. `kickoff/` : cadrage, terrain, concept, démo, pitch. `demo/SCRIPT.md` : le script de démo. `reports/` : rapports d'agents. `docs/` : décisions, notes, ADR.
+- Un seul tronc. `app/` : le produit du track 1 (web). `ml/` : le modèle du track 2 (Python, géré par uv). `data/` : données locales, jamais commitées. `brand/` : kit de marque Deezer relevé par Nicolas (couleurs, typographie, logos), à suivre pour toute interface. `kickoff/` : cadrage, terrain, concept, démo, pitch. `demo/SCRIPT.md` : le script de démo. `reports/` : rapports d'agents. `docs/` : décisions, notes, ADR.
 - Une maquette devient le produit ou s'arrête : jamais deux versions en parallèle.
 
 ## Règles de construction (non négociables, appliquées par les hooks)

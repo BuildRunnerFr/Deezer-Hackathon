@@ -1,7 +1,7 @@
 // Hook « PreToolUse » (Bash, PowerShell, Edit, Write, MultiEdit, NotebookEdit, Agent) : bloque avant que ça arrive.
 // 1) Commandes dangereuses : push forcé (sauf --force-with-lease), lecture ou commit de .env, rm -rf, git clean, --no-verify, hooksPath.
 // 2) Tout via les tickets : modifier du code exige une branche lot/<nom> avec un ticket ouvert. Liste blanche inversée :
-//    seuls les fichiers du harnais (.claude/, tools/, docs/, kickoff/, reports/, demo/, journal/, captures/, .github/, .githooks/, *.md à la racine)
+//    seuls les fichiers du harnais (.claude/, tools/, docs/, kickoff/, reports/, demo/, journal/, captures/, brand/, .github/, .githooks/, *.md à la racine)
 //    sont libres ; tout le reste est du code. Vaut aussi pour le code écrit par Bash (>, >>, tee, cp, mv, sed -i, Set-Content, Out-File).
 //    La branche est lue à la racine git du fichier touché (les sous-agents travaillent dans des worktrees).
 // 3) Garde de lot : le ticket dit quels dossiers le lot peut toucher ; en dehors, refus.
