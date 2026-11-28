@@ -4,7 +4,7 @@
  "etapes": [
   {"n": 1, "nom": "fredonnement", "lots": ["fredonnement #13", "voix #15", "carte #6", "socle #10"], "etat": "vide", "actions": [{"goto": "/"}, {"attendre": "#map canvas[data-map]"}]},
 
-  {"n": 2, "nom": "trajet", "lots": ["trajet #11", "carte #6", "voix #15", "socle #10"], "etat": "fige", "actions": [{"goto": "/socle/#/voyage"}, {"attendre": "#phrase-voyage"}, {"click": "#phrase-voyage"}, {"attendre": ".voyage-track--underground", "timeout": 30000}, {"attendre": ".voyage.is-done", "timeout": 30000}, {"pause": 800}]},
+  {"n": 2, "nom": "trajet", "lots": ["trajet #11", "carte #6", "voix #15", "socle #10"], "etat": "vrai", "actions": [{"goto": "/socle/#/voyage"}, {"attendre": "#phrase-voyage"}, {"click": "#phrase-voyage"}, {"attendre": ".voyage-track--underground", "timeout": 30000}, {"attendre": ".voyage.is-done", "timeout": 30000}, {"pause": 800}]},
 
   {"n": 3, "nom": "fiche artiste", "lots": ["voix #15", "trajet #11", "carte #6"], "etat": "fige", "actions": [{"goto": "/socle/#/lot/voice"}, {"attendre": "[data-demo-fiche]"}, {"click": "[data-demo-fiche]"}, {"attendre": ".vx-fiche[data-open=\"121890\"]", "timeout": 20000}, {"attendre": ".vx-fiche[data-speaking]", "timeout": 20000}, {"pause": 1500}]},
 
