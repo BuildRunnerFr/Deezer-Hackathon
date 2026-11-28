@@ -22,3 +22,6 @@
 - 28 nov., 15h30 (Nicolas, lot carte) : un lot peut fusionner par morceaux ; `tools/fusionner.mjs` ferme le ticket à chaque fusion, on le rouvre tant que le lot n'est pas fini.
 - 28 nov., 15h (Nicolas) : le lot collectif (#7) tourne sur une seule machine, en tour par tour : on se passe le Mac pour ajouter son son. Ni WebSocket ni QR code ni téléphones. Le serveur de la salle est sans état (recherche et mix) ; la proximité du mix est branchable : graphe de la carte (#6) dès que son fichier existe, puis embeddings (#14), sinon les similaires Deezer. En attendant, des goûts éloignés donnent trois blocs honnêtes.
 - 28 nov., 16h (Nicolas) : la démo s'ouvre pendant l'installation des PC. Celui qui installe dit « on est presque prêts, mais j'ai une musique qui me reste dans la tête », appuie sur le bouton et dit « Deezer, c'est quoi cette musique déjà ? » avant de fredonner. Détail dans `kickoff/pitch-fil-rouge.md`, étape 1, et `demo/SCRIPT.md`.
+
+## 28 nov., 17h : la démo se joue dans la réplique Deezer
+La réplique de la web app Deezer connectée (lot socle #10) est sur main. Décision de Nicolas : chaque nouvelle fonction de track 1 se construit directement dedans, branchée par un module `socle.js` dans le dossier du lot (`mount(root, dz)`). Détail dans `track1/public/socle/README.md`.
