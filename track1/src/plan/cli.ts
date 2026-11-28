@@ -3,12 +3,13 @@
 import {loadGraph} from './graph.ts';
 import {createVerifier} from './humans.ts';
 import {plan} from './plan.ts';
+import {createOwnTrack} from './tracks.ts';
 
 const args = process.argv.slice(2);
 const values = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] ? [args[i + 1]] : []));
 const result = await plan(
   {from: values('from')[0] || 'Paris', via: args.includes('--from') || args.includes('--via') ? values('via') : ['drill UK'], to: values('to')[0] || 'samba', minutes: Number(values('minutes')[0]) || undefined, avoid: values('avoid'), end: Number(values('end')[0]) || undefined},
-  {graph: loadGraph(), verify: createVerifier()},
+  {graph: loadGraph(), verify: createVerifier(), own: createOwnTrack()},
 );
 if (args.includes('--json')) console.log(JSON.stringify(result, null, 1));
 else {
