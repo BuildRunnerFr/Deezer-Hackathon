@@ -40,3 +40,14 @@
   .voyage-page__stage { height: 640px; }
   .voyage-page__playlist { top: auto; left: 14px; width: auto; height: 46%; }
 }
+
+/* Prototype « Énergie » (lot humeur) : deux courbes fines, énergie en accent, humeur en gris. */
+.voyage-page__energy { flex: 1 0 100%; margin: 0; }
+.voyage-page__energy[hidden] { display: none; }
+.voyage-page__energy svg { display: block; width: 100%; height: 64px; }
+.voyage-page__energy path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.voyage-page__energy path.is-energy { stroke: var(--accent, #ad47ff); }
+.voyage-page__energy path.is-valence { stroke: var(--n70, #a2a1a8); }
+.voyage-page__energy figcaption { display: flex; gap: 14px; margin-top: 4px; font: 450 12px "Inter", var(--dz-font-ui), system-ui, sans-serif; color: var(--n70, #a2a1a8); }
+.voyage-page__energy figcaption span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; background: currentColor; }
+.voyage-page__energy figcaption .is-energy::before { background: var(--accent, #ad47ff); }
