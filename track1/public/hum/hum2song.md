@@ -38,7 +38,8 @@ data/hum/py/bin/python track1/scripts/hum/h2s.py grande-liste --cible 3000
 nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py gros --nom titouan --workers 2
 ```
 
-Relancer `gros` reprend où il s'était arrêté (cache dans `vecteurs/`). Au-delà d'une charge de 20, un seul calcul.
+Relancer `gros` reprend où il s'était arrêté (cache dans `vecteurs/`). Au-delà d'une charge de 20, un seul calcul ;
+au-delà de 40, pause. Réseau coupé : il attend au lieu d'échouer.
 
 ### Sur le PC de Nicolas (au-delà des 3 000 premiers titres)
 Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
@@ -57,7 +58,7 @@ par git) : le serveur les prend sans redémarrer.
 1. ACRCloud sûr : il reste premier ; hum2song renforce seulement les titres sur lesquels il est d'accord.
 2. Sinon, un titre cité par les deux voit ses confiances réunies : 1 − (1 − a)(1 − b).
 3. Sinon, hum2song dit « trouvé » seul à partir d'un score `H2S_SURE` avec `H2S_MARGIN` d'avance sur le suivant ;
-   en dessous, ses titres ne sont que des suggestions.
+   en dessous, ses titres ne sont que des suggestions, plafonnées à 0,55 (`H2S_WEAK_CAP`).
 4. Le 1er titre d'ACRCloud reste toujours dans les trois affichés.
 
 Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s (`query_windows` dans `h2s.py`).

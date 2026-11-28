@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
@@ -479,8 +480,9 @@ def _vector_work(task: tuple[int, bool]) -> dict:
                 part = PREVIEWS / f"{tid}.part"
                 part.write_bytes(r.read())
                 part.replace(mp3)
-    except Exception as e:  # réseau : retenté à la prochaine relance
-        return {"trackId": tid, "ok": False, "error": str(e)[:120], "final": False}
+    except Exception as e:
+        offline = isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError)
+        return {"trackId": tid, "ok": False, "error": str(e)[:120], "final": False, "offline": offline}
     try:
         audio = vocals_16k(decode(mp3, DEMUCS_RATE)) if voice else decode(mp3, RATE)
         track = f0_track(audio)
@@ -521,6 +523,7 @@ def cmd_gros(args) -> None:
     """Gros catalogue : data/hum/h2s/index-<nom>-NNN.npz, réécrits au fil de l'eau (le serveur les relit seul).
     Les titres déjà dans index.npz sont sautés. Relancer la même commande reprend où elle s'était arrêtée."""
     import multiprocessing as mp
+    from collections import deque
     from concurrent.futures import FIRST_COMPLETED, wait
     PREVIEWS.mkdir(parents=True, exist_ok=True)
     VECTORS.mkdir(parents=True, exist_ok=True)
@@ -549,22 +552,29 @@ def cmd_gros(args) -> None:
     started = last_flush = time.time()
     done = failed = 0
     changed: set[int] = set()
-    queue = iter(todo)
+    queue = deque(todo)
     running: set = set()
     with ProcessPoolExecutor(max_workers=args.workers, mp_context=mp.get_context("spawn")) as pool:
         while True:
-            # Machine chargée (le son grésille) : un seul calcul à la fois jusqu'à ce que la charge redescende.
-            limit = 1 if args.charge_max and os.getloadavg()[0] > args.charge_max else args.workers
-            while len(running) < limit:
-                tid = next(queue, None)
-                if tid is None:
-                    break
-                running.add(pool.submit(_vector_work, (tid, args.voix)))
+            # Machine chargée (le son grésille) : un seul calcul au-delà de la charge maximale, aucun au-delà du double.
+            load = os.getloadavg()[0]
+            limit = args.workers if not args.charge_max or load <= args.charge_max else 1 if load <= 2 * args.charge_max else 0
+            while queue and len(running) < limit:
+                running.add(pool.submit(_vector_work, (queue.popleft(), args.voix)))
             if not running:
-                break
+                if not queue:
+                    break
+                print(f"{time.strftime('%H:%M:%S')} en pause : charge {load:.0f}", flush=True)
+                time.sleep(60)
+                continue
             finished, running = wait(running, timeout=30, return_when=FIRST_COMPLETED)
+            offline = False
             for f in finished:
                 r = f.result()
+                if r.get("offline"):  # réseau coupé : le titre retourne dans la file, rien n'est compté en échec
+                    queue.appendleft(r["trackId"])
+                    offline = True
+                    continue
                 done += 1
                 if r["ok"]:
                     changed.add(shard_of[r["trackId"]])
@@ -577,6 +587,9 @@ def cmd_gros(args) -> None:
                     print(f"{time.strftime('%H:%M:%S')} {done}/{len(todo)} · {rate:.1f} titres/min · fin vers "
                           f"{time.strftime('%H:%M', time.localtime(time.time() + 60 * left))} · {failed} échecs · charge "
                           f"{os.getloadavg()[0]:.1f}", flush=True)
+            if offline:
+                print(f"{time.strftime('%H:%M:%S')} réseau coupé : nouvel essai dans 60 s", flush=True)
+                time.sleep(60)
             if changed and time.time() - last_flush > 90:
                 flush(changed)
                 last_flush = time.time()
