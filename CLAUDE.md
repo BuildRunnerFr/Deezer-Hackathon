@@ -14,7 +14,7 @@ Faits et décisions propres à ce dépôt. À mettre à jour dans la minute qui 
 - Le code doit être écrit pendant le hackathon. Bibliothèques, API et modèles open source autorisés.
 
 ## L'équipe
-- Adem (adembnn), Titouan (LaRacine23), Ethan Blomboud, et un quatrième coéquipier [?]. Dépôt : `BuildRunnerFr/Deezer-Hackathon`.
+- Adem (adembnn), Titouan (LaRacine23), Ethan Blomboud, Nicolas. Dépôt : `BuildRunnerFr/Deezer-Hackathon`.
 
 ## Le dépôt
 - Un seul tronc. `app/` : le produit du track 1 (web). `ml/` : le modèle du track 2 (Python, géré par uv). `data/` : données locales, jamais commitées. `kickoff/` : cadrage, terrain, concept, démo, pitch. `demo/SCRIPT.md` : le script de démo. `reports/` : rapports d'agents. `docs/` : décisions, notes, ADR.

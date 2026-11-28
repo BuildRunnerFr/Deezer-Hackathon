@@ -21,7 +21,7 @@ Sources : https://unaite.deezer.events/ (mis à jour le 23 nov.), https://hackde
 - Fermé : l'API Songcatcher (reconnaissance de titres) n'est pas accessible (mentor, 28 nov. 11h10).
 
 ## L'équipe
-Adem, Titouan, Ethan, un quatrième [?]. Quatre profils tech et créatifs. Niveau d'ambition et avantage propre à l'équipe : à dire par Adem.
+Adem, Titouan, Ethan, Nicolas. Quatre profils tech et créatifs. Niveau d'ambition et avantage propre à l'équipe : à dire par Adem.
 
 ## Carte de rejet (ce qui tue une idée ici)
 1. Hors du track : une idée du track 1 qui ne s'adapte à rien (ni goûts, ni envie, ni entourage).
