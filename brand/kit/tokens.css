@@ -1,0 +1,64 @@
+/* Jetons de design Deezer. Source : brand/RESUME.md (hex lus sur deezerbrand.com).
+   Toute couleur, police, rayon ou durée d'une interface du hackathon vient d'ici. */
+:root {
+  /* Primaires : la majorité de la surface */
+  --dz-purple: #A238FF;
+  --dz-black: #000000;
+  --dz-white: #FFFFFF;
+
+  /* Secondaires : « zesty, slightly clashing », jamais plus de 30 % de la surface */
+  --dz-orange: #FF673D;
+  --dz-teal: #96F9F3;
+  --dz-acid: #FCFF60;
+
+  /* Nuances de violet (tertiaires produit) */
+  --dz-purple-50: #F9E8FF;
+  --dz-purple-100: #EAD1FF;
+  --dz-purple-300: #D09AFF;
+  --dz-purple-700: #6E14BD;
+  --dz-purple-900: #4E0193;
+
+  /* Surfaces sombres de l'application */
+  --dz-bg: #0A090D;
+  --dz-surface: #141218;
+  --dz-surface-2: #1C1922;
+  --dz-line: rgba(255, 255, 255, 0.10);
+  --dz-text: #FFFFFF;
+  --dz-mute: rgba(255, 255, 255, 0.60);
+  --dz-glow: 0 0 0 1.5px rgba(162, 56, 255, 0.55), 0 18px 50px rgba(0, 0, 0, 0.6);
+  --dz-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+
+  /* Polices (déclarées dans fonts.css) */
+  --dz-font-title: "Deezer Condensed", "Arial Narrow", sans-serif;
+  --dz-font-ui: "Deezer Normal", system-ui, sans-serif;
+  --dz-font-narrow: "Deezer Narrow", "Arial Narrow", sans-serif;
+  --dz-font-small: "NaN Metrify", "Deezer Narrow", sans-serif;
+
+  /* Échelle de texte (écran d'ordinateur, projeté devant le jury) */
+  --dz-text-hero: clamp(3rem, 7vw, 6rem);
+  --dz-text-h1: clamp(2.2rem, 4.5vw, 3.6rem);
+  --dz-text-h2: 1.75rem;
+  --dz-text-body: 1.125rem;
+  --dz-text-small: 0.9375rem;
+
+  /* Rayons : la pochette a des coins légèrement courbés, les modules sont des capsules */
+  --dz-radius-cover: 12%;
+  --dz-radius-card: 22px;
+  --dz-radius-pill: 999px;
+
+  /* Espacements */
+  --dz-space-1: 4px;
+  --dz-space-2: 8px;
+  --dz-space-3: 12px;
+  --dz-space-4: 16px;
+  --dz-space-5: 24px;
+  --dz-space-6: 32px;
+  --dz-space-7: 48px;
+
+  /* Mouvement : le texte entre vite et se pose avec une légère déformation */
+  --dz-ease: cubic-bezier(0.45, 0, 0.2, 1);
+  --dz-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dz-dur-fast: 180ms;
+  --dz-dur: 320ms;
+  --dz-dur-slow: 700ms;
+}

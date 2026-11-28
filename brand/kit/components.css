@@ -1,0 +1,91 @@
+/* Composants communs. Préfixe dz- pour ne heurter aucune classe de l'application.
+   Chaque composant reprend une règle du guide de marque, citée en commentaire. */
+
+.dz-app { background: var(--dz-bg); color: var(--dz-text); font-family: var(--dz-font-ui); font-size: var(--dz-text-body); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+
+/* Typographie : titres en Deezer Condensed Extrabold, serrés */
+.dz-hero, .dz-h1, .dz-h2 { font-family: var(--dz-font-title); font-weight: 800; line-height: 0.98; letter-spacing: -0.01em; margin: 0; }
+.dz-hero { font-size: var(--dz-text-hero); }
+.dz-h1 { font-size: var(--dz-text-h1); }
+.dz-h2 { font-size: var(--dz-text-h2); line-height: 1.05; }
+.dz-eyebrow { font-family: var(--dz-font-small); font-size: var(--dz-text-small); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dz-purple-300); }
+.dz-caption { font-family: var(--dz-font-small); font-size: var(--dz-text-small); color: var(--dz-mute); }
+.dz-mute { color: var(--dz-mute); }
+.dz-accent { color: var(--dz-purple-300); }
+
+/* Boutons : capsules, violet plein pour l'action principale */
+.dz-btn { display: inline-flex; align-items: center; gap: var(--dz-space-2); font: 700 1rem/1 var(--dz-font-ui); color: var(--dz-white); background: var(--dz-purple); border: 0; border-radius: var(--dz-radius-pill); padding: 14px 22px; cursor: pointer; transition: transform var(--dz-dur-fast) var(--dz-ease), background var(--dz-dur-fast); }
+.dz-btn:hover { background: #B055FF; }
+.dz-btn:active { transform: scale(0.97); }
+.dz-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.dz-btn--ghost { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dz-line); }
+.dz-btn--ghost:hover { background: var(--dz-surface-2); }
+.dz-btn--white { background: var(--dz-white); color: var(--dz-black); }
+:where(.dz-app) :focus-visible { outline: 3px solid var(--dz-acid); outline-offset: 3px; }
+
+/* Puce : une intention, un filtre, un genre */
+.dz-chip { display: inline-flex; align-items: center; gap: 6px; font: 700 0.9375rem/1 var(--dz-font-ui); color: var(--dz-white); background: rgba(0, 0, 0, 0.6); border: 1.5px solid var(--dz-purple); border-radius: var(--dz-radius-pill); padding: 8px 14px; white-space: nowrap; }
+.dz-chip--teal { border-color: var(--dz-teal); }
+.dz-chip--acid { border-color: var(--dz-acid); }
+.dz-chip--orange { border-color: var(--dz-orange); }
+
+/* Carte : un panneau posé sur le fond */
+.dz-card { background: var(--dz-surface); border-radius: var(--dz-radius-card); padding: var(--dz-space-5); }
+
+/* Pochette : carré aux coins légèrement courbés, inspiré des beats */
+.dz-cover { aspect-ratio: 1; width: 56px; border-radius: var(--dz-radius-cover); object-fit: cover; background: var(--dz-surface-2); display: block; flex-shrink: 0; }
+.dz-cover--lg { width: 160px; box-shadow: var(--dz-shadow); }
+
+/* Bouton lecture rond violet (module « expressif » du guide) */
+.dz-play { width: 48px; height: 48px; border-radius: 50%; background: var(--dz-purple); border: 0; display: grid; place-items: center; flex-shrink: 0; cursor: pointer; color: var(--dz-white); }
+.dz-play svg { width: 18px; height: 18px; margin-left: 2px; }
+.dz-play .dz-beat { height: 22px; gap: 3px; }
+.dz-play .dz-beat i { width: 4px; background: var(--dz-white); }
+
+/* Module titre : capsule noire, bouton lecture, titre blanc gras, artiste dessous */
+.dz-module { display: flex; align-items: center; gap: var(--dz-space-3); background: var(--dz-black); border-radius: var(--dz-radius-pill); padding: 8px 22px 8px 8px; box-shadow: var(--dz-glow); min-width: 0; max-width: 100%; }
+.dz-module .dz-cover { width: 44px; }
+.dz-module__text { display: flex; flex-direction: column; min-width: 0; }
+.dz-module__title { font-weight: 700; font-size: 1.0625rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dz-module__artist { font-weight: 500; font-size: 0.9375rem; color: var(--dz-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Ligne de playlist */
+.dz-row { display: flex; align-items: center; gap: var(--dz-space-3); padding: 10px 8px; border-radius: 14px; }
+.dz-row:hover, .dz-row[aria-current="true"] { background: var(--dz-surface-2); }
+.dz-row[aria-current="true"] .dz-module__title { color: var(--dz-purple-300); }
+.dz-row__meta { margin-left: auto; font-family: var(--dz-font-small); color: var(--dz-mute); font-size: var(--dz-text-small); }
+
+/* Beat : ovales verticaux de hauteurs différentes, comme un égaliseur.
+   Les hauteurs viennent de --h (0 à 1) sur chaque <i>, pilotées par beat.js. */
+.dz-beat { display: inline-flex; align-items: center; gap: 4px; height: 40px; }
+.dz-beat i { display: block; width: 6px; border-radius: 99px; background: var(--dz-purple); height: calc(18% + var(--h, 0.2) * 82%); transition: height 90ms linear; }
+.dz-beat i:nth-child(even) { background: var(--dz-purple-300); }
+
+/* Réponse de l'application : le cœur Deezer et une phrase courte */
+.dz-reply { display: inline-flex; align-items: center; gap: var(--dz-space-3); background: rgba(0, 0, 0, 0.82); border-radius: var(--dz-radius-card); padding: 12px 20px 12px 14px; max-width: 640px; box-shadow: var(--dz-shadow); }
+.dz-reply img { width: 30px; height: 30px; flex-shrink: 0; }
+
+/* Barre de voix : micro rond, beat de la voix, état */
+.dz-voice { display: inline-flex; align-items: center; gap: var(--dz-space-4); background: rgba(0, 0, 0, 0.85); border-radius: var(--dz-radius-pill); padding: 10px 24px 10px 10px; box-shadow: var(--dz-glow); max-width: 100%; }
+.dz-voice > .dz-beat { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.dz-voice__mic { width: 52px; height: 52px; border-radius: 50%; background: var(--dz-purple); border: 0; display: grid; place-items: center; color: var(--dz-white); cursor: pointer; flex-shrink: 0; }
+.dz-voice[data-state="idle"] .dz-voice__mic { background: #333; }
+.dz-voice[data-state="listening"] .dz-voice__mic { animation: dz-pulse 1.1s var(--dz-ease) infinite; }
+.dz-voice__label { font-family: var(--dz-font-small); color: var(--dz-mute); white-space: nowrap; }
+@keyframes dz-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(162, 56, 255, 0.45); } 50% { box-shadow: 0 0 0 12px rgba(162, 56, 255, 0); } }
+
+/* Transcription : la phrase dite, en grand, le mot en cours en violet clair */
+.dz-transcript { font-family: var(--dz-font-title); font-weight: 800; font-size: var(--dz-text-h1); line-height: 1.05; text-align: center; }
+.dz-transcript .is-now { color: var(--dz-purple-300); }
+
+/* Entrée du texte : rapide, se pose avec une légère déformation.
+   Texte centré : par le haut ou par le bas seulement. */
+.dz-enter-up { animation: dz-enter-up var(--dz-dur) var(--dz-ease-out) both; }
+.dz-enter-down { animation: dz-enter-down var(--dz-dur) var(--dz-ease-out) both; }
+@keyframes dz-enter-up { 0% { opacity: 0; transform: translateY(0.6em) scaleY(1.25); } 70% { opacity: 1; transform: translateY(-0.04em) scaleY(0.96); } 100% { transform: none; } }
+@keyframes dz-enter-down { 0% { opacity: 0; transform: translateY(-0.6em) scaleY(1.25); } 70% { opacity: 1; transform: translateY(0.04em) scaleY(0.96); } 100% { transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .dz-enter-up, .dz-enter-down, .dz-voice[data-state="listening"] .dz-voice__mic { animation: none; }
+  .dz-beat i { transition: none; }
+}

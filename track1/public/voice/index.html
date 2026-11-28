@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voix · banc d'essai</title>
+<link rel="stylesheet" href="/brand/kit/deezer.css">
+<link rel="stylesheet" href="/voice/voice.css">
+</head>
+<body class="dz-app voice-bench">
+<main>
+  <p class="dz-eyebrow">Lot voix · banc d'essai</p>
+  <h1 class="dz-h1">Parle, la voix répond.</h1>
+  <p class="dz-mute" id="status">Vérification de la voix…</p>
+
+  <section id="voice" class="voice-zone"></section>
+  <div class="dz-reply" id="reply" hidden><span></span></div>
+
+  <section class="voice-tools">
+    <form id="say-form">
+      <label for="say-text">Faire dire une phrase</label>
+      <textarea id="say-text" rows="2" maxlength="1500">Quatorze titres, de Paris à Rio. On part.</textarea>
+      <select id="say-voice" aria-label="Voix"></select>
+      <button class="dz-btn" type="submit">Dire</button>
+    </form>
+    <form id="fiche-form">
+      <label for="fiche-id">Fiche « c'est qui ? » (identifiant Deezer de l'artiste)</label>
+      <input id="fiche-id" inputmode="numeric" pattern="\d{1,12}" value="27" required>
+      <button class="dz-btn" type="submit">Lire la fiche</button>
+    </form>
+    <form id="prepare-form">
+      <label for="prepare-go">Avant la démo : préparer les fiches et les voix de tous les artistes du voyage (connecte-toi d'abord à Deezer pour ses biographies)</label>
+      <button class="dz-btn" id="prepare-go" type="submit">Préparer le voyage</button>
+    </form>
+    <article class="dz-card" id="fiche" hidden>
+      <p class="dz-eyebrow" id="fiche-country"></p>
+      <h2 class="dz-h2" id="fiche-name"></h2>
+      <p id="fiche-bio"></p>
+      <p class="dz-caption" id="fiche-sources"></p>
+    </article>
+  </section>
+</main>
+<script type="module" src="/voice/demo.js"></script>
+</body>
+</html>

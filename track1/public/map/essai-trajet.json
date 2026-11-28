@@ -1,0 +1,10 @@
+{
+  "about": "Voyage figé pour la page d'essai /map/?essai=1. Sortie de `node src/plan/cli.ts --from Paris --via \"drill UK\" --to 286253401 --json` (lot trajet, 28 nov.), seulement les ids d'artistes et les escales nommées. Aucune coordonnée : les positions viennent de map.json.",
+  "star": { "artistId": 286253401, "trackId": 3045191821, "name": "MC Menor JP", "title": "Menina de Vermelho" },
+  "artistIds": [5288900, 8873540, 123033132, 11256100, 432022, 9444014, 12676237, 573116, 12096038, 4344192, 1191615, 286253401],
+  "stops": [
+    { "artistId": 5288900, "name": "Niska", "stop": "Paris" },
+    { "artistId": 9444014, "name": "AJ Tracey", "stop": "drill UK" },
+    { "artistId": 286253401, "name": "MC Menor JP", "stop": "MC Menor JP" }
+  ]
+}

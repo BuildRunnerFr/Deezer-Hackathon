@@ -1,0 +1,4 @@
+/* Point d'entrée unique du kit : <link rel="stylesheet" href=".../brand/kit/deezer.css"> */
+@import url("./fonts.css");
+@import url("./tokens.css");
+@import url("./components.css");

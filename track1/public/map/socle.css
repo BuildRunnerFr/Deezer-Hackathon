@@ -1,0 +1,42 @@
+/* La galaxie dans la réplique Deezer (#/galaxie) : toute la place entre la barre du haut et le lecteur du bas.
+   #lot-root est dans .view (marges 0 38px 48px var(--page-x)) et .lot-page (24px en haut) : on les annule. */
+#lot-root.map-socle {
+  position: relative;
+  height: calc(100vh - var(--topbar-h, 80px) - var(--player-h, 81px));
+  min-height: 320px;
+  margin: -24px -38px -48px calc(-1 * var(--page-x, 40px));
+  overflow: hidden;
+}
+.map-socle__box { position: absolute; inset: 0; }
+/* filtres de « Ma galaxie » (filtres.js) : pastilles .chip du socle, posées sur la carte en haut à gauche */
+.map-socle__box .map-filtres { position: absolute; top: 14px; left: 16px; margin: 0; z-index: 3; }
+.map-socle__box .map-filtres { padding: 5px; border-radius: 999px; background: rgba(10, 9, 13, 0.82); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); transition: opacity 250ms ease; }
+.map-socle__box .map-filtres .chip { background: rgba(15, 13, 19, 0.9); }
+.map-socle__box .map-filtres .chip.is-active { background: var(--purple-deep); }
+/* variantes des filtres à l'essai (#/galaxie?filtres=A|D, notes/revue-ui.md 1.1) : repos, survol, actif, focus clavier */
+.map-socle__box .map-filtres--a, .map-socle__box .map-filtres--d {
+  padding: 3px; margin: 0; background: rgba(20, 18, 22, 0.92); box-shadow: inset 0 0 0 1px var(--n160, #38373b);
+  backdrop-filter: blur(8px);
+}
+.map-socle__box .map-filtres--a { display: inline-flex; gap: 2px; border-radius: 12px; }
+.map-socle__box .map-filtres--d { top: auto; bottom: 16px; display: flex; flex-direction: column; gap: 2px; width: 232px; padding: 6px; border-radius: 16px; }
+.map-socle__box .map-filtre {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 9px;
+  background: none; color: var(--n70, #a19fa4); font: 550 13.5px/1 var(--font, Inter, Arial, sans-serif); cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.map-socle__box .map-filtre__n { color: #706e73; font-weight: 450; font-variant-numeric: tabular-nums; }
+.map-socle__box .map-filtre:hover { color: #fff; background: var(--n180, #242326); }
+.map-socle__box .map-filtre.is-on { color: #fff; background: var(--n170, #2e2c30); }
+.map-socle__box .map-filtre.is-on .map-filtre__n { color: var(--n70, #a19fa4); }
+.map-socle__box .map-filtre:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 1px; }
+.map-socle__box .map-filtres--d .map-filtre { display: flex; gap: 12px; height: 36px; padding: 0 10px; border-radius: 10px; text-align: left; }
+.map-socle__box .map-filtres--d .map-filtre__n { margin-left: auto; }
+/* la marque que chaque filtre pose sur les pochettes (draw.js) */
+.map-socle__box .map-mk { position: relative; flex: none; width: 14px; height: 14px; border-radius: 3px; background: #706e73; }
+.map-socle__box .map-mk--pep::after { content: ""; position: absolute; right: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: #FCFF60; box-shadow: 0 0 0 1.5px #141216; }
+.map-socle__box .map-mk--ring { background: var(--n70, #a19fa4); box-shadow: 0 0 0 1.5px #fff; }
+/* pendant l'arrivée d'une étoile : pas de filtres */
+.map-socle__box.is-arriving .map-filtres { opacity: 0 !important; pointer-events: none; }
+/* récap (?perso=R) : le sélecteur des essais n'apparaît qu'en mode essai (&essai-perso=1) */
+.map-socle__box.is-recap [data-essai-perso] { display: none !important; }

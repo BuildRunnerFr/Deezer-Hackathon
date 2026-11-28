@@ -1,0 +1,362 @@
+// Routes du lot fredonnement (chargées par loadLotRoutes dans src/app.ts, qui a déjà vérifié l'origine des POST).
+//   POST /api/hum         multipart, champ `audio` (WAV PCM 16 bits)
+//        La reconnaissance musicale passe toujours d'abord (en parallèle de la transcription) :
+//        - 1er candidat sûr (found) : { kind: 'hum', candidates (5 au plus), found: true, lyrics? } même si on a chanté des paroles ;
+//        - rien de sûr et la transcription est une consigne (« plutôt un funk récent ») : { kind: 'speech', transcript, candidates: [], found: false } ;
+//        - rien de sûr mais des paroles chantées : refine() avec ces paroles → { kind: 'hum', candidates, found, why, lyrics } ;
+//        - sinon { kind: 'hum', candidates, found: false }.
+//   POST /api/hum/refine  multipart `audio` + champs `candidates` (JSON) et `lyrics`, ou JSON { text, candidates, lyrics? }
+//        → { kind: 'refine', transcript, candidates (3 au plus, chacun avec `why`), found, why }
+// ACRCloud, la mélodie locale et la transcription tournent en parallèle. Seuls des identifiants de titres Deezer sortent.
+// Chaque réponse réussie est enregistrée dans <dépôt>/data/hum/cache/ ; HUM_DEMO=1 répond depuis ce cache d'abord.
+// Chaque WAV reçu est aussi gardé avec sa réponse dans <dépôt>/data/hum/essais/ (calibrage du moteur de mélodies) ; HUM_SAVE=0 le coupe.
+import type {IncomingMessage, ServerResponse} from 'node:http';
+import {join} from 'node:path';
+import {decodeWav} from './wav.ts';
+import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
+import {refine, parseHints, modelsFromEnv, FOUND_THRESHOLD, type RefineDeps, type RefineResult} from './refine.ts';
+import * as contracts from './contracts.ts';
+import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
+
+// Confiance à partir de laquelle on dit « trouvé » (la voix annonce le titre) ; en dessous, la voix dit « je ne trouve pas »
+// et invite à préciser. 0.75 : au-dessus des fredonnements approximatifs, en dessous d'une reconnaissance ACRCloud nette.
+export {FOUND_THRESHOLD};
+export const MAX_CANDIDATES = 5;
+// Moteur local (petit index) : seulement en secours, quand ACRCloud est indisponible (erreur, délai, clés absentes) ou en mode
+// HUM_DEMO. Si ACRCloud a répondu, même sans résultat, on ne lui ajoute pas les candidats locaux (ils remplissaient la liste
+// avec toujours les mêmes titres, à tort « trouvés »).
+export const ACR_TIMEOUT_MS = 10_000;
+export const ACR_WEAK_MAX = 3;        // ACRCloud a répondu sans rien de sûr : au plus 3 candidats faibles, found:false
+export const LOCAL_MARGIN = 0.15;     // en secours, le local ne dit « trouvé » qu'avec 0,15 d'avance sur le 2e
+
+// Décide de la liste, de found et du moteur. acr = null : ACRCloud indisponible.
+export function decide(acr: Candidate[] | null, local: Candidate[], demo: boolean): {list: Candidate[]; engine: 'acr' | 'local'; useLocal: boolean} {
+  const useLocal = acr === null || demo;
+  return {list: useLocal ? mergeCandidates([acr || [], local]) : mergeCandidates([acr!]), engine: acr?.length ? 'acr' : useLocal ? 'local' : 'acr', useLocal};
+}
+// startMs (passage fredonné dans le morceau complet) : seulement sur le 1er candidat, entier positif ou rien.
+export function firstOnlyStart(list: Candidate[]): Candidate[] {
+  return list.map(({startMs, ...c}, i) => (i === 0 && Number.isInteger(startMs) && startMs! >= 0 ? {...c, startMs} : c));
+}
+export function isFound(top: Candidate[]): boolean {
+  const [first, second] = top;
+  if (!first || first.confidence < FOUND_THRESHOLD) return false;
+  if (first.source === 'acr') return true;
+  return first.confidence - (second?.confidence ?? 0) >= LOCAL_MARGIN; // moteur local : marge nette sur le 2e
+}
+const MAX_BODY = 10 * 1024 * 1024; // 12 s de WAV stéréo 48 kHz ≈ 2,3 Mo
+
+export type HumDeps = {
+  identifyWithAcr(wav: Buffer): Promise<Candidate[]>;
+  identifyWithMelody(samples: Float32Array, sampleRate: number, repoRoot: string): Promise<Candidate[]>;
+  transcribe(wav: Buffer, demoTranscript?: string): Promise<string>;
+  deezer: Deezer;
+  env: Record<string, string | undefined>;
+  fetch?: typeof fetch;
+  now?: () => Date;
+};
+const defaults: HumDeps = {
+  identifyWithAcr: contracts.identifyWithAcr, identifyWithMelody: contracts.identifyWithMelody,
+  transcribe: contracts.transcribe, deezer: contracts.deezer, env: process.env,
+};
+
+class BadRequest extends Error {status: number; constructor(code: string, status = 400) {super(code); this.status = status;}}
+
+// Vrais mots ou simple fredonnement ? On retire les syllabes d'air (« la la », « hmm », « tadada ») ; il reste au moins deux mots → une précision.
+const HUM_SYLLABLE = /^(?:[lndtbpm][aiouye]+|h+m+|m+h*|a+h*|o+h*|e+u*h*|hum)+$/;
+export function isSpeech(transcript: string): boolean {
+  const words = transcript.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-z']+/g) || [];
+  return words.filter(w => w.replace(/'/g, '').length >= 2 && !HUM_SYLLABLE.test(w.replace(/'/g, ''))).length >= 2;
+}
+
+// Une consigne (précision) plutôt que des paroles : mots de style, d'époque, de voix, « c'était », « plutôt »…
+const INSTRUCTION = /\b(c ?etait|plutot|non|pas (ca|celle|celui|cette)|genre|style|epoque|annees|voix|chanteu(r|se)|rappeu(r|se)|ressembl\w*|sorti\w*|cherche|un son|une chanson|le titre|morceau|recent|ancien|vieux)\b/;
+export function isInstruction(transcript: string): boolean {
+  if (!isSpeech(transcript)) return false;
+  const h = parseHints(transcript);
+  if (h.genres.length || h.years.length || h.recent || h.old || h.voice || h.languages.length) return true;
+  return INSTRUCTION.test(transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' '));
+}
+
+// Fusion sans doublons, uniquement des identifiants Deezer. Deux sources d'accord renforcent la confiance : 1 − (1−a)(1−b).
+export function mergeCandidates(lists: Candidate[][]): Candidate[] {
+  const byId = new Map<number, Candidate>();
+  for (const c of lists.flat()) {
+    if (!Number.isInteger(c?.trackId) || c.trackId <= 0) continue;
+    const confidence = Math.max(0, Math.min(1, Number(c.confidence) || 0));
+    const prev = byId.get(c.trackId);
+    if (!prev) {byId.set(c.trackId, {...c, confidence}); continue;}
+    const agreed = prev.source !== c.source ? 1 - (1 - prev.confidence) * (1 - confidence) : Math.max(prev.confidence, confidence);
+    const best = confidence > prev.confidence ? c : prev;
+    byId.set(c.trackId, {
+      ...best, title: best.title || prev.title || c.title, artist: best.artist || prev.artist || c.artist,
+      artistId: best.artistId ?? prev.artistId ?? c.artistId, cover: best.cover || prev.cover || c.cover, confidence: Math.round(agreed * 100) / 100,
+    });
+  }
+  return [...byId.values()].sort((a, b) => b.confidence - a.confidence);
+}
+
+// Complète titre, artiste, artistId et pochette via l'API Deezer. Un identifiant que Deezer ne connaît pas est retiré ;
+// Deezer injoignable : on garde le candidat s'il a déjà un titre et un artiste.
+async function complete(list: Candidate[], deezer: Deezer): Promise<Candidate[]> {
+  const out = await Promise.all(list.map(async c => {
+    if (c.title && c.artist && c.artistId && c.cover) return c;
+    let info;
+    try {info = await deezer.track(c.trackId);} catch {return c.title && c.artist ? c : null;}
+    if (!info) return null;
+    return {...c, title: c.title || info.title, artist: c.artist || info.artist, artistId: c.artistId ?? info.artistId, cover: c.cover || info.cover};
+  }));
+  return out.filter((c): c is Candidate => Boolean(c));
+}
+
+// Même œuvre, plusieurs versions (« Menina de Vermelho - Epic Intro », « … (Sped Up) », « … (HUGEL Version) ») : ACRCloud peut
+// reconnaître une reprise à 100 % alors que l'utilisateur cherche l'original. Clé d'œuvre = titre en minuscules, sans accents,
+// sans ce qui est entre parenthèses ou crochets ni ce qui suit « - ».
+export function workKey(title: string): string {
+  return title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/\s[-–—]\s/)[0].replace(/[^a-z0-9]+/g, ' ').trim();
+}
+const hasVersionSuffix = (title: string) => /\s[-–—]\s|\(|\[/.test(title);
+
+// Dans chaque groupe d'une même œuvre, on garde la version d'origine : d'abord celle trouvée par le moteur local, sinon le plus
+// grand `rank` Deezer (/track/{id}), sinon celle sans suffixe de version. Elle hérite de la meilleure confiance du groupe.
+export async function keepOriginals(list: Candidate[], deezer: Deezer): Promise<Candidate[]> {
+  const groups = new Map<string, Candidate[]>();
+  for (const c of list) {const k = workKey(c.title) || `#${c.trackId}`; groups.set(k, [...(groups.get(k) || []), c]);}
+  const out = await Promise.all([...groups.values()].map(async group => {
+    if (group.length === 1) return group[0];
+    const ranks = new Map(await Promise.all(group.map(async c => [c.trackId, (await deezer.track(c.trackId).catch(() => null))?.rank ?? -1] as const)));
+    const [best] = [...group].sort((a, b) =>
+      Number(b.source === 'local') - Number(a.source === 'local')
+      || ranks.get(b.trackId)! - ranks.get(a.trackId)!
+      || Number(hasVersionSuffix(a.title)) - Number(hasVersionSuffix(b.title))
+      || b.confidence - a.confidence);
+    return {...best, confidence: Math.max(...group.map(c => c.confidence))};
+  }));
+  return out.sort((a, b) => b.confidence - a.confidence);
+}
+
+// Extraits de 30 s : URL fraîche à chaque réponse (cache mémoire Deezer de 10 min), jamais écrite dans data/hum/cache.
+type Reply = {candidates?: Candidate[]; [k: string]: unknown};
+export function withoutPreviews<T extends Reply>(reply: T): T {
+  return Array.isArray(reply.candidates) ? {...reply, candidates: reply.candidates.map(({preview: _drop, ...c}) => c)} : reply;
+}
+export async function withPreviews<T extends Reply>(reply: T, deezer: Deezer): Promise<T> {
+  if (!Array.isArray(reply.candidates)) return reply;
+  const candidates = await Promise.all(reply.candidates.map(async c => {
+    const preview = (await deezer.track(c.trackId).catch(() => null))?.preview;
+    return preview ? {...c, preview} : (({preview: _drop, ...rest}) => rest)(c);
+  }));
+  return {...reply, candidates};
+}
+
+// Version de référence : ACRCloud renvoie parfois la fiche d'une reprise (« Papaoutai » de Popin Seal au lieu de Stromae) et
+// l'original n'est pas toujours parmi les candidats. Pour les premiers candidats, on cherche chez Deezer le même titre
+// normalisé et, si une version est nettement plus écoutée (rank), on la met à la place en gardant la confiance.
+export const REFERENCE_TOP = 3;             // candidats examinés
+export const REFERENCE_RATIO = 3;           // « nettement » : rank au moins 3 fois plus grand…
+export const REFERENCE_LOW = 100_000;       // …ou candidat sous 100 000…
+export const REFERENCE_HIGH = 500_000;      // …et référence au-dessus de 500 000
+export const REFERENCE_HUGE_RATIO = 20;     // titre générique : seulement si l'écart est énorme (20 fois et au-dessus de 500 000)
+const GENERIC_TITLES = new Set(['hello', 'intro', 'outro', 'love', 'interlude', 'home', 'stay', 'alone', 'forever', 'baby', 'freedom', 'dreams', 'tonight', 'sorry', 'angel', 'paradise', 'run', 'fire', 'smile', 'happy', 'mama', 'papa', 'amor', 'amour', 'toi', 'moi', 'skit', 'untitled']);
+const plainName = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+export function isGenericTitle(key: string): boolean {
+  const words = key.split(' ').filter(Boolean);
+  return words.length === 1 && (words[0].length < 4 || GENERIC_TITLES.has(words[0]));
+}
+
+export async function preferReference(list: Candidate[], deezer: Deezer): Promise<Candidate[]> {
+  const out = [...list];
+  for (let i = 0; i < Math.min(REFERENCE_TOP, out.length); i++) {
+    const c = out[i];
+    if (c.source === 'local') continue; // le moteur local connaît déjà les originaux de la galaxie
+    const key = workKey(c.title);
+    if (!key) continue;
+    const info = await deezer.track(c.trackId).catch(() => null);
+    if (c.isrc && info?.isrc && c.isrc.toUpperCase() === info.isrc.toUpperCase()) continue; // enregistrement confirmé par son ISRC
+    const results = [
+      ...await deezer.search(`track:"${key}"`, 25).catch(() => [] as TrackInfo[]),
+      ...await deezer.search(key, 25).catch(() => [] as TrackInfo[]),
+    ].filter(r => workKey(r.title) === key && !hasVersionSuffix(r.title) && typeof r.rank === 'number');
+    if (!results.length) continue;
+    const best = results.reduce((a, b) => (b.rank! > a.rank! ? b : a));
+    if (best.trackId === c.trackId || plainName(best.artist) === plainName(c.artist)) continue; // déjà l'artiste le plus écouté
+    const own = info?.rank ?? results.find(r => r.trackId === c.trackId)?.rank ?? 0;
+    const clear = best.rank! >= REFERENCE_RATIO * own || (own < REFERENCE_LOW && best.rank! > REFERENCE_HIGH);
+    const huge = best.rank! >= REFERENCE_HUGE_RATIO * own && best.rank! > REFERENCE_HIGH;
+    if (!clear || (isGenericTitle(key) && !huge)) continue;
+    out[i] = {
+      ...c, trackId: best.trackId, title: best.title, artist: best.artist, artistId: best.artistId, cover: best.cover,
+      preview: best.preview, isrc: best.isrc, originalOf: c.trackId, startMs: undefined, // l'offset valait pour la reprise, pas pour cet enregistrement
+    };
+  }
+  return out;
+}
+
+// Popularité : on fredonne surtout des titres connus. ACRCloud classe parfois un titre obscur devant le bon (« Любимка » 0,50
+// devant « RR 9.1 » 0,30). On reclasse les candidats ACRCloud par confiance + POP_WEIGHT × popularité, la popularité allant
+// de 0 (rank Deezer ≤ 10 000) à 1 (rank ≥ 1 000 000) en échelle logarithmique. La confiance affichée ne change pas :
+// « trouvé » reste décidé sur la confiance du 1er, et exige en plus un rank d'au moins FOUND_MIN_RANK (faux positifs obscurs).
+// Réglages mesurés par le banc d'essai (scripts/hum/banc.ts, data/hum/banc/RESUME.md).
+export const POP_WEIGHT = 0.8;
+export const FOUND_MIN_RANK = 0;
+export function popularity(rank: number | undefined): number {
+  if (!rank || rank <= 0) return 0;
+  return Math.max(0, Math.min(1, (Math.log10(rank) - 4) / 2));
+}
+export async function preferPopular(list: Candidate[], deezer: Deezer, opts: RankOptions = {}): Promise<Candidate[]> {
+  const weight = opts.popWeight ?? POP_WEIGHT;
+  if (!weight || list.length < 2) return list;
+  const scored = await Promise.all(list.map(async (c, i) => {
+    const rank = c.source === 'acr' ? (await deezer.track(c.trackId).catch(() => null))?.rank : undefined;
+    return {c, i, score: c.confidence + (c.source === 'acr' ? weight * popularity(rank) : 0)};
+  }));
+  return scored.sort((a, b) => b.score - a.score || a.i - b.i).map(s => s.c);
+}
+async function popularEnough(c: Candidate | undefined, deezer: Deezer, minRank: number): Promise<boolean> {
+  if (!c || !minRank || c.source !== 'acr') return true;
+  return ((await deezer.track(c.trackId).catch(() => null))?.rank ?? 0) >= minRank;
+}
+
+// Fusion complète après la reconnaissance : moteur choisi, fiches Deezer complétées, version de référence, original de chaque
+// œuvre, décision « trouvé » et liste renvoyée. Exportée pour le banc d'essai (scripts/hum/banc.ts), qui mesure cette même chaîne.
+export type RankOptions = {popWeight?: number; foundMinRank?: number};
+export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo: boolean, deezer: Deezer, opts: RankOptions = {}): Promise<{engine: 'acr' | 'local'; top: Candidate[]; found: boolean; useLocal: boolean}> {
+  const decision = decide(acr, local, demo);
+  const merged = await complete(decision.list.slice(0, MAX_CANDIDATES * 2), deezer);
+  const candidates = await preferPopular(await keepOriginals(await preferReference(merged, deezer), deezer), deezer, opts);
+  const found = isFound(candidates) && await popularEnough(candidates[0], deezer, opts.foundMinRank ?? FOUND_MIN_RANK);
+  const top = firstOnlyStart(candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX));
+  return {engine: decision.engine, top, found, useLocal: decision.useLocal};
+}
+
+async function readBody(req: IncomingMessage): Promise<Buffer> {
+  if (Number(req.headers['content-length']) > MAX_BODY) throw new BadRequest('body_too_large', 413);
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const chunk of req) {size += chunk.length; if (size > MAX_BODY) throw new BadRequest('body_too_large', 413); chunks.push(Buffer.from(chunk));}
+  return Buffer.concat(chunks);
+}
+
+// Multipart lu par l'analyseur de formulaires intégré à Node (Request.formData), sans dépendance.
+async function readForm(req: IncomingMessage, body: Buffer): Promise<{audio?: Buffer; fields: Record<string, string>}> {
+  const type = String(req.headers['content-type'] || '');
+  if (!type.startsWith('multipart/form-data')) throw new BadRequest('invalid_multipart');
+  let form: FormData;
+  try {form = await new Request('http://localhost/', {method: 'POST', headers: {'content-type': type}, body: new Uint8Array(body)}).formData();}
+  catch {throw new BadRequest('invalid_multipart');}
+  const fields: Record<string, string> = {}; let audio: Buffer | undefined;
+  for (const [name, value] of form) {
+    if (typeof value === 'string') fields[name] = value;
+    else if (name === 'audio') audio = Buffer.from(await value.arrayBuffer());
+  }
+  return {audio, fields};
+}
+
+function parseCandidates(raw: unknown): Candidate[] {
+  let list = raw;
+  if (typeof raw === 'string') {try {list = JSON.parse(raw);} catch {throw new BadRequest('invalid_candidates');}}
+  if (list === undefined || list === null || list === '') return [];
+  if (!Array.isArray(list)) throw new BadRequest('invalid_candidates');
+  // Le front renvoie les identifiants en texte (« 83101876 ») : on accepte un entier ou un entier écrit en chiffres.
+  const id = (v: unknown) => {const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,15}$/.test(v.trim()) ? Number(v) : NaN; return Number.isSafeInteger(n) && n > 0 ? n : undefined;};
+  return list.slice(0, 20).filter(c => c && id(c.trackId)).map(c => ({
+    trackId: id(c.trackId)!, title: String(c.title || ''), artist: String(c.artist || ''), artistId: id(c.artistId),
+    cover: typeof c.cover === 'string' ? c.cover : undefined, confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: c.source === 'local' ? 'local' : 'acr',
+  }));
+}
+
+const header = (req: IncomingMessage, name: string) => {const v = req.headers[name]; return Array.isArray(v) ? v[0] : v;};
+
+// Gemini (GEMINI_API_KEY, GEMINI_MODELS) pour la précision ; jamais la clé dans un journal ou une réponse.
+const refineDepsOf = (deps: HumDeps): RefineDeps => ({
+  deezer: deps.deezer, geminiKey: (deps.env.GEMINI_API_KEY || '').trim() || undefined, models: modelsFromEnv(deps.env.GEMINI_MODELS), fetch: deps.fetch, now: deps.now,
+});
+// Après la précision aussi : version de référence plutôt qu'une reprise, et seulement des identifiants Deezer.
+async function referenced(result: RefineResult, deezer: Deezer): Promise<RefineResult> {
+  const candidates = (await preferReference(result.candidates, deezer)) as RefineResult['candidates'];
+  return {...result, candidates: candidates.filter(c => Number.isInteger(c.trackId) && c.trackId > 0)};
+}
+
+export function createHumServe(overrides: Partial<HumDeps> = {}) {
+  const deps: HumDeps = {...defaults, ...overrides};
+  return async function serve({path, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
+    if (path !== '/api/hum' && path !== '/api/hum/refine') return false;
+    const send = (status: number, data: unknown) => {res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data));};
+    const repoRoot = join(root, '..');
+    const dir = cacheDir(repoRoot);
+    const demo = deps.env.HUM_DEMO === '1';
+    const keep = (audio: Buffer | undefined, reply: unknown) => {
+      if (audio?.length && deps.env.HUM_SAVE !== '0') saveTrial(essaisDir(repoRoot), audio, reply, deps.now?.() || new Date());
+    };
+    try {
+      if (req.method !== 'POST') throw new BadRequest('method_not_allowed', 405);
+      const body = await readBody(req);
+      const demoTranscript = header(req, 'x-demo-transcript');
+
+      if (path === '/api/hum') {
+        const {audio} = await readForm(req, body);
+        if (!audio?.length) throw new BadRequest('missing_audio');
+        let pcm;
+        try {pcm = decodeWav(audio);} catch {throw new BadRequest('invalid_wav');}
+        const key = cacheKey('hum', audio, demoTranscript || '');
+        const cached = demo ? readCache(dir, key) : null;
+        if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
+        let acrTimer: ReturnType<typeof setTimeout> | undefined;
+        const [acr, local, transcript] = await Promise.all([
+          Promise.race([
+            deps.identifyWithAcr(audio),
+            new Promise<never>((_, reject) => {acrTimer = setTimeout(() => reject(new Error('acr_timeout')), ACR_TIMEOUT_MS);}),
+          ]).catch(() => null).finally(() => clearTimeout(acrTimer)), // null : ACRCloud indisponible → secours local
+          deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
+          deps.transcribe(audio, demoTranscript).catch(() => ''),
+        ]);
+        const {engine, top, found} = await rankHum(acr, local, demo, deps.deezer);
+        const lyrics = isSpeech(transcript) ? transcript : '';
+        let reply: Record<string, unknown>;
+        if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
+        else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: [], found: false};
+        else if (lyrics) {
+          const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
+          reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, ...(r.ask ? {ask: r.ask} : {}), lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
+        } else reply = {kind: 'hum', engine, candidates: top, found: false};
+        writeCache(dir, key, withoutPreviews(reply as Reply));
+        const out = await withPreviews(reply as Reply, deps.deezer);
+        return keep(audio, out), send(200, out), true;
+      }
+
+      // /api/hum/refine
+      let text = '', lyrics = '', candidates: Candidate[] = [], audio: Buffer | undefined;
+      const type = String(req.headers['content-type'] || '');
+      if (type.startsWith('application/json')) {
+        let json: any;
+        try {json = JSON.parse(body.toString('utf8'));} catch {throw new BadRequest('invalid_json');}
+        if (!json || typeof json !== 'object' || Array.isArray(json)) throw new BadRequest('invalid_json');
+        text = typeof json.text === 'string' ? json.text.trim().slice(0, 500) : '';
+        lyrics = typeof json.lyrics === 'string' ? json.lyrics.trim().slice(0, 500) : '';
+        candidates = parseCandidates(json.candidates);
+      } else {
+        const form = await readForm(req, body);
+        audio = form.audio; candidates = parseCandidates(form.fields.candidates);
+        text = (form.fields.text || '').trim().slice(0, 500);
+        lyrics = (form.fields.lyrics || '').trim().slice(0, 500);
+        if (!text && !lyrics && !audio?.length) throw new BadRequest('missing_audio');
+      }
+      const key = cacheKey('refine', audio || Buffer.alloc(0), text, lyrics, demoTranscript || '', JSON.stringify(candidates.map(c => c.trackId)));
+      const cached = demo ? readCache(dir, key) : null;
+      if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
+      if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
+      if (!text && !lyrics) throw new BadRequest('empty_transcript');
+      const result = await referenced(await refine(text, candidates, refineDepsOf(deps), lyrics), deps.deezer);
+      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(result.ask ? {ask: result.ask} : {}), ...(lyrics ? {lyrics} : {})};
+      writeCache(dir, key, withoutPreviews(reply as Reply));
+      const out = await withPreviews(reply as Reply, deps.deezer);
+      return keep(audio, out), send(200, out), true;
+    } catch (error) {
+      // Codes d'erreur seulement : ni corps reçu, ni en-têtes, ni clé.
+      if (error instanceof BadRequest) return send(error.status, {error: error.message}), true;
+      return send(502, {error: 'hum_failed'}), true;
+    }
+  };
+}
+
+export const serve = createHumServe();

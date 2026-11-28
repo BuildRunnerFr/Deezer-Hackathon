@@ -1,0 +1,357 @@
+// La fiche « c'est qui ? » d'un artiste (lot « voix », ticket #15).
+// Règle de l'équipe : on ne raconte que des artistes dont l'identité est vérifiable.
+// Ordre : fiche préparée (relue à la main) → Wikidata + Wikipédia FR → MusicBrainz → refus.
+// Rien n'est inventé : la bio est un extrait coupé proprement, jamais une réécriture libre.
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {PREPARED} from './preparees.ts';
+
+/** Faits tirés du catalogue Deezer : de quoi répondre à « c'est quel style ? », « il ressemble à qui ? », « depuis quand ? ». */
+export type Facts = {
+  fans: number | null;
+  genres: string[]; // genres Deezer de ses albums, du plus fréquent au moins fréquent
+  topTracks: {id: number; title: string}[];
+  related: {id: number; name: string}[];
+  firstRelease: string | null; // année de la plus ancienne sortie connue
+  lastRelease: string | null;
+};
+
+export type Fiche = {
+  artistId: string;
+  name: string;
+  country: string | null;
+  /** Texte à dire, environ 20 secondes (350 caractères au plus). */
+  bio20s: string;
+  human: true;
+  sources: string[];
+  /** Absent si le catalogue Deezer n'a pas répondu : la fiche reste lisible sans. */
+  facts?: Facts;
+  /** Fiche relue à la main (preparees.ts) : rien ne la remplace, ni Wikidata, ni la biographie Deezer. */
+  prepared?: true;
+};
+
+export type FicheOptions = {
+  cacheDir?: string; // data/fiches/ ; sans dossier, pas de cache disque
+  fetcher?: typeof fetch;
+  prepared?: Record<string, Fiche>;
+  retryMs?: number; // attente maximale avant de réessayer une source saturée (0 : ne pas réessayer)
+};
+
+const USER_AGENT = 'hackathon-music-app/0.1 (local dev)';
+const HOSTS = new Set(['www.wikidata.org', 'fr.wikipedia.org', 'musicbrainz.org', 'api.deezer.com']);
+export const BIO_MAX = 350;
+
+/** Un artiste connu du catalogue mais sans identité vérifiée (ni Wikidata, ni MusicBrainz). */
+export type Catalog = {artistId: string; name: string; facts: Facts};
+
+const NUMBERS: Record<string, string> = {zero: '0', un: '1', deux: '2', trois: '3', quatre: '4', cinq: '5', six: '6', sept: '7', huit: '8', neuf: '9', dix: '10'};
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** « ma deux x » → « ma2x » : nombres en chiffres, mots collés. Sans nombre dicté, rend le texte tel quel. */
+export function spokenDigits(text: string): string {
+  const words = fold(text).split(' ');
+  return words.some(w => w in NUMBERS) ? words.map(w => NUMBERS[w] ?? w).join('') : text;
+}
+const DIGIT_WORDS = Object.fromEntries(Object.entries(NUMBERS).map(([word, digit]) => [digit, word]));
+/** Un nom tel qu'on le prononce, collé : « MA2X », « ma deux x » et « ma 2 X » donnent tous « madeuxx ». */
+export function spokenKey(name: string): string {
+  return fold(name.replace(/&/g, ' et ')).replace(/\d/g, d => DIGIT_WORDS[d] ?? d).replace(/ /g, '');
+}
+/**
+ * Un nom entendu peut-il être cet artiste ? Oui s'ils se prononcent pareil, ou si l'un n'est que le début de l'autre à
+ * une lettre près (la transcription avale souvent la dernière syllabe). Les noms très courts doivent être identiques.
+ */
+export function soundsLike(candidate: string, heard: string): boolean {
+  const a = spokenKey(candidate), b = spokenKey(heard);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 5 && long.length - short.length <= 1 && long.startsWith(short);
+}
+/** Deux noms désignent le même artiste : identiques une fois sans accents, sans casse et sans espaces. */
+export function sameName(a: string, b: string): boolean {
+  const x = fold(a).replace(/ /g, ''), y = fold(b).replace(/ /g, '');
+  return Boolean(x) && x === y;
+}
+
+const roundDown = (n: number) => { const unit = 10 ** Math.max(0, String(Math.floor(n)).length - 2); return Math.floor(n / unit) * unit; };
+const spaced = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');
+/**
+ * Ce qu'on peut dire à voix haute d'un artiste connu du seul catalogue : son style, son audience, ses titres, ses
+ * voisins. Phrases bâties sur les chiffres de Deezer, sans modèle de langage : rien n'est inventé, et rien n'est dit
+ * de sa vie ni de son origine, qu'on ne connaît pas.
+ */
+export function spokenCatalog(found: Catalog): string {
+  const f = found.facts, parts: string[] = [];
+  // « classé en pop » : tournure sans article, le genre d'un style (la pop, le rap) n'est pas connu d'avance.
+  const genre = f.genres[0]?.toLowerCase().replace(/\s*\/\s*/g, ' et ');
+  const fans = f.fans != null && f.fans >= 100 ? `plus de ${spaced(roundDown(f.fans))} fans` : '';
+  parts.push(genre ? `${found.name} est classé en ${genre} sur Deezer${fans ? `, avec ${fans}` : ''}.` : `${found.name} est sur Deezer${fans ? `, avec ${fans}` : ''}.`);
+  // Deux phrases, pas plus (demande d'Ethan : court à l'oreille). Les artistes proches sont affichés dans la fiche, qui
+  // porte aussi la mention « Catalogue Deezer, pas de biographie vérifiée » : inutile de les dire.
+  const titles = f.topTracks.slice(0, 2).map(t => t.title);
+  if (titles.length) parts.push(titles.length > 1 ? `Titres phares : ${titles[0]} et ${titles[1]}.` : `Titre phare : ${titles[0]}.`);
+  return parts.join(' ');
+}
+/** Borne des chiffres venus du navigateur (lus par GraphQL avec le compte connecté) : types, tailles et nombres d'éléments. */
+export function cleanFacts(raw: any): Facts | null {
+  if (!raw || typeof raw !== 'object') return null;
+  // Les chevrons partent : ce texte est dit à voix haute et donné au modèle, une balise n'y a rien à faire.
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const list = (v: unknown, max: number): any[] => (Array.isArray(v) ? v.slice(0, max) : []);
+  const year = (v: unknown) => (typeof v === 'string' && /^(19|20)\d\d$/.test(v) ? v : null);
+  return {
+    fans: Number.isFinite(raw.fans) && raw.fans >= 0 && raw.fans < 1e10 ? Math.floor(raw.fans) : null,
+    genres: list(raw.genres, 3).map(g => text(g, 40)).filter(Boolean),
+    topTracks: list(raw.topTracks, 3).map(t => ({id: Number.isInteger(t?.id) ? t.id : 0, title: text(t?.title, 120)})).filter(t => t.title),
+    related: list(raw.related, 5).map(a => ({id: Number.isInteger(a?.id) ? a.id : 0, name: text(a?.name, 120)})).filter(a => a.name),
+    firstRelease: year(raw.firstRelease), lastRelease: year(raw.lastRelease),
+  };
+}
+/** La fiche d'un artiste connu du seul catalogue : même forme qu'une fiche vérifiée, marquée `catalog`, sans pays ni source. */
+export type CatalogFiche = Omit<Fiche, 'human'> & {human: false; catalog: true};
+export function catalogFiche(found: Catalog): CatalogFiche {
+  return {artistId: found.artistId, name: found.name, country: null, bio20s: spokenCatalog(found), human: false, catalog: true, sources: [], facts: found.facts};
+}
+
+/** Coupe un texte à la dernière phrase entière qui tient dans `max` caractères, sans les parenthèses (illisibles à voix haute). */
+export function spokenBio(extract: string, max = BIO_MAX): string {
+  let text = extract.replace(/\s+/g, ' ').trim();
+  // Les parenthèses et crochets (prononciations, dates de naissance détaillées) se lisent mal.
+  for (let i = 0; i < 4 && /[([][^()[\]]*[)\]]/.test(text); i++) text = text.replace(/\s*[([][^()[\]]*[)\]]/g, '');
+  text = text.replace(/\s+([,.;:!?])/g, '$1').replace(/\s+/g, ' ').trim();
+  if (text.length <= max) return text;
+  const sentences = text.match(/[^.!?]+[.!?]+(?=\s|$)/g) || [];
+  let out = '';
+  for (const sentence of sentences) {
+    if ((out + sentence).trim().length > max) break;
+    out += sentence;
+  }
+  out = out.trim();
+  if (out) return out;
+  // Une seule phrase trop longue : on coupe au dernier mot entier.
+  const cut = text.slice(0, max - 1);
+  return cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : cut.length).replace(/[,;:]$/, '') + '…';
+}
+
+export function createFiches(options: FicheOptions = {}) {
+  const fetcher = options.fetcher || fetch;
+  const prepared = options.prepared || PREPARED;
+  const retryMs = options.retryMs ?? 8000;
+  const memory = new Map<string, Fiche | null>();
+
+  async function getJson(url: string): Promise<any | null> {
+    if (!HOSTS.has(new URL(url).host)) throw new Error('invalid_upstream');
+    const request = () => fetcher(url, {
+      redirect: 'follow', signal: AbortSignal.timeout(10_000),
+      headers: {'User-Agent': USER_AGENT, Accept: 'application/json'},
+    });
+    let response = await request();
+    // Une redirection ne doit pas nous emmener hors des hôtes autorisés.
+    if (response.url && !HOSTS.has(new URL(response.url).host)) throw new Error('invalid_upstream');
+    // Limite de débit : la source dit combien attendre (quelques secondes). On patiente une fois, pas plus.
+    if (response.status === 429 && retryMs > 0) {
+      const asked = Number(response.headers.get('retry-after')) * 1000;
+      await new Promise(resolve => setTimeout(resolve, Math.min(Number.isFinite(asked) && asked > 0 ? asked : retryMs, retryMs)));
+      response = await request();
+    }
+    if (response.status === 404) return null;
+    // Wikimedia limite les appels par adresse IP, et tout le hackathon partage la même : on le dit, on ne met rien en cache.
+    if (response.status === 429) throw new Error('upstream_busy');
+    if (!response.ok) throw new Error('upstream_failed');
+    return response.json();
+  }
+
+  const claimIds = (entity: any, property: string): string[] =>
+    (entity?.claims?.[property] || []).map((c: any) => c?.mainsnak?.datavalue?.value?.id).filter((x: unknown) => typeof x === 'string');
+
+  async function fromWikidata(artistId: string): Promise<Fiche | null> {
+    const search = await getJson('https://www.wikidata.org/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch=' + encodeURIComponent(`haswbstatement:P2722=${artistId}`));
+    const qid: unknown = search?.query?.search?.[0]?.title;
+    if (typeof qid !== 'string' || !/^Q\d+$/.test(qid)) return null;
+    const entities = await getJson(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&ids=${qid}&props=sitelinks%7Cclaims%7Clabels&sitefilter=frwiki&languages=fr%7Cen`);
+    const entity = entities?.entities?.[qid];
+    if (!entity) return null;
+    const name: string = entity.labels?.fr?.value || entity.labels?.en?.value || '';
+    const title: string | undefined = entity.sitelinks?.frwiki?.title;
+    if (!name || !title) return null; // pas de page Wikipédia FR : MusicBrainz prend le relais
+    const summary = await getJson('https://fr.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title.replace(/ /g, '_')));
+    const extract: unknown = summary?.extract;
+    if (typeof extract !== 'string' || extract.trim().length < 40 || summary?.type === 'disambiguation') return null;
+    // Pays d'origine (P495), sinon nationalité (P27).
+    const countryId = claimIds(entity, 'P495')[0] || claimIds(entity, 'P27')[0];
+    let country: string | null = null;
+    if (countryId) {
+      const c = await getJson(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&ids=${countryId}&props=labels&languages=fr`).catch(() => null);
+      country = c?.entities?.[countryId]?.labels?.fr?.value || null;
+    }
+    return {
+      artistId, name, country, bio20s: spokenBio(extract), human: true,
+      sources: [`https://www.wikidata.org/wiki/${qid}`, `https://fr.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`],
+    };
+  }
+
+  async function fromMusicBrainz(artistId: string): Promise<Fiche | null> {
+    const link = await getJson('https://musicbrainz.org/ws/2/url?fmt=json&inc=artist-rels&resource=' + encodeURIComponent(`https://www.deezer.com/artist/${artistId}`));
+    const artist = (link?.relations || []).map((r: any) => r?.artist).find((a: any) => a?.id && a?.name);
+    if (!artist) return null;
+    const detail = await getJson(`https://musicbrainz.org/ws/2/artist/${encodeURIComponent(artist.id)}?fmt=json`).catch(() => null);
+    const kind = detail?.type === 'Group' ? 'un groupe' : 'un artiste';
+    const area: string | null = detail?.area?.name || null;
+    const year: string | undefined = typeof detail?.['life-span']?.begin === 'string' ? detail['life-span'].begin.slice(0, 4) : undefined;
+    const note: string = typeof detail?.disambiguation === 'string' ? detail.disambiguation : '';
+    let bio = `${artist.name} est ${kind}`;
+    if (area) bio += ` référencé en ${area}`;
+    if (year) bio += `, actif depuis ${year}`;
+    bio += '.';
+    if (note) bio += ` Sur MusicBrainz, sa fiche précise : ${note}.`;
+    return {artistId, name: artist.name, country: area, bio20s: spokenBio(bio), human: true, sources: [`https://musicbrainz.org/artist/${artist.id}`]};
+  }
+
+  /** Faits du catalogue Deezer (API publique, sans clé). `null` si l'artiste est inconnu ou si l'API ne répond pas. */
+  /**
+   * Un appel à l'API publique de Deezer. Elle répond 200 même en erreur, avec un champ `error` ; le code 4 veut dire
+   * « quota dépassé » (50 appels par 5 s et par adresse, que la page consomme aussi) : on patiente et on réessaie, trois fois.
+   * Rend `null` si l'appel échoue pour de bon.
+   */
+  async function deezerGet(path: string): Promise<any | null> {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const d = await getJson('https://api.deezer.com/' + path).catch(() => null);
+      if (d && !d.error) return d;
+      if (Number(d?.error?.code) !== 4 || attempt === 3) return null;
+      await new Promise(resolve => setTimeout(resolve, Math.min(retryMs, 800 * 2 ** attempt))); // 0,8 s, 1,6 s, 3,2 s
+    }
+    return null;
+  }
+
+  async function deezerFacts(artistId: string): Promise<Facts | null> {
+    const get = deezerGet;
+    const [artist, top, related, albums] = await Promise.all([get(`artist/${artistId}`), get(`artist/${artistId}/top?limit=3`), get(`artist/${artistId}/related?limit=5`), get(`artist/${artistId}/albums?limit=50`)]);
+    if (!artist) return null;
+    const list = (d: any): any[] => (Array.isArray(d?.data) ? d.data : []);
+    const years = list(albums).map(a => String(a?.release_date || '').slice(0, 4)).filter(y => /^(19|20)\d\d$/.test(y)).sort();
+    // Le genre est porté par l'album, pas par l'artiste : on lit ses trois albums les plus suivis.
+    const main = list(albums).filter(a => a?.record_type === 'album' || a?.record_type === 'ep').sort((a, b) => (b?.fans || 0) - (a?.fans || 0)).slice(0, 3);
+    const details = await Promise.all(main.map(a => get(`album/${Number(a.id)}`)));
+    const count = new Map<string, number>();
+    for (const album of details) for (const g of list(album?.genres)) if (typeof g?.name === 'string') count.set(g.name, (count.get(g.name) || 0) + 1);
+    return {
+      fans: Number.isFinite(artist.nb_fan) ? artist.nb_fan : null,
+      genres: [...count].sort((a, b) => b[1] - a[1]).map(([name]) => name),
+      // Titres et noms sont écrits par les artistes : bornés, car ils sont dits à voix haute et donnés au modèle.
+      topTracks: list(top).filter(t => t?.id && t?.title).map(t => ({id: Number(t.id), title: String(t.title).slice(0, 120)})),
+      related: list(related).filter(a => a?.id && a?.name).map(a => ({id: Number(a.id), name: String(a.name).slice(0, 120)})),
+      firstRelease: years[0] || null,
+      lastRelease: years[years.length - 1] || null,
+    };
+  }
+
+  /** La fiche d'un artiste Deezer, ou `null` si son identité n'est pas vérifiable (ni Wikidata, ni MusicBrainz). */
+  const refreshing = new Set<string>();
+  async function fiche(artistId: string, {cachedOnly = false}: {cachedOnly?: boolean} = {}): Promise<Fiche | null> {
+    if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
+    if (memory.has(artistId)) {
+      const kept = memory.get(artistId)!;
+      // Fiche trouvée pendant un quota Deezer : gardée sans chiffres. On les redemande en arrière-plan, pour la fois suivante.
+      if (kept && !kept.facts && !refreshing.has(artistId)) {
+        refreshing.add(artistId);
+        void deezerFacts(artistId).then(facts => { if (facts) kept.facts = facts; }).catch(() => {}).finally(() => refreshing.delete(artistId));
+      }
+      return kept;
+    }
+    const file = options.cacheDir ? join(options.cacheDir, `${artistId}.json`) : null;
+    // Une fiche préparée passe avant le cache du disque : un fichier gardé d'un essai précédent ne doit pas la masquer.
+    if (file && !prepared[artistId]) {
+      try { const cached = JSON.parse(await readFile(file, 'utf8')); memory.set(artistId, cached); return cached; } catch { /* pas en cache */ }
+    }
+    // `cachedOnly` : seulement ce qu'on a déjà (préparée, mémoire, disque), sans interroger Wikidata ni MusicBrainz.
+    if (cachedOnly && !prepared[artistId]) return null;
+    // Une fiche préparée ne demande aucune vérification en ligne ; les faits Deezer s'y ajoutent si le réseau répond.
+    const found: Fiche | null = prepared[artistId] ? {...prepared[artistId], prepared: true} : (await fromWikidata(artistId)) || (await fromMusicBrainz(artistId));
+    if (found) { const facts = await deezerFacts(artistId).catch(() => null); if (facts) found.facts = facts; }
+    // Fiche préparée sans faits (hors ligne) : on la rend, sans la figer, pour réessayer les faits plus tard.
+    if (prepared[artistId] && !found!.facts) return found;
+    memory.set(artistId, found);
+    if (file) {
+      try { await mkdir(options.cacheDir!, {recursive: true}); await writeFile(file, JSON.stringify(found, null, 1)); } catch { /* cache facultatif */ }
+    }
+    return found;
+  }
+
+  /**
+   * L'identifiant Deezer de l'artiste qui porte ce nom, ou `null`. On ne garde un résultat que si son nom ressemble
+   * vraiment à ce qui a été demandé : le premier résultat de la recherche peut être un tout autre artiste.
+   * Un nom dicté arrive souvent en toutes lettres (« ma deux x » pour MA2X) : on essaie aussi la forme avec chiffres.
+   */
+  async function findArtist(name: string): Promise<string | null> {
+    const query = name.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!query) return null;
+    // Formes à chercher : le nom tel quel, avec les nombres en chiffres (« ma deux x » → « ma2x »), et collé
+    // (« ma 2 X » → « ma2x », « madeux » → « ma2 ») : la recherche Deezer ne retrouve MA2X que sous une forme collée.
+    const glued = fold(query).replace(/ /g, '');
+    const inner = glued.replace(new RegExp(Object.keys(NUMBERS).filter(w => w.length > 2).join('|'), 'g'), w => NUMBERS[w]);
+    const variants = [...new Set([query, spokenDigits(query), glued, inner])];
+    const near: {id: number; fans: number; exact: boolean}[] = [];
+    for (const variant of variants) {
+      const found = await deezerGet('search/artist?limit=5&q=' + encodeURIComponent(variant)); // patiente si le quota est dépassé
+      const list = (Array.isArray(found?.data) ? found.data : []).filter((a: any) => Number.isInteger(a?.id) && a.id > 0);
+      // Même nom à l'écrit, pour une forme réellement dite : c'est lui. Les formes collées, elles, ne servent qu'à élargir la recherche.
+      const hit = variant === query || variant === spokenDigits(query) ? list.find((a: any) => sameName(String(a?.name || ''), variant)) : null;
+      if (hit) return String(hit.id);
+      for (const a of list) if (soundsLike(String(a?.name || ''), query)) near.push({id: a.id, fans: Number(a.nb_fan) || 0, exact: spokenKey(String(a.name)) === spokenKey(query)});
+    }
+    // Rien d'identique à l'écrit : on prend ce qui se prononce pareil. Entre plusieurs, celui qui s'écrit comme on l'a
+    // entendu, sauf s'il est dix fois moins suivi qu'un voisin (« ma deux » dit pour MA2X, pas pour un MA2 confidentiel).
+    if (!near.length) return null;
+    const top = near.reduce((a, b) => (b.fans > a.fans ? b : a));
+    const exact = near.filter(a => a.exact).reduce<typeof top | null>((a, b) => (!a || b.fans > a.fans ? b : a), null);
+    return String((exact && exact.fans * 10 >= top.fans ? exact : top).id);
+  }
+
+  /**
+   * Ce que le catalogue Deezer dit d'un artiste sans fiche vérifiée : son nom et ses faits (fans, genres, titres, proches).
+   * Pas de bio, pas de pays : on ne raconte pas qui il est, on dit seulement ce que le catalogue montre.
+   */
+  const catalogs = new Map<string, {at: number; value: Catalog}>();
+  async function catalog(artistId: string): Promise<Catalog | null> {
+    if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
+    const kept = catalogs.get(artistId);
+    if (kept && Date.now() - kept.at < 30 * 60_000) return kept.value;
+    const artist = await deezerGet(`artist/${artistId}`);
+    if (!artist || typeof artist.name !== 'string' || !artist.name) return null;
+    const facts = await deezerFacts(artistId).catch(() => null);
+    if (!facts) return null;
+    const value = {artistId, name: artist.name, facts};
+    catalogs.set(artistId, {at: Date.now(), value}); // gardé une demi-heure : la même question ne recompte pas dans le quota
+    return value;
+  }
+
+  /**
+   * Enregistre une fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté, via GraphQL).
+   * `bio20s` est le texte déjà réduit pour la voix. La fiche est gardée en mémoire et sur disque, comme les autres.
+   */
+  async function remember(artistId: string, name: string, bio20s: string, given?: Facts | null): Promise<Fiche> {
+    if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
+    // Une fiche relue à la main ne se remplace pas : c'est elle que la démo lit, et sa voix est déjà en cache.
+    if (prepared[artistId]) return (await fiche(artistId))!;
+    const found: Fiche = {artistId, name, country: null, bio20s, human: true, sources: [`https://www.deezer.com/artist/${artistId}`]};
+    // Les chiffres lus par le navigateur connecté évitent l'API publique et son quota ; sans eux, on la consulte.
+    // Les chiffres lus par GraphQL n'ont pas de genre : on complète par l'API publique quand elle répond.
+    const facts = given?.genres.length ? given : (await deezerFacts(artistId).catch(() => null)) || given;
+    if (facts) found.facts = facts;
+    memory.set(artistId, found);
+    if (options.cacheDir) {
+      try { await mkdir(options.cacheDir, {recursive: true}); await writeFile(join(options.cacheDir, `${artistId}.json`), JSON.stringify(found, null, 1)); } catch { /* cache facultatif */ }
+    }
+    return found;
+  }
+
+  /** Garde ce que le navigateur connecté a lu d'un artiste sans biographie : la prochaine question n'appelle pas l'API publique. */
+  function rememberCatalog(artistId: string, name: string, facts: Facts): Catalog {
+    if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
+    const value = {artistId, name, facts};
+    catalogs.set(artistId, {at: Date.now(), value});
+    return value;
+  }
+
+  return {fiche, findArtist, catalog, remember, rememberCatalog};
+}

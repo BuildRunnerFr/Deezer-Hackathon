@@ -1,0 +1,17 @@
+{
+ "url": "http://localhost:3000",
+ "_lisezmoi": "Le parcours joué par node tools/capture.mjs, une étape par ligne de demo/SCRIPT.md. Chaque lot remplit les actions de SON étape dès qu'un morceau marche, même avec des réponses figées, et le fait fusionner. etat : vide → fige (réponses préparées) → vrai. Les actions possibles : goto, click, fill {selector, texte}, attendre (sélecteur), pause (ms), api (chemin).",
+ "etapes": [
+  {"n": 1, "nom": "fredonnement", "lots": ["fredonnement #13", "voix #15", "carte #6", "socle #10"], "etat": "fige", "actions": [{"goto": "/socle/#/lot/hum?demo"}, {"attendre": ".hum-socle .dz-btn"}, {"click": ".hum-socle .dz-btn"}, {"attendre": "[data-act=\"galaxy\"]:not([disabled])", "timeout": 30000}, {"pause": 800}, {"click": "[data-act=\"galaxy\"]"}, {"attendre": ".map-socle__box[data-etoile]", "timeout": 30000}, {"pause": 800}]},
+
+  {"n": 2, "nom": "trajet", "lots": ["trajet #11", "carte #6", "voix #15", "socle #10"], "etat": "vrai", "actions": [{"goto": "/socle/#/voyage?q=Je%20pars%20de%20Paris%20et%20je%20rejoins%20mes%20potes%20%C3%A0%20S%C3%A3o%20Paulo.%20Fais-moi%20une%20playlist%20pour%20le%20voyage."}, {"attendre": "#playlist .pl-mini", "timeout": 30000}, {"attendre": "#playlist[data-voyage=\"done\"]", "timeout": 30000}, {"pause": 800}]},
+
+  {"n": 3, "nom": "fiche artiste", "lots": ["voix #15", "trajet #11", "carte #6"], "etat": "fige", "actions": [{"goto": "/socle/#/voyage?q=C%27est%20qui%20%3F"}, {"attendre": ".vx-fiche[data-open]", "timeout": 20000}, {"attendre": ".vx-fiche[data-speaking]", "timeout": 20000}, {"pause": 1500}]},
+
+  {"n": 4, "nom": "soiree", "lots": ["collectif #7", "carte #6", "embeddings #14"], "etat": "vrai", "actions": [{"goto": "/socle/#/soiree"}, {"attendre": "input[aria-label=\"Cherche un son\"]", "timeout": 15000}, {"fill": {"selector": "input[aria-label=\"Cherche un son\"]", "texte": "Menina de Vermelho MC Menor JP"}}, {"attendre": ".al-menu__row", "timeout": 15000}, {"click": ".al-menu__row"}, {"attendre": ".al-shelf-slot:has(.al-owner)", "timeout": 10000}, {"click": ".al-shelf-slot:has(.al-owner)"}, {"pause": 1500}, {"fill": {"selector": "input[aria-label=\"Cherche un son\"]", "texte": "The Girl from Ipanema Stan Getz"}}, {"attendre": ".al-menu__row", "timeout": 15000}, {"click": ".al-menu__row"}, {"attendre": ".al-shelf-slot:has(.al-owner)", "timeout": 10000}, {"click": ".al-shelf-slot:has(.al-owner)"}, {"pause": 1500}, {"fill": {"selector": "input[aria-label=\"Cherche un son\"]", "texte": "Central Cee Doja"}}, {"attendre": ".al-menu__row", "timeout": 15000}, {"click": ".al-menu__row"}, {"attendre": ".al-shelf-slot:has(.al-owner)", "timeout": 10000}, {"click": ".al-shelf-slot:has(.al-owner)"}, {"pause": 1500}, {"attendre": ".al-rows .track:nth-child(6)", "timeout": 40000}, {"click": ".al-rows .track"}, {"pause": 2000}]},
+
+  {"n": 5, "nom": "jeu", "lots": ["jeu #8"], "etat": "fige", "actions": [{"goto": "/socle/?demo=1#/blind-test"}, {"click": "[data-tile=\"jeu\"]"}, {"attendre": ".pick"}, {"click": ".pick[data-track=\"3045191821\"]"}, {"attendre": "#note"}, {"fill": {"selector": "#note", "texte": "Mes potes de São Paulo, c’est le son du voyage"}}, {"click": "#send-note"}, {"attendre": "[data-testid=playlist] li[data-entry]"}, {"pause": 1200}]},
+
+  {"n": 6, "nom": "story", "lots": ["carte #6"], "etat": "vrai", "actions": [{"goto": "/socle/#/galaxie?reveal=286253401"}, {"attendre": ".map-story.is-shown", "timeout": 20000}, {"click": ".map-story"}, {"attendre": ".map-story-image", "timeout": 15000}, {"pause": 2000}]}
+ ]
+}
