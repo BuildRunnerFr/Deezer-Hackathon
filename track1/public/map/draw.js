@@ -317,7 +317,7 @@ export function createRenderer(o) {
     }
     for (let k = 0; k < nb; k++) {
       const lot = pointLots[k]; if (!lot.length) continue;
-      c.globalAlpha = (0.55 + ((k % 3) * 0.33 + 0.16) * 0.45) * (1 - dim * 0.75) * pa;
+      c.globalAlpha = (0.55 + ((k % 3) * 0.33 + 0.16) * 0.45) * (1 - dim * 0.75) * pa * (1 - 0.8 * (scene.filterA || 0));
       if (c.globalAlpha < 0.004) continue;
       c.fillStyle = data.palette[(k / 3) | 0]; c.beginPath();
       for (const i of lot) { const r = (1.1 + N[i].pop * 2.6) * rz, x = S[i * 2], y = S[i * 2 + 1]; c.moveTo(x + r, y); c.arc(x, y, r, 0, 6.2832); }
@@ -338,7 +338,7 @@ export function createRenderer(o) {
   const STILL_MAX_SIDE = 4096, STILL_MAX_AREA = 3.2;
   // Le surlignage (flyTo) n'y entre pas : dans ce calque il ne pose qu'un point blanc sous la pochette de l'artiste,
   // alors que l'en tenir compte jetait le calque pendant tout le vol. Le cadre blanc de sa pochette reste dessiné à part.
-  const stillKey = (scene) => `${scene.dim || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
+  const stillKey = (scene) => `${scene.dim || 0}|${scene.filterA || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
   function stillRect(view) {
     if (!terrain) return null;
     const T = terrain, z = view.cam.z, d = view.dpr;
@@ -385,6 +385,8 @@ export function createRenderer(o) {
     if (!terrain) buildTerrain();
     const { W, H, dpr, cam } = view; const z = cam.z;
     const dim = scene.dim || 0, lit = scene.lit, hl = scene.highlight ?? -1;
+    // filtre de « Ma galaxie » : fa ∈ [0, 1], les pochettes de fset restent nettes, le reste descend à 20 %
+    const fa = scene.filterA || 0, fset = fa > 0 ? scene.filter?.set : null, fout = (i) => (fset && !fset.has(i) ? 1 - 0.8 * fa : 1);
     const mineA = scene.mineAlpha || 0;
     const budget = { left: opts.budgetMs ?? 6 };
     // opts.profile : temps de chaque couche, rendu effectif compris (lecture d'un pixel après chaque couche)
@@ -437,7 +439,7 @@ export function createRenderer(o) {
     // plus de halo flou sous la galaxie : elle est faite de pochettes (décision du 28 nov.)
     if (!cached && SHOW_TERRAIN) {
       const T = terrain;
-      const a = (0.7 - 0.45 * clamp01((z - 1.4) / 3)) * (1 - dim * 0.55);
+      const a = (0.7 - 0.45 * clamp01((z - 1.4) / 3)) * (1 - dim * 0.55) * (1 - 0.8 * fa);
       const wx0 = cam.x - W / 2 / z, wy0 = cam.y - H / 2 / z;
       let sx0 = (wx0 - T.x0) * T.s, sy0 = (wy0 - T.y0) * T.s, sw = (W / z) * T.s, sh = (H / z) * T.s;
       let dx = 0, dy = 0, dw = W, dh = H;
@@ -463,7 +465,7 @@ export function createRenderer(o) {
 
     if (!cached) {
     // liens
-    const la = (0.05 + 0.04 * clamp01((z - 0.8) / 1.5) - 0.04 * clamp01((z - 2.5) / 3)) * (1 - dim * 0.6) * nearA;
+    const la = (0.05 + 0.04 * clamp01((z - 0.8) / 1.5) - 0.04 * clamp01((z - 2.5) / 3)) * (1 - dim * 0.6) * nearA * (1 - 0.8 * fa);
     // Un trait d'au plus un pixel physique suit le chemin rapide du moteur (« hairline ») : 61 ms → quelques ms à DPR 2.
     // Au-delà, on garde ce trait fin et on compense la largeur perdue par l'opacité.
     const devW = Math.min(1.4, 0.6 + z * 0.08) * dpr;
@@ -503,7 +505,7 @@ export function createRenderer(o) {
       if (smallA > 0.3) for (const p of small) { if (p.a < 0.3) continue; const h = p.size / 2 + 2; out.push([p.sx - h, p.sy - h, p.sx + h, p.sy + h]); }
       return out;
     };
-    const drawFarLayer = () => { if (farOn) far.draw(c, view, 1 - dim * 0.6, covered, farBlock()); };
+    const drawFarLayer = () => { if (farOn) far.draw(c, view, (1 - dim * 0.6) * (1 - 0.8 * fa), covered, farBlock()); };
     if (worldOnly) { drawPoints(c, scene, z, W, H, dim, lit, hl, pa); drawFarLayer(); return []; }
 
     // placement des pochettes d'abord : un point caché sous une pochette opaque n'est pas dessiné
@@ -531,7 +533,7 @@ export function createRenderer(o) {
       for (const p of small) {
         const t = thumbs.get(N[p.idx].c);
         if (!t) { drawMisses++; continue; }
-        const a = smallA * p.a * (lit && lit.has(p.idx) ? 1 : 1 - dim * 0.7);
+        const a = smallA * p.a * (lit && lit.has(p.idx) ? 1 : 1 - dim * 0.7) * fout(p.idx);
         if (a !== ga) { c.globalAlpha = a; ga = a; }
         c.drawImage(t.cv, t.x, t.y, TH, TH, p.sx - p.size / 2, p.sy - p.size / 2, p.size, p.size);
       }
@@ -544,9 +546,11 @@ export function createRenderer(o) {
     const nameBoxes = [];
     for (let k = placed.length - 1; k >= 0; k--) {
       const p = placed[k], n = N[p.idx];
-      const size = p.size, x = p.sx - size / 2, y = p.sy - size / 2;
+      const fin = fset && fset.has(p.idx); // retenue par le filtre : un peu plus grande, halo violet
+      const size = p.size * (fin ? 1 + 0.2 * fa : 1), x = p.sx - size / 2, y = p.sy - size / 2;
       const keep = p.idx === hl || (lit && lit.has(p.idx));
-      const alpha = p.a * (keep ? 1 : 1 - dim * 0.7);
+      const alpha = p.a * (keep ? 1 : 1 - dim * 0.7) * fout(p.idx);
+      if (fin) { const R = size * 1.05, g = glowSprite(colors.purple); c.globalAlpha = fa * p.a; c.drawImage(g, p.sx - R, p.sy - R, 2 * R, 2 * R); }
       const s = sprite(n.c, size * dpr, budget);
       if (!s) { drawMisses++; continue; }
       const sc = size / s.tier;
