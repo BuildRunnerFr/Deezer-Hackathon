@@ -11,6 +11,9 @@
 // « Vient de trouver » ne lit pas dz.audio (avec le SDK Deezer, il reste en pause) : un dz:agent-found de moins de 8 s,
 // la révélation du socle (.fx-reveal) encore à l'écran, ou, en mode extrait seulement, un extrait démarré il y a moins de 8 s.
 // Le clic sur une étoile joue dans le vrai lecteur du bas (dz.play) ; l'extrait de survol baisse sa musique.
+// Un son dont l'artiste n'est pas sur la carte y entre comme invité (map.addGuest) avant la naissance : près du premier de
+// ses artistes similaires présent sur la carte, sinon parmi les artistes de son genre. La carte ne reste jamais noire :
+// sans étoile (erreur, artiste introuvable), elle s'affiche telle quelle, et au plus tard WATCHDOG_MS après s'être cachée.
 import { createMap } from './map.js';
 import { arrive, fakeHandoff } from './arrivee.js';
 
@@ -19,10 +22,44 @@ const DUCK = 0.15;
 export const DEFAULT_VARIANT = 'A';
 const ARRIVAL_WINDOW_S = 8; // un son trouvé il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
 const FALLBACK_MS = 3000;
+const GUEST_MS = 3000; // délai maximal de la recherche d'une place pour un artiste absent de la carte
+const WATCHDOG_MS = 12000; // la carte cachée pour une naissance se montre quoi qu'il arrive au bout de ce délai
+
+// genres Deezer (album.genres) → genres de la carte (map.json, genres)
+const GENRES = {
+  pop: 'Pop', 'rap/hip hop': 'Rap', rap: 'Rap', 'hip hop': 'Rap', rock: 'Rock', dance: 'Dance', electro: 'Electro',
+  'r&b': 'R&B', 'soul & funk': 'Soul & Funk', soul: 'Soul & Funk', alternative: 'Alternative', metal: 'Metal', jazz: 'Jazz',
+  blues: 'Blues', country: 'Country', folk: 'Folk', reggae: 'Reggae', classique: 'Classique', classical: 'Classique',
+  'chanson francaise': 'Chanson française', 'variete francaise': 'Chanson française', 'musique africaine': 'Afro',
+  'african music': 'Afro', afro: 'Afro', 'musique latine': 'Latino', 'latin music': 'Latino', latino: 'Latino',
+  salsa: 'Latino', reggaeton: 'Latino', 'k-pop': 'K-pop', 'films/jeux video': 'Films', 'films/games': 'Films', ambient: 'Ambient',
+};
+const plain = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+const mapGenre = (names) => names.map((x) => GENRES[plain(x)]).find(Boolean) || '';
+
+/** Met l'artiste du son sur la carte s'il n'y est pas (invité). Résout true si l'artiste est sur la carte. */
+async function placeGuest(map, dz, track) {
+  const id = Number(track?.artist?.id);
+  if (!id || !(await map.ready)) return false;
+  if (map.has(id)) return true;
+  const api = (path) => Promise.resolve().then(() => dz.data.api(path)).catch(() => null);
+  const [rel, artist, album] = await Promise.all([
+    api(`artist/${id}/related?limit=50`), api(`artist/${id}`), track.album?.id ? api(`album/${track.album.id}`) : null,
+  ]);
+  const near = (rel?.data || []).map((a) => Number(a.id)).filter((x) => map.has(x));
+  // pochette : le titre normalisé du socle n'a que album.md5 (ou coverUrl), celui de l'API a cover_big
+  const a = track.album || {}, md5 = a.md5 || a.md5_image || track.md5_image || album?.md5_image;
+  const src = md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : a.cover_big || album?.cover_big || track.coverUrl || '';
+  return map.addGuest({
+    id, name: track.artist.name, title: track.title_short || track.title, trackId: track.id, fans: artist?.nb_fan, near,
+    genre: mapGenre((album?.genres?.data || []).map((g) => g.name)),
+    cover: !src ? undefined : src.startsWith('/') ? src : '/socle/img?u=' + encodeURIComponent(src),
+  });
+}
 
 // L'agent envoie dz:agent-found juste avant d'ouvrir #/galaxie : une fois ce module chargé, on garde l'heure du dernier.
 let lastFound = null;
-window.addEventListener('dz:agent-found', (e) => { lastFound = { id: Number(e.detail?.track?.artist?.id) || null, at: performance.now() }; });
+window.addEventListener('dz:agent-found', (e) => { lastFound = { id: Number(e.detail?.track?.artist?.id) || null, at: performance.now(), track: e.detail?.track || null }; });
 
 /** L'artiste du son que l'agent vient de trouver à l'ouverture de la galaxie, sinon null. */
 function arrivingArtist(dz) {
@@ -63,6 +100,7 @@ export async function mount(root, dz) {
   const tuning = { zoom: Number(params.get('zoom')) || 0, plongee: Number(params.get('plongee')) || 0, nom: params.get('nom') || '' };
   // arrivée de l'agent sans paramètre : il vient de trouver un son
   let pendingId = !revealId && !essai && !replay ? arrivingArtist(dz) : null;
+  const arrivingTrack = !pendingId ? null : lastFound?.id === pendingId ? lastFound.track : dz?.current?.() || null;
   lastFound = null;
 
   root.classList.add('map-socle');
@@ -99,15 +137,36 @@ export async function mount(root, dz) {
 
   // ---------- naissance de l'étoile : un seul reveal par artiste, qu'il vienne de ?reveal, de l'agent ou du délai ----------
   let born = null; // { id, promise, until } : un flyTo du même id pendant la naissance (ou juste après) ne la casse pas
-  let fallback = 0, gone = false;
+  let fallback = 0, guard = 0, gone = false;
+  // artiste → promesse « il est sur la carte » (invité ajouté au besoin), bornée à GUEST_MS
+  const placing = new Map();
+  const place = (track) => {
+    const id = Number(track?.artist?.id);
+    if (!id) return Promise.resolve(false);
+    if (!placing.has(id)) placing.set(id, Promise.race([placeGuest(map, dz, track).catch(() => false), new Promise((r) => setTimeout(r, GUEST_MS, false))]));
+    return placing.get(id);
+  };
+  // garde-fou : une carte cachée pour une naissance se montre au plus tard WATCHDOG_MS après
+  const watch = () => {
+    clearTimeout(guard);
+    guard = setTimeout(() => { if (!gone && map.hidden && !map.revealing) { console.warn('Carte : naissance trop longue, la galaxie s’affiche.'); map.show(); } }, WATCHDOG_MS);
+  };
   // before : promesse des options de reveal ({ at, lead }) résolue à l'impact de l'astéroïde (null : abandon)
   const birth = (id, before = null) => {
     pendingId = null; clearTimeout(fallback);
     const b = { id, until: Infinity, promise: null };
     born = b;
-    b.promise = Promise.resolve(before)
-      .then((o) => (gone || born !== b || (before && !o) ? false : map.reveal(id, { variant, ...o })))
-      .then((ok) => { b.until = performance.now() + 4000; return ok; });
+    b.promise = Promise.all([before, placing.get(id)])
+      .then(([o]) => (gone || born !== b || (before && !o) ? false : map.reveal(id, { variant, ...o })))
+      .catch((e) => { console.warn('Carte : naissance impossible.', e); return false; })
+      .then((ok) => {
+        b.until = performance.now() + 4000;
+        // repère pour le parcours de démo (tools/capture.mjs) : l'étoile du son est née, la galaxie est là
+        if (ok && born === b) box.dataset.etoile = String(id);
+        // la carte ne reste jamais noire : sans étoile (artiste introuvable, erreur), elle s'affiche telle quelle
+        if (!ok && !gone && born === b && map.hidden) map.show();
+        return ok;
+      });
     return b.promise;
   };
   const signal = { gone: false };
@@ -126,10 +185,11 @@ export async function mount(root, dz) {
     const id = Number(e.detail?.track?.artist?.id);
     lastFound = null; // pris en charge ici
     if (!id) return;
-    pendingId = id; born = null;
-    map.hide();
+    pendingId = id; born = null; delete box.dataset.etoile;
+    map.hide(); watch();
+    const ready = place(e.detail.track); // artiste absent de la carte : il y entre comme invité avant l'arrivée
     // la fiche a laissé sa pochette (handoff) : elle devient l'astéroïde qui file se poser sur l'étoile
-    if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, ...tuning, signal }));
+    if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, ...tuning, signal, ready }));
     else armFallback();
   };
   window.addEventListener('dz:agent-found', onAgentFound);
@@ -144,8 +204,10 @@ export async function mount(root, dz) {
     offs.push(dz.on('pause', () => { if (!dz.isPlaying?.()) map.nowPlaying(null); }));
     offs.push(dz.on('ended', () => map.nowPlaying(null)));
   }
+  if (map.hidden && !essai) watch();
+  if (pendingId && arrivingTrack) place(arrivingTrack);
   map.ready.then((ok) => {
-    if (!ok) return;
+    if (!ok) { if (map.hidden) map.show(); return; }
     const cur = dz?.current?.();
     if (cur && dz.isPlaying?.()) map.nowPlaying(cur.id, { title: cur.title, artist: cur.artist?.name });
     if (revealId) birth(revealId);
@@ -163,7 +225,7 @@ export async function mount(root, dz) {
 
   return () => {
     gone = true; signal.gone = true;
-    clearTimeout(fallback);
+    clearTimeout(fallback); clearTimeout(guard);
     window.removeEventListener('dz:agent-found', onAgentFound);
     for (const off of offs) { try { off?.(); } catch {} }
     essaiOff?.();
