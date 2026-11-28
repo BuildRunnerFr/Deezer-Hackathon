@@ -7,7 +7,8 @@ import {join} from 'node:path';
 
 // Un candidat : toujours un identifiant de titre Deezer. confidence entre 0 et 1.
 // preview : URL de l'extrait Deezer de 30 s ; elle expire au bout d'environ 15 min, donc jamais gardée en cache disque.
-export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; confidence: number; source: 'acr' | 'local'};
+// isrc : code ISRC de l'enregistrement reconnu, s'il est connu ; originalOf : identifiant de la reprise remplacée par la version de référence.
+export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; isrc?: string; originalOf?: number; confidence: number; source: 'acr' | 'local'};
 export type MelodyMatch = {trackId: number; score: number};
 // Index des contours mélodiques (fabriqué par le lot mélodie), dans <dépôt>/data/hum/index.json.
 export type HumIndex = {version: 1; tracks: {trackId: number; title: string; artist: string; contours: number[][]}[]};
@@ -79,7 +80,7 @@ export async function transcribe(wav: Buffer, demoTranscript?: string): Promise<
 
 // --- API publique Deezer ---
 export type TrackInfo = {
-  trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; albumId?: number;
+  trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; isrc?: string; albumId?: number;
   releaseDate?: string; rank?: number; contributors?: string[]; genres?: string[]; fans?: number;
 };
 export type RelatedArtist = {artistId: number; name: string; fans?: number};
@@ -100,6 +101,7 @@ const basic = (t: any): TrackInfo => ({
   trackId: Number(t.id), title: String(t.title || ''), artist: String(t.artist?.name || ''),
   artistId: t.artist?.id ? Number(t.artist.id) : undefined, cover: t.album?.cover_medium || undefined,
   preview: typeof t.preview === 'string' && t.preview.startsWith('https://') ? t.preview : undefined,
+  isrc: typeof t.isrc === 'string' && t.isrc ? t.isrc : undefined,
   albumId: t.album?.id ? Number(t.album.id) : undefined, releaseDate: t.release_date || undefined, rank: t.rank ? Number(t.rank) : undefined,
   contributors: Array.isArray(t.contributors) ? t.contributors.map((c: any) => String(c.name)) : undefined,
 });
@@ -107,7 +109,15 @@ const basic = (t: any): TrackInfo => ({
 // Client réel, mémoïsé 10 min : les URL d'extrait (preview) expirent au bout d'environ 15 min, on les reprend avant.
 // Les échecs réseau ne sont pas gardés.
 export const DEEZER_MEMO_MS = 10 * 60 * 1000;
-export function createDeezer(get: (path: string) => Promise<any> = getJson, now: () => number = Date.now): Deezer {
+export const DEEZER_GAP_MS = 120; // au moins 120 ms entre deux appels à l'API Deezer (limite de débit)
+export function createDeezer(fetchJson: (path: string) => Promise<any> = getJson, now: () => number = Date.now, gapMs = DEEZER_GAP_MS): Deezer {
+  let nextSlot = 0;
+  const get = async (path: string) => {
+    const t = Date.now(), wait = nextSlot - t;
+    nextSlot = Math.max(t, nextSlot) + gapMs;
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    return fetchJson(path);
+  };
   const memo = new Map<string, {p: Promise<any>; at: number}>();
   const once = <T>(key: string, load: () => Promise<T>): Promise<T> => {
     const hit = memo.get(key);

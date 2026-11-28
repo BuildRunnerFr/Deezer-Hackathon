@@ -6,7 +6,7 @@ import {Readable} from 'node:stream';
 import {mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHumServe, isSpeech, isInstruction, mergeCandidates, workKey, type HumDeps} from '../src/hum/routes.ts';
+import {createHumServe, isSpeech, isInstruction, mergeCandidates, preferReference, workKey, type HumDeps} from '../src/hum/routes.ts';
 import {parseHints} from '../src/hum/refine.ts';
 import {decodeWav, encodeWav} from '../src/hum/wav.ts';
 import {createDeezer, DEEZER_MEMO_MS, type Candidate, type Deezer, type TrackInfo} from '../src/hum/contracts.ts';
@@ -292,4 +292,44 @@ test('preview : URL d’extrait fraîche dans chaque réponse, jamais écrite da
   assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/1.mp3');
   clock = DEEZER_MEMO_MS - 1; assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/1.mp3');
   clock = DEEZER_MEMO_MS; assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/2.mp3');
+});
+
+test('version de référence : une reprise peu écoutée est remplacée par l’original (Papaoutai, Stromae), avec garde-fous', async t => {
+  const {root} = fakeRoot(t);
+  const STROMAE = 69879250, COVER = 900001; // 69879250 = « Papaoutai » de Stromae chez Deezer (vérifié le 28 nov.)
+  const catalog: Record<number, TrackInfo> = {
+    [COVER]: {trackId: COVER, title: 'Papaoutai', artist: 'Popin Seal', artistId: 50, cover: 'pc', rank: 20_000, isrc: 'XX0000000001'},
+    [STROMAE]: {trackId: STROMAE, title: 'Papaoutai', artist: 'Stromae', artistId: 5, cover: 'sc', preview: 'https://cdnt-preview.dzcdn.net/papaoutai.mp3', rank: 861_563},
+    3837950551: {trackId: 3837950551, title: 'Papaoutai (Afro Soul)', artist: 'mikeeysmind', rank: 990_000},
+    1878414337: {trackId: 1878414337, title: 'Papaoutai', artist: 'The Lullabeats', rank: 571_828},
+    801: {trackId: 801, title: 'Hello', artist: 'Petit Groupe', rank: 200_000},
+    802: {trackId: 802, title: 'Hello', artist: 'Adele', rank: 900_000},
+  };
+  const searches: string[] = [];
+  const deezer: Deezer = {
+    ...fakeDeezer(),
+    async track(id) {return catalog[id] || null;},
+    async search(q) {searches.push(q); const k = workKey(q.replace(/^track:"(.*)"$/, '$1')); return Object.values(catalog).filter(x => workKey(x.title) === k);},
+  };
+  const cover = cand(COVER, 0.9, 'acr', {title: 'Papaoutai', artist: 'Popin Seal', artistId: 50, cover: 'pc'});
+  const serve = createHumServe(deps({deezer, identifyWithAcr: async () => [cover], env: {HUM_SAVE: '0'}}));
+  const {body, type} = await multipart({audio: wav(41)});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type});
+  const top = r.json.candidates[0];
+  assert.deepEqual([top.trackId, top.artist, top.artistId, top.cover, top.originalOf, top.confidence], [STROMAE, 'Stromae', 5, 'sc', COVER, 0.9]);
+  assert.ok(searches.includes('track:"papaoutai"') && searches.includes('papaoutai'));
+  // Garde-fous : ISRC confirmé, moteur local, artiste déjà le plus écouté, titre générique sans écart énorme.
+  assert.equal((await preferReference([{...cover, isrc: 'xx0000000001'}], deezer))[0].trackId, COVER);
+  assert.equal((await preferReference([{...cover, source: 'local'}], deezer))[0].trackId, COVER);
+  assert.equal((await preferReference([cand(STROMAE, 0.8, 'acr', {title: 'Papaoutai', artist: 'Stromae'})], deezer))[0].originalOf, undefined);
+  assert.equal((await preferReference([cand(801, 0.8, 'acr', {title: 'Hello', artist: 'Petit Groupe'})], deezer))[0].trackId, 801);
+  // Écart trop faible (Lullabeats 571 828 contre Stromae 861 563) : on ne touche pas.
+  assert.equal((await preferReference([cand(1878414337, 0.8, 'acr', {title: 'Papaoutai', artist: 'The Lullabeats'})], deezer))[0].trackId, 1878414337);
+});
+
+test('client Deezer : au moins 120 ms entre deux appels', async () => {
+  const at: number[] = [];
+  const client = createDeezer(async () => {at.push(Date.now()); return {data: []};});
+  await Promise.all([client.search('a'), client.search('b'), client.search('c')]);
+  assert.ok(at[1] - at[0] >= 115 && at[2] - at[1] >= 115, String(at));
 });
