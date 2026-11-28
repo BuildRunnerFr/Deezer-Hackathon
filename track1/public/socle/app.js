@@ -408,6 +408,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------------- API pour nos fonctions ----------------
+function uiNode(html) { const d = document.createElement('div'); d.innerHTML = html; const n = d.firstElementChild; requestAnimationFrame(markCurrentRows); return n; }
 const withFx = (tracks, fx, result) => { if (fx && tracks) fxQueued(tracks, fx === true ? null : fx); return result; };
 window.dz = Object.freeze({
   /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file.
@@ -444,6 +445,14 @@ window.dz = Object.freeze({
   agent: agentApi,
   fx: fxApi,
   playlists: PL.playlistsApi,
+  /** Composants du socle pour les lots. trackList(tracks, { badge?(t, i), numbered? }) rend un élément : les lignes
+   *  de titres d'une playlist en version colonne étroite (clic = lecture, cœur, menu « … », titre en cours marqué). */
+  ui: Object.freeze({
+    trackList: (tracks, opts) => uiNode(V.trackList(tracks, opts)),
+    /** playlistPreview({ title, tracks, sub?, cover?, badge?, numbered? }) : l'aperçu d'une playlist pour une colonne
+     *  (petite mosaïque, titre, nombre de titres et durée, lecture, puis la liste compacte qui défile seule). */
+    playlistPreview: (opts) => uiNode(V.playlistPreview(opts)),
+  }),
   data: D,
   audio: P.player.audio,
 });

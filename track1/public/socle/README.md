@@ -186,6 +186,19 @@ new CustomEvent('dz:playlist-on-map', { detail: { id, title, tracks } })
 
 Si la galaxie est déjà ouverte, l'événement part tout de suite. Une carte qui s'abonne plus tard (données encore en chargement) relit le dernier envoi avec `dz.playlists.lastOnMap()` (le `detail`, ou `null`).
 
+## Un aperçu de playlist prêt à poser : `dz.ui.playlistPreview` et `dz.ui.trackList`
+
+Pour montrer des titres dans une colonne (aperçu d'une playlist, résultat d'un mélange), un lot ne dessine pas ses propres lignes : il pose celles du socle.
+
+```js
+const liste = dz.ui.trackList(tracks, { badge: (t, i) => (i === 0 ? 'Départ' : ''), numbered: true });
+colonne.replaceChildren(liste);
+```
+
+`dz.ui.playlistPreview({ title, tracks, sub?, cover?, badge?, numbered? })` rend la même liste sous un petit en-tête de page playlist (mosaïque, titre, nombre de titres et durée, bouton de lecture) ; la liste y défile seule, il suffit que le conteneur du lot ait une hauteur.
+
+Ce sont les lignes du tableau d'une playlist en version étroite : pochette, titre, artiste dessous, cœur et « … » au survol, durée. Un clic joue le titre et la liste devient la file ; le titre en cours est marqué. `badge` rend un texte court (une pastille après le titre). Le lot gère le défilement de sa colonne (`overflow-y: auto` et une hauteur bornée).
+
 ## Petites animations : `dz.fx`
 
 Pour que chaque résultat se ressente. Module `js/fx.js`, styles `fx.css` (aucun style en ligne), Web Animations API, `prefers-reduced-motion` respecté (les vols deviennent des fondus courts). Toutes les fonctions renvoient une promesse résolue quand l'animation est finie. Les titres ont la forme habituelle (`{ id, title, artist, album: { md5 } | coverUrl }`).
