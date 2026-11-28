@@ -37,6 +37,25 @@ Aucun fichier du socle à modifier : la réplique charge le module à l'ouvertur
 
 Un lot présent sur toutes les pages (micro, fredonnement) exporte en plus `setup(dz)`, idempotent : le socle l'appelle au démarrage pour `/voice/socle.js` et `/hum/socle.js`. Pour en ajouter un, commentaire sur #10. Tant qu'il n'existe pas, la page affiche ce qu'elle attend. Les styles du lot vont dans ses propres fichiers (pas de `<style>` ni de `<script>` en ligne : la CSP du kit les refuse).
 
+## L'agent Deezer : le bouton en bas à droite
+
+Une pastille violette avec le cœur du logo, dont les barres s'allument une à une (« lueur », aucune ne bouge). À l'appui, un rideau d'ellipses monte du bas et suit la voix. C'est l'entrée unique des tâches vocales : le fredonnement d'abord (étape 1), puis le voyage et « C'est qui ? ».
+
+Icône de rechange, le **mémo vocal** (une onde d'ovales qui respire) : `http://localhost:3000/socle/?agent-icon=memo`, ou `dz.agent.icon('memo')`.
+
+```js
+dz.agent.on('open', () => { /* l'utilisateur a appuyé : écoute le micro */ });
+dz.agent.state('parle', 'Deezer, c’est quoi cette musique déjà ?');   // ecoute, parle, fredonne, cherche, candidats, trouve
+dz.agent.level(0.6);                 // niveau du micro à chaque image (sinon l'onde est simulée)
+dz.agent.found([t1, t2, t3]);        // trois candidats ; un clic ou dz.agent.choose(1) choisit
+dz.agent.found(track);               // révélation directe
+dz.agent.on('choose', (track) => {}); dz.agent.close();
+```
+
+Quand un titre est choisi : sa pochette apparaît en grand au centre (« Ah oui, c'est ce son ! »), il joue, puis la pochette rétrécit et part vers la galaxie (`#/galaxie`). Le socle envoie `dz:agent-found` (`detail.track`) sur `window` et appelle `map.flyTo(artistId)` : au lot carte de faire naître l'étoile.
+
+Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredonnement, recherche, trois titres du chart).
+
 ## `window.dz` : l'API de l'appli
 
 ```js
@@ -51,6 +70,7 @@ dz.on(event, fn)   // track, play, pause, time, ended, queue, like, mode, error 
 dz.menu.add({ id, label, icon, onClick(track) })   // entrée en tête du menu « … » de chaque titre
 dz.data   // getHome(), getPlaylist(id), getArtist(id), search(q), api(chemin), img(url)
 dz.audio  // l'élément <audio> (extraits de 30 s)
+dz.agent  // le bouton agent (ci-dessus)
 ```
 
 Un titre a la forme `{ id, title, artist: { id, name }, preview, album: { id, title, md5 }, duration }`. `dz.data.getArtist(id)` ou `dz.data.api('track/<id>')` le fabriquent depuis un identifiant Deezer.
