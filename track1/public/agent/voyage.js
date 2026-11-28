@@ -117,8 +117,6 @@ export function animate(plan, env = {}) {
     offs.push(() => w.removeEventListener(name, fn));
   };
 
-  call(seam(env, 'stubs')?.setPoints, tracks);
-
   // Rendu du panneau : puces, état, file.
   const panel = ensurePanel(env);
   let list = null;
