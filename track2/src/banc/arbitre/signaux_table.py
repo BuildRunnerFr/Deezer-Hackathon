@@ -92,11 +92,20 @@ def par_artiste(p, artiste_du_candidat, votes: pl.DataFrame, par_playlist: pl.Da
 
 def ajouter(decoupe: str, nom: str, dire=print) -> list[str]:
     """Ajoute la famille `signaux` à une table déjà écrite (voir le haut du module)."""
+    return table.completer(decoupe, nom, calculateur(decoupe), dire)
+
+
+def calculateur(decoupe: str):
+    """Fonction `(playlist_idx, track_idx) -> {nom: tableau}` de la famille `signaux`."""
     from banc import cache, signaux
 
     d = cache.charger().dossier
     vue = "test" if decoupe in ("test", "controles") else "validation"
-    rec = pl.read_parquet(d / "recence.parquet", columns=[f"recence_{vue}"]).to_series()
+    # Récence : la version « validation » pour TOUS les jeux. Elle est calculée sur une vue qui
+    # ne contient aucun morceau caché du test (aucune fuite), et une même fonction des deux
+    # côtés évite le décalage : avec `recence_test` pour le test, la validation adverse
+    # distinguait les tables à AUC 0,766, dont 76 % par cette seule variable (28 nov., 18h33).
+    rec = pl.read_parquet(d / "recence.parquet", columns=["recence_validation"]).to_series()
     rec = rec.to_numpy().astype(np.float32)
     annee = pl.read_parquet(d / "annee.parquet", columns=[f"annee_{vue}"]).to_series()
     annee = annee.to_numpy().astype(np.float32)
@@ -130,4 +139,4 @@ def ajouter(decoupe: str, nom: str, dire=print) -> list[str]:
         sortie |= par_artiste(p, artiste[t], votes, par_playlist)
         return sortie
 
-    return table.completer(decoupe, nom, calcul, dire)
+    return calcul

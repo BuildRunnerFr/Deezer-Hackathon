@@ -350,3 +350,11 @@ def test_signaux_recence_annee_et_votes():
     assert a["g_artiste_titre"].tolist() == [1, 0, 1, 0]  # un artiste inconnu (-1) ne compte pas
     assert a["g_type"].tolist() == [3, 3, 0, 0] and np.isnan(a["g_audio_homog"][2])
     assert variables.famille_de("g_vote") == "signaux"
+
+
+def test_poids_idcg_par_playlist():
+    etiquettes = np.array([1, 0, 1, 0, 0, 0, 1], dtype=np.float32)
+    groupes = np.array([4, 2, 1])  # 2 cachés, aucun, 1
+    w = reclasseur.poids_idcg(etiquettes, groupes)
+    deux = 1.0 + 1.0 / np.log2(3)
+    np.testing.assert_allclose(w, [deux] * 4 + [0.0, 0.0] + [1.0], rtol=1e-6)

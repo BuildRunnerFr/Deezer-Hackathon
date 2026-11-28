@@ -232,15 +232,18 @@ def test_groupes_autres_morceaux_de_l_artiste_par_popularite():
     train = [[0, 1, 4], [0, 1, 5], [0, 2, 4], [1, 4], [6, 7], [6, 7]]
     modele = Groupes(*csr(train), n_morceaux=8, groupe=groupe)
     # Requête : morceau 2 (artiste 0). Ses autres morceaux vus, du plus au moins fréquent : 0, 1.
-    # Le 3 n'est dans aucune playlist : il ne sort que si une popularité externe le porte.
+    # Le 3 n'est dans aucune playlist : il ne sort jamais, même porté par une popularité externe
+    # (en validation, un morceau absent de la vue est un morceau caché : ce serait une fuite).
     p, t, s = modele.candidats(*csr([[2]]), RG())
     assert t.tolist() == [0, 1] and s.tolist() == pytest.approx([1.0, 1.0])
-    externe = np.array([0, 0, 0, 1.0, 0, 0, 0, 0])
-    p, t, s = modele.candidats(*csr([[2]]), RG(poids_externe=0.5))
-    assert t.tolist() == [0, 1]  # sans tableau externe, le réglage est sans effet
+    externe = np.array([0, 0, 0, 1.0, 0.5, 0, 0, 0])
     modele = Groupes(*csr(train), n_morceaux=8, groupe=groupe, externe=externe)
     p, t, s = modele.candidats(*csr([[2]]), RG(poids_externe=0.5))
-    assert t.tolist() == [0, 1, 3]
+    assert t.tolist() == [0, 1]
+    # La popularité externe départage des morceaux vus : 0 et 1 sont chacun dans 3 playlists.
+    externe = np.array([0, 1.0, 0, 0, 0, 0, 0, 0])
+    modele = Groupes(*csr(train), n_morceaux=8, groupe=groupe, externe=externe)
+    assert modele.candidats(*csr([[2]]), RG(poids_externe=0.5))[1].tolist() == [1, 0]
     # top = 1 : un seul morceau par artiste (le plus fréquent), le visible reste exclu.
     assert modele.candidats(*csr([[1]]), RG(top=1))[1].tolist() == [0]
 
@@ -390,3 +393,63 @@ def test_vote_par_passage():
     )
     inegal = dict(zip(moins[1].tolist(), moins[2].tolist(), strict=True))
     assert inegal[4] == pytest.approx(0.5 * inegal[6])
+
+
+def test_groupes_ne_proposent_jamais_un_morceau_absent_de_la_vue():
+    from banc.modeles.groupes import Groupes
+    from banc.modeles.groupes import Reglages as RG
+
+    # Le morceau 3 (artiste 0) n'est dans aucune playlist : même porté par une forte
+    # popularité externe, il ne doit jamais sortir (en validation, ce serait un caché).
+    groupe = np.array([0, 0, 0, 0, 1, 1])
+    externe = np.array([0, 0, 0, 1.0, 0, 0])
+    train = [[0, 1, 4], [0, 2], [4, 5]]
+    modele = Groupes(*csr(train), n_morceaux=6, groupe=groupe, externe=externe)
+    for r in (RG(poids_externe=10.0), RG(poids_externe=10.0, beta=0.5, k_voisins=5)):
+        p, t, s = modele.candidats(*csr([[0], [4]]), r)
+        assert 3 not in t.tolist()
+        assert set(t.tolist()) <= {0, 1, 2, 4, 5}
+
+
+# ------------------------------------------------------------------ playlists sœurs
+
+
+def test_soeurs_partagent_un_morceau_rare():
+    from banc.modeles.soeurs import Reglages as RS
+    from banc.modeles.soeurs import Soeurs
+
+    # Le morceau 9 est rare (3 playlists : la requête, ligne 0, et les lignes 1 et 2) ;
+    # le 0 est un tube (dans toutes) : il ne désigne aucune sœur.
+    train = [[0, 9], [0, 9, 20, 21], [0, 9, 22], [0, 30], [0, 31], [0, 32]]
+    modele = Soeurs(*csr(train), n_morceaux=40)
+    requetes = csr([[0, 9]])
+    p, t, s = modele.candidats(*requetes, RS(pop_max=5), lignes=[0])
+    votes = dict(zip(t.tolist(), s.tolist(), strict=True))
+    assert set(votes) == {20, 21, 22}  # rien des playlists qui ne partagent que le tube
+    assert votes[20] == pytest.approx(1 / 2)  # 1 / (pop − 1), pop = 3
+    # Deux morceaux rares partagés exigés : aucune sœur ne partage 2 morceaux rares.
+    assert len(modele.candidats(*requetes, RS(min_partages=2), lignes=[0])[0]) == 0
+    # pop_max = 2 : le 9 (pop 3) n'est plus assez rare.
+    assert len(modele.candidats(*requetes, RS(pop_max=2), lignes=[0])[0]) == 0
+    q, soeur, poids, partages = modele.soeurs(*requetes, RS(), lignes=[0])
+    assert sorted(soeur.tolist()) == [1, 2] and partages.tolist() == [1, 1]
+    # Sans `lignes`, la ligne 0 (elle-même) compte comme sœur mais n'apporte rien de neuf.
+    assert set(modele.candidats(*requetes, RS())[1].tolist()) == {20, 21, 22}
+    # exp_longueur : la sœur courte (ligne 2) pèse plus que la longue (ligne 1).
+    p, t, s = modele.candidats(*requetes, RS(exp_longueur=1.0), lignes=[0])
+    votes = dict(zip(t.tolist(), s.tolist(), strict=True))
+    assert votes[22] > votes[20]
+
+
+def test_groupes_depuis_un_vote_externe():
+    from banc.modeles.groupes import Groupes
+    from banc.modeles.groupes import Reglages as RG
+
+    groupe = np.array([0, 0, 1, 1, 2, 2])
+    train = [[0, 1, 2], [0, 2, 3], [4], [1, 5]]
+    modele = Groupes(*csr(train), n_morceaux=6, groupe=groupe)
+    # Vote externe : la playlist 0 vote pour le groupe 1 (2,0) et le groupe 2 (1,0).
+    poids = sparse.csr_matrix(np.array([[0.0, 2.0, 1.0]], dtype=np.float32))
+    p, t, s = modele.depuis_poids(poids, *csr([[3]]), RG(eta=1.0))
+    # Groupe 1 : le 2 (2 playlists) vaut 2,0 ; le 3 est visible. Groupe 2 : 4 et 5 (1 playlist).
+    assert t.tolist() == [2, 4, 5] and s.tolist() == pytest.approx([2.0, 1.0, 1.0])

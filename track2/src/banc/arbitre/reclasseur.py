@@ -101,8 +101,19 @@ def etiquettes_et_groupes(chemins) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(etiquettes), np.concatenate(groupes)
 
 
-def jeu(chemins, colonnes, parametres: dict, reference=None) -> lgb.Dataset:
-    """Jeu LightGBM lu lot par lot. La somme des groupes égale le nombre de lignes (vérifié)."""
+def poids_idcg(etiquettes: np.ndarray, groupes: np.ndarray) -> np.ndarray:
+    """Poids de chaque ligne = IDCG(min(m, 50)) de sa playlist, m = nombre de morceaux cachés
+    parmi ses candidats (rapport X7 : +0,0016 avec la troncature au nombre de candidats).
+    Une playlist sans caché parmi ses candidats pèse 0 (elle n'apprend rien)."""
+    debuts = np.concatenate([[0], np.cumsum(groupes)[:-1]]).astype(np.int64)
+    m = np.add.reduceat(etiquettes, debuts) if len(groupes) else np.zeros(0)
+    idcg = np.concatenate([[0.0], np.cumsum(1.0 / np.log2(np.arange(2, 52)))])
+    return np.repeat(idcg[np.minimum(m.astype(np.int64), 50)], groupes).astype(np.float32)
+
+
+def jeu(chemins, colonnes, parametres: dict, reference=None, poids: bool = False):
+    """Jeu LightGBM lu lot par lot. La somme des groupes égale le nombre de lignes (vérifié).
+    `poids` : poids de groupe IDCG(min(m, 50)) (voir `poids_idcg`)."""
     chemins = list(chemins)
     etiquettes, groupes = etiquettes_et_groupes(chemins)
     if int(groupes.sum()) != len(etiquettes):
@@ -112,6 +123,7 @@ def jeu(chemins, colonnes, parametres: dict, reference=None) -> lgb.Dataset:
         [Lot(c, colonnes) for c in chemins],
         label=etiquettes,
         group=groupes,
+        weight=poids_idcg(etiquettes, groupes) if poids else None,
         feature_name=list(colonnes),
         categorical_feature=categories,
         params={k: parametres[k] for k in ("max_bin", "min_data_in_leaf") if k in parametres},
@@ -128,14 +140,15 @@ def entrainer(
     chemins_temoin=None,
     arret: int = 40,
     dire=print,
+    poids: bool = False,
 ) -> lgb.Booster:
     """Entraîne le reclasseur. Avec `chemins_temoin`, arrêt anticipé sur la métrique de
     LightGBM (qui n'est PAS notre score : elle ignore les morceaux cachés non candidats)."""
     parametres = dict(parametres or PARAMETRES)
-    donnees = jeu(chemins, colonnes, parametres)
+    donnees = jeu(chemins, colonnes, parametres, poids=poids)
     temoins, rappels = [], [lgb.log_evaluation(50)]
     if chemins_temoin:
-        temoins = [jeu(chemins_temoin, colonnes, parametres, reference=donnees)]
+        temoins = [jeu(chemins_temoin, colonnes, parametres, reference=donnees, poids=poids)]
         rappels.append(lgb.early_stopping(arret, verbose=False))
     booster = lgb.train(
         parametres, donnees, num_boost_round=n_tours, valid_sets=temoins, callbacks=rappels

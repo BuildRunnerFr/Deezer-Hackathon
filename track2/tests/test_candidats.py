@@ -111,3 +111,33 @@ def test_fusion_par_scores_et_par_scenario():
     assert mixte.filter(mixte["playlist_idx"] == 0)["track_idx"].to_list() == [1, 2]
     assert mixte.filter(mixte["playlist_idx"] == 1)["track_idx"].to_list() == [6, 5]
     assert mixte["rang"].to_list() == [1, 2, 1, 2]
+
+
+def test_ecriture_refusee_hors_de_la_vue(tmp_path):
+    e = _entree([[0], [0]], [[1], [2]])
+    comptes = np.array([3, 1, 0, 2])  # le morceau 2 n'est dans aucune playlist de la vue
+    with pytest.raises(candidats.HorsVue, match="1 candidats hors de la vue"):
+        candidats.ecrire(
+            "fuite",
+            "V",
+            [0, 1],
+            [1, 2],
+            [1.0, 1.0],
+            e.visibles,
+            dossier=tmp_path,
+            compte_vue=comptes,
+        )
+    assert not (tmp_path / "V" / "fuite.parquet").exists()
+    candidats.ecrire(
+        "propre",
+        "V",
+        [0, 1],
+        [1, 3],
+        [1.0, 1.0],
+        e.visibles,
+        dossier=tmp_path,
+        compte_vue=comptes,
+    )
+    table = candidats.lire("propre", "V", dossier=tmp_path)
+    assert candidats.hors_vue(table, comptes) == 0
+    assert candidats.hors_vue(candidats.normaliser([0], [9], [1.0]), comptes) == 1

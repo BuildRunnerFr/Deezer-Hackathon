@@ -41,7 +41,10 @@ def moities(notes_a, notes_b, masque) -> str:
 def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
     """Écrit la table si elle manque, et lui ajoute la famille « paires » si demandée."""
     if a.refaire or not table.lots(decoupe, nom):
-        r = table.ecrire(decoupe, a.sources, playlists, nom, plafonds=a.plafonds, **SILENCE)
+        part = a.part_negatifs if decoupe == "B" else 1.0
+        r = table.ecrire(
+            decoupe, a.sources, playlists, nom, plafonds=a.plafonds, part_negatifs=part, **SILENCE
+        )
         print(
             f"table {decoupe}/{nom} : {r['playlists']} playlists, {r['lignes']} lignes, "
             f"{r['duree_s']} s, pic {r['memoire_max_mo']} Mo"
@@ -106,7 +109,7 @@ def noter(decoupe: str, classement, e, a, melange: str | None, garder: list[str]
         f"reclasseur_{a.nom}",
         {"sources": a.sources, "tours": a.tours, "objectif": a.objectif, "paires": a.paires,
          "troncature": a.troncature, "train": f"B/{a.train_b}" if a.train_b else "V croisé",
-         "plafonds": a.plafonds},
+         "plafonds": a.plafonds, "part_negatifs": a.part_negatifs, "poids_idcg": a.poids_idcg},
         decoupe, notes, e.scenario,
     )  # fmt: skip
     np.save(suivi.dossier() / f"pred_{decoupe}_{a.nom}.npy", pred)
@@ -161,6 +164,8 @@ def main() -> None:
     )
     p.add_argument("--etiquette", default="groupe", help="nom court du groupe de scénarios")
     p.add_argument("--classements", action="store_true", help="écrire V2 et test sans les noter")
+    p.add_argument("--part-negatifs", type=float, default=1.0, help="négatifs gardés dans B")
+    p.add_argument("--poids-idcg", action="store_true", help="poids de groupe IDCG(min(m, 50))")
     p.add_argument("--attendu", default="non précisé")
     p.add_argument("--memoire", type=float, default=2.0)
     a = p.parse_args()
@@ -190,20 +195,23 @@ def main() -> None:
         with journal.Chrono() as chrono:
             if a.train_b:
                 nb = f"{a.prefixe}_pas{a.train_b}" + (f"d{a.decalage}" if a.decalage else "")
+                nb += f"_n{int(100 * a.part_negatifs)}" if a.part_negatifs < 1 else ""
                 scenarios_b = candidats.entree("B").scenario
                 choisies = np.arange(len(scenarios_b))
                 if a.scenarios:  # modèle d'un groupe de scénarios : seulement ses playlists
                     nb = f"{a.prefixe}_{a.etiquette}_pas{a.train_b}"
                     choisies = np.flatnonzero(np.isin(scenarios_b, a.scenarios))
                 preparer("B", nb, a, choisies[a.decalage :: a.train_b])
-                final = reclasseur.entrainer(table.lots("B", nb), colonnes, params, a.tours)
+                final = reclasseur.entrainer(
+                    table.lots("B", nb), colonnes, params, a.tours, poids=a.poids_idcg
+                )
                 final.save_model(str(dossier_modeles / f"{a.nom}.txt"))
                 classement = reclasseur.predire([(final, colonnes), *autres], lots_v)
             else:
                 parts, final = [], None
                 for m in (0, 1):
                     booster = reclasseur.entrainer(
-                        table.lots("V", noms[m]), colonnes, params, a.tours
+                        table.lots("V", noms[m]), colonnes, params, a.tours, poids=a.poids_idcg
                     )
                     parts.append(
                         reclasseur.predire(booster, table.lots("V", noms[1 - m]), colonnes)
@@ -212,7 +220,7 @@ def main() -> None:
         print(f"entraînement et classement de V : {chrono.duree_s:.0f} s")
         _, _, garder = noter("V", classement, e, a, a.melange, None)
         if a.depot and final is None:  # mode croisé : le modèle déposé est appris sur tout V
-            final = reclasseur.entrainer(lots_v, colonnes, params, a.tours)
+            final = reclasseur.entrainer(lots_v, colonnes, params, a.tours, poids=a.poids_idcg)
         if final is not None:
             final.save_model(str(dossier_modeles / f"{a.nom}.txt"))
             suivi.ecrire_json(

@@ -88,6 +88,7 @@ def ecrire(
     familles=None,
     dire=print,
     plafonds: dict | None = None,
+    part_negatifs: float = 1.0,
 ) -> dict:
     """Écrit la table par lots dans `RACINE/arbitre/table/<decoupe>/<nom>/lot-XXXX.parquet`.
 
@@ -112,6 +113,10 @@ def ecrire(
         lot = construire_lot(
             tables, e, sit, ctx, playlists[depart : depart + taille_lot], n_garde, familles
         )
+        if part_negatifs < 1.0 and "etiquette" in lot.columns:
+            # Tous les positifs, une part des négatifs, tirée au hasard (graine fixe par lot).
+            tirage = np.random.default_rng(20261128 + numero).random(len(lot)) < part_negatifs
+            lot = lot.filter(pl.Series((lot["etiquette"].to_numpy() == 1) | tirage))
         lot.write_parquet(sortie / f"lot-{numero:04d}.parquet", compression="zstd")
         lignes += len(lot)
         if "etiquette" in lot.columns:
@@ -131,6 +136,7 @@ def ecrire(
         "positifs": positifs,
         "n_garde": n_garde,
         "plafonds": plafonds or {},
+        "part_negatifs": part_negatifs,
         "colonnes": colonnes,
         "duree_s": round(time.perf_counter() - debut, 1),
         "memoire_max_mo": round(journal.memoire_max_mo()),
@@ -170,6 +176,11 @@ def completer(decoupe: str, nom: str, calcul, dire=print) -> list[str]:
 
 def ajouter_paires(decoupe: str, nom: str, n_fils: int = 8, dire=print) -> list[str]:
     """Ajoute la famille `paires` (candidat face à chaque morceau visible) à une table."""
+    return completer(decoupe, nom, calculateur_paires(decoupe, n_fils), dire)
+
+
+def calculateur_paires(decoupe: str, n_fils: int = 8):
+    """Fonction `(playlist_idx, track_idx) -> {nom: tableau}` de la famille `paires`."""
     from banc.arbitre import paires
 
     e = candidats.entree(decoupe)
@@ -184,7 +195,7 @@ def ajouter_paires(decoupe: str, nom: str, n_fils: int = 8, dire=print) -> list[
             p, t, e.visibles_indptr, e.visibles_indices, vue.indptr, vue.indices, inverse, n_fils
         )
 
-    return completer(decoupe, nom, calcul, dire)
+    return calcul
 
 
 FORMES_TITRE = ("serree", "eparpillee", "sans_signal", "moyenne", "petite", "inconnue")
