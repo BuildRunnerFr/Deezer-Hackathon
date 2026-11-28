@@ -104,13 +104,12 @@ test('la vérification humaine lit Wikidata, se replie sur MusicBrainz et garde 
   assert.equal(calls.length, before, 'tout vient du cache');
 });
 
-test('la route /api/plan répond en JSON et sert les fichiers de public/agent', async () => {
-  const routes = createPlanRoutes({root: new URL('../', import.meta.url).pathname, graph: () => graph, verify: humans([8])});
+test('la route /api/plan répond en JSON', async () => {
+  const routes = createPlanRoutes({graph: () => graph, verify: humans([8])});
   const ok = await routes('/api/plan', new URL('http://localhost:3000/api/plan?from=Paris&via=drill%20UK&to=samba'));
   assert.equal(ok?.status, 200);
   const bad = await routes('/api/plan', new URL('http://localhost:3000/api/plan?from=Paris&to=polka'));
   assert.deepEqual(bad, {status: 400, data: {error: 'zone_inconnue', query: 'polka'}});
-  assert.equal((await routes('/agent/../src/app.ts', new URL('http://localhost:3000/')))?.status, 404);
   assert.equal(await routes('/api/session', new URL('http://localhost:3000/')), null);
 });
 

@@ -1,6 +1,6 @@
 // La galaxie d'artistes vue comme un graphe : chaque artiste est un nœud, chaque lien « artistes similaires » de Deezer une arête.
 // La carte vient de data/map.json (produite par le lot carte, jamais commitée : données Deezer).
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 
@@ -32,7 +32,8 @@ export function buildGraph(data: MapData): Graph {
 }
 
 export const dataDir = () => process.env.DATA_DIR || fileURLToPath(new URL('../../../data/', import.meta.url));
-export const mapPath = () => process.env.MAP_PATH || join(dataDir(), 'map.json');
+// La carte du lot carte (data/map/map.json) d'abord, sinon l'ancienne copie des maquettes (data/map.json).
+export const mapPath = () => process.env.MAP_PATH || [join(dataDir(), 'map', 'map.json'), join(dataDir(), 'map.json')].find((p) => existsSync(p)) || join(dataDir(), 'map', 'map.json');
 
 let cached: {path: string; graph: Graph} | undefined;
 // Lecture paresseuse, une fois par chemin. Lève une erreur si la carte manque.
