@@ -1,15 +1,22 @@
 // Le mix vu du navigateur, partagé par la salle (room.js) et la soirée scénarisée (soiree.js).
 // Les ponts : trackMix par paire de voisins, demandé avec la session Deezer pour les paires que le serveur n'a pas
 // encore en cache. Sans session, le serveur rejoue son cache, ou repasse à la carte et aux similaires.
-import {deezerMixes} from '/room/player.js';
 
 export const MIX_TIMEOUT = 5000; // trackMix ne doit pas retarder le mix plus de 5 s
 
+/** trackMix demandé par le navigateur (session Deezer de la page) : player.js n'est chargé que si l'on s'en sert. */
+async function browserMixes(pairs) {
+  const {deezerMixes} = await import('/room/player.js');
+  return deezerMixes(pairs);
+}
+
 /**
- * @param {{waitFor?: () => Promise<unknown>, timeoutMs?: number}} [options]
+ * @param {{waitFor?: () => Promise<unknown>, timeoutMs?: number, browserMix?: () => boolean}} [options]
  *   waitFor : ce qu'il faut attendre avant de demander les paires (la session Deezer, sans quoi trackMix serait sauté).
+ *   browserMix : faut-il demander trackMix depuis le navigateur pour les paires sans cache (oui par défaut) ;
+ *   non quand le serveur a reçu le jeton de l'équipe et appelle trackMix lui-même.
  */
-export function createMixClient({waitFor = async () => {}, timeoutMs = MIX_TIMEOUT} = {}) {
+export function createMixClient({waitFor = async () => {}, timeoutMs = MIX_TIMEOUT, browserMix = () => true} = {}) {
   let version = 0;
   let controller = null;
 
@@ -38,8 +45,10 @@ export function createMixClient({waitFor = async () => {}, timeoutMs = MIX_TIMEO
       if (stale()) return null;
       const pairs = await post('/room/api/pairs', {members, seeds}).then((r) => r.json()).then((d) => (Array.isArray(d.pairs) ? d.pairs : [])).catch(() => []);
       if (stale()) return null;
-      const wanted = pairs.filter((p) => !p.cached);
-      const deezerMix = await Promise.race([deezerMixes(wanted), new Promise((resolve) => setTimeout(() => resolve([]), timeoutMs))]);
+      const wanted = browserMix() ? pairs.filter((p) => !p.cached) : [];
+      const deezerMix = wanted.length
+        ? await Promise.race([browserMixes(wanted).catch(() => []), new Promise((resolve) => setTimeout(() => resolve([]), timeoutMs))])
+        : [];
       if (stale()) return null;
       const tuning = {...(words.length ? {words} : {}), ...(removed.length ? {removed} : {})};
       const response = await post('/room/api/mix', {members, seeds, deezerMix, ...tuning});

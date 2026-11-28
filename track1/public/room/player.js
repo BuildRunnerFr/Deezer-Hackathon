@@ -60,6 +60,16 @@ function loadSdk() {
 // trackMix (GraphQL) par paire de membres : Deezer calcule un mix à partir des sons des deux, ce qui fait les ponts.
 // Demande la session Deezer du navigateur. Sans connexion, renvoie une liste vide : le serveur rejoue son cache,
 // ou repasse à la carte et aux similaires. `pairs` : [{key, seedIds}] venus de POST /room/api/pairs.
+/** Charge la session Deezer de la page si personne ne l'a fait (la soirée du socle n'a pas de lecteur à elle). */
+export async function ensureSession() {
+  if (session) return session;
+  try {
+    const response = await originalFetch('/api/session', {credentials: 'same-origin'});
+    if (response.ok) session = await response.json();
+  } catch { session = null; }
+  return session;
+}
+
 export async function deezerMixes(pairs, limit = 40) {
   if (!session?.authenticated || !pairs.length) return [];
   const one = async ({key, seedIds}) => {

@@ -1,0 +1,91 @@
+/* La soirée dans la réplique Deezer (#/soiree). Chargé par /room/socle.js au montage, retiré au démontage.
+   Préfixe sx- pour ne heurter aucune classe du socle. Couleurs du kit (brand/kit/tokens.css), police du socle. */
+
+.sx-page {
+  --sx-purple: #A238FF; --sx-purple-300: #D09AFF; --sx-orange: #FF673D; --sx-bg: #0A090D;
+  --sx-surface: #141218; --sx-surface-2: #1C1922; --sx-line: rgba(255, 255, 255, 0.10); --sx-mute: rgba(255, 255, 255, 0.60);
+  position: absolute; left: 0; right: 0; top: var(--sx-top, 80px); bottom: 0; overflow: hidden;
+  background: var(--sx-bg); color: #fff; font: inherit;
+}
+.sx-page *, .sx-page *::before, .sx-page *::after { box-sizing: border-box; }
+.sx-page button { font: inherit; color: inherit; }
+.sx-page [hidden] { display: none !important; }
+.sx-map { position: absolute; inset: 0; }
+
+.sx-reset { position: absolute; top: 16px; right: 24px; z-index: 3; border: 0; border-radius: 999px; padding: 8px 14px; background: rgba(0, 0, 0, 0.55); color: var(--sx-mute); font-size: 0.85rem; font-weight: 600; cursor: pointer; box-shadow: inset 0 0 0 1px var(--sx-line); }
+.sx-reset:hover { color: #fff; background: rgba(0, 0, 0, 0.8); }
+.sx-reset.is-armed { color: var(--sx-orange); box-shadow: inset 0 0 0 1.5px var(--sx-orange); }
+
+/* Le bas de page : la ligne, la barre, la rangée. Un voile sombre garde le texte lisible sur la galaxie. */
+.sx-dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 120px 32px 16px; background: linear-gradient(to top, rgba(10, 9, 13, 0.97) 0%, rgba(10, 9, 13, 0.88) 50%, rgba(10, 9, 13, 0) 100%); pointer-events: none; }
+.sx-dock > * { pointer-events: auto; }
+
+.sx-line { margin: 0; max-width: min(900px, 100%); display: inline-flex; align-items: center; gap: 10px; padding: 7px 16px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); font-size: 1rem; font-weight: 500; color: rgba(255, 255, 255, 0.88); white-space: nowrap; overflow: hidden; }
+.sx-line__text { overflow: hidden; text-overflow: ellipsis; }
+.sx-line__beat { display: none; }
+.sx-line[data-kind="mixing"] { color: var(--sx-purple-300); }
+.sx-line[data-kind="mixing"] .sx-line__beat { display: inline-flex; height: 16px; gap: 3px; }
+.sx-line__beat i { width: 3px; }
+.sx-line[data-kind="error"] { color: var(--sx-orange); }
+
+/* La barre : le tour, puis le champ. Son liseré prend la couleur du pote dont c'est le tour. */
+.sx-bar { position: relative; width: min(880px, 100%); display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 8px; border-radius: 999px; background: rgba(28, 25, 34, 0.96); box-shadow: 0 0 0 1.5px var(--friend, var(--sx-purple)), 0 16px 40px rgba(0, 0, 0, 0.55); }
+.sx-friends { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.sx-friend { display: inline-flex; align-items: center; gap: 8px; border: 0; padding: 0; background: transparent; border-radius: 999px; cursor: pointer; }
+.sx-friend__dot { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--friend); color: #000; font-weight: 800; font-size: 0.9rem; opacity: 0.75; transition: opacity 180ms, transform 180ms; }
+.sx-friend:hover .sx-friend__dot { opacity: 1; }
+.sx-friend.is-turn { background: rgba(255, 255, 255, 0.08); padding-right: 14px; }
+.sx-friend.is-turn .sx-friend__dot { width: 36px; height: 36px; opacity: 1; }
+.sx-friend__name { font-weight: 700; font-size: 1rem; white-space: nowrap; }
+.sx-add { width: 32px; height: 32px; border-radius: 50%; border: 1.5px dashed rgba(255, 255, 255, 0.35); background: transparent; color: rgba(255, 255, 255, 0.8); font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.sx-add:hover, .sx-add.is-on { border-style: solid; border-color: #fff; color: #fff; }
+.sx-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); }
+.sx-field__icon { width: 18px; height: 18px; color: var(--sx-mute); flex-shrink: 0; }
+.sx-input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: #fff; font: inherit; font-size: 1.05rem; font-weight: 500; }
+.sx-input::placeholder { color: rgba(255, 255, 255, 0.45); }
+
+/* Les résultats s'ouvrent au-dessus de la barre */
+.sx-pop { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); display: grid; gap: 2px; padding: 8px; border-radius: 18px; background: var(--sx-surface-2); box-shadow: 0 0 0 1px var(--sx-line), 0 24px 60px rgba(0, 0, 0, 0.7); max-height: 60vh; overflow-y: auto; }
+.sx-result { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 6px 10px 6px 6px; border: 0; border-radius: 12px; background: transparent; text-align: left; cursor: pointer; }
+.sx-result:hover:not(:disabled), .sx-result.is-active { background: rgba(255, 255, 255, 0.08); }
+.sx-result:disabled { opacity: 0.45; cursor: default; }
+.sx-result__cover { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; background: var(--sx-surface); display: block; }
+.sx-result__text { display: flex; flex-direction: column; min-width: 0; }
+.sx-result__title { font-weight: 700; font-size: 0.98rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sx-result__artist { font-size: 0.86rem; color: var(--sx-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sx-result__add { font-size: 0.8rem; font-weight: 700; padding: 6px 12px; border-radius: 999px; background: var(--sx-purple); }
+.sx-result:disabled .sx-result__add { background: transparent; color: var(--sx-mute); }
+.sx-result--word { grid-template-columns: 44px minmax(0, 1fr); }
+.sx-word-glyph { width: 44px; height: 44px; border-radius: 6px; display: grid; place-items: center; background: var(--sx-purple); font-weight: 800; }
+.sx-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 6px 4px; margin-top: 4px; border-top: 1px solid var(--sx-line); }
+.sx-chips__label { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sx-purple-300); margin-right: 4px; }
+.sx-chip { border: 1.5px solid var(--sx-purple); border-radius: 999px; padding: 6px 12px; background: rgba(0, 0, 0, 0.4); font-weight: 700; font-size: 0.88rem; cursor: pointer; }
+.sx-chip:hover:not(:disabled) { background: var(--sx-purple); }
+.sx-chip:disabled { opacity: 0.4; cursor: default; }
+.sx-pop__msg { margin: 0; padding: 8px 10px; font-size: 0.92rem; color: var(--sx-mute); }
+
+/* La rangée des pochettes, dans l'ordre d'écoute : on voit les transitions */
+.sx-row { display: flex; align-items: center; gap: 12px; max-width: 100%; min-height: 92px; overflow-x: auto; scrollbar-width: none; padding: 12px 8px 10px; justify-content: safe center; }
+.sx-row::-webkit-scrollbar { display: none; }
+.sx-row__empty { margin: 0; color: var(--sx-mute); font-size: 0.95rem; }
+.sx-cover { position: relative; flex: none; }
+.sx-cover__btn { display: block; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--sx-surface); cursor: pointer; opacity: 0.62; transition: opacity 200ms, transform 260ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 200ms; }
+.sx-cover__btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sx-cover__btn:hover { opacity: 1; }
+/* Un son de pote : bordé de sa couleur */
+.sx-cover.is-seed .sx-cover__btn { opacity: 0.9; box-shadow: 0 0 0 3px var(--c1); }
+/* Un pont : un fin dégradé entre les deux couleurs qu'il relie */
+.sx-cover.is-bridge::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -8px; height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--c1), var(--c2)); opacity: 0.9; }
+/* Le titre en cours s'allume */
+.sx-cover.is-current .sx-cover__btn { opacity: 1; transform: translateY(-6px) scale(1.18); box-shadow: 0 0 0 2px #fff, 0 12px 30px rgba(0, 0, 0, 0.7); }
+.sx-cover.is-current.is-seed .sx-cover__btn { box-shadow: 0 0 0 3px var(--c1), 0 0 26px var(--c1); }
+.sx-cover.is-current { margin: 0 8px; }
+.sx-x { width: 20px; height: 20px; border: 0; border-radius: 50%; padding: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.85); color: rgba(255, 255, 255, 0.85); font-size: 14px; line-height: 1; cursor: pointer; }
+.sx-x:hover { background: var(--sx-orange); color: #000; }
+.sx-cover__x { position: absolute; top: -7px; right: -7px; opacity: 0; transition: opacity 150ms; }
+.sx-cover:hover .sx-cover__x, .sx-cover__x:focus-visible { opacity: 1; }
+.sx-wordtag { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px 0 14px; border-radius: 999px; border: 1.5px solid var(--friend); background: rgba(0, 0, 0, 0.6); font-weight: 700; font-size: 0.9rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sx-cover__btn { transition: none; }
+}
