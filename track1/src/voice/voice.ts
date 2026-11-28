@@ -30,6 +30,8 @@ export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes:
 
 export type VoiceOptions = {
   gradium?: Gradium; // absent : pas de clé, seules les phrases déjà en cache se jouent
+  /** Voix personnalisée du compte Gradium (GRADIUM_VOICE_ID) : elle devient la voix par défaut, sous le nom « maison ». */
+  customVoiceId?: string;
   fiches?: {fiche(artistId: string): Promise<Fiche | null>};
   brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>}; // absent : pas de clé de modèle
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
@@ -75,6 +77,10 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   const root = options.root || fileURLToPath(new URL('../../', import.meta.url));
   const log = options.log || (() => {});
   const pending = new Map<string, Promise<Buffer>>(); // une même phrase demandée deux fois ne coûte qu'un appel
+  // Un identifiant de voix Gradium fait 16 caractères alphanumériques ; autre chose est ignoré.
+  const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
+  const voices: Record<string, string> = custom ? {maison: custom, ...VOICES} : VOICES;
+  const defaultVoice = custom ? 'maison' : DEFAULT_VOICE;
 
   async function speech(text: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
     const key = cacheKey(voiceId, text);
@@ -112,7 +118,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           res.setHeader('Permissions-Policy', 'microphone=(self)');
           return res.end(await readFile(join(root, page[0])));
         }
-        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: DEFAULT_VOICE, voices: Object.keys(VOICES)});
+        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: defaultVoice, voices: Object.keys(voices)});
         const match = /^\/api\/fiche\/(\d{1,12})$/.exec(path);
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
@@ -131,8 +137,8 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         try { body = JSON.parse((await readBody(req, LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
         const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
         if (!text || text.length > LIMITS.textLength) throw new HttpError(400, 'invalid_text');
-        const voiceName = body.voice === undefined ? DEFAULT_VOICE : body.voice;
-        const voiceId = typeof voiceName === 'string' && Object.hasOwn(VOICES, voiceName) ? VOICES[voiceName] : '';
+        const voiceName = body.voice === undefined ? defaultVoice : body.voice;
+        const voiceId = typeof voiceName === 'string' && Object.hasOwn(voices, voiceName) ? voices[voiceName] : '';
         if (!voiceId) throw new HttpError(400, 'invalid_voice');
         const {audio, cached} = await speech(text, voiceId);
         res.statusCode = 200;
@@ -197,6 +203,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   try { const table = JSON.parse(await readFile(join(data, 'styles', 'styles-par-pays.json'), 'utf8')); if (Array.isArray(table?.places)) places = table.places; } catch { /* pas de table sur ce poste */ }
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
+    customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
     fiches,
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never,

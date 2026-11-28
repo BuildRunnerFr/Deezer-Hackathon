@@ -289,3 +289,15 @@ test('les noms propres écorchés par la transcription sont remis d\'aplomb', ()
   assert.equal(fixHeard('je pars de Paris'), 'je pars de Paris');
   assert.equal(parseTranscript('{"type":"text","text":"San","start_s":0}\n{"type":"end_text","stop_s":0.2}\n{"type":"text","text":"Paolo.","start_s":0.2}\n{"type":"end_text","stop_s":0.5}').text, 'São Paulo.');
 });
+
+test('une voix personnalisée du compte devient la voix par défaut, sous le nom « maison »', async t => {
+  const {gradium, calls} = fakeGradium();
+  const {call, json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
+  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: true, brain: false, voice: 'maison', voices: ['maison', ...Object.keys(VOICES)]});
+  await json('/api/voice/say', {text: 'Bonjour.'});
+  await json('/api/voice/say', {text: 'Bonjour.', voice: 'clemence'});
+  assert.deepEqual(calls.tts.map(c => c[1]), ['n6qqLsKXtw4XbktZ', VOICES.clemence]);
+  // Un identifiant farfelu est ignoré : on retombe sur la voix du catalogue.
+  const plain = await serve(createVoice({gradium, customVoiceId: '../etc/passwd'}), t);
+  assert.equal(JSON.parse((await plain.call('GET', '/api/voice/status')).body.toString()).voice, 'clemence');
+});
