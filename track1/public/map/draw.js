@@ -951,7 +951,7 @@ export function createRenderer(o) {
       });
       c.setTransform(dpr, 0, 0, dpr, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     }
-    if (!(scene.perso && scene.perso.kind === 'C')) drawSongStar(c, scene, view, now);
+    if (!(scene.perso && (scene.perso.kind === 'C' || scene.perso.kind === 'D'))) drawSongStar(c, scene, view, now);
   }
 
   /** Charge en avance les pochettes d'une vue future (destination d'un vol). */
