@@ -39,12 +39,13 @@ export type Listening = {
  * Prépare le vivier : centre les vecteurs des titres sur leur moyenne, et ramène le cosinus de chaque mot avec
  * chaque titre (sur les vecteurs bruts, comme la maquette) en score z sur le vivier.
  */
-export function buildListening(tracks: Map<number, number[]>, words: Map<string, number[]>): Listening {
+export function buildListening(tracks: Map<number, number[]>, words: Map<string, number[]>, center?: number[]): Listening {
   const ids = [...tracks.keys()];
   const dim = ids.length ? tracks.get(ids[0])!.length : 0;
   const same = ids.filter((id) => tracks.get(id)!.length === dim);
-  const mean = new Array(dim).fill(0);
-  for (const id of same) tracks.get(id)!.forEach((v, i) => (mean[i] += v / same.length));
+  // Le centre : la moyenne des titres, ou celui que l'appelant donne (l'alchimie équilibre ses voisinages).
+  const mean = center?.length === dim ? center : new Array(dim).fill(0);
+  if (mean !== center) for (const id of same) tracks.get(id)!.forEach((v, i) => (mean[i] += v / same.length));
   const centered = new Map<number, number[]>();
   // Moins de deux titres : le centrage effacerait tout, on garde les vecteurs bruts.
   for (const id of same) centered.set(id, normalize(same.length >= 2 ? tracks.get(id)!.map((v, i) => v - mean[i]) : tracks.get(id)!));
@@ -65,6 +66,7 @@ export type RankContext = {
   removedIds: number[]; // les titres retirés par la salle
   words: string[]; // les mots de la salle, chacun une fois (deux personnes qui mettent « cuivres » ne doublent pas le poids)
   wordWeight?: number; // μ, WORD_WEIGHT par défaut (les essais de réglage le font varier)
+  rankWeight?: number; // poids du rang, RANK_WEIGHT par défaut (0 pour un vivier sans ordre, l'alchimie)
 };
 
 /** Le score d'un candidat de rang `rank` parmi `n`, ou null s'il n'a pas de vecteur. */
@@ -76,7 +78,7 @@ export function scoreCandidate(l: Listening, id: number, rank: number, n: number
   const removed = ctx.removedIds.map((r) => l.vector(r)).filter((x) => x !== undefined);
   if (removed.length) score -= REMOVED_WEIGHT * Math.max(...removed.map((x) => dot(v, x)));
   for (const w of ctx.words) score += (ctx.wordWeight ?? WORD_WEIGHT) * (l.wordZ(w, id) ?? 0);
-  return score + RANK_WEIGHT * (1 - rank / Math.max(1, n - 1));
+  return score + (ctx.rankWeight ?? RANK_WEIGHT) * (1 - rank / Math.max(1, n - 1));
 }
 
 /**

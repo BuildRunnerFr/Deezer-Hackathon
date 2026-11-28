@@ -1,0 +1,411 @@
+// Le creuset de la soirée (maquette 6, « l'alchimie ») : chaque pote glisse un son, la salle peut en retirer un
+// (« − moins ») et ajouter un mot (« + cuivres ») ; le mélange se recompose à l'oreille, avec les embeddings CLAP.
+//
+// 1. Le vivier (les candidats) :
+//    - trackMix sur TOUS les ingrédients à la fois (clé = identifiants triés, même cache que les paires,
+//      data/room/trackmix.json) : envoyé par la page, en cache, ou demandé par le serveur avec le jeton de l'équipe ;
+//    - toujours, pour marcher sans session : les titres phares des artistes similaires de chaque ingrédient et de
+//      chaque retiré (API publique, catalogue en cache) ; un artiste sans similaire (MC Menor JP) prend sa radio ;
+//    - plus tard, les voisins du dataset (lot #14) par l'interface NeighborIndex, sans rien changer d'autre.
+// 2. Le score, celui de kickoff/maquettes/remotion/scripts/alchemy.mjs, sur les vecteurs CLAP centrés sur la moyenne
+//    du vivier (tuning.ts) : moyenne des proximités avec les sons de chaque pote − 0,7 × proximité avec le retiré le
+//    plus proche + μ × somme des scores z des mots. Chaque proximité est ramenée en score z sur les candidats, comme le
+//    mot dans la maquette : sans cela, un pote dont le son tombe au centre du vivier ne pèse rien. Un titre par
+//    artiste ; ni ingrédient, ni retiré, ni artiste d'un retiré ou d'un ingrédient (comme la maquette : le mélange fait
+//    découvrir). Choix un par un, avec un bonus pour le pote le moins servi : le mélange doit plaire à tout le monde.
+// 3. Les étiquettes : la part de chaque pote (shareA de prepare-demo6.mjs, généralisé à N potes), ou le mot qui a fait
+//    monter le titre (« cuivres ++ » au-dessus de z = 1,5, « cuivres + » au-dessus de 0,3).
+// Sans vecteurs (CLAP éteint, ou trop lent : 25 s au plus), le mélange suit l'ordre du vivier (« deezer-order ») et
+// les phrases ne prétendent aucune écoute.
+import type {AlchemyItem, AlchemyResponse, AlchemyTag, AudioSpace, Catalog, Member, Seed, Track} from './types.ts';
+import type {JsonStore} from './store.ts';
+import type {Team} from './team.ts';
+import type {TunedWord} from './pairs.ts';
+import {REMOVED_WEIGHT, buildListening, dot, type Listening} from './tuning.ts';
+import {askedSentence, normalize} from './words.ts';
+
+export const ALCHEMY = {
+  size: 6,
+  related: 10, // artistes similaires par ingrédient ou retiré
+  perArtist: 3, // titres phares par artiste similaire
+  radio: 15, // titres de la radio pour un artiste sans similaire
+  mixLimit: 40, // titres de trackMix gardés
+  /**
+   * Réglages du 28 nov., sur MC Menor JP (Moi) + Stan Getz (Bia) + Central Cee (Caio) puis « cuivres » de Bia
+   * (vivier réel sans session, ~100 titres, vecteurs CLAP). Les termes du score sont en scores z sur les candidats
+   * (voir byEar) : sur des cosinus bruts, le jazz de Bia, au centre de ce vivier, n'avait aucun titre.
+   * μ (le mot) : à 0,25, « cuivres » ne fait entrer aucun titre ; à 0,5, deux titres de plus portent « cuivres »
+   * (Dizzy Gillespie entre, un remix de funk passe « cuivres + ») et le funk et la drill gardent trois titres ; à 0,7,
+   * le résultat est le même, sans gain visible.
+   */
+  wordWeight: 0.5,
+  /** Équité : bonus = poids × score z du titre pour le pote le moins servi. À 0,4, Bia a son titre dès qu'elle arrive. */
+  fairWeight: 0.4,
+  budgetMs: 25_000, // au-delà, on rend l'ordre du vivier plutôt que de bloquer
+  levelTwo: 1.5, // score z du mot au-dessus duquel le titre est « cuivres ++ »
+  levelOne: 0.3,
+};
+
+/**
+ * Couture pour les embeddings du dataset (lot #14, branche origin/lot/embeddings, module track1/src/embeddings) :
+ * les plus proches voisins d'un ensemble de titres. Branché, il ajoute ses titres au vivier ; le score reste CLAP.
+ */
+export type NeighborIndex = {neighbors(trackIds: number[], k: number): Promise<{trackId: number; score: number}[]>};
+
+export type AlchemyInput = {
+  members: Member[];
+  seeds: Seed[]; // les ingrédients, dans l'ordre d'ajout
+  minus: Seed[];
+  words: TunedWord[];
+  deezerMix?: number[]; // trackMix de tous les ingrédients, envoyé par la page
+  size?: number;
+};
+
+export type AlchemyDeps = {
+  catalog: Catalog;
+  mixes: JsonStore; // data/room/trackmix.json
+  space?: AudioSpace;
+  team?: Team;
+  neighbors?: NeighborIndex;
+  log?: (message: string, error?: unknown) => void;
+  budgetMs?: number;
+  wordWeight?: number; // essais de réglage
+  fairWeight?: number;
+  now?: () => number;
+};
+
+/** D'où vient un candidat du vivier : le trackMix de tous, les similaires d'un ingrédient, ou les voisins du dataset. */
+type Origin = {kind: 'mix'} | {kind: 'near'; seed: Track} | {kind: 'dataset'};
+
+export type Alchemy = {
+  run(input: AlchemyInput): Promise<AlchemyResponse>;
+  /** Préchauffe le vivier d'un son seul (catalogue et vecteurs), en arrière-plan. */
+  warm(track: Track): void;
+};
+
+export const mixKey = (ids: number[]) => [...new Set(ids)].sort((a, b) => a - b).join(',');
+
+export function createAlchemy(deps: AlchemyDeps): Alchemy {
+  const {catalog, mixes, space, team} = deps;
+  const log = deps.log ?? (() => {});
+  const now = deps.now ?? Date.now;
+  const budgetMs = deps.budgetMs ?? ALCHEMY.budgetMs;
+  const warmed = new Set<number>();
+
+  /** Les candidats autour d'un son : titres phares de ses artistes similaires, ou sa radio s'il n'en a pas. */
+  async function around(seed: Track): Promise<Track[]> {
+    const related = (await catalog.relatedArtists(seed.artist.id).catch(() => [])).slice(0, ALCHEMY.related);
+    if (related.length) {
+      const tops = await Promise.all(related.map((a) => catalog.topTracks(a.id).catch(() => [] as Track[])));
+      return tops.flatMap((list, i) => list.filter((t) => t.artist.id === related[i].id).slice(0, ALCHEMY.perArtist));
+    }
+    const radio = catalog.artistRadio ? await catalog.artistRadio(seed.artist.id).catch(() => [] as Track[]) : [];
+    if (radio.length) return radio.slice(0, ALCHEMY.radio);
+    return (await catalog.topTracks(seed.artist.id).catch(() => [] as Track[])).slice(0, ALCHEMY.perArtist);
+  }
+
+  /** trackMix de tous les ingrédients : la page, le cache, ou le serveur avec le jeton. Jamais rien de faux en cache. */
+  async function deezerMixOf(seedIds: number[], fromPage?: number[]): Promise<number[]> {
+    if (!seedIds.length) return [];
+    const key = mixKey(seedIds);
+    if (fromPage?.length) mixes.set(key, fromPage.slice(0, 60));
+    const cached = mixes.get(key);
+    if (Array.isArray(cached) && cached.length) return (cached as number[]).slice(0, ALCHEMY.mixLimit);
+    if (team?.status().connected) {
+      const ids = await team.trackMix(seedIds);
+      if (ids?.length) { mixes.set(key, ids.slice(0, 60)); return ids.slice(0, ALCHEMY.mixLimit); }
+    }
+    return [];
+  }
+
+  async function buildPool(input: AlchemyInput) {
+    const ingredients = input.seeds.map((s) => s.track);
+    const minus = input.minus.map((s) => s.track);
+    const excludedIds = new Set([...ingredients, ...minus].map((t) => t.id));
+    const excludedArtists = new Set([...ingredients, ...minus].map((t) => t.artist.id));
+    // Deezer a parfois deux fiches pour un même artiste (« MC Menor JP » : 286253401 et 114234722) : le nom compte aussi.
+    const excludedNames = new Set([...ingredients, ...minus].map((t) => normalize(t.artist.name)));
+    const origin = new Map<number, Origin>();
+    const pool: Track[] = [];
+    const add = (t: Track | null, o: Origin) => {
+      if (!t || excludedIds.has(t.id) || excludedArtists.has(t.artist.id) || excludedNames.has(normalize(t.artist.name)) || origin.has(t.id)) return;
+      origin.set(t.id, o);
+      pool.push(t);
+    };
+    const mixIds = await deezerMixOf(ingredients.map((t) => t.id), input.deezerMix);
+    const [mixTracks, near, dataset] = await Promise.all([
+      Promise.all(mixIds.map((id) => catalog.track(id).catch(() => null))),
+      Promise.all([...ingredients, ...minus].map((t) => around(t))),
+      deps.neighbors ? deps.neighbors.neighbors(ingredients.map((t) => t.id), 30).catch(() => []) : Promise.resolve([]),
+    ]);
+    for (const t of mixTracks) add(t, {kind: 'mix'});
+    // Les similaires des ingrédients à tour de rôle (l'ordre du vivier sert sans écoute) ; ceux des retirés servent
+    // seulement à l'écoute : ce sont des candidats comme les autres, que le score éloigne.
+    const nearIngredients = near.slice(0, ingredients.length);
+    for (let i = 0; i < Math.max(0, ...nearIngredients.map((l) => l.length)); i++) nearIngredients.forEach((list, k) => add(list[i] ?? null, {kind: 'near', seed: ingredients[k]}));
+    near.slice(ingredients.length).forEach((list, k) => list.forEach((t) => add(t, {kind: 'near', seed: minus[k]})));
+    for (const n of dataset) add(await catalog.track(n.trackId).catch(() => null), {kind: 'dataset'});
+    return {pool, origin, ingredients, minus, fromMix: mixIds.length > 0};
+  }
+
+  async function run(input: AlchemyInput): Promise<AlchemyResponse> {
+    const start = now();
+    const size = Math.max(1, Math.min(12, input.size ?? ALCHEMY.size));
+    const wordIds = [...new Map(input.words.map((w) => [w.def.id, w.def])).values()];
+    const recipe = recipeOf(input);
+    const tuning = {words: wordIds.map((d) => d.id), removed: input.minus.length, applied: false};
+    if (!input.seeds.length) {
+      return {items: [], recipe, summary: 'Glissez un son dans le creuset : le mélange se composera pour plaire à tout le monde.', source: 'deezer-order', tuning};
+    }
+    for (const s of [...input.seeds, ...input.minus]) warm(s.track); // le prochain geste profitera de ce vivier
+    const {pool, origin, ingredients, minus, fromMix} = await buildPool(input);
+    const groups = groupsOf(input);
+
+    // L'écoute : les vecteurs du vivier, dans le temps qui reste.
+    let listening: Listening | null = null;
+    if (space) {
+      const left = budgetMs - (now() - start);
+      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
+      const wordVectors = new Map<string, number[]>();
+      for (const d of wordIds) {
+        const v = await space.word(d).catch(() => null);
+        if (v) wordVectors.set(d.id, v);
+      }
+      listening = buildListening(vectors, wordVectors, balancedCenter(vectors, pool, origin));
+    }
+    const l = listening;
+    const vectored = l ? pool.filter((t) => l.vector(t.id)) : [];
+    const applied = Boolean(l && ingredients.every((t) => l.vector(t.id)) && minus.every((t) => l.vector(t.id))
+      && wordIds.every((d) => l.words.includes(d.id)) && vectored.length >= size);
+    tuning.applied = applied;
+
+    const items = applied ? byEar(vectored, l!, input, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight) : byOrder(pool, origin, groups, size);
+    // Le geste suivant est souvent « retirer un de ces titres » : on préchauffe leurs voisinages en arrière-plan.
+    for (const it of items) warm(it.track);
+    return {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, l), source: applied ? 'clap' : 'deezer-order', tuning};
+  }
+
+  function warm(track: Track) {
+    if (!space || warmed.has(track.id)) return;
+    warmed.add(track.id);
+    void (async () => {
+      const near = await around(track);
+      await space.tracks([track, ...near], {waitMs: 0});
+    })().catch((error) => { warmed.delete(track.id); log('préchauffage du creuset impossible', error); });
+  }
+
+  return {run, warm};
+}
+
+/**
+ * Le centre de l'écoute : la moyenne des moyennes de chaque voisinage (le mix Deezer, les similaires de chaque son,
+ * le dataset), pas la moyenne brute du vivier. Essai du 28 nov. : Stan Getz amène 30 titres de jazz, MC Menor JP
+ * 15 titres de sa radio ; centré sur la moyenne brute, le jazz tombait au centre et « The Girl from Ipanema »
+ * ressemblait plus au funk brésilien qu'au jazz (cosinus 0,37 contre 0). Chaque voisinage pèse donc autant.
+ */
+function balancedCenter(vectors: Map<number, number[]>, pool: Track[], origin: Map<number, Origin>): number[] | undefined {
+  const sums = new Map<string, {sum: number[]; n: number}>();
+  for (const t of pool) {
+    const v = vectors.get(t.id);
+    const o = origin.get(t.id);
+    if (!v || !o) continue;
+    const key = o.kind === 'near' ? `near:${o.seed.id}` : o.kind;
+    const g = sums.get(key) ?? {sum: new Array(v.length).fill(0), n: 0};
+    if (g.sum.length !== v.length) continue;
+    v.forEach((x, i) => (g.sum[i] += x));
+    g.n++;
+    sums.set(key, g);
+  }
+  const groups = [...sums.values()];
+  if (groups.length < 2) return undefined;
+  const dim = groups[0].sum.length;
+  const center = new Array(dim).fill(0);
+  for (const g of groups) if (g.sum.length === dim) g.sum.forEach((x, i) => (center[i] += x / g.n / groups.length));
+  return center;
+}
+
+// ---- Les potes et leurs parts ----
+
+type Group = {member: Member; seedIds: number[]};
+
+function groupsOf(input: AlchemyInput): Group[] {
+  const groups: Group[] = [];
+  for (const s of input.seeds) {
+    let g = groups.find((x) => x.member.id === s.memberId);
+    if (!g) {
+      const member = input.members.find((m) => m.id === s.memberId);
+      if (!member) continue;
+      groups.push((g = {member, seedIds: []}));
+    }
+    if (!g.seedIds.includes(s.track.id)) g.seedIds.push(s.track.id);
+  }
+  return groups;
+}
+
+/**
+ * La part de chaque pote dans un titre : shareA de prepare-demo6.mjs, (cos + 1) / Σ (cos + 1), généralisé à N potes,
+ * et bornée : part = plancher + (1 − N × plancher) × (cos + 1) / Σ (cos + 1), avec plancher = 0,3 / N (15 % à 85 % à
+ * deux, comme la maquette ; 10 % à 80 % à trois). Puis des pourcentages entiers dont le total fait 100.
+ */
+export function sharesOf(cosines: number[]): number[] {
+  const n = cosines.length;
+  if (!n) return [];
+  if (n === 1) return [100];
+  const floor = 0.3 / n;
+  const ceil = 1 - (n - 1) * floor;
+  const w = cosines.map((c) => Math.max(0, c + 1));
+  const total = w.reduce((a, b) => a + b, 0);
+  const p = w.map((x) => Math.min(ceil, floor + (1 - n * floor) * (total > 0 ? x / total : 1 / n)));
+  // Plus grand reste : des entiers qui font exactement 100.
+  const raw = p.map((x) => x * 100);
+  const out = raw.map(Math.floor);
+  let rest = 100 - out.reduce((a, b) => a + b, 0);
+  for (const i of raw.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).map(([, i]) => i)) {
+    if (rest-- <= 0) break;
+    out[i]++;
+  }
+  return out;
+}
+
+function memberCosines(l: Listening, id: number, groups: Group[]): number[] {
+  const v = l.vector(id)!;
+  return groups.map((g) => {
+    const vs = g.seedIds.map((s) => l.vector(s)).filter((x) => x !== undefined);
+    return vs.length ? vs.reduce((a, x) => a + dot(v, x), 0) / vs.length : 0;
+  });
+}
+
+// ---- Le mélange à l'oreille ----
+
+function byEar(candidates: Track[], l: Listening, input: AlchemyInput, groups: Group[], size: number, wordWeight: number, fairWeight: number): AlchemyItem[] {
+  const words = [...new Set(input.words.map((w) => w.def.id))];
+  const removed = input.minus.map((s) => l.vector(s.track.id)).filter((v) => v !== undefined);
+  // Chaque terme en score z sur les candidats : un pote dont le son est au centre du vivier pèse autant que les autres,
+  // et le retrait comme le mot se mesurent dans la même unité.
+  const cos = candidates.map((t) => memberCosines(l, t.id, groups));
+  const zMember = groups.map((_, i) => zScores(cos.map((c) => c[i])));
+  const zMinus = removed.length ? zScores(candidates.map((t) => Math.max(...removed.map((r) => dot(l.vector(t.id)!, r))))) : null;
+  const scored = candidates.map((t, k) => {
+    const z = zMember.map((zm) => zm[k]);
+    let base = z.reduce((a, b) => a + b, 0) / Math.max(1, z.length);
+    if (zMinus) base -= REMOVED_WEIGHT * zMinus[k];
+    for (const w of words) base += wordWeight * (l.wordZ(w, t.id) ?? 0);
+    return {t, base, z, shares: sharesOf(cos[k])};
+  });
+  const chosen: typeof scored = [];
+  const artists = new Set<string>();
+  while (chosen.length < size) {
+    // Le pote le moins servi jusque-là (proximité moyenne la plus faible avec ses sons, parmi les titres déjà choisis) :
+    // un bonus pour les titres proches de ses sons.
+    const avg = groups.map((_, i) => chosen.reduce((a, c) => a + c.z[i], 0) / Math.max(1, chosen.length));
+    const needy = chosen.length && groups.length > 1 ? avg.indexOf(Math.min(...avg)) : -1;
+    let best: (typeof scored)[number] | null = null;
+    let bestScore = -Infinity;
+    for (const c of scored) {
+      if (artists.has(normalize(c.t.artist.name))) continue;
+      const s = c.base + (needy >= 0 ? fairWeight * c.z[needy] : 0);
+      if (s > bestScore) [best, bestScore] = [c, s];
+    }
+    if (!best) break;
+    chosen.push(best);
+    artists.add(normalize(best.t.artist.name));
+  }
+  return chosen.map((c) => ({track: c.t, ...tagOf(c.t.id, c.shares, l, input, groups)}));
+}
+
+function zScores(xs: number[]): number[] {
+  const m = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+  const sd = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, xs.length));
+  return xs.map((x) => (sd > 1e-9 ? (x - m) / sd : 0));
+}
+
+function tagOf(id: number, shares: number[], l: Listening, input: AlchemyInput, groups: Group[]): {tag: AlchemyTag; reason: string} {
+  let best: {def: TunedWord['def']; z: number} | null = null;
+  for (const w of input.words) {
+    const z = l.wordZ(w.def.id, id);
+    if (z !== undefined && z > ALCHEMY.levelOne && (!best || z > best.z)) best = {def: w.def, z};
+  }
+  if (best) {
+    const names = askers(input, best.def.id);
+    const level = best.z > ALCHEMY.levelTwo ? 2 : 1;
+    const label = best.def.label.toLowerCase();
+    return {tag: {kind: 'word', word: best.def.id, label: best.def.label, level}, reason: `${level === 2 ? 'Monte avec' : 'Penche vers'} ${label}, demandé par ${listFr(names)}`};
+  }
+  return sharesTag(groups.map((g, i) => ({memberId: g.member.id, pct: shares[i]})), groups);
+}
+
+function sharesTag(shares: {memberId: string; pct: number}[], groups: Group[]): {tag: AlchemyTag; reason: string} {
+  const name = (id: string) => groups.find((g) => g.member.id === id)?.member.name ?? '';
+  const sorted = [...shares].sort((a, b) => b.pct - a.pct);
+  return {tag: {kind: 'shares', shares}, reason: sorted.map((s) => `${s.pct} % ${name(s.memberId)}`).join(', ')};
+}
+
+// ---- Sans écoute : l'ordre du vivier ----
+
+function byOrder(pool: Track[], origin: Map<number, Origin>, groups: Group[], size: number): AlchemyItem[] {
+  const out: AlchemyItem[] = [];
+  const artists = new Set<string>();
+  for (const t of pool) {
+    if (out.length >= size) break;
+    const o = origin.get(t.id)!;
+    if (o.kind === 'near' && !groups.some((g) => g.seedIds.includes(o.seed.id))) continue; // similaire d'un retiré
+    if (artists.has(normalize(t.artist.name))) continue;
+    artists.add(normalize(t.artist.name));
+    if (o.kind === 'near') {
+      const owners = groups.filter((g) => g.seedIds.includes(o.seed.id));
+      const pct = sharesEven(owners.length);
+      const {tag} = sharesTag(owners.map((g, i) => ({memberId: g.member.id, pct: pct[i]})), groups);
+      out.push({track: t, tag, reason: `Artiste proche de ${o.seed.artist.name} (similaires Deezer)`});
+    } else {
+      const pct = sharesEven(groups.length);
+      const {tag} = sharesTag(groups.map((g, i) => ({memberId: g.member.id, pct: pct[i]})), groups);
+      out.push({track: t, tag, reason: o.kind === 'mix' ? 'Choisi par Deezer à partir de tous les sons' : 'Voisin des sons dans le dataset'});
+    }
+  }
+  return out;
+}
+
+function sharesEven(n: number): number[] {
+  const base = Math.floor(100 / Math.max(1, n));
+  return Array.from({length: n}, (_, i) => base + (i < 100 - base * n ? 1 : 0));
+}
+
+// ---- Recette et phrase ----
+
+/** « MC Menor JP + Stan Getz + Central Cee − Jul + cuivres » : artistes dans l'ordre d'ajout, puis retirés, puis mots. */
+export function recipeOf(input: AlchemyInput): string {
+  const plus = [...new Set(input.seeds.map((s) => s.track.artist.name))].join(' + ');
+  const minus = input.minus.map((s) => ` − ${s.track.artist.name}`).join('');
+  const words = [...new Map(input.words.map((w) => [w.def.id, w.def])).values()].map((d) => ` + ${d.label.toLowerCase()}`).join('');
+  return `${plus}${minus}${words}`.trim();
+}
+
+function summaryOf(n: number, input: AlchemyInput, groups: Group[], applied: boolean, fromMix: boolean, l: Listening | null): string {
+  const titles = `${n} titre${n > 1 ? 's' : ''}`;
+  const names = listFr(groups.map((g) => g.member.name));
+  const minus = input.minus.length ? `, loin ${deList(input.minus.map((s) => s.track.artist.name))}` : '';
+  const pool = fromMix ? 'le mix Deezer de vos sons et leurs artistes similaires' : 'les artistes similaires de vos sons';
+  if (!applied) {
+    const lost = input.words.length ? ' Les mots n’ont pas pu servir : l’écoute n’était pas disponible.' : '';
+    return `${titles} pour plaire à tout le monde : pris dans ${pool}, sans classement à l’écoute.${lost}`;
+  }
+  const head = groups.length > 1
+    ? `${titles} pour plaire à tout le monde : classés à l’écoute parmi ${pool}, au plus près des sons de ${names}${minus}.`
+    : `${titles} autour du son de ${names}, classés à l’écoute${minus}.`;
+  const asked = [...new Map(input.words.map((w) => [w.def.id, w.def])).values()].map((d) => ` ${askedSentence(d, askers(input, d.id))}`).join('');
+  return head + asked;
+}
+
+function askers(input: AlchemyInput, wordId: string): string[] {
+  const ids = [...new Set(input.words.filter((w) => w.def.id === wordId).map((w) => w.memberId))];
+  return ids.map((id) => input.members.find((m) => m.id === id)?.name).filter((x): x is string => Boolean(x));
+}
+
+function listFr(xs: string[]): string {
+  return xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} et ${xs[xs.length - 1]}`;
+}
+
+function deList(xs: string[]): string {
+  const first = xs[0] ?? '';
+  return `${/^[aeiouhàâéèêëîïôöùûüAEIOUHÀÂÉÈÊËÎÏÔÖÙÛÜ]/.test(first) ? 'd’' : 'de '}${listFr(xs)}`;
+}

@@ -13,6 +13,7 @@ import {PAIR_CANDIDATES} from './tuning.ts';
 import {ROOM_WORDS, resolveWord, wordChips, type WordDef} from './words.ts';
 import {MAX_INPUT, NOT_UNDERSTOOD, cleanInput, createLexicon, type Lexicon} from './lexicon.ts';
 import {createTeam, type Team} from './team.ts';
+import {createAlchemy, type Alchemy, type AlchemyInput, type NeighborIndex} from './alchemy.ts';
 
 export type RoomOptions = {
   catalog: Catalog;
@@ -21,13 +22,15 @@ export type RoomOptions = {
   space?: AudioSpace; // l'écoute (CLAP, clap.ts) : sans elle, les mots ne changent rien et le disent (tuning.applied = false)
   lexicon?: Lexicon; // les mots compris (lexicon.ts) ; par défaut le dictionnaire seul
   team?: Team; // le jeton du compte de l'équipe, pour appeler trackMix côté serveur (team.ts) ; par défaut en mémoire
+  neighbors?: NeighborIndex; // les voisins du dataset (lot #14), pour élargir le vivier du creuset ; absent aujourd'hui
+  alchemyBudgetMs?: number; // délai maximal du creuset avant de rendre l'ordre du vivier (25 s)
   root?: string; // racine de track1/ (par défaut, déduite de ce fichier)
   log?: (message: string, error?: unknown) => void;
 };
 
 export type Room = {handleRequest(req: IncomingMessage, res: ServerResponse): boolean};
 
-export const LIMITS = {members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 64 * 1024, pairMixes: 12, pairMixTracks: 60, words: 12, removed: 50};
+export const LIMITS = {alchemySize: 12, minus: 5, members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 64 * 1024, pairMixes: 12, pairMixTracks: 60, words: 12, removed: 50};
 
 // La page joue la playlist avec le SDK Deezer (servi par app.ts sur la même origine), d'où connect-src et worker-src.
 const CSP = [
@@ -140,6 +143,37 @@ export function parseMixRequest(body: unknown, known: (word: unknown) => WordDef
   return request;
 }
 
+/** La requête du creuset, validée : les ingrédients, les retirés (« − moins »), les mots, et la taille du mélange. */
+export type AlchemyParsed = MixRequest & {minus: MixRequest['seeds']; size: number};
+
+/**
+ * Valide le corps d'un POST /room/api/alchemy (mêmes règles que le mix pour les membres, sons, mots et trackMix).
+ * `deezerMix` : une seule entrée utile, celle dont la clé est celle de tous les ingrédients.
+ */
+export function parseAlchemyRequest(body: unknown, known: (word: unknown) => WordDef | null = resolveWord): AlchemyParsed | string {
+  const b = body as {minus?: unknown; size?: unknown; removed?: unknown};
+  if (!b || typeof b !== 'object') return 'Requête du creuset illisible.';
+  const base = parseMixRequest({...b, removed: undefined}, known);
+  if (typeof base === 'string') return base;
+  const minus: MixRequest['seeds'] = [];
+  if (b.minus !== undefined) {
+    if (!Array.isArray(b.minus) || b.minus.length > LIMITS.minus) return `Le creuset retire ${LIMITS.minus} sons au plus.`;
+    for (const s of b.minus as {trackId?: unknown; memberId?: unknown}[]) {
+      const trackId = Number(s?.trackId);
+      if (!Number.isSafeInteger(trackId) || trackId <= 0) return 'Un son retiré est inconnu.';
+      if (!base.members.some((m) => m.id === s?.memberId)) return 'Un son retiré appartient à une personne absente.';
+      if (!minus.some((x) => x.trackId === trackId)) minus.push({trackId, memberId: s.memberId as string});
+    }
+  }
+  if (base.seeds.length > LIMITS.members) return `Le creuset tient ${LIMITS.members} sons au plus.`;
+  let size = 6;
+  if (b.size !== undefined) {
+    size = Number(b.size);
+    if (!Number.isInteger(size) || size < 1 || size > LIMITS.alchemySize) return `Le mélange tient de 1 à ${LIMITS.alchemySize} titres.`;
+  }
+  return {...base, minus, size};
+}
+
 /** Retire de la playlist les titres retirés par la salle (sauf les sons de départ), et recompte le titre de la phrase. */
 export function withoutRemoved(result: MixResult, removed: Set<number>): MixResult {
   const playlist = result.playlist.filter((x) => x.seed || !removed.has(x.track.id));
@@ -173,6 +207,7 @@ export function createRoom(options: RoomOptions): Room {
   const {space} = options;
   const lexicon = options.lexicon ?? createLexicon();
   const team = options.team ?? createTeam({log});
+  const alchemy: Alchemy = createAlchemy({catalog, mixes: pairMixes, space, team, neighbors: options.neighbors, log, budgetMs: options.alchemyBudgetMs});
 
   /** Les mots de la requête, avec leur définition (déjà validés par parseMixRequest). */
   const tunedWords = (words: WordRef[]): TunedWord[] => words.flatMap((w) => {
@@ -255,6 +290,10 @@ export function createRoom(options: RoomOptions): Room {
 
   /** Lit et valide le corps JSON d'un POST de la salle ; répond lui-même en cas d'erreur et renvoie null. */
   async function readMixRequest(req: IncomingMessage, res: ServerResponse): Promise<MixRequest | null> {
+    return readRequest(req, res, parseMixRequest);
+  }
+
+  async function readRequest<T>(req: IncomingMessage, res: ServerResponse, parse: (body: unknown, known: (w: unknown) => WordDef | null) => T | string): Promise<T | null> {
     // JSON obligatoire : une page d'un autre site ne peut pas l'envoyer sans requête préalable (CORS).
     if (!(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 415, {error: 'JSON attendu.'}); return null; }
     const text = await readBody(req);
@@ -266,7 +305,7 @@ export function createRoom(options: RoomOptions): Room {
     if (Array.isArray(rawWords) && rawWords.length <= LIMITS.words) {
       await Promise.all(rawWords.map((w) => (lexicon.known((w as {word?: unknown})?.word) ? null : lexicon.resolve((w as {word?: unknown})?.word))));
     }
-    const request = parseMixRequest(body, lexicon.known);
+    const request = parse(body, lexicon.known);
     if (typeof request === 'string') { json(res, 400, {error: request}); return null; }
     return request;
   }
@@ -325,6 +364,42 @@ export function createRoom(options: RoomOptions): Room {
     }
   }
 
+  // POST /room/api/alchemy : le creuset (alchemy.ts).
+  async function alchemyRoute(req: IncomingMessage, res: ServerResponse) {
+    const request = await readRequest(req, res, parseAlchemyRequest);
+    if (!request) return;
+    try {
+      const ids = [...new Set([...request.seeds, ...request.minus].map((s) => s.trackId))];
+      const byId = new Map(await Promise.all(ids.map(async (id) => [id, await catalog.track(id).catch(() => null)] as const)));
+      if (ids.some((id) => !byId.get(id))) return json(res, 422, {error: 'Deezer ne trouve plus un son du creuset : retire-le et ajoute-en un autre.'});
+      const seedKey = [...new Set(request.seeds.map((s) => s.trackId))].sort((a, b) => a - b).join(',');
+      const input: AlchemyInput = {
+        members: request.members,
+        seeds: request.seeds.map((s) => ({track: byId.get(s.trackId)!, memberId: s.memberId})),
+        minus: request.minus.map((s) => ({track: byId.get(s.trackId)!, memberId: s.memberId})),
+        words: tunedWords(request.words ?? []),
+        deezerMix: request.deezerMix?.find((p) => p.key === seedKey)?.trackIds,
+        size: request.size,
+      };
+      json(res, 200, await alchemy.run(input));
+    } catch (error) {
+      log('le creuset a échoué', error);
+      json(res, 502, {error: 'Le mélange n’a pas pu se faire : Deezer ne répond pas, réessaie dans un instant.'});
+    }
+  }
+
+  // POST /room/api/alchemy/warm {trackId} : préchauffe le vivier d'un son dès que la page le choisit.
+  async function warmRoute(req: IncomingMessage, res: ServerResponse) {
+    if (!(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, {error: 'JSON attendu.'});
+    const text = await readBody(req);
+    let id = NaN;
+    try { id = Number(JSON.parse(text ?? '')?.trackId); } catch {}
+    if (!Number.isSafeInteger(id) || id <= 0) return json(res, 400, {error: 'Son inconnu.'});
+    const track = await catalog.track(id).catch(() => null);
+    if (track) alchemy.warm(track);
+    json(res, 200, {ok: Boolean(track)});
+  }
+
   // GET /room/api/word?q= : le libellé d'un mot tapé, avant le mix (le dictionnaire, le cache, puis Claude).
   async function wordRoute(res: ServerResponse, url: URL) {
     const all = url.searchParams.getAll('q');
@@ -357,6 +432,11 @@ export function createRoom(options: RoomOptions): Room {
       if (method === 'POST') void teamTokenRoute(req, res);
       else if (method === 'GET') json(res, 200, team.status());
       else reply(res, 405, 'Méthode refusée', 'text/plain; charset=utf-8');
+      return true;
+    }
+    if (path === '/room/api/alchemy' || path === '/room/api/alchemy/warm') {
+      if (method !== 'POST') reply(res, 405, 'Méthode refusée', 'text/plain; charset=utf-8');
+      else void (path === '/room/api/alchemy' ? alchemyRoute(req, res) : warmRoute(req, res));
       return true;
     }
     if (path === '/room/api/mix' || path === '/room/api/pairs') {

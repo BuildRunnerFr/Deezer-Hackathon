@@ -104,6 +104,8 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
         (b?.data ?? []).filter((a: any) => a && typeof a.id === 'number').map((a: any): ArtistRef => ({id: a.id, name: String(a.name ?? '')})),
       ),
     topTracks: id => get(`/artist/${Number(id)}/top?limit=5`, Infinity, toTracks),
+    // La radio change à chaque appel : gardée telle quelle pour que le vivier reste le même pendant la soirée.
+    artistRadio: id => get(`/artist/${Number(id)}/radio?limit=25`, Infinity, toTracks),
   };
 }
 

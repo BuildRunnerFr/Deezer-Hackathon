@@ -90,13 +90,13 @@ export function createClapSpace(opts: ClapOptions): ClapSpace {
     });
   }
 
-  async function tracks(list: Track[]): Promise<Map<number, number[]>> {
+  async function tracks(list: Track[], callOpts: {waitMs?: number} = {}): Promise<Map<number, number[]>> {
     const unique = [...new Map(list.filter((t) => t && Number.isSafeInteger(t.id)).map((t) => [t.id, t])).values()];
     const missing = unique.filter((t) => !cached(trackKey(t.id)) && !inflight.has(t.id)
       && /^https:\/\//.test(t.preview || '') && (failedUntil.get(t.id) ?? 0) <= now());
     if (missing.length && now() >= downUntil) startTracks(missing);
     const pending = [...new Set(unique.map((t) => inflight.get(t.id)).filter((p) => p !== undefined))];
-    if (pending.length) await raceTimeout(Promise.all(pending), waitMs);
+    if (pending.length) await raceTimeout(Promise.all(pending), Math.max(0, callOpts.waitMs ?? waitMs));
     const out = new Map<number, number[]>();
     for (const t of unique) {
       const v = cached(trackKey(t.id));

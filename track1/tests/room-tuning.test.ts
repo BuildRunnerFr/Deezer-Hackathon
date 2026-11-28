@@ -101,3 +101,12 @@ test('un mot libre (traduit par Claude) se dit entre guillemets', async () => {
   assert.match(r.summary, /Bia a demandé « Coucher de soleil » : la playlist penche de ce côté\.$/);
   assert.deepEqual(r.tuning, {words: ['coucher de soleil'], removed: 0, applied: true});
 });
+
+test('buildListening : un centre donné remplace la moyenne des titres', () => {
+  const tracks = new Map([[1, [1, 0]], [2, [1, 0.2]], [3, [0, 1]]]);
+  const raw = buildListening(tracks, new Map());
+  const given = buildListening(tracks, new Map(), [0.5, 0.5]);
+  assert.notDeepEqual(raw.vector(1), given.vector(1));
+  const v = given.vector(1)!;
+  assert.ok(Math.abs(v[0] - Math.SQRT1_2) < 1e-9 && Math.abs(v[1] + Math.SQRT1_2) < 1e-9);
+});

@@ -94,6 +94,7 @@ export interface Catalog {
   track(id: number): Promise<Track | null>;
   relatedArtists(artistId: number): Promise<ArtistRef[]>; // dans l'ordre de Deezer, le plus proche d'abord
   topTracks(artistId: number): Promise<Track[]>; // le titre phare d'abord
+  artistRadio?(artistId: number): Promise<Track[]>; // la radio de l'artiste (pour un artiste sans similaires), facultatif
 }
 
 // ---- Mix (src/room/mix.ts) ----
@@ -118,7 +119,38 @@ export type MixFn = (seeds: Seed[], members: Member[], catalog: Catalog) => Prom
  */
 export interface AudioSpace {
   /** Les vecteurs des titres connus ou calculables ; un titre sans vecteur est absent de la Map. */
-  tracks(tracks: Track[]): Promise<Map<number, number[]>>;
+  tracks(tracks: Track[], opts?: {waitMs?: number}): Promise<Map<number, number[]>>; // waitMs : attente maximale de cet appel
   /** Le vecteur d'un mot compris (sa description anglaise `prompt`), ou null si l'écoute n'est pas disponible. */
   word(word: {id: string; prompt: string}): Promise<number[] | null>;
 }
+
+// ---- L'alchimie (maquette 6, décision de Nicolas du 28 nov. au soir) : le fond de #/soiree ----
+// POST /room/api/alchemy  AlchemyRequest → AlchemyResponse (src/room/alchemy.ts)
+// POST /room/api/alchemy/warm {trackId} → {ok} : préchauffe le vivier d'un son dès qu'il est choisi (avant le geste)
+// Chaque pote glisse un son dans le creuset (ingrédient +), une case « − moins » retire un son, un champ « + un mot »
+// fait pencher le mélange. Score de kickoff/maquettes/remotion/scripts/alchemy.mjs, sur les vecteurs CLAP :
+// moyenne des cosinus avec les ingrédients − 0,7 × cosinus avec le retiré + μ × score z du mot. Un titre par artiste.
+
+export type AlchemyRequest = {
+  members: Member[];
+  seeds: SeedRef[]; // les ingrédients « + », chacun avec le pote qui l'a glissé
+  minus?: SeedRef[]; // les sons glissés dans « − moins »
+  words?: WordRef[];
+  deezerMix?: PairMix[]; // trackMix demandé par la page, si elle a la session (le serveur le demande lui-même s'il a le jeton)
+  size?: number; // titres du mélange, 6 par défaut
+};
+
+/** L'étiquette d'un titre du mélange : la part de chaque pote, ou le mot qui l'a fait monter (level 2 = « cuivres ++ »). */
+export type AlchemyTag =
+  | {kind: 'shares'; shares: {memberId: string; pct: number}[]}
+  | {kind: 'word'; word: string; label: string; level: 1 | 2};
+
+export type AlchemyItem = {track: Track; tag: AlchemyTag; reason: string};
+
+export type AlchemyResponse = {
+  items: AlchemyItem[];
+  recipe: string; // « Daft Punk + Stevie Wonder − Moby + cuivres »
+  summary: string; // la phrase « pour plaire à tout le monde »
+  source: 'clap' | 'deezer-order'; // clap : classé à l'oreille ; deezer-order : vecteurs indisponibles, ordre du vivier
+  tuning: Tuning;
+};
