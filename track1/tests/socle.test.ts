@@ -40,6 +40,18 @@ test('relais API : appelle Deezer, met en cache, ignore les autres chemins', asy
   assert.equal((await call(serve, '/socle/api/search?q=jul', 'POST')).res.statusCode, 405);
 });
 
+test('relais API : une erreur de quota Deezer est réessayée une fois et jamais gardée en cache', async () => {
+  const quota = Buffer.from('{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}');
+  const good = Buffer.from('{"data":[1]}');
+  let n = 0;
+  const serve = createSocleRoutes({retryMs: 1, transport: async () => ({status: 200, type: 'application/json', body: ++n <= 2 ? quota : good})});
+  assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(quota)); // deux essais, toujours le quota
+  assert.equal(n, 2);
+  assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(good)); // l'erreur n'était pas en cache
+  await call(serve, '/socle/api/search?q=sdm');
+  assert.equal(n, 3); // la bonne réponse, elle, est gardée
+});
+
 test('relais image : type image exigé, erreurs amont en 502', async () => {
   let reply: Upstream = {status: 200, type: 'image/jpeg', body: Buffer.from([0xff, 0xd8])};
   const serve = createSocleRoutes({transport: async () => reply});

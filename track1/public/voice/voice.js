@@ -106,9 +106,100 @@ async function toWav(blob) {
   } finally { context.close(); }
 }
 
+// --- Lecture au fil de l'eau : une phrase neuve se joue dès ses premiers morceaux, sans attendre la fin de la synthèse ---
+
+/** Sépare l'en-tête d'un WAV PCM 16 bits de son contenu. Rend null tant qu'il manque des octets, false si ce n'est pas lisible. */
+export function wavInfo(bytes) {
+  if (bytes.length < 12) return null;
+  const tag = (at) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return false;
+  for (let at = 12; at + 8 <= bytes.length && at < 4096; at++) {
+    if (tag(at) !== 'data') continue;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const channels = view.getUint16(22, true), rate = view.getUint32(24, true), bits = view.getUint16(34, true);
+    return bits === 16 && channels >= 1 && rate >= 8000 ? { rate, channels, start: at + 8 } : false;
+  }
+  return bytes.length >= 4096 ? false : null;
+}
+
+/** Octets PCM 16 bits → échantillons entre -1 et 1 (premier canal seulement). */
+export function pcmToFloat(bytes, channels = 1) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), step = 2 * channels;
+  const out = new Float32Array(Math.floor(bytes.length / step));
+  for (let i = 0; i < out.length; i++) out[i] = view.getInt16(i * step, true) / 32768;
+  return out;
+}
+
+let streamContext = null;
+/**
+ * Joue une réponse audio à mesure qu'elle arrive. Rend false sans rien consommer si le navigateur ne peut pas (pas
+ * d'AudioContext, son pas encore autorisé par un geste) : l'appelant joue alors le fichier entier, comme avant.
+ */
+async function playStream(response, { onStart, onTick, register }) {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context || !response.body?.getReader) return false;
+  streamContext ||= new Context();
+  if (streamContext.state !== 'running') await streamContext.resume().catch(() => {});
+  if (streamContext.state !== 'running') return false;
+  const context = streamContext, reader = response.body.getReader(), sources = [];
+  let cancelled = false, pending = new Uint8Array(0), info = null, nextTime = 0, startTime = 0, frame = 0, last = null;
+  register({ cancel() { cancelled = true; reader.cancel().catch(() => {}); for (const s of sources) { try { s.stop(); } catch { /* déjà fini */ } } } });
+  const schedule = (bytes) => {
+    const samples = pcmToFloat(bytes, info.channels);
+    if (!samples.length) return;
+    const buffer = context.createBuffer(1, samples.length, info.rate);
+    buffer.copyToChannel(samples, 0);
+    const source = context.createBufferSource();
+    source.buffer = buffer; source.connect(context.destination);
+    // Une courte avance au départ (0,15 s) absorbe les à-coups du réseau ; Gradium produit deux fois plus vite qu'on n'écoute.
+    if (!startTime) { startTime = context.currentTime + 0.15; nextTime = startTime; onStart?.(); const tick = () => { onTick?.(context.currentTime - startTime); if (!cancelled) frame = requestAnimationFrame(tick); }; tick(); }
+    if (nextTime < context.currentTime) nextTime = context.currentTime + 0.03; // retard : on reprend sans chevauchement
+    source.start(nextTime); nextTime += buffer.duration;
+    sources.push(source); last = source;
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (cancelled) return true;
+      if (value?.length) { const joined = new Uint8Array(pending.length + value.length); joined.set(pending); joined.set(value, pending.length); pending = joined; }
+      if (!info) {
+        info = wavInfo(pending);
+        if (info === false) throw new Error('voice_playback_failed');
+        if (info) pending = pending.subarray(info.start);
+      }
+      if (info) {
+        // Morceaux d'au moins 0,1 s (ou tout ce qui reste à la fin), coupés sur un échantillon entier.
+        const step = 2 * info.channels, least = Math.floor(info.rate * 0.1) * step;
+        const usable = pending.length - (pending.length % step);
+        if (usable >= least || (done && usable > 0)) { schedule(pending.subarray(0, usable)); pending = pending.slice(usable); }
+      }
+      if (done) break;
+    }
+    if (!last) throw new Error('voice_playback_failed');
+    // Tout est programmé : on attend la fin du dernier morceau.
+    await new Promise((resolve) => { const wait = Math.max(0, nextTime - context.currentTime) * 1000 + 60; const timer = setTimeout(resolve, wait); last.addEventListener('ended', () => { clearTimeout(timer); resolve(); }, { once: true }); });
+    return true;
+  } finally { cancelAnimationFrame(frame); }
+}
+
 async function say(text, { voice, onWord } = {}) {
   stop();
   const response = await post('/api/voice/say', JSON.stringify({ text, ...(voice ? { voice } : {}) }), { 'Content-Type': 'application/json' });
+  if (response.headers?.get?.('X-Voice-Stream') === '1') {
+    // Phrase neuve : jouée au fil de l'eau. La durée n'est pas connue d'avance : les mots suivent une estimation (15 caractères par seconde).
+    const words = spreadWords(text, text.length / 15);
+    let index = -1, started = false, cancelled = false;
+    try {
+      const played = await playStream(response, {
+        register: (handle) => { speaking = { cancel() { cancelled = true; handle.cancel(); } }; },
+        onStart: () => { started = true; setState('speaking'); duck(true); },
+        onTick: (elapsed) => {
+          while (index + 1 < words.length && words[index + 1].start <= elapsed) { index++; onWord?.(index, words[index].text); emit('voice:word', { index, text: words[index].text, source: 'said' }); }
+        },
+      });
+      if (played) return { cancelled };
+    } finally { speaking = null; if (started) { duck(false); setState('idle'); } }
+  }
   const url = URL.createObjectURL(await response.blob());
   const audio = new Audio(url);
   let cancelled = false, frame = 0;

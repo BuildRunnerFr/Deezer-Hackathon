@@ -243,6 +243,13 @@ export async function mount(root, dz) {
       .then(async ({ mountEssaiPerso }) => { await map.ready; if (gone) return; persoOff = (await mountEssaiPerso(map, { parent: box, kind: params.get('perso') })).unmount; })
       .catch((e) => console.warn('carte : essai de la galaxie personnelle indisponible', e));
   }
+  // filtres de « Ma galaxie » (Underground, Mes artistes), sur la carte ordinaire seulement (voir filtres.js)
+  let filtresOff = null;
+  if (!params.get('perso') && !essai && !replay && !moi) {
+    map.ready.then((ok) => (ok && !gone ? import('./filtres.js') : null))
+      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box })).unmount; })
+      .catch((e) => console.warn('carte : filtres indisponibles', e));
+  }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
   // « Ma galaxie » : la variante MOI_KIND sans barre d'essai, un seul bouton pour passer à toute la galaxie et revenir
   let moiBtn = null;
@@ -288,7 +295,7 @@ export async function mount(root, dz) {
     clearTimeout(fallback); clearTimeout(guard);
     window.removeEventListener('dz:agent-found', onAgentFound);
     for (const off of offs) { try { off?.(); } catch {} }
-    essaiOff?.(); persoOff?.(); playlistSink = null; moiBtn?.remove();
+    essaiOff?.(); persoOff?.(); filtresOff?.(); playlistSink = null; moiBtn?.remove();
     cancelAnimationFrame(fade);
     if (ducked) { if (typeof dz?.duck === 'function') dz.duck(false); else if (dz?.audio) dz.audio.volume = before; }
     map.destroy();
