@@ -61,7 +61,7 @@ try {
 } catch {}
 
 // 2) vérification
-const CODE = /^(?!(\.claude|tools|docs|kickoff|reports|demo|journal|captures|\.github|\.githooks)\/)(?![^/]+\.md$)/;
+const CODE = /^(?!(\.claude|tools|docs|kickoff|reports|demo|journal|captures|brand|\.github|\.githooks)\/)(?![^/]+\.md$)/;
 let touches = [];
 try { touches = git(['status', '--porcelain']).split('\n').filter(Boolean).map((l) => l.slice(3).trim()); } catch {}
 if (!touches.length) {

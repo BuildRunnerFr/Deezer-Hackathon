@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const LIBRE = /^(\.claude|tools|docs|kickoff|reports|demo|journal|captures|\.github|\.githooks)\/|^[^/]+\.md$|^(\.gitignore|\.gitattributes|\.env\.example|LICENSE)$/;
+export const LIBRE = /^(\.claude|tools|docs|kickoff|reports|demo|journal|captures|brand|\.github|\.githooks)\/|^[^/]+\.md$|^(\.gitignore|\.gitattributes|\.env\.example|LICENSE)$/;
 // Le dépôt porte deux sous-projets (app/ pour le web, ml/ pour le Python) : leurs fichiers de config sont partagés aussi.
 export const PARTAGE = /^((app|ml)\/)?(package\.json|package-lock\.json|pnpm-lock\.yaml|tsconfig[^/]*\.json|vite\.config\.[cm]?[jt]s|next\.config\.[cm]?[jt]s|Containerfile|Dockerfile|compose[^/]*\.ya?ml|\.dockerignore|\.npmrc|\.prettierrc[^/]*|eslint\.config\.[cm]?[jt]s|\.eslintrc[^/]*|pyproject\.toml|uv\.lock|requirements[^/]*\.txt|\.python-version)$|^((app|ml)\/)?(tests?|__tests__|e2e)\//;
 export const estLibre = (chemin) => LIBRE.test(chemin);
