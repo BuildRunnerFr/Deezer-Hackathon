@@ -381,6 +381,12 @@ async function withTitles(intent, context, env) {
   }
   return out;
 }
+// Une phrase d'humeur part au lot humeur (socle.js), sauf si elle désigne le titre en cours ou s'arrête avant la
+// destination : le voyage garde alors le titre, ou demande « jusqu'où ? ».
+export function staysOnVoyage(text) {
+  const p = parse(text);
+  return Boolean(p.asksTo || isNowPlaying(p.from) || isNowPlaying(p.to));
+}
 const hasTitle = (i) => Boolean(i.startTrack || i.endTrack || isNowPlaying(i.from) || isNowPlaying(i.to));
 
 // La réponse à « jusqu'où ? » : « de la samba », « jusqu'à Londres » ; le départ déjà dit est gardé.

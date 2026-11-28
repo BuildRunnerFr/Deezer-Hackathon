@@ -3,7 +3,7 @@
 // trajet tracé, l'aperçu de playlist du socle entre à droite et la file d'attente devient le voyage.
 // Filet de sécurité de la démo : #/voyage?q=<phrase> trace ce voyage à l'ouverture.
 // Contrat du socle : mount(root, dz) remplit #lot-root et renvoie le démontage (track1/public/socle/README.md).
-import { ask, state } from './agent.js';
+import { ask, state, staysOnVoyage } from './agent.js';
 import { animate as voyageAnimate, cancel as cancelVoyage, routePrefix } from './voyage.js';
 import { askMood, toPlan, energyCurve } from './mood.js';
 
@@ -376,7 +376,7 @@ export async function mount(root, dz) {
     const ui = { error: (msg) => { speak(msg); } };
     const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
     // Une phrase qui parle d'humeur (détecteur du lot voix) part d'abord au lot humeur ; sans réponse, voyage normal.
-    const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean);
+    const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean) && !staysOnVoyage(clean);
     const pending = mood ? moodVoyage(clean).then((done) => done || normal()) : normal();
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
@@ -396,6 +396,7 @@ export async function mount(root, dz) {
     });
     plan.artistIds = plan.tracks.map((t) => t.artistId);
     state.lastPlan = { plan, args: { text }, at: Date.now() };
+    state.pending = null; // un voyage d'humeur clôt la question « jusqu'où ? »
     speak(`Voici ton voyage, ${plan.title}.`);
     await animate(plan, { map, player, voice: speaker });
     return true;

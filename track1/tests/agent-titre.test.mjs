@@ -1,7 +1,7 @@
 // Partir d'un titre, aller vers un titre ou un genre (lot trajet-titre, #31) : les phrases, côté agent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, handle, ask, understand, isNowPlaying, answerTo, state } from '../public/agent/agent.js';
+import { parse, handle, ask, understand, isNowPlaying, answerTo, staysOnVoyage, state } from '../public/agent/agent.js';
 
 const BOLIDE = { id: 111, title: 'Bolide allemand', artist: 'SDM', artistId: 1 };
 const NADA = { id: 222, title: 'Mas que nada', artist: 'Jorge Ben Jor', artistId: 2 };
@@ -105,4 +105,11 @@ test('les phrases d’avant ne changent pas : aucun titre cherché pour un lieu,
   };
   assert.equal((await understand('Je pars de chez moi et je finis à Londres', {}, { demo: false, fetch, voice: null })).source, 'claude');
   assert.ok(!calls.some((u) => u.startsWith('/plan/api/track')));
+});
+
+test('humeur : le titre en cours et la destination manquante restent au voyage, le reste va au lot humeur', () => {
+  assert.ok(staysOnVoyage('de la musique qui joue jusqu’à un truc calme'));
+  assert.ok(staysOnVoyage('fais-moi une playlist qui part de X et qui aille'));
+  assert.ok(!staysOnVoyage('je suis triste, remonte-moi le moral'));
+  assert.ok(!staysOnVoyage('je pars énervé et je finis calme'));
 });
