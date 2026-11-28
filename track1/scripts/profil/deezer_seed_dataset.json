@@ -1,0 +1,1666 @@
+{
+  "schema_version": "1.0.0",
+  "project": "Deezer AI Recommendation Seeder",
+  "user_profile": {
+    "primary_tastes": [
+      "Rap Français",
+      "Rap US",
+      "Funk Brésilienne"
+    ],
+    "secondary_tastes": [
+      "Michael Jackson / Funk-Pop / Soul",
+      "Jazz / Jazz-Rap"
+    ],
+    "total_positive_tracks": 260,
+    "total_negative_tracks": 45,
+    "total_contextual_playlists": 4
+  },
+  "implementation_guidelines": {
+    "overview": "Ce fichier permet d'automatiser le remplissage d'un compte Deezer vierge via l'API Deezer (ou un script automatisé) pour générer un dataset d'entraînement propre et équilibré.",
+    "api_endpoints": {
+      "search_track": "GET https://api.deezer.com/search?q=artist:\"{artist}\" track:\"{title}\"",
+      "like_track": "POST https://api.deezer.com/user/me/tracks?track_id={track_id}",
+      "follow_artist": "POST https://api.deezer.com/user/me/artists?artist_id={artist_id}",
+      "create_playlist": "POST https://api.deezer.com/user/me/playlists?title={playlist_name}",
+      "add_tracks_to_playlist": "POST https://api.deezer.com/playlist/{playlist_id}/tracks?songs={comma_separated_track_ids}"
+    },
+    "anti_ban_and_rate_limiting": {
+      "delay_between_requests_sec": [
+        1.5,
+        3.0
+      ],
+      "batch_size": 60,
+      "pause_between_batches_sec": 120,
+      "note": "Ne pas envoyer les 260 likes d'un coup sans pause. Faire des pauses de 2 minutes tous les 60 titres pour éviter le rate-limit HTTP 429 ou le blocage temporaire du token OAuth."
+    },
+    "ml_labeling_rules": {
+      "positive_label": 1,
+      "positive_source": "Tous les titres de 'positive_tracks' (likés via /user/me/tracks).",
+      "artist_weight_boost": "Suivre les artistes marqués 'follow_artist: true' pour enrichir /user/me/artists.",
+      "negative_label": 0,
+      "negative_source": "Tous les titres de 'negative_signals.tracks'. IMPORTANT : Les ajouter UNIQUEMENT dans la playlist 'AI_NEGATIVE_EXCLUDE', NE JAMAIS les liker (/user/me/tracks).",
+      "co_occurrence_signal": "Créer les playlists de 'contextual_playlists' en y ajoutant les IDs des titres déjà likés correspondant aux genres ciblés."
+    }
+  },
+  "positive_tracks": {
+    "rap_fr": [
+      {
+        "artist": "Damso",
+        "title": "Macarena",
+        "follow_artist": true
+      },
+      {
+        "artist": "Damso",
+        "title": "Θ. Macarena",
+        "follow_artist": false
+      },
+      {
+        "artist": "Damso",
+        "title": "911",
+        "follow_artist": false
+      },
+      {
+        "artist": "Damso",
+        "title": "Smog",
+        "follow_artist": false
+      },
+      {
+        "artist": "Damso",
+        "title": "BruxellesVie",
+        "follow_artist": false
+      },
+      {
+        "artist": "Booba",
+        "title": "92i Veyron",
+        "follow_artist": true
+      },
+      {
+        "artist": "Booba",
+        "title": "DKR",
+        "follow_artist": false
+      },
+      {
+        "artist": "Booba",
+        "title": "Boulbi",
+        "follow_artist": false
+      },
+      {
+        "artist": "Booba",
+        "title": "Scarface",
+        "follow_artist": false
+      },
+      {
+        "artist": "Booba",
+        "title": "Petite fille",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ninho",
+        "title": "Lettre à une femme",
+        "follow_artist": true
+      },
+      {
+        "artist": "Ninho",
+        "title": "Jefe",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ninho",
+        "title": "Goutte d'eau",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ninho",
+        "title": "Maman ne le sait pas",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ninho",
+        "title": "Mamacita",
+        "follow_artist": false
+      },
+      {
+        "artist": "Hamza",
+        "title": "Life",
+        "follow_artist": true
+      },
+      {
+        "artist": "Hamza",
+        "title": "Fade Up",
+        "follow_artist": false
+      },
+      {
+        "artist": "Hamza",
+        "title": "God Bless",
+        "follow_artist": false
+      },
+      {
+        "artist": "Hamza",
+        "title": "HS",
+        "follow_artist": false
+      },
+      {
+        "artist": "Hamza",
+        "title": "Nocif",
+        "follow_artist": false
+      },
+      {
+        "artist": "Laylow",
+        "title": "SPECIAL",
+        "follow_artist": true
+      },
+      {
+        "artist": "Laylow",
+        "title": "MEGATRON",
+        "follow_artist": false
+      },
+      {
+        "artist": "Laylow",
+        "title": "TRINITYVILLE",
+        "follow_artist": false
+      },
+      {
+        "artist": "Laylow",
+        "title": "IVERSON",
+        "follow_artist": false
+      },
+      {
+        "artist": "Laylow",
+        "title": "UNE HISTOIRE ÉTRANGE",
+        "follow_artist": false
+      },
+      {
+        "artist": "PNL",
+        "title": "Au DD",
+        "follow_artist": true
+      },
+      {
+        "artist": "PNL",
+        "title": "91's",
+        "follow_artist": false
+      },
+      {
+        "artist": "PNL",
+        "title": "Naha",
+        "follow_artist": false
+      },
+      {
+        "artist": "PNL",
+        "title": "Onizuka",
+        "follow_artist": false
+      },
+      {
+        "artist": "PNL",
+        "title": "Bené",
+        "follow_artist": false
+      },
+      {
+        "artist": "SCH",
+        "title": "A7",
+        "follow_artist": true
+      },
+      {
+        "artist": "SCH",
+        "title": "Champs-Élysées",
+        "follow_artist": false
+      },
+      {
+        "artist": "SCH",
+        "title": "Otto",
+        "follow_artist": false
+      },
+      {
+        "artist": "SCH",
+        "title": "Marché noir",
+        "follow_artist": false
+      },
+      {
+        "artist": "SCH",
+        "title": "Bande organisée",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nekfeu",
+        "title": "On verra",
+        "follow_artist": true
+      },
+      {
+        "artist": "Nekfeu",
+        "title": "Tempête",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nekfeu",
+        "title": "Ma dope",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nekfeu",
+        "title": "Tricheur",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nekfeu",
+        "title": "Galatée",
+        "follow_artist": false
+      },
+      {
+        "artist": "Alpha Wann",
+        "title": "STUPÉFIANT ET NOIR",
+        "follow_artist": true
+      },
+      {
+        "artist": "Alpha Wann",
+        "title": "UNE MAIN LAVE L'AUTRE",
+        "follow_artist": false
+      },
+      {
+        "artist": "Alpha Wann",
+        "title": "ny à fond",
+        "follow_artist": false
+      },
+      {
+        "artist": "Alpha Wann",
+        "title": "philly flingo",
+        "follow_artist": false
+      },
+      {
+        "artist": "Alpha Wann",
+        "title": "ça va ensemble",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tiakola",
+        "title": "Meuda",
+        "follow_artist": true
+      },
+      {
+        "artist": "Tiakola",
+        "title": "Gasolina",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tiakola",
+        "title": "La clé",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tiakola",
+        "title": "Si j'savais",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tiakola",
+        "title": "Mode AV",
+        "follow_artist": false
+      },
+      {
+        "artist": "PLK",
+        "title": "Problèmes",
+        "follow_artist": false
+      },
+      {
+        "artist": "PLK",
+        "title": "Un peu de haine",
+        "follow_artist": false
+      },
+      {
+        "artist": "PLK",
+        "title": "Pilote",
+        "follow_artist": false
+      },
+      {
+        "artist": "PLK",
+        "title": "Émotif",
+        "follow_artist": false
+      },
+      {
+        "artist": "PLK",
+        "title": "Demain",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gazo",
+        "title": "DIE",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gazo",
+        "title": "HAINE&SEX",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gazo",
+        "title": "CELINE 3X",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gazo",
+        "title": "RAPPEL",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gazo",
+        "title": "KASSAV",
+        "follow_artist": false
+      }
+    ],
+    "rap_us": [
+      {
+        "artist": "Kendrick Lamar",
+        "title": "HUMBLE.",
+        "follow_artist": true
+      },
+      {
+        "artist": "Kendrick Lamar",
+        "title": "DNA.",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kendrick Lamar",
+        "title": "Money Trees",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kendrick Lamar",
+        "title": "N95",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kendrick Lamar",
+        "title": "Not Like Us",
+        "follow_artist": false
+      },
+      {
+        "artist": "Travis Scott",
+        "title": "SICKO MODE",
+        "follow_artist": true
+      },
+      {
+        "artist": "Travis Scott",
+        "title": "goosebumps",
+        "follow_artist": false
+      },
+      {
+        "artist": "Travis Scott",
+        "title": "HIGHEST IN THE ROOM",
+        "follow_artist": false
+      },
+      {
+        "artist": "Travis Scott",
+        "title": "FE!N",
+        "follow_artist": false
+      },
+      {
+        "artist": "Travis Scott",
+        "title": "90210",
+        "follow_artist": false
+      },
+      {
+        "artist": "J. Cole",
+        "title": "No Role Modelz",
+        "follow_artist": true
+      },
+      {
+        "artist": "J. Cole",
+        "title": "Middle Child",
+        "follow_artist": false
+      },
+      {
+        "artist": "J. Cole",
+        "title": "G.O.M.D.",
+        "follow_artist": false
+      },
+      {
+        "artist": "J. Cole",
+        "title": "Wet Dreamz",
+        "follow_artist": false
+      },
+      {
+        "artist": "J. Cole",
+        "title": "Love Yourz",
+        "follow_artist": false
+      },
+      {
+        "artist": "Drake",
+        "title": "God's Plan",
+        "follow_artist": true
+      },
+      {
+        "artist": "Drake",
+        "title": "Hotline Bling",
+        "follow_artist": false
+      },
+      {
+        "artist": "Drake",
+        "title": "Passionfruit",
+        "follow_artist": false
+      },
+      {
+        "artist": "Drake",
+        "title": "Nonstop",
+        "follow_artist": false
+      },
+      {
+        "artist": "Drake",
+        "title": "Jimmy Cooks",
+        "follow_artist": false
+      },
+      {
+        "artist": "Future",
+        "title": "Mask Off",
+        "follow_artist": true
+      },
+      {
+        "artist": "Future",
+        "title": "Low Life",
+        "follow_artist": false
+      },
+      {
+        "artist": "Future",
+        "title": "Life Is Good",
+        "follow_artist": false
+      },
+      {
+        "artist": "Future",
+        "title": "March Madness",
+        "follow_artist": false
+      },
+      {
+        "artist": "Future",
+        "title": "Type Shit",
+        "follow_artist": false
+      },
+      {
+        "artist": "Metro Boomin",
+        "title": "Superhero (Heroes & Villains)",
+        "follow_artist": true
+      },
+      {
+        "artist": "Metro Boomin",
+        "title": "Creepin'",
+        "follow_artist": false
+      },
+      {
+        "artist": "Metro Boomin",
+        "title": "Space Cadet",
+        "follow_artist": false
+      },
+      {
+        "artist": "Metro Boomin",
+        "title": "Ric Flair Drip",
+        "follow_artist": false
+      },
+      {
+        "artist": "Metro Boomin",
+        "title": "Too Many Nights",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kanye West",
+        "title": "Stronger",
+        "follow_artist": true
+      },
+      {
+        "artist": "Kanye West",
+        "title": "Flashing Lights",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kanye West",
+        "title": "Heartless",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kanye West",
+        "title": "Runaway",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kanye West",
+        "title": "Father Stretch My Hands Pt. 1",
+        "follow_artist": false
+      },
+      {
+        "artist": "21 Savage",
+        "title": "a lot",
+        "follow_artist": true
+      },
+      {
+        "artist": "21 Savage",
+        "title": "Bank Account",
+        "follow_artist": false
+      },
+      {
+        "artist": "21 Savage",
+        "title": "Runnin",
+        "follow_artist": false
+      },
+      {
+        "artist": "21 Savage",
+        "title": "redrum",
+        "follow_artist": false
+      },
+      {
+        "artist": "21 Savage",
+        "title": "Glock In My Lap",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tyler, The Creator",
+        "title": "EARFQUAKE",
+        "follow_artist": true
+      },
+      {
+        "artist": "Tyler, The Creator",
+        "title": "See You Again",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tyler, The Creator",
+        "title": "NEW MAGIC WAND",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tyler, The Creator",
+        "title": "WUSYANAME",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tyler, The Creator",
+        "title": "After The Storm",
+        "follow_artist": false
+      },
+      {
+        "artist": "A$AP Rocky",
+        "title": "Praise The Lord (Da Shine)",
+        "follow_artist": true
+      },
+      {
+        "artist": "A$AP Rocky",
+        "title": "L$D",
+        "follow_artist": false
+      },
+      {
+        "artist": "A$AP Rocky",
+        "title": "Everyday",
+        "follow_artist": false
+      },
+      {
+        "artist": "A$AP Rocky",
+        "title": "F**kin' Problems",
+        "follow_artist": false
+      },
+      {
+        "artist": "A$AP Rocky",
+        "title": "Sundress",
+        "follow_artist": false
+      },
+      {
+        "artist": "Playboi Carti",
+        "title": "Magnolia",
+        "follow_artist": false
+      },
+      {
+        "artist": "Playboi Carti",
+        "title": "Sky",
+        "follow_artist": false
+      },
+      {
+        "artist": "Playboi Carti",
+        "title": "Shoota",
+        "follow_artist": false
+      },
+      {
+        "artist": "Playboi Carti",
+        "title": "Stop Breathing",
+        "follow_artist": false
+      },
+      {
+        "artist": "Playboi Carti",
+        "title": "Miss The Rage",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gunna",
+        "title": "fukumean",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gunna",
+        "title": "Drip Too Hard",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gunna",
+        "title": "pushin P",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gunna",
+        "title": "Sold Out Dates",
+        "follow_artist": false
+      },
+      {
+        "artist": "Gunna",
+        "title": "one of wun",
+        "follow_artist": false
+      }
+    ],
+    "funk_bresilienne": [
+      {
+        "artist": "MC Kevin o Chris",
+        "title": "Tá OK",
+        "follow_artist": true
+      },
+      {
+        "artist": "MC Kevin o Chris",
+        "title": "Evoluiu",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Kevin o Chris",
+        "title": "Vamos pra Gaiola",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Kevin o Chris",
+        "title": "Tipo Gin",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Kevin o Chris",
+        "title": "Ela É do Tipo",
+        "follow_artist": false
+      },
+      {
+        "artist": "Anitta",
+        "title": "Envolver",
+        "follow_artist": true
+      },
+      {
+        "artist": "Anitta",
+        "title": "Vai Malandra",
+        "follow_artist": false
+      },
+      {
+        "artist": "Anitta",
+        "title": "Bola Rebola",
+        "follow_artist": false
+      },
+      {
+        "artist": "Anitta",
+        "title": "Downtown",
+        "follow_artist": false
+      },
+      {
+        "artist": "Anitta",
+        "title": "Funk Rave",
+        "follow_artist": false
+      },
+      {
+        "artist": "Pedro Sampaio",
+        "title": "DANÇARINA",
+        "follow_artist": true
+      },
+      {
+        "artist": "Pedro Sampaio",
+        "title": "GALOPA",
+        "follow_artist": false
+      },
+      {
+        "artist": "Pedro Sampaio",
+        "title": "SENTADÃO",
+        "follow_artist": false
+      },
+      {
+        "artist": "Pedro Sampaio",
+        "title": "POCPOC",
+        "follow_artist": false
+      },
+      {
+        "artist": "Pedro Sampaio",
+        "title": "ATENÇÃO",
+        "follow_artist": false
+      },
+      {
+        "artist": "DENNIS",
+        "title": "Malandramente",
+        "follow_artist": true
+      },
+      {
+        "artist": "DENNIS",
+        "title": "Deixa de Onda",
+        "follow_artist": false
+      },
+      {
+        "artist": "DENNIS",
+        "title": "Te Prometo",
+        "follow_artist": false
+      },
+      {
+        "artist": "DENNIS",
+        "title": "Modo Avião",
+        "follow_artist": false
+      },
+      {
+        "artist": "DENNIS",
+        "title": "Isso Que É Vida",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Fioti",
+        "title": "Bum Bum Tam Tam",
+        "follow_artist": true
+      },
+      {
+        "artist": "MC João",
+        "title": "Baile de Favela",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Ryan SP",
+        "title": "Tubarão Te Amo",
+        "follow_artist": true
+      },
+      {
+        "artist": "MC Ryan SP",
+        "title": "Casei Com a Putaria",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Ryan SP",
+        "title": "Felina",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Hariel",
+        "title": "Maçã Verde",
+        "follow_artist": true
+      },
+      {
+        "artist": "MC Hariel",
+        "title": "Cracolândia",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Hariel",
+        "title": "Ilusão (Cracolândia)",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Hariel",
+        "title": "Lei do Retorno",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Hariel",
+        "title": "Tempo Perdido",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ludmilla",
+        "title": "Socadona",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ludmilla",
+        "title": "Verdinha",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ludmilla",
+        "title": "Onda Diferente",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ludmilla",
+        "title": "Rainha da Favela",
+        "follow_artist": false
+      },
+      {
+        "artist": "Ludmilla",
+        "title": "Maldivas",
+        "follow_artist": false
+      },
+      {
+        "artist": "Luísa Sonza",
+        "title": "sentaDONA (Remix)",
+        "follow_artist": false
+      },
+      {
+        "artist": "Luísa Sonza",
+        "title": "MODO TURBO",
+        "follow_artist": false
+      },
+      {
+        "artist": "Luísa Sonza",
+        "title": "CACHORRINHAS",
+        "follow_artist": false
+      },
+      {
+        "artist": "Luísa Sonza",
+        "title": "BRABA",
+        "follow_artist": false
+      },
+      {
+        "artist": "Bibi Babydoll",
+        "title": "Automotivo Bibi Fogosa",
+        "follow_artist": false
+      },
+      {
+        "artist": "DJ Arana",
+        "title": "Montagem - PR Funk",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Lan",
+        "title": "Rabetão",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Kevinho",
+        "title": "Olha a Explosão",
+        "follow_artist": false
+      },
+      {
+        "artist": "MC Zaac",
+        "title": "Vai Embrazando",
+        "follow_artist": false
+      },
+      {
+        "artist": "Tropkillaz",
+        "title": "Bola Rebola",
+        "follow_artist": false
+      }
+    ],
+    "michael_jackson_and_funk_pop": [
+      {
+        "artist": "Michael Jackson",
+        "title": "Billie Jean",
+        "follow_artist": true
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Beat It",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Thriller",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Smooth Criminal",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Don't Stop 'Til You Get Enough",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Rock with You",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "The Way You Make Me Feel",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Bad",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Man in the Mirror",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Remember the Time",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Black or White",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Dirty Diana",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Human Nature",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "P.Y.T. (Pretty Young Thing)",
+        "follow_artist": false
+      },
+      {
+        "artist": "Michael Jackson",
+        "title": "Off the Wall",
+        "follow_artist": false
+      },
+      {
+        "artist": "Prince",
+        "title": "Kiss",
+        "follow_artist": true
+      },
+      {
+        "artist": "Prince",
+        "title": "Purple Rain",
+        "follow_artist": false
+      },
+      {
+        "artist": "Prince",
+        "title": "When Doves Cry",
+        "follow_artist": false
+      },
+      {
+        "artist": "Prince",
+        "title": "1999",
+        "follow_artist": false
+      },
+      {
+        "artist": "Prince",
+        "title": "Raspberry Beret",
+        "follow_artist": false
+      },
+      {
+        "artist": "Bruno Mars",
+        "title": "24K Magic",
+        "follow_artist": true
+      },
+      {
+        "artist": "Bruno Mars",
+        "title": "Treasure",
+        "follow_artist": false
+      },
+      {
+        "artist": "Bruno Mars",
+        "title": "Finesse",
+        "follow_artist": false
+      },
+      {
+        "artist": "Silk Sonic",
+        "title": "Leave The Door Open",
+        "follow_artist": true
+      },
+      {
+        "artist": "Silk Sonic",
+        "title": "Skate",
+        "follow_artist": false
+      },
+      {
+        "artist": "Stevie Wonder",
+        "title": "Superstition",
+        "follow_artist": true
+      },
+      {
+        "artist": "Stevie Wonder",
+        "title": "Sir Duke",
+        "follow_artist": false
+      },
+      {
+        "artist": "Stevie Wonder",
+        "title": "Isn't She Lovely",
+        "follow_artist": false
+      },
+      {
+        "artist": "Stevie Wonder",
+        "title": "I Wish",
+        "follow_artist": false
+      },
+      {
+        "artist": "Stevie Wonder",
+        "title": "Signed, Sealed, Delivered (I'm Yours)",
+        "follow_artist": false
+      },
+      {
+        "artist": "Jamiroquai",
+        "title": "Virtual Insanity",
+        "follow_artist": true
+      },
+      {
+        "artist": "Jamiroquai",
+        "title": "Cosmic Girl",
+        "follow_artist": false
+      },
+      {
+        "artist": "Jamiroquai",
+        "title": "Canned Heat",
+        "follow_artist": false
+      },
+      {
+        "artist": "Jamiroquai",
+        "title": "Love Foolosophy",
+        "follow_artist": false
+      },
+      {
+        "artist": "Jamiroquai",
+        "title": "Little L",
+        "follow_artist": false
+      },
+      {
+        "artist": "Earth, Wind & Fire",
+        "title": "September",
+        "follow_artist": false
+      },
+      {
+        "artist": "Earth, Wind & Fire",
+        "title": "Let's Groove",
+        "follow_artist": false
+      },
+      {
+        "artist": "Earth, Wind & Fire",
+        "title": "Boogie Wonderland",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kool & The Gang",
+        "title": "Get Down On It",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kool & The Gang",
+        "title": "Celebration",
+        "follow_artist": false
+      },
+      {
+        "artist": "The Weeknd",
+        "title": "I Feel It Coming",
+        "follow_artist": true
+      },
+      {
+        "artist": "The Weeknd",
+        "title": "In Your Eyes",
+        "follow_artist": false
+      },
+      {
+        "artist": "The Weeknd",
+        "title": "Sacrifice",
+        "follow_artist": false
+      },
+      {
+        "artist": "The Weeknd",
+        "title": "Out of Time",
+        "follow_artist": false
+      },
+      {
+        "artist": "The Weeknd",
+        "title": "Blinding Lights",
+        "follow_artist": false
+      },
+      {
+        "artist": "Daft Punk",
+        "title": "Get Lucky",
+        "follow_artist": true
+      },
+      {
+        "artist": "Daft Punk",
+        "title": "Lose Yourself to Dance",
+        "follow_artist": false
+      },
+      {
+        "artist": "Daft Punk",
+        "title": "Give Life Back to Music",
+        "follow_artist": false
+      },
+      {
+        "artist": "Daft Punk",
+        "title": "One More Time",
+        "follow_artist": false
+      },
+      {
+        "artist": "Daft Punk",
+        "title": "Around the World",
+        "follow_artist": false
+      }
+    ],
+    "jazz_and_jazz_rap": [
+      {
+        "artist": "Miles Davis",
+        "title": "So What",
+        "follow_artist": true
+      },
+      {
+        "artist": "Miles Davis",
+        "title": "Blue in Green",
+        "follow_artist": false
+      },
+      {
+        "artist": "Miles Davis",
+        "title": "Freddie Freeloader",
+        "follow_artist": false
+      },
+      {
+        "artist": "Miles Davis",
+        "title": "All Blues",
+        "follow_artist": false
+      },
+      {
+        "artist": "Miles Davis",
+        "title": "Nardis",
+        "follow_artist": false
+      },
+      {
+        "artist": "Robert Glasper",
+        "title": "Afro Blue",
+        "follow_artist": true
+      },
+      {
+        "artist": "Robert Glasper",
+        "title": "Black Radio",
+        "follow_artist": false
+      },
+      {
+        "artist": "Robert Glasper",
+        "title": "Ah Yeah",
+        "follow_artist": false
+      },
+      {
+        "artist": "Robert Glasper",
+        "title": "Find You",
+        "follow_artist": false
+      },
+      {
+        "artist": "Robert Glasper",
+        "title": "Shine",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kamasi Washington",
+        "title": "Truth",
+        "follow_artist": true
+      },
+      {
+        "artist": "Kamasi Washington",
+        "title": "Fists of Fury",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kamasi Washington",
+        "title": "Street Fighter Mas",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kamasi Washington",
+        "title": "Change of the Guard",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kamasi Washington",
+        "title": "Re Run",
+        "follow_artist": false
+      },
+      {
+        "artist": "BadBadNotGood",
+        "title": "Time Moves Slow",
+        "follow_artist": true
+      },
+      {
+        "artist": "BadBadNotGood",
+        "title": "Lavender",
+        "follow_artist": false
+      },
+      {
+        "artist": "BadBadNotGood",
+        "title": "Confessions",
+        "follow_artist": false
+      },
+      {
+        "artist": "BadBadNotGood",
+        "title": "Can't Leave the Night",
+        "follow_artist": false
+      },
+      {
+        "artist": "BadBadNotGood",
+        "title": "In Your Eyes",
+        "follow_artist": false
+      },
+      {
+        "artist": "Herbie Hancock",
+        "title": "Cantaloupe Island",
+        "follow_artist": true
+      },
+      {
+        "artist": "Herbie Hancock",
+        "title": "Chameleon",
+        "follow_artist": false
+      },
+      {
+        "artist": "Herbie Hancock",
+        "title": "Watermelon Man",
+        "follow_artist": false
+      },
+      {
+        "artist": "Herbie Hancock",
+        "title": "Maiden Voyage",
+        "follow_artist": false
+      },
+      {
+        "artist": "Herbie Hancock",
+        "title": "Head Hunters",
+        "follow_artist": false
+      },
+      {
+        "artist": "John Coltrane",
+        "title": "My Favorite Things",
+        "follow_artist": true
+      },
+      {
+        "artist": "John Coltrane",
+        "title": "Giant Steps",
+        "follow_artist": false
+      },
+      {
+        "artist": "John Coltrane",
+        "title": "Naima",
+        "follow_artist": false
+      },
+      {
+        "artist": "John Coltrane",
+        "title": "Blue Train",
+        "follow_artist": false
+      },
+      {
+        "artist": "John Coltrane",
+        "title": "Equinox",
+        "follow_artist": false
+      },
+      {
+        "artist": "Roy Hargrove",
+        "title": "Strasbourg / St. Denis",
+        "follow_artist": true
+      },
+      {
+        "artist": "Roy Hargrove",
+        "title": "roy allan",
+        "follow_artist": false
+      },
+      {
+        "artist": "Roy Hargrove",
+        "title": "I'm Not So Sure",
+        "follow_artist": false
+      },
+      {
+        "artist": "Roy Hargrove",
+        "title": "Bring It On Home To Me",
+        "follow_artist": false
+      },
+      {
+        "artist": "Roy Hargrove",
+        "title": "Spiritual",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nujabes",
+        "title": "Feather",
+        "follow_artist": true
+      },
+      {
+        "artist": "Nujabes",
+        "title": "Aruarian Dance",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nujabes",
+        "title": "Luv(sic) pt3",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nujabes",
+        "title": "Reflection Eternal",
+        "follow_artist": false
+      },
+      {
+        "artist": "Nujabes",
+        "title": "Counting Stars",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kaytranada",
+        "title": "10%",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kaytranada",
+        "title": "GLOWED UP",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kaytranada",
+        "title": "LITE SPOTS",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kaytranada",
+        "title": "You're the One",
+        "follow_artist": false
+      },
+      {
+        "artist": "Kaytranada",
+        "title": "Vex Oh",
+        "follow_artist": false
+      }
+    ]
+  },
+  "contextual_playlists": [
+    {
+      "playlist_name": "AI_WORKOUT_BAILE_TRAP",
+      "description": "Haute énergie, basses lourdes et BPM rapides pour le sport ou la soirée.",
+      "target_track_count": 25,
+      "source_genres": [
+        "rap_us",
+        "rap_fr",
+        "funk_bresilienne"
+      ],
+      "featured_artists": [
+        "Travis Scott",
+        "Kendrick Lamar",
+        "Ninho",
+        "Gazo",
+        "MC Kevin o Chris",
+        "Pedro Sampaio"
+      ]
+    },
+    {
+      "playlist_name": "AI_GROOVE_MJ_FUNK",
+      "description": "Rythmes dansants, funk classique, pop iconique et funk brésilienne mélodique.",
+      "target_track_count": 25,
+      "source_genres": [
+        "michael_jackson_and_funk_pop",
+        "funk_bresilienne"
+      ],
+      "featured_artists": [
+        "Michael Jackson",
+        "Prince",
+        "Bruno Mars",
+        "Jamiroquai",
+        "Anitta",
+        "Ludmilla"
+      ]
+    },
+    {
+      "playlist_name": "AI_CHILL_JAZZ_LATE_NIGHT",
+      "description": "Ambiance nocturne, instrumentaux jazz, soul et rap atmosphérique.",
+      "target_track_count": 25,
+      "source_genres": [
+        "jazz_and_jazz_rap",
+        "rap_fr",
+        "rap_us"
+      ],
+      "featured_artists": [
+        "Miles Davis",
+        "Robert Glasper",
+        "BadBadNotGood",
+        "Nujabes",
+        "Damso",
+        "Laylow",
+        "Nekfeu",
+        "Tyler, The Creator"
+      ]
+    },
+    {
+      "playlist_name": "AI_PURE_RAP_ROTATION",
+      "description": "Rotation pure Rap FR et Rap US pour apprendre la proximité entre artistes francophones et anglophones.",
+      "target_track_count": 30,
+      "source_genres": [
+        "rap_fr",
+        "rap_us"
+      ],
+      "featured_artists": [
+        "Booba",
+        "Damso",
+        "Hamza",
+        "Alpha Wann",
+        "Drake",
+        "Future",
+        "Metro Boomin",
+        "21 Savage"
+      ]
+    }
+  ],
+  "negative_signals": {
+    "playlist_name": "AI_NEGATIVE_EXCLUDE",
+    "action": "ADD_TO_PLAYLIST_ONLY_DO_NOT_LIKE",
+    "ml_label": 0,
+    "reason": "Créer une frontière de décision claire (Hardstyle, Country, Variété ancienne, Metal extrême) pour éviter que le modèle ne recommande des genres opposés aux goûts de l'utilisateur.",
+    "tracks": [
+      {
+        "artist": "Luke Combs",
+        "title": "Fast Car",
+        "genre": "country"
+      },
+      {
+        "artist": "Luke Combs",
+        "title": "Beautiful Crazy",
+        "genre": "country"
+      },
+      {
+        "artist": "Luke Combs",
+        "title": "Beer Never Broke My Heart",
+        "genre": "country"
+      },
+      {
+        "artist": "Morgan Wallen",
+        "title": "Last Night",
+        "genre": "country"
+      },
+      {
+        "artist": "Morgan Wallen",
+        "title": "Whiskey Glasses",
+        "genre": "country"
+      },
+      {
+        "artist": "Morgan Wallen",
+        "title": "Thought You Should Know",
+        "genre": "country"
+      },
+      {
+        "artist": "Johnny Cash",
+        "title": "Ring of Fire",
+        "genre": "country"
+      },
+      {
+        "artist": "Johnny Cash",
+        "title": "Folsom Prison Blues",
+        "genre": "country"
+      },
+      {
+        "artist": "Johnny Cash",
+        "title": "Hurt",
+        "genre": "country"
+      },
+      {
+        "artist": "Chris Stapleton",
+        "title": "Tennessee Whiskey",
+        "genre": "country"
+      },
+      {
+        "artist": "Chris Stapleton",
+        "title": "Starting Over",
+        "genre": "country"
+      },
+      {
+        "artist": "Chris Stapleton",
+        "title": "White Horse",
+        "genre": "country"
+      },
+      {
+        "artist": "Headhunterz",
+        "title": "Dragonborn",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Headhunterz",
+        "title": "Destiny",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Headhunterz",
+        "title": "Scrap Attack",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Sub Zero Project",
+        "title": "Trip To Mars",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Sub Zero Project",
+        "title": "Renaissance of Rave",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Sub Zero Project",
+        "title": "Halo",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Angerfist",
+        "title": "Knock Knock",
+        "genre": "gabber"
+      },
+      {
+        "artist": "Angerfist",
+        "title": "Street Fighter",
+        "genre": "gabber"
+      },
+      {
+        "artist": "Angerfist",
+        "title": "Creed of Chaos",
+        "genre": "gabber"
+      },
+      {
+        "artist": "Brennan Heart",
+        "title": "Imaginary",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Brennan Heart",
+        "title": "Lose My Mind",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Da Tweekaz",
+        "title": "Jägermeister",
+        "genre": "hardstyle"
+      },
+      {
+        "artist": "Michel Sardou",
+        "title": "Les lacs du Connemara",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Michel Sardou",
+        "title": "La maladie d'amour",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Michel Sardou",
+        "title": "Être une femme",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Johnny Hallyday",
+        "title": "Allumer le feu",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Johnny Hallyday",
+        "title": "Que je t'aime",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Johnny Hallyday",
+        "title": "Marie",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Édith Piaf",
+        "title": "La Vie en rose",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Édith Piaf",
+        "title": "Non, je ne regrette rien",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Charles Aznavour",
+        "title": "La Bohème",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Charles Aznavour",
+        "title": "Emmenez-moi",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Jacques Brel",
+        "title": "Ne me quitte pas",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Jacques Brel",
+        "title": "Amsterdam",
+        "genre": "variete_ancienne"
+      },
+      {
+        "artist": "Slayer",
+        "title": "Raining Blood",
+        "genre": "thrash_metal"
+      },
+      {
+        "artist": "Slayer",
+        "title": "Angel of Death",
+        "genre": "thrash_metal"
+      },
+      {
+        "artist": "Cannibal Corpse",
+        "title": "Hammer Smashed Face",
+        "genre": "death_metal"
+      },
+      {
+        "artist": "Cannibal Corpse",
+        "title": "I Cum Blood",
+        "genre": "death_metal"
+      },
+      {
+        "artist": "Slipknot",
+        "title": "Duality",
+        "genre": "nu_metal"
+      },
+      {
+        "artist": "Slipknot",
+        "title": "Psychosocial",
+        "genre": "nu_metal"
+      },
+      {
+        "artist": "System Of A Down",
+        "title": "Chop Suey!",
+        "genre": "metal"
+      },
+      {
+        "artist": "Metallica",
+        "title": "Master of Puppets",
+        "genre": "metal"
+      },
+      {
+        "artist": "Gojira",
+        "title": "Flying Whales",
+        "genre": "metal"
+      }
+    ]
+  }
+}
