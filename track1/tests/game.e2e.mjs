@@ -27,7 +27,7 @@ const page = await browser.newPage({viewport: {width: 1440, height: 900}});
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !/dzcdn|ERR_|Failed to load resource/.test(m.text())) errors.push(m.text()); });
-const shot = async name => { await page.screenshot({path: join(out, `${name}.png`)}); console.log(`📸 ${name}`); };
+const shot = async name => { await page.screenshot({path: join(out, `${name}.jpg`), type: 'jpeg', quality: 70}); console.log(`📸 ${name}`); }; // jpg : /tmp est partagé
 const T = {timeout: 30_000};
 
 try {
