@@ -50,6 +50,10 @@
 [data-agent="candidats"] .ag-wavebox { height: 96px; margin-bottom: 10px; }
 [data-agent="trouve"] .ag-wavebox { height: 60px; }
 .ag-say { position: relative; margin: 0; font: 800 52px/1.05 var(--font-head); text-align: center; text-wrap: balance; min-height: 1.05em; transform-origin: 50% 100%; }
+.ag-done { align-self: center; margin-top: 22px; padding: 12px 26px; border: 0; border-radius: 99px; background: #fff; color: #0f0d13; font: 700 16px/1 var(--font-body, Inter, system-ui, sans-serif); cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .25s cubic-bezier(.2,.9,.3,1), visibility 0s .2s, background-color .15s; }
+[data-agent="ecoute"] .ag-done { opacity: 1; visibility: visible; transform: none; transition-delay: .9s, .9s, .9s, 0s; }
+.ag-done:hover { background: #D09AFF; }
+.ag-done:active { transform: scale(.96); }
 .ag-say .ag-line, .ag-say .ag-word { display: inline-block; transform-origin: 50% 100%; white-space: pre-wrap; }
 
 @media (max-width: 700px) { .ag-curtain { left: 0; padding: 18px 16px 22px; } .ag-say { font-size: 32px; } .ag-wavebox { height: 150px; } }
