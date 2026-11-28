@@ -16,9 +16,12 @@ import polars as pl
 from banc import candidats
 
 
-def lire_sources(sources, decoupe: str, absentes_permises: bool = False) -> dict:
+def lire_sources(
+    sources, decoupe: str, absentes_permises: bool = False, plafonds: dict | None = None
+) -> dict:
     """`{source: table}` au format commun. Une source sans fichier lève une erreur, sauf si
-    `absentes_permises` (elle est alors omise)."""
+    `absentes_permises` (elle est alors omise). `plafonds` : `{source: n}` ne garde que les
+    `n` premiers candidats de cette source."""
     tables = {}
     for nom in sources:
         if not candidats.chemin(nom, decoupe).exists():
@@ -26,6 +29,8 @@ def lire_sources(sources, decoupe: str, absentes_permises: bool = False) -> dict
                 continue
             raise FileNotFoundError(f"Candidats absents : {candidats.chemin(nom, decoupe)}")
         tables[nom] = candidats.lire(nom, decoupe)
+        if plafonds and nom in plafonds:
+            tables[nom] = tables[nom].filter(pl.col("rang") <= plafonds[nom])
     return tables
 
 

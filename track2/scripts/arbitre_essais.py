@@ -1,8 +1,9 @@
 """Série d'essais du reclasseur en deux moitiés croisées de V, dans un seul processus.
 
-    uv run python -X utf8 scripts/arbitre_essais.py base paires:+paires binaire:objectif=binaire
+    uv run python -X utf8 scripts/arbitre_essais.py base "paires:+paires" "binaire:+paires;objectif=binaire"
 
-Chaque essai s'écrit `nom[:réglage,réglage…]`. Réglages : `+paires` (ajoute la famille de
+Premier argument facultatif `base=<nom>` : repère lu dans `pred_V_<nom>.npy`.
+Chaque essai s'écrit `nom[:réglage;réglage…]`. Réglages : `+paires` (ajoute la famille de
 paires aux tables si elle manque), `sans=famille|famille`, `objectif=binaire`,
 `troncature=100`, `tours=600`, `pas=0.05`, `feuilles=63`, `tables=pair|impair` (noms des deux
 tables de V). Chaque essai est comparé à `voisins` seul et au premier essai de la série, avec
@@ -24,7 +25,7 @@ def lire(texte: str) -> tuple[str, dict]:
     nom, _, suite = texte.partition(":")
     reglages = {"sans": [], "objectif": "lambdarank", "troncature": 60, "tours": 300, "pas": 0.08,
                 "feuilles": 127, "tables": ["pair", "impair"], "paires": False, "attendu": "non précisé"}  # fmt: skip
-    for morceau in filter(None, suite.split(",")):
+    for morceau in filter(None, suite.split(";")):
         if morceau == "+paires":
             reglages["paires"] = True
             continue
@@ -88,6 +89,10 @@ def main(arguments: list[str]) -> None:
     )
     pair = np.arange(len(e)) % 2 == 0
     premier = None
+    if arguments and arguments[0].startswith("base="):  # essai déjà noté, servi en repère
+        pred_base = np.load(suivi.dossier() / f"pred_V_{arguments[0][5:]}.npy")
+        premier = comparer.noter(pred_base, e.masques_indptr, e.masques_indices)
+        arguments = arguments[1:]
     for texte in arguments:
         nom, r = lire(texte)
         print(f"\n##### essai {nom} : {r}")

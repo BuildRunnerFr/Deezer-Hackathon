@@ -275,6 +275,8 @@ def famille_de(colonne: str) -> str:
         return "vecteurs"
     if colonne.startswith(("co_", "suite_")):
         return "paires"
+    if colonne.startswith("t_"):
+        return "titres"
     if colonne in ("version_principale", "oeuvre_visible"):
         return "oeuvres"
     return "sources"

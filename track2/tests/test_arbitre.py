@@ -258,3 +258,29 @@ def test_paires_comptes_a_la_main():
     vide = paires.calculer([0], [5], np.array([0, 0]), np.array([]), indptr, indices, inverse, 1)
     assert np.isnan(vide["co_max"][0])
     assert variables.famille_de("suite_max") == "paires"
+
+
+def test_variables_titre_jointes_dans_l_ordre(tmp_path, monkeypatch):
+    pl.DataFrame(
+        {
+            "playlist_idx": [0, 1], "a_titre": [True, False], "etage": [3, -1],
+            "nb_etiquette": [9, 0], "nb_famille": [99, 0], "part_top50": [0.5, 0.0],
+            "entropie_relative": [0.2, 0.0], "forme": ["serree", "jamais_vue"],
+            "marche_famille": ["br", "inconnu"], "part_marche_famille": [1.0, 0.0],
+            "marche_visible": ["fr", "de"], "confiance_marche": [0.9, 0.1],
+            "nb_famille_marche": [3, 0],
+        }
+    ).write_parquet(tmp_path / "variables_titre_V.parquet")  # fmt: skip
+    pl.DataFrame(
+        {
+            "playlist_idx": [0], "track_idx": [7], "compte_famille": [4.0],
+            "part_famille": [0.25], "compte_famille_marche": [1.0],
+            "part_famille_marche": [0.5], "accord_marche": [-1.0], "frequence_generale": [0.1],
+        }
+    ).write_parquet(tmp_path / "variables_titre_paires_V.parquet")  # fmt: skip
+    par_playlist, par_couple = table.variables_titre(tmp_path, "V")
+    assert par_playlist["t_forme"].to_list() == [0, 6]  # valeur inconnue : code de repli
+    assert par_playlist["t_marche_famille"].to_list() == [2, 5]
+    assert par_playlist["t_nb_famille"][0] == pytest.approx(np.log(100))
+    assert par_couple["t_compte_famille"][0] == pytest.approx(np.log(5))
+    assert variables.famille_de("t_part_famille") == "titres"
