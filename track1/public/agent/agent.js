@@ -470,7 +470,6 @@ export async function run(result, env = {}) {
     get player() { return resolve(env, 'player'); },
     get openFiche() { return resolve(env, 'openFiche'); },
     get voice() { return resolve(env, 'voice'); },
-    get stubs() { return resolve(env, 'stubs'); },
   };
 
   const spoken = result.say ? say(result.say) : Promise.resolve();

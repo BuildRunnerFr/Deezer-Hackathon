@@ -1,5 +1,5 @@
 // Contenu de la partie, aligné sur le fil rouge du pitch (kickoff/pitch-fil-rouge.md) : le soir de l'arrivée à São Paulo,
-// le présentateur et trois potes simulés jouent à « dans quel cadre as-tu découvert ce son ? ». Des souvenirs, pas des statistiques.
+// le présentateur et trois potes simulés jouent à « Que t'évoque ce son ? ». Des souvenirs, pas des statistiques.
 // Les titres sont de vrais titres Deezer (identifiant, pochette et durée lus sur api.deezer.com).
 
 const T = {
@@ -16,6 +16,9 @@ const T = {
 /** Les sons que le présentateur peut ajouter : ceux du voyage, « Menina de Vermelho » (le son fredonné à l'étape 1) en tête. */
 export const PICKABLE = [T.menina, T.doja, T.masQueNada, T.djadja, T.sprinter, T.tajMahal, T.alorsOnDanse, T.toutVaBien];
 
+/** Le nom du mode, qui est aussi la question posée à chaque tour (décision de Nicolas, 28 nov.). */
+export const MODE_TITLE = 'Que t’évoque ce son ?';
+
 /** L'ordre compte : à temps de parole égal, le premier de la liste prend la main. Le présentateur ouvre la partie. */
 export const PLAYERS = [
   { id: 'me', name: 'Nico', color: 'var(--dz-acid)', bot: false },
@@ -25,37 +28,37 @@ export const PLAYERS = [
 ];
 
 /**
- * La banque de consignes, dans l'ordre des tours. Pour chacune : la question, trois cadres à deviner, ce que joue
- * un pote simulé s'il a la main (son, vrai cadre, souvenir dit) et ce que devinent les potes simulés.
- * Au premier tour, c'est le présentateur qui répond : `bot` ne sert qu'en secours.
+ * Un tour par entrée, dans l'ordre. La question est toujours la même (MODE_TITLE) ; seules changent les trois
+ * réponses, propres au son. Pour chacune : ce que joue un pote simulé s'il a la main (son, vraie réponse, souvenir dit)
+ * et ce que devinent les potes simulés. Au premier tour, c'est le présentateur qui répond : `bot` ne sert qu'en secours.
  */
 export const PROMPTS = [
   {
-    text: 'Dans quel cadre as-tu découvert ce son ?',
-    choices: ['Une vidéo envoyée par un pote', 'Une soirée à Paris', 'Le générique d’une série'],
-    bot: { track: T.menina, answer: 0, note: 'Thiago me l’a envoyée en vidéo depuis São Paulo. Impossible de la sortir de ma tête.' },
+    text: MODE_TITLE,
+    choices: ['Mes potes de São Paulo', 'Un été à Paris', 'Mon premier festival'],
+    bot: { track: T.menina, answer: 0, note: 'Mes potes de São Paulo. Thiago me l’a envoyée en vidéo, et depuis, c’est le son du voyage.' },
     guesses: { thiago: 0, ines: 1, sam: 0 },
   },
   {
-    text: 'Où l’écoutes-tu le plus ?',
-    choices: ['Au bar du coin, le dimanche', 'En voiture, sur la route de la plage', 'Au carnaval'],
-    bot: { track: T.masQueNada, answer: 0, note: 'Au bar en bas de chez moi. Tous les dimanches, quelqu’un finit par la chanter.' },
+    text: MODE_TITLE,
+    choices: ['Le dimanche au bar du coin', 'La route de la plage', 'Le carnaval de Rio'],
+    bot: { track: T.masQueNada, answer: 0, note: 'Le bar en bas de chez moi. Tous les dimanches, quelqu’un finit par la chanter.' },
     guesses: { me: 2, ines: 2, sam: 0 },
   },
   {
-    text: 'Où étais-tu la première fois que tu l’as entendu ?',
-    choices: ['Au mariage de ma cousine', 'Dans un taxi', 'Au lycée'],
-    bot: { track: T.djadja, answer: 0, note: 'Au mariage de ma cousine. Toute la salle s’est levée d’un coup.' },
+    text: MODE_TITLE,
+    choices: ['Le mariage de ma cousine', 'Les trajets en taxi', 'Mes années lycée'],
+    bot: { track: T.djadja, answer: 0, note: 'Le mariage de ma cousine. Toute la salle s’est levée d’un coup.' },
     guesses: { me: 2, thiago: 1, sam: 0 },
   },
   {
-    text: 'Qui te l’a fait découvrir ?',
-    choices: ['Mon petit frère', 'Un pote de Londres', 'Un DJ en soirée'],
-    bot: { track: T.doja, answer: 0, note: 'Mon petit frère la passait en boucle dans sa chambre. J’ai fini par la connaître par cœur.' },
+    text: MODE_TITLE,
+    choices: ['Mon petit frère', 'Un pote de Londres', 'Une nuit en club'],
+    bot: { track: T.doja, answer: 0, note: 'Mon petit frère, qui la passait en boucle dans sa chambre. Je la connais par cœur.' },
     guesses: { me: 1, thiago: 0, ines: 2 },
   },
   {
-    text: 'À quel moment de ta vie est-il arrivé ?',
+    text: MODE_TITLE,
     choices: ['L’année du bac', 'Mon premier job', 'Un été à l’étranger'],
     bot: { track: T.alorsOnDanse, answer: 0, note: 'L’année du bac. On la chantait dans le bus du lycée, tous les matins.' },
     guesses: { me: 0, thiago: 2, ines: 0, sam: 1 },
