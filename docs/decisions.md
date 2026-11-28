@@ -32,3 +32,7 @@ La réplique de la web app Deezer connectée (lot socle #10) est sur main. Déci
 ## 28 nov., soir : le jeu devient « Que t'évoque ce son ? »
 Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la question, la même à chaque tour ; seules les trois réponses changent selon le son. Sur scène, le présentateur ajoute Menina de Vermelho et enregistre son souvenir au micro, « Sans souvenir » en secours. Le jeu tourne dans la réplique (`#/jeu`, `/game/socle.js`), le son passe par le lecteur du bas. Prénoms des potes et place du jeu dans les 4 minutes : à revoir plus tard.
 - 28 nov., soir (Nicolas) : le fond de `#/soiree` est le creuset de la maquette 6 (l'alchimie) en version groupe, pas la carte. Chaque pote glisse un son dans le creuset, une case « − moins » retire, un champ « + un mot » fait pencher. Recette sous le creuset, panneau « Ton mélange · 6 titres » avec une étiquette par titre (parts des potes, ou « cuivres + »). Score d'`alchemy.mjs` sur CLAP ; vivier = trackMix des ingrédients + similaires Deezer (marche sans session) ; embeddings #14 à brancher ensuite. La carte devient une option. `claude -p` reporté.
+
+## 28 nov., fin d'après-midi : le bouton agent et le creuset
+- Le bouton agent Deezer est la pastille violette en bas à droite, avec le cœur du logo en « lueur ». Le mémo vocal reste l'icône de rechange (`?agent-icon=memo`). C'est l'entrée unique des tâches vocales, le fredonnement en premier.
+- Le fond de la soirée (#7) est le creuset de l'alchimie (maquette 6), pas la carte.
