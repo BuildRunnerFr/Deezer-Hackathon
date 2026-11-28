@@ -188,10 +188,10 @@ export function drawFinal(c, R, h, t = 10) {
   drawGround(c, R, h, cam, F, tops);
   // mes 3 pochettes debout, la plus lointaine d'abord
   for (const T of tops) standing(c, h.cover(T.i), T.x, T.y, T.s * enter(t, 0.2 + 0.12 * T.k, 0.5), enter(t, 0.2 + 0.12 * T.k), colors);
-  // noms des 3, sous les pieds, sans chevauchement
+  // noms des 3, juste sous leur pochette (8 px d'air sous le panneau, qui finit en T.y - 14), sans chevauchement
   c.save(); c.font = nameFont; c.textAlign = 'center'; c.textBaseline = 'top'; c.lineJoin = 'round'; c.globalAlpha = enter(t, 0.7);
   for (const T of tops) T.lines.forEach((l, j) => {
-    const y = T.y + 26 + j * 40;
+    const y = T.y - 14 + 8 + 4 + j * 40; // + 4 : le haut des capitales sous le haut de la ligne
     c.lineWidth = 10; c.strokeStyle = hexA(BG, 0.9); c.strokeText(l, T.x, y); c.fillStyle = '#FFFFFF'; c.fillText(l, T.x, y);
   });
   c.restore();
