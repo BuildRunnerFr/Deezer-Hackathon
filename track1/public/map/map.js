@@ -727,10 +727,12 @@ export function createMap(container, options = {}) {
    * Filtre de « Ma galaxie » : les pochettes des artistes donnés (indices de nœuds) restent nettes, grossissent et portent
    * un halo violet, tout le reste descend à 20 % d'opacité, en fondu de 300 ms ; null l'enlève.
    */
-  function setFilter(idxs) {
+  function setFilter(idxs, opts = {}) {
     const from = scene.filterA || 0;
+    // opts.mark : marque posée sur les pochettes retenues ('pep' : point jaune en haut à droite, 'ring' : liseré blanc)
+    const mark = ['pep', 'ring'].includes(opts.mark) ? opts.mark : null;
     if (!idxs) { if (scene.filter) { scene.filter.fade = { from, to: 0, t0: performance.now() }; } }
-    else scene.filter = { set: new Set(idxs), fade: { from: scene.filter ? from : 0, to: 1, t0: performance.now() } };
+    else scene.filter = { set: new Set(idxs), mark, fade: { from: scene.filter ? from : 0, to: 1, t0: performance.now() } };
     refreshSets(); invalidate();
   }
   /**
@@ -1230,7 +1232,7 @@ export function createMap(container, options = {}) {
   const api = {
     get ready() { return loading; },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
-    /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null. */
+    /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null ; opts.mark : 'pep' ou 'ring'. */
     setFilter,
     /** Son trouvé : l'étoile porte la pochette du titre (voir socle.js). */
     setTrackCover,
