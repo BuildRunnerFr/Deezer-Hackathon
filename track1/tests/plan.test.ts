@@ -106,7 +106,7 @@ test('la vérification humaine lit Wikidata, se replie sur MusicBrainz et garde 
 });
 
 test('la route /plan/api/plan répond en JSON', async () => {
-  const routes = createPlanRoutes({graph: () => graph, verify: humans([8])});
+  const routes = createPlanRoutes({graph: () => graph, verify: humans([8]), mapZone: null});
   const ok = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&via=drill%20UK&to=samba'));
   assert.equal(ok?.status, 200);
   const bad = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&to=polka'));
@@ -184,4 +184,29 @@ test('Claude local : sortie validée, route réservée à la page', async () => 
   assert.equal((await understandRoute(req('{"text":"x"}', {'content-type': 'application/json', origin: 'http://ailleurs.example'}), run)).status, 403);
   assert.equal((await understandRoute(req('text=x', {'content-type': 'application/x-www-form-urlencoded'}), run)).status, 415);
   assert.deepEqual(seen, ['pourquoi ?']);
+});
+
+test('une zone inconnue est traduite par Claude local, apprise, puis le calcul reprend', async () => {
+  const {createZoneMapper} = await import('../src/plan/understand.ts');
+  const {mkdtempSync, readFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const cachePath = `${mkdtempSync(`${tmpdir()}/lieux-`)}/lieux.json`;
+  const asked: string[] = [];
+  const mapZone = createZoneMapper({graph: () => graph, cachePath, run: async (_p, q) => { asked.push(q); return q === 'Zanzibar' ? '« Bossa Nova ».' : 'rien du tout'; }});
+  const routes = createPlanRoutes({graph: () => graph, verify: humans([]), mapZone});
+  const ok = await routes('/plan/api/plan', new URL('http://x/plan/api/plan?from=Alpha&to=Zanzibar'));
+  assert.equal(ok?.status, 200);
+  const data = ok?.data as {stops: {label: string; zone?: string}[]};
+  assert.deepEqual(data.stops.at(-1), {...data.stops.at(-1), label: 'Zanzibar', zone: 'Bossa Nova'});
+  assert.deepEqual(JSON.parse(readFileSync(cachePath, 'utf8')), {zanzibar: 'Bossa Nova'});
+  await routes('/plan/api/plan', new URL('http://x/plan/api/plan?from=Alpha&to=Zanzibar'));
+  assert.deepEqual(asked, ['Zanzibar']); // appris : pas de second appel
+  const ko = await routes('/plan/api/plan', new URL('http://x/plan/api/plan?from=Alpha&to=Atlantide'));
+  assert.deepEqual(ko, {status: 400, data: {error: 'zone_inconnue', query: 'Atlantide'}});
+});
+
+test('les zones comprises par Claude se disent en minuscules, sigles gardés', async () => {
+  const {speakable} = await import('../src/plan/understand.ts');
+  const r = speakable({intent: 'plan', from: 'Bossa Nova', via: ['Rap US'], to: 'Daft Punk', avoid: ['Jazz']}, graph);
+  assert.deepEqual(r, {intent: 'plan', from: 'bossa nova', via: ['rap US'], to: 'Daft Punk', avoid: ['jazz']});
 });
