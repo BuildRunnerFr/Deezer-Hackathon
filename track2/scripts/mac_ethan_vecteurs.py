@@ -48,6 +48,33 @@ def calculer(e, vecteurs, frequence, cat, mode: str, beta: float):
             parts.append((np.flatnonzero(a_deux)[p].astype(np.int32), t, s))
         dire(f"    k-moyennes : {int(a_deux.sum())} playlists à deux styles sur {len(e)}")
         return tuple(np.concatenate([x[i] for x in parts]) for i in range(3))
+    if mode.startswith("k3"):
+        # centre simple (ou pondéré par la position, « k3fin ») + 3 centres de k-moyennes pour
+        # les playlists de 10 morceaux et plus ; listes fusionnées par rangs réciproques, chaque
+        # liste de k-moyennes pesant la part de morceaux de son groupe
+        base = "fin" if mode == "k3fin" else "moyenne"
+        c = recherche.centres(vecteurs, indptr, indices, frequence, base)
+        garder = np.linalg.norm(c, axis=1) > 0
+        s0, m0 = cat.chercher(c, K, beta)
+        rangs = 1.0 / (60.0 + np.arange(1, K + 1, dtype=np.float32))
+        parts = [recherche.triplets(np.broadcast_to(rangs, s0.shape), m0, garder)]
+        ck, poids = recherche.k_centres(vecteurs, indptr, indices)
+        for g in range(len(ck)):
+            choix = np.flatnonzero(poids[g] > 0)
+            if not len(choix):
+                continue
+            sg, mg = cat.chercher(ck[g][choix], K, beta)
+            p, t, sc = recherche.triplets(poids[g][choix][:, None] * rangs[None, :], mg)
+            parts.append((choix[p].astype(np.int32), t, sc))
+        dire(f"    k-moyennes : {int((poids[0] > 0).sum())} playlists à plusieurs centres")
+        p, t, sc = (np.concatenate([x[i] for x in parts]) for i in range(3))
+        # somme des rangs réciproques par (playlist, morceau)
+        table = (
+            pl.DataFrame({"p": p, "t": t, "s": sc.astype(np.float32)})
+            .group_by(["p", "t"])
+            .agg(pl.col("s").sum())
+        )
+        return table["p"].to_numpy(), table["t"].to_numpy(), table["s"].to_numpy()
     c = recherche.centres(vecteurs, indptr, indices, frequence, mode)
     garder = np.linalg.norm(c, axis=1) > 0
     s, m = cat.chercher(c, K, beta)
@@ -77,13 +104,16 @@ def nouveaux(table: pl.DataFrame, reference: pl.DataFrame, e, k: int = 300) -> d
     }
 
 
-def essais() -> None:
+def essais(grille=None, references=("voisins", "titre", "jumeaux")) -> None:
     e = candidats.entree("V")
     repli = candidats.vue("V").populaires()
     voisins = candidats.lire("voisins", "V")
+    refs = [candidats.lire(r, "V") for r in references]
+    union_refs = candidats.plafonds(refs, e)["global"][300]["rappel"]
+    dire(f"union {'+'.join(references)} seule : r@300 {union_refs:.4f}")
     v, frequence, vecteurs, cat = charger("V", 0.0)
     dire(f"catalogue : {len(cat.ids)} morceaux à vecteur ; pic {pic_memoire_mo():.0f} Mo")
-    grille = [
+    grille = grille or [
         ("moyenne", 0.0),
         ("moyenne", 0.02),
         ("moyenne", 0.05),
@@ -99,11 +129,14 @@ def essais() -> None:
             )
         m = candidats.mesurer(table, e, repli)
         union = candidats.plafonds([voisins, table], e)["global"][300]["rappel"]
+        union3 = candidats.plafonds([*refs, table], e)["global"][300]["rappel"]
         seul = m["plafonds"]["global"][300]["rappel"]
         plus = nouveaux(table, voisins, e)
         a, b = m["moities"]
         note = (
-            f"r@300 seul {seul:.4f} ; union avec voisins r@300 {union:.4f} ; moitiés {a:.4f}/{b:.4f}"
+            f"r@300 seul {seul:.4f} ; union avec voisins r@300 {union:.4f} ; union avec "
+            f"{'+'.join(references)} r@300 {union3:.4f} (sans : {union_refs:.4f}) ; "
+            f"moitiés {a:.4f}/{b:.4f}"
             f" ; cachés trouvés en plus de voisins {plus['en_plus']} sur {plus['caches']}"
             f" ({plus['en_plus_part_des_caches']:.4f} par playlist)"
         )
@@ -150,6 +183,8 @@ if __name__ == "__main__":
     etape, *reste = sys.argv[1:] or ["essais"]
     if etape == "essais":
         essais()
+    elif etape == "essais2":  # ORDRE 5 : simple, position, 3 centres ; union avec 3 sources
+        essais([("moyenne", 0.05), ("fin", 0.05), ("rarete", 0.05), ("k3", 0.05), ("k3fin", 0.05)])
     elif etape == "produire":
         produire(reste[0], float(reste[1]), reste[2:] or ["V"])
     else:

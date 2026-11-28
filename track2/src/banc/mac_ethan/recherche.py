@@ -156,6 +156,46 @@ def deux_centres(
     return c1, c2, a_deux
 
 
+def k_centres(
+    vecteurs,
+    indptr,
+    indices,
+    k: int = 3,
+    min_visibles: int = 10,
+    part_min: float = 0.15,
+    iterations: int = 10,
+    graine: int = 0,
+):
+    """K-moyennes sphériques à `k` centres pour les playlists d'au moins `min_visibles`
+    morceaux à vecteur. Rend (centres (k, n, 128), parts (k, n)) ; part 0 = centre absent
+    (playlist trop courte, ou groupe de moins de `part_min` des morceaux)."""
+    n = len(indptr) - 1
+    sortie = np.zeros((k, n, 128), dtype=np.float32)
+    parts = np.zeros((k, n), dtype=np.float32)
+    rng = np.random.default_rng(graine)
+    for i in range(n):
+        m = np.asarray(indices[indptr[i] : indptr[i + 1]])
+        v = vecteurs_unitaires(vecteurs, m)
+        v = v[np.linalg.norm(v, axis=1) > 0.5]
+        if len(v) < min_visibles:
+            continue
+        centre = [v[rng.integers(len(v))]]
+        while len(centre) < k:  # le plus éloigné des centres déjà pris
+            centre.append(v[np.argmin((v @ np.stack(centre).T).max(axis=1))])
+        centre = np.stack(centre)
+        for _ in range(iterations):
+            groupe = np.argmax(v @ centre.T, axis=1)
+            for g in range(k):
+                s = v[groupe == g].sum(axis=0)
+                if np.linalg.norm(s) > 0:
+                    centre[g] = s / np.linalg.norm(s)
+        part = np.bincount(groupe, minlength=k) / len(v)
+        garder = part >= part_min
+        sortie[garder, i] = centre[garder]
+        parts[garder, i] = part[garder]
+    return sortie, parts
+
+
 def triplets(scores, morceaux, garder=None):
     """(playlist_idx, track_idx, score) à plat ; `garder` : masque des playlists servies."""
     n, k = scores.shape
