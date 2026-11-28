@@ -13,11 +13,13 @@ function record(game) {
 test('la banque compte 5 consignes, chacune avec 3 raisons et un jeu complet pour les potes simulés', () => {
   assert.equal(PROMPTS.length, 5);
   const bots = PLAYERS.filter(p => p.bot).map(p => p.id);
-  for (const p of PROMPTS) {
+  // Tour k : PLAYERS[k] choisit (à temps de parole égal, l'ordre tranche) ; chaque pote simulé qui devine a sa réponse.
+  PROMPTS.forEach((p, k) => {
     assert.equal(p.choices.length, 3, p.text);
     assert.ok(p.bot.answer >= 0 && p.bot.answer < 3 && p.bot.note.length > 10 && p.bot.track.id, p.text);
-    for (const id of bots) assert.ok(Number.isInteger(p.guesses[id]) && p.guesses[id] < 3, `${p.text} : devinette de ${id}`);
-  }
+    for (const id of bots.filter(id => id !== PLAYERS[k]?.id)) assert.ok(Number.isInteger(p.guesses[id]) && p.guesses[id] < 3, `${p.text} : devinette de ${id}`);
+  });
+  assert.equal(PICKABLE[0].id, 3045191821, 'Menina de Vermelho, le son fredonné à l’étape 1, est en tête');
   assert.ok(PICKABLE.length >= 6);
 });
 
@@ -25,15 +27,15 @@ test('couture : un tour émet game:turn { who }, game:guess { who, choice }, gam
   const game = createGame({players: PLAYERS, prompts: PROMPTS});
   const events = record(game);
   game.nextTurn();
-  assert.deepEqual(events[0][1].who, 'ines');
-  game.choose('ines', PROMPTS[0].bot.track);
-  game.guess('me', 0); game.guess('lea', 0); game.guess('sam', 1);
+  assert.deepEqual(events[0][1].who, 'me');
+  game.choose('me', PICKABLE[0]);
+  game.guess('thiago', 0); game.guess('ines', 0); game.guess('sam', 1);
   assert.equal(game.state.phase, 'answer');
-  game.reveal('ines', 0, {kind: 'text', text: 'note', ms: 4000});
+  game.reveal('me', 0, {kind: 'voice', url: 'blob:x', ms: 4000});
   const types = events.map(e => e[0]);
   assert.deepEqual(types, ['game:turn', 'game:guess', 'game:guess', 'game:guess', 'game:reveal', 'game:add']);
-  assert.deepEqual(events[1][1], {who: 'me', choice: 0});
-  assert.deepEqual(events[4][1], {answer: 0, points: {me: 1, lea: 1}});
+  assert.deepEqual(events[1][1], {who: 'thiago', choice: 0});
+  assert.deepEqual(events[4][1], {answer: 0, points: {thiago: 1, ines: 1}});
 });
 
 test('étape 5 : quatre tours, la main passe au plus silencieux, chaque titre entre dans la playlist avec sa note', () => {
@@ -47,11 +49,12 @@ test('étape 5 : quatre tours, la main passe au plus silencieux, chaque titre en
     for (const g of game.guessers()) game.guess(g.id, g.id === 'me' ? 0 : data.guesses[g.id]);
     game.reveal(who, who === 'me' ? 1 : data.bot.answer, who === 'me' ? {kind: 'voice', url: 'blob:x', ms: 6000} : {kind: 'text', text: data.bot.note, ms: 3000});
   }
-  assert.deepEqual(turns.map(t => t.who), ['ines', 'me', 'lea', 'sam']);
-  assert.equal(turns[2].quietest, true, 'Léa n’a pas encore parlé quand elle prend la main');
+  assert.deepEqual(turns.map(t => t.who), ['me', 'thiago', 'ines', 'sam']);
+  assert.equal(turns[1].quietest, true, 'Thiago n’a pas encore parlé quand il prend la main');
   assert.equal(game.state.playlist.length, 4);
   assert.ok(game.state.playlist.every((e) => e.note && e.track && e.reason));
-  assert.equal(game.state.playlist[1].note.kind, 'voice');
+  assert.equal(game.state.playlist[0].note.kind, 'voice');
+  assert.equal(game.state.playlist[0].track.id, 3045191821);
   assert.equal(game.nextTurn(), null);
   assert.equal(game.state.phase, 'end');
 });
@@ -60,12 +63,12 @@ test('les actions hors tour sont refusées', () => {
   const game = createGame({players: PLAYERS, prompts: PROMPTS});
   assert.throws(() => game.guess('me', 0), /hors phase/);
   game.nextTurn();
-  assert.throws(() => game.choose('me', PICKABLE[0]), /ne choisit pas/);
-  game.choose('ines', PICKABLE[0]);
-  assert.throws(() => game.guess('ines', 0), /ne devine pas/);
-  game.guess('me', 2);
-  assert.throws(() => game.guess('me', 1), /déjà deviné/);
-  assert.throws(() => game.guess('lea', 7), /choix invalide/);
+  assert.throws(() => game.choose('ines', PICKABLE[0]), /ne choisit pas/);
+  game.choose('me', PICKABLE[0]);
+  assert.throws(() => game.guess('me', 0), /ne devine pas/);
+  game.guess('ines', 2);
+  assert.throws(() => game.guess('ines', 1), /déjà deviné/);
+  assert.throws(() => game.guess('sam', 7), /choix invalide/);
 });
 
 test('route /game/ : la CSP commune gagne les pochettes Deezer, sans rien perdre, et la page passe par la route statique', async () => {
@@ -77,11 +80,35 @@ test('route /game/ : la CSP commune gagne les pochettes Deezer, sans rien perdre
   });
   const page = await get('/game/');
   assert.equal(page.statusCode, 200);
-  assert.match(page.body, /Pourquoi ce son/);
+  assert.match(page.body, /Dans quel cadre/);
   const csp = page.headers['content-security-policy'];
   assert.match(csp, /img-src 'self' data: blob: https:\/\/cdn-images\.dzcdn\.net/);
   for (const kept of ["worker-src blob:", 'wss://live.deezer.com', "style-src 'self'"]) assert.ok(csp.includes(kept), kept);
   assert.equal((await get('/game/engine.js')).statusCode, 200);
   assert.equal((await get('/game/../src/app.ts')).statusCode, 404);
   assert.doesNotMatch((await get('/')).headers['content-security-policy'] || '', /cdn-images/);
+});
+
+test('extrait : téléchargé une fois depuis Deezer, puis relu depuis le cache ; refusé hors du CDN Deezer', async () => {
+  const {serve, previewFor} = await import('../src/game/routes.ts');
+  const {mkdtempSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'jeu-'));
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(url);
+    if (url.startsWith('https://api.deezer.com/track/')) return new Response(JSON.stringify({preview: 'https://cdnt-preview.dzcdn.net/x.mp3'}));
+    return new Response(new Uint8Array([1, 2, 3]));
+  };
+  try {
+    assert.deepEqual([...await previewFor('42', dir, fetcher)], [1, 2, 3]);
+    assert.deepEqual([...await previewFor('42', dir, async () => { throw new Error('réseau coupé'); })], [1, 2, 3]);
+    assert.equal(calls.length, 2);
+    await assert.rejects(previewFor('7', dir, async () => new Response(JSON.stringify({preview: 'https://evil.example/x.mp3'}))), /preview_unavailable/);
+    const res = {statusCode: 200, headers: {'content-security-policy': "img-src 'self'; media-src blob:"}, setHeader(k, v) {this.headers[k.toLowerCase()] = v;}, getHeader(k) {return this.headers[k.toLowerCase()];}, end(b) {this.body = b;}};
+    assert.equal(await serve({path: '/game/api/preview/9', res, root: join(dir, 'track1'), fetcher: async () => { throw new Error('hors ligne'); }}), true);
+    assert.equal(res.statusCode, 502);
+    assert.match(res.headers['content-security-policy'], /media-src blob: 'self'/);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 });
