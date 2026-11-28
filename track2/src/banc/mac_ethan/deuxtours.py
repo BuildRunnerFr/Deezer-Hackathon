@@ -47,6 +47,7 @@ class Reglages:
     cachee: int = 512
     dropout: float = 0.1
     graine: int = 0
+    poids_fin: float = 1.0  # > 1 : les 3 derniers morceaux visibles pèsent plus (ORDRE 29)
 
     def en_dict(self) -> dict:
         return asdict(self)
@@ -162,6 +163,7 @@ def construire(gele, residu_de, n_residus: int, r: Reglages, dev):
                 nn.Linear(r.cachee, d),
             )
             self.nb_vis = nn.Embedding(MAX_VISIBLES + 1, d)
+            self.biais_fin = nn.Parameter(torch.zeros(1))  # attention : bonus appris des 3 derniers
             nn.init.zeros_(self.nb_vis.weight)
 
         def morceaux(self, j):
@@ -175,8 +177,18 @@ def construire(gele, residu_de, n_residus: int, r: Reglages, dev):
             masque = vis >= 0
             h = self.morceaux(vis.clamp(min=0)) * masque[..., None]
             n = masque.sum(1, keepdim=True)
-            moyenne = h.sum(1) / n.clamp(min=1)
-            a = self.attention(h).squeeze(-1).masked_fill(~masque, -1e4)
+            if r.poids_fin != 1.0:
+                rang = torch.arange(vis.shape[1], device=vis.device)[None, :]
+                fin = masque & (rang >= n - 3)  # les 3 derniers visibles (préfixe rempli à gauche)
+                poids = 1.0 + (r.poids_fin - 1.0) * fin.float()
+                moyenne = (h * poids[..., None]).sum(1) / (poids * masque).sum(
+                    1, keepdim=True
+                ).clamp(min=1)
+                a = self.attention(h).squeeze(-1) + self.biais_fin * fin.float()
+                a = a.masked_fill(~masque, -1e4)
+            else:
+                moyenne = h.sum(1) / n.clamp(min=1)
+                a = self.attention(h).squeeze(-1).masked_fill(~masque, -1e4)
             w = torch.softmax(a, dim=1) * masque
             attn = (w[..., None] * h).sum(1)
             t = self.trigrammes(tri).sum(1)

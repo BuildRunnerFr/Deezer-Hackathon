@@ -77,14 +77,18 @@ def preparer(vue: str, r: deuxtours.Reglages):
     return dev, modele, tirage, catalogue, frequence, log_q
 
 
+VARIANTE = __import__("os").environ.get("MAC_ETHAN_VARIANTE", "")  # ex. « fin »
+
+
 def chemin_modele(vue: str):
-    return cache.dossier_derive("mac_ethan") / f"deuxtours_{vue}.pt"
+    suffixe = f"_{VARIANTE}" if VARIANTE else ""
+    return cache.dossier_derive("mac_ethan") / f"deuxtours_{vue}{suffixe}.pt"
 
 
 def entrainer(vue: str, duree_s: float, r: deuxtours.Reglages | None = None):
     import torch
 
-    r = r or deuxtours.Reglages()
+    r = r or deuxtours.Reglages(poids_fin=2.0 if VARIANTE == "fin" else 1.0)
     dev, modele, tirage, catalogue, frequence, log_q = preparer(vue, r)
     debut = time.time()
 
@@ -153,7 +157,7 @@ def charger_modele(vue: str):
     etat = torch.load(chemin_modele(vue), map_location="cpu")
     r = deuxtours.Reglages(**etat["reglages"])
     dev, modele, _, catalogue, frequence, _ = preparer(vue, r)
-    modele.load_state_dict(etat["etat"])
+    modele.load_state_dict(etat["etat"], strict=False)  # anciens modèles : sans `biais_fin`
     modele.eval()
     dire(f"modèle {vue} relu : {etat['pas']} pas")
     return dev, modele, catalogue, frequence
