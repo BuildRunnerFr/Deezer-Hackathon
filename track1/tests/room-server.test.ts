@@ -201,7 +201,7 @@ test('mix par trackMix avec l’écoute : le mot penche, et le vivier est préch
   const deezerMix = [{key: '1,2', trackIds: [12, 13, 14]}];
   const plain = await post({members, seeds, deezerMix});
   assert.deepEqual(plain.playlist.map((p: any) => p.track.id), [1, 12, 13, 14, 2]);
-  await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 200 && (asked.at(-1)?.length ?? 0) < 5; i++) await new Promise((r) => setImmediate(r)); // le préchauffage part en arrière-plan
   assert.deepEqual(asked.at(-1)!.sort((x, y) => x - y), [1, 2, 12, 13, 14], 'préchauffage : sons et candidats de la paire');
   const tuned = await post({members, seeds, deezerMix, words: [{word: 'cuivres', memberId: 'b'}]});
   assert.equal(tuned.playlist[1].track.id, 13);
@@ -266,12 +266,11 @@ test('GET /room/api/word : dictionnaire, mot libre tout de suite par le repli pu
   const lexicon = createLexicon({translate});
   const {get} = await serverWith(t, {lexicon});
   assert.deepEqual(await (await get('/room/api/word?q=Cuivre')).json(), {word: {id: 'cuivres', label: 'Cuivres', refined: true}});
-  const t0 = performance.now();
-  const first = await get('/room/api/word?q=soleil%20levant');
-  assert.ok(performance.now() - t0 < 300, 'réponse en moins de 300 ms, traduction en attente');
+  const first = await get('/room/api/word?q=soleil%20levant'); // la traduction n'est pas libérée : la réponse ne l'attend pas
   assert.deepEqual(await first.json(), {word: {id: 'soleil levant', label: 'soleil levant', refined: false}});
   release('{"ok":true,"prompt":"bright warm morning guitar"}');
-  await new Promise((r) => setTimeout(r, 5));
+  const refined = async () => (await (await get('/room/api/word?q=soleil%20levant')).json()).word.refined;
+  for (let i = 0; i < 100 && !(await refined()); i++) await new Promise((r) => setImmediate(r));
   assert.deepEqual(await (await get('/room/api/word?q=soleil%20levant')).json(), {word: {id: 'soleil levant', label: 'soleil levant', refined: true}});
   assert.equal((await get('/room/api/word?q=blablabla')).status, 200, 'jamais refusé');
   for (const bad of ['', '%20', '1234', 'x'.repeat(41)]) {
