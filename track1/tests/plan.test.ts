@@ -124,3 +124,13 @@ test('serve() répond pour le chargeur générique et laisse passer le reste', a
   assert.equal(done, true);
   assert.ok([404, 503].includes(res.statusCode));
 });
+
+test('un artiste de la liste du lot voix passe devant le choix du planificateur, s’il est vérifié', async () => {
+  const deps = {graph, verify: humans([8, 9])};
+  const chosen = await plan({from: 'Paris', via: ['drill UK'], to: 'samba'}, deps);
+  assert.deepEqual(chosen.tracks.filter((t) => t.underground).map((t) => t.artist), ['Hotel']);
+  const preferred = await plan({from: 'Paris', via: ['drill UK'], to: 'samba'}, {...deps, preferred: ['india']});
+  assert.deepEqual(preferred.tracks.filter((t) => t.underground).map((t) => t.artist), ['India']);
+  const unverified = await plan({from: 'Paris', via: ['drill UK'], to: 'samba'}, {graph, verify: humans([8]), preferred: ['India']});
+  assert.deepEqual(unverified.tracks.filter((t) => t.underground).map((t) => t.artist), ['Hotel']);
+});

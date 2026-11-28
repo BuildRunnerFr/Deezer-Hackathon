@@ -4,6 +4,8 @@ import {distance, type Graph} from './graph.ts';
 import {shortestPath} from './path.ts';
 import {resolve, resolveAvoid, type Resolved} from './zones.ts';
 import {type HumanCheck, type Verifier} from './humans.ts';
+import {PREFERRED_UNDERGROUND} from './underground.ts';
+import {normalize} from './zones.ts';
 
 export type PlanInput = {from: string | number; via?: (string | number)[]; to: string | number; minutes?: number; avoid?: (string | number)[]};
 export type PlanTrack = {id: number; artistId: number; title: string; artist: string; why: string; underground?: true; stop?: string; fans: number; x: number; y: number};
@@ -62,12 +64,20 @@ export function why(trackId: number, graph?: Graph): string {
 
 // Un artiste underground : peu suivi, absent du trajet, voisin direct de deux étapes consécutives (sinon d'une seule).
 // Le mieux placé est celui qui allonge le moins le trajet ; on garde le premier que Wikidata ou MusicBrainz confirme.
-async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number>, verify: Verifier) {
+// Bonus de coût d'un artiste de la liste du lot voix : il passe devant tout candidat qui n'y est pas.
+const PREFERRED_BONUS = 1e6;
+function preferredIndices(graph: Graph, list: (string | number)[]): Set<number> {
+  const keys = new Set(list.map((x) => normalize(String(x))));
+  return new Set(graph.nodes.flatMap((n, i) => (keys.has(String(n.id)) || keys.has(normalize(n.n)) ? [i] : [])));
+}
+
+async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number>, verify: Verifier, preferred: Set<number>) {
   const used = new Set(steps.map((s) => s.index));
   const candidates = new Map<number, {cost: number; after: number; between: number[]}>();
   const consider = (u: number, cost: number, after: number, between: number[]) => {
     const n = graph.nodes[u];
     if (used.has(u) || banned.has(u) || !n.tid || n.f >= UNDERGROUND_MAX_FANS) return;
+    if (preferred.has(u)) cost -= PREFERRED_BONUS;
     if (cost < (candidates.get(u)?.cost ?? Infinity)) candidates.set(u, {cost, after, between});
   };
   for (let k = 0; k + 1 < steps.length; k++) {
@@ -111,7 +121,7 @@ function pad(graph: Graph, steps: Step[], target: number, banned: Set<number>) {
   }
 }
 
-export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifier}): Promise<PlanResult> {
+export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifier; preferred?: (string | number)[]}): Promise<PlanResult> {
   const {graph, verify} = deps;
   if (input.from === undefined || input.from === '' || input.to === undefined || input.to === '') throw new PlanError('depart_ou_arrivee_manquant');
   const wanted: [PlanStop['role'], string | number][] = [['from', input.from], ...(input.via || []).map((v): [PlanStop['role'], string | number] => ['via', v]), ['to', input.to]];
@@ -137,7 +147,7 @@ export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifi
     steps[steps.length - 1].stop = stops[k + 1];
   }
 
-  await insertUnderground(graph, steps, banned, verify);
+  await insertUnderground(graph, steps, banned, verify, preferredIndices(graph, deps.preferred ?? PREFERRED_UNDERGROUND));
   pad(graph, steps, target, banned);
 
   const tracks: PlanTrack[] = steps.map((step, k) => {
