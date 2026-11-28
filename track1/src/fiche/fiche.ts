@@ -92,6 +92,20 @@ export function spokenCatalog(found: Catalog): string {
   parts.push("Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
   return parts.join(' ');
 }
+/** Borne des chiffres venus du navigateur (lus par GraphQL avec le compte connecté) : types, tailles et nombres d'éléments. */
+export function cleanFacts(raw: any): Facts | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const list = (v: unknown, max: number): any[] => (Array.isArray(v) ? v.slice(0, max) : []);
+  const year = (v: unknown) => (typeof v === 'string' && /^(19|20)\d\d$/.test(v) ? v : null);
+  return {
+    fans: Number.isFinite(raw.fans) && raw.fans >= 0 && raw.fans < 1e10 ? Math.floor(raw.fans) : null,
+    genres: list(raw.genres, 3).map(g => text(g, 40)).filter(Boolean),
+    topTracks: list(raw.topTracks, 3).map(t => ({id: Number.isInteger(t?.id) ? t.id : 0, title: text(t?.title, 120)})).filter(t => t.title),
+    related: list(raw.related, 5).map(a => ({id: Number.isInteger(a?.id) ? a.id : 0, name: text(a?.name, 120)})).filter(a => a.name),
+    firstRelease: year(raw.firstRelease), lastRelease: year(raw.lastRelease),
+  };
+}
 /** La fiche d'un artiste connu du seul catalogue : même forme qu'une fiche vérifiée, marquée `catalog`, sans pays ni source. */
 export type CatalogFiche = Omit<Fiche, 'human'> & {human: false; catalog: true};
 export function catalogFiche(found: Catalog): CatalogFiche {
@@ -301,10 +315,11 @@ export function createFiches(options: FicheOptions = {}) {
    * Enregistre une fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté, via GraphQL).
    * `bio20s` est le texte déjà réduit pour la voix. La fiche est gardée en mémoire et sur disque, comme les autres.
    */
-  async function remember(artistId: string, name: string, bio20s: string): Promise<Fiche> {
+  async function remember(artistId: string, name: string, bio20s: string, given?: Facts | null): Promise<Fiche> {
     if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
     const found: Fiche = {artistId, name, country: null, bio20s, human: true, sources: [`https://www.deezer.com/artist/${artistId}`]};
-    const facts = await deezerFacts(artistId).catch(() => null);
+    // Les chiffres lus par le navigateur connecté évitent l'API publique et son quota ; sans eux, on la consulte.
+    const facts = given || await deezerFacts(artistId).catch(() => null);
     if (facts) found.facts = facts;
     memory.set(artistId, found);
     if (options.cacheDir) {
@@ -313,5 +328,13 @@ export function createFiches(options: FicheOptions = {}) {
     return found;
   }
 
-  return {fiche, findArtist, catalog, remember};
+  /** Garde ce que le navigateur connecté a lu d'un artiste sans biographie : la prochaine question n'appelle pas l'API publique. */
+  function rememberCatalog(artistId: string, name: string, facts: Facts): Catalog {
+    if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
+    const value = {artistId, name, facts};
+    catalogs.set(artistId, {at: Date.now(), value});
+    return value;
+  }
+
+  return {fiche, findArtist, catalog, remember, rememberCatalog};
 }

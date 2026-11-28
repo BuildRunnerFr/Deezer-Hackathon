@@ -174,3 +174,34 @@ test('« Proche de » s’élide devant une voyelle', async () => {
   assert.equal(closeTo('Hamza'), 'Proche de Hamza');
   assert.equal(closeTo('Youssoupha'), 'Proche de Youssoupha');
 });
+
+test('fiche par le compte connecté : la requête de bio retombe sur sa seconde forme, les chiffres partent avec', async () => {
+  const { voice, BIO_QUERIES, FACTS_QUERIES, factsFromGraphql } = await import('../public/voice/voice.js');
+  const real = globalThis.fetch, sent = [];
+  const reply = (data) => ({ ok: true, json: async () => data });
+  const graph = { fansCount: 85912, topTracks: { edges: [{ node: { title: 'Rappelle-Toi' } }] }, relatedArtist: { edges: [{ node: { name: 'RIDSA' } }] } };
+  const server = (bio) => async (url, init) => {
+    if (url === '/api/session') return reply({ authenticated: true, csrf: 'jeton' });
+    const body = JSON.parse(init.body);
+    if (url === '/api/pipe') {
+      assert.equal(init.headers['X-CSRF-Token'], 'jeton');
+      if (body.query === BIO_QUERIES[0]) return reply({ data: null, errors: [{ message: 'Cannot query field "full"' }] });
+      if (body.query === BIO_QUERIES[1]) return reply({ data: { artist: { name: 'MA2X', bio: bio ? { summary: bio } : null } } });
+      if (body.query === FACTS_QUERIES[0]) return reply({ data: { artist: { name: 'MA2X', ...graph } } });
+    }
+    sent.push([url, body]); return reply({ artistId: '4346637', name: 'MA2X' });
+  };
+  try {
+    globalThis.fetch = server('MA2X est un chanteur français révélé sur Internet, connu pour ses titres pop urbaine.');
+    await voice.deezerBio(4346637);
+    assert.equal(sent[0][0], '/api/fiche/4346637/bio');
+    assert.equal(sent[0][1].facts.fans, 85912); assert.deepEqual(sent[0][1].facts.related, [{ id: 0, name: 'RIDSA' }]);
+    globalThis.fetch = server(null); // pas de biographie chez Deezer : fiche « catalogue » depuis ses chiffres
+    await voice.deezerBio(4346637);
+    assert.equal(sent[1][0], '/api/fiche/4346637/facts');
+    assert.deepEqual(sent[1][1].facts.topTracks, [{ id: 0, title: 'Rappelle-Toi' }]);
+    globalThis.fetch = async (url) => reply(url === '/api/session' ? { authenticated: false } : {});
+    assert.equal(await voice.deezerBio(4346637), null); // personne de connecté : rien n'est tenté
+  } finally { globalThis.fetch = real; }
+  assert.equal(factsFromGraphql({ data: null, errors: [{}] }), null);
+});
