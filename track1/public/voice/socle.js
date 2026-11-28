@@ -19,7 +19,10 @@ function fichePanel() {
   const eyebrow = el('p', 'vx-fiche__eyebrow'), name = el('h2', 'vx-fiche__name'), bio = el('p', 'vx-fiche__bio');
   const chips = el('div', 'vx-fiche__chips'), why = el('p', 'vx-fiche__why'), sources = el('p', 'vx-fiche__sources');
   panel.append(close, eyebrow, name, bio, why, chips, sources);
-  close.addEventListener('click', () => { voice.stop(); panel.hidden = true; delete panel.dataset.open; });
+  const shut = () => { voice.stop(); panel.hidden = true; delete panel.dataset.open; delete panel.dataset.speaking; };
+  close.addEventListener('click', shut);
+  // La fiche appartient à la page où on l'a ouverte : en changeant de page, elle se ferme et la voix se tait.
+  window.addEventListener('hashchange', () => { if (!panel.hidden) shut(); });
   document.addEventListener('fiche:open', (event) => {
     const { fiche, why: reason } = event.detail;
     const byDeezer = (fiche.sources || []).some((url) => url.includes('deezer.com/artist'));
