@@ -5,7 +5,7 @@ import {createMap} from '/map/map.js';
 import {colors} from '/room/brand/kit/tokens.js';
 import {mountBeat, levelsFake} from '/room/brand/kit/beat.js';
 import {createPlayer} from '/room/player.js';
-import {createMixClient} from '/room/mix-client.js';
+import {createMixClient, loadWords} from '/room/mix-client.js';
 
 const FRIEND_COLORS = [colors.orange, colors.teal, colors.acid];
 const SOURCES = {'deezer-mix': 'ponts : mix Deezer par paire', 'map-graph': 'ponts : la carte', 'deezer-related': 'ponts : similaires Deezer'};
@@ -47,9 +47,11 @@ const player = createPlayer({
 });
 const sessionReady = player.loadSession().catch(() => null);
 const mixClient = createMixClient({waitFor: () => sessionReady});
+const wordClient = createMixClient({waitFor: () => sessionReady}); // le mix avec le mot, préparé dès l'étape mix
 
 // ---- Le scénario ----
 let friends = []; // {id, name, color, taste, trackId, query, track, ready}
+let twist = null; // le rebondissement : {friend, word, label, line}
 const scenarioReady = fetch('/room/soiree.json', {credentials: 'same-origin'})
   .then((r) => r.json())
   .then((data) => {
@@ -58,6 +60,12 @@ const scenarioReady = fetch('/room/soiree.json', {credentials: 'same-origin'})
       friend.ready = findTrack(friend).then((t) => { friend.track = t; return t; });
       return friend;
     });
+    const t = data.twist;
+    const friend = t && friends.find((f) => f.name === t.name);
+    if (friend && typeof t.word === 'string' && t.word) {
+      twist = {friend, word: t.word, label: t.word.charAt(0).toUpperCase() + t.word.slice(1), line: t.line || ''};
+      loadWords().then((words) => { const w = words.find((x) => x.id === twist.word); if (w) twist.label = w.label; });
+    }
     return data;
   });
 
@@ -170,6 +178,19 @@ async function showFriend(i) {
   player.playAt(0);
 }
 
+/** Démarre la playlist donnée au premier pont qui suit le son de Moi (le début du trajet entre les goûts). */
+function firstBridge(list) {
+  const mine = list.findIndex((item) => item.track.id === friends[0]?.trackId);
+  let start = mine >= 0 ? mine + 1 : list.findIndex((item) => !item.seed);
+  if (start < 0 || start >= list.length) start = 0;
+  return start;
+}
+function playFrom(list, index) {
+  playlist = list;
+  player.setTracks(list.map((item) => item.track));
+  player.playAt(index);
+}
+
 async function showMix() {
   const t = setStep('mix');
   const mixingCard = () => card(
@@ -195,8 +216,10 @@ async function showMix() {
     SOURCES[data.source] ? h('p', {class: 'dz-caption'}, SOURCES[data.source]) : null,
   );
   for (const f of friends) if (f.track) map.setMine([f.track.artist.id], f.color);
-  const route = (data.route || []).filter(onMap);
-  map.showRoute(route, {animate: true, fit: true}).catch(() => {});
+  map.showRoute((data.route || []).filter(onMap), {animate: true, fit: true}).catch(() => {});
+  // Le premier pont se fait entendre pendant que le trajet se dessine.
+  playFrom(data.playlist, firstBridge(data.playlist));
+  if (twist && !wordResult && !wordPromise) remixWithWord(); // l'étape word sera instantanée
 }
 
 function retryMix() {
@@ -204,17 +227,77 @@ function retryMix() {
   showMix();
 }
 
-function showPlaying() {
-  setStep('playing');
-  playlist = mixResult.playlist;
-  const mine = playlist.findIndex((item) => item.track.id === friends[0]?.trackId);
-  let start = mine >= 0 ? mine + 1 : playlist.findIndex((item) => !item.seed);
-  if (start < 0 || start >= playlist.length) start = 0;
-  player.setTracks(playlist.map((item) => item.track));
-  player.playAt(start);
+// ---- Le rebondissement : Bia demande un mot, la playlist se recompose par l'écoute (CLAP) ----
+let wordPromise = null;
+let wordResult = null;
+let wordError = '';
+function remixWithWord() {
+  wordResult = null;
+  wordError = '';
+  const promise = wordClient.run({
+    members: friends.map(({id, name, color}) => ({id, name, color})),
+    seeds: friends.map((f) => ({trackId: f.trackId, memberId: f.id})),
+    words: [{word: twist.word, memberId: twist.friend.id}],
+  }).then((data) => {
+    if (data && promise === wordPromise) wordResult = data;
+    return data;
+  }, (error) => {
+    if (promise === wordPromise) wordError = error.message || 'Le mix n’a pas abouti.';
+    return null;
+  });
+  wordPromise = promise;
+  return promise;
 }
 
+async function showWord() {
+  const t = setStep('word');
+  const head = () => [
+    h('p', {class: 'dz-eyebrow'}, 'Le rebondissement'),
+    h('div', {class: 'card-who'}, dot(twist.friend.color, 'member-dot--lg'), h('h2', {class: 'dz-h2 card-name'}, twist.friend.name),
+      h('span', {class: 'word-chip is-on card-word'}, twist.label)),
+    twist.line ? h('p', {class: 'card-quote'}, twist.line) : null,
+  ];
+  if (!wordResult) card(...head(), h('p', {class: 'card-mixing'}, beatEl(), 'la playlist se recompose à l’écoute…'));
+  if (!wordPromise) remixWithWord();
+  const data = wordResult || await wordPromise;
+  if (!still(t)) return;
+  if (!data) {
+    card(...head(), h('p', {class: 'card-error'}, wordError || 'Le mix n’a pas abouti.'), h('p', {class: 'dz-caption'}, 'Espace pour relancer'));
+    return;
+  }
+  const applied = data.tuning?.applied === true; // sans réponse claire de l'écoute, on ne prétend pas que le mot a joué
+  card(
+    ...head(),
+    applied
+      ? h('h2', {class: `dz-h2 card-summary card-summary--word${data.summary.length > 110 ? ' is-long' : ''}`}, data.summary || 'La playlist de la soirée')
+      : h('p', {class: 'card-note'}, 'L’écoute n’est pas disponible : le mot n’a rien changé.'),
+    modeLine(),
+  );
+  // L'ancien trajet passe en fantôme, le nouveau se dessine par-dessus.
+  map.showRoute((data.route || []).filter(onMap), {ghost: true, animate: true, fit: true}).catch(() => {});
+  // On fait entendre ce que le mot a changé : le premier titre qui n'était pas dans la playlist d'avant.
+  const before = new Set((mixResult?.playlist || []).map((item) => item.track.id));
+  const fresh = data.playlist.findIndex((item) => !item.seed && !before.has(item.track.id));
+  if (fresh >= 0) playFrom(data.playlist, fresh);
+  else if (!player.playing) playFrom(data.playlist, firstBridge(data.playlist));
+}
+
+function retryWord() {
+  remixWithWord();
+  showWord();
+}
+
+function showPlaying() {
+  setStep('playing');
+  const list = (wordResult || mixResult).playlist;
+  // Le titre lancé à l'étape word appartient déjà à la playlist recomposée : la musique continue sans coupure.
+  if (playlist === list && player.playing && list.some((item) => item.track.id === currentTrackId)) { onTrack(currentTrackId); return; }
+  playFrom(list, firstBridge(list));
+}
+
+let currentTrackId = null;
 function onTrack(id) {
+  currentTrackId = id;
   const item = playlist.find((p) => p.track.id === id);
   if (item) window.dispatchEvent(new CustomEvent('track:change', {detail: {id: item.track.id, title: item.track.title, artist: item.track.artist.name}}));
   if (step !== 'playing' || !item) return;
@@ -243,9 +326,14 @@ function advance() {
     return i < friends.length ? showFriend(i) : showMix();
   }
   if (step === 'mix') {
-    if (mixResult) return showPlaying();
+    if (mixResult) return twist ? showWord() : showPlaying();
     if (mixError) return retryMix();
     return; // le mix arrive : on attend
+  }
+  if (step === 'word') {
+    if (wordResult) return showPlaying();
+    if (wordError) return retryWord();
+    return;
   }
   if (step === 'playing') return player.next();
 }

@@ -30,6 +30,7 @@ export type PlaylistItem = {
 // GET  /room/api/search?q=...  → SearchResponse
 // POST /room/api/pairs         {members, seeds} → PairsResponse : les paires dont le navigateur doit demander trackMix
 // POST /room/api/mix           MixRequest → MixResponse (Content-Type: application/json obligatoire)
+// GET  /room/api/words         → WordsResponse : les mots proposés en puces (testés d'avance avec CLAP)
 // GET  /room/brand/...         kit de marque en lecture seule
 
 export type SearchResponse = {tracks: Track[]};
@@ -44,7 +45,21 @@ export type PairsResponse = {pairs: PairInfo[]};
 /** Le trackMix d'une paire, demandé par le navigateur (lui seul a la session Deezer) : titres dans l'ordre de Deezer. */
 export type PairMix = {key: string; trackIds: number[]};
 
-export type MixRequest = {members: Member[]; seeds: SeedRef[]; deezerMix?: PairMix[]};
+/**
+ * Un mot ajouté par un membre à la place (ou en plus) d'un son, par exemple « cuivres » (maquette 6, l'alchimie).
+ * `word` est l'identifiant d'une puce de WordsResponse : aucun texte libre ne part vers le modèle.
+ */
+export type WordRef = {word: string; memberId: string};
+
+/** Une puce de mot : `id` (« cuivres »), `label` affiché (« Cuivres »). */
+export type RoomWord = {id: string; label: string};
+export type WordsResponse = {words: RoomWord[]};
+
+/**
+ * `words` : la playlist penche vers ce que décrivent ces mots. `removed` : titres retirés par la salle ;
+ * ils ne reviennent pas, et leurs sosies (proches à l'écoute) reculent.
+ */
+export type MixRequest = {members: Member[]; seeds: SeedRef[]; deezerMix?: PairMix[]; words?: WordRef[]; removed?: number[]};
 
 /**
  * Ce qui a fait les ponts : trackMix par paire (source principale), sinon le graphe de la carte (lot #6),
@@ -52,7 +67,13 @@ export type MixRequest = {members: Member[]; seeds: SeedRef[]; deezerMix?: PairM
  */
 export type ProximitySource = 'deezer-mix' | 'map-graph' | 'deezer-related';
 
-export type MixResponse = MixResult & {source: ProximitySource};
+/**
+ * `tuning` dit honnêtement ce qui a été pris en compte : `applied` est false quand l'écoute (CLAP) n'était pas
+ * disponible, et alors les mots n'ont rien changé (les titres retirés restent quand même retirés).
+ */
+export type Tuning = {words: string[]; removed: number; applied: boolean};
+
+export type MixResponse = MixResult & {source: ProximitySource; tuning?: Tuning};
 
 export type ErrorResponse = {error: string}; // message court en français, affichable
 
@@ -79,3 +100,17 @@ export type MixResult = {
 };
 
 export type MixFn = (seeds: Seed[], members: Member[], catalog: Catalog) => Promise<MixResult>;
+
+// ---- Écoute (src/room/clap.ts) : embeddings audio CLAP, maquette 6 ----
+
+/**
+ * L'espace d'écoute : un vecteur par titre (calculé sur son extrait de 30 s) et un vecteur par mot, dans le même
+ * espace (CLAP, laion/clap-htsat-unfused, open source). Les vecteurs sont gardés dans data/room/clap.json :
+ * le jour de la démo, la salle les rejoue sans Python ni réseau.
+ */
+export interface AudioSpace {
+  /** Les vecteurs des titres connus ou calculables ; un titre sans vecteur est absent de la Map. */
+  tracks(tracks: Track[]): Promise<Map<number, number[]>>;
+  /** Le vecteur d'un mot de la liste des puces, ou null si l'écoute n'est pas disponible. */
+  word(id: string): Promise<number[] | null>;
+}

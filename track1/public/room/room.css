@@ -203,3 +203,29 @@ body.soiree { height: 100vh; overflow: hidden; background: var(--dz-bg); }
   .card-title { font-size: 2.4rem; }
 }
 @media (prefers-reduced-motion: reduce) { .soiree-card.is-in { animation: none; } }
+
+/* ---- L'alchimie (maquette 6) : un mot au lieu d'un son, des ponts qu'on retire ---- */
+.word-box { display: grid; gap: 10px; }
+.word-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.word-chip { font: 700 1rem/1 var(--dz-font-ui); color: var(--dz-white); background: rgba(0, 0, 0, 0.6); border: 1.5px solid var(--dz-purple); border-radius: var(--dz-radius-pill); padding: 10px 16px; cursor: pointer; transition: background var(--dz-dur-fast); }
+.word-chip:hover:not(:disabled) { background: var(--dz-purple-900); }
+.word-chip.is-on { background: var(--dz-purple); }
+.word-chip:disabled { cursor: default; }
+.word-chip:disabled:not(.is-on) { opacity: 0.4; }
+.word-glyph { width: 40px; aspect-ratio: 1; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--dz-radius-cover); background: var(--dz-purple); font: 800 1.05rem/1 var(--dz-font-title); color: var(--dz-white); }
+.word-row .dz-module__artist { font-family: var(--dz-font-small); font-size: 0.78rem; }
+
+.playlist li.is-bridge { display: flex; align-items: center; gap: 4px; }
+.playlist li.is-bridge .pl-row { flex: 1; min-width: 0; }
+.pl-remove { flex-shrink: 0; border: 0; background: transparent; color: var(--dz-mute); font: 500 0.8rem/1 var(--dz-font-small); padding: 8px 10px; border-radius: var(--dz-radius-pill); cursor: pointer; opacity: 0.35; transition: opacity var(--dz-dur-fast), background var(--dz-dur-fast); }
+.playlist li:hover .pl-remove, .pl-remove:focus-visible { opacity: 1; }
+.pl-remove:hover { background: rgba(255, 103, 61, 0.14); color: var(--dz-orange); }
+.playlist li.is-removing { opacity: 0.25; transition: opacity var(--dz-dur) var(--dz-ease); pointer-events: none; }
+.tuning-note { font-size: 0.85rem; }
+.restore-btn { border: 0; background: transparent; color: var(--dz-purple-300); font: 500 0.85rem/1 var(--dz-font-small); padding: 4px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+/* Soirée, étape word : la phrase de Bia et sa puce */
+.card-word { margin-left: 4px; cursor: default; }
+.card-quote { font-family: var(--dz-font-title); font-weight: 800; font-size: 2rem; line-height: 1.05; }
+.card-summary--word { font-size: 1.6rem; color: rgba(255, 255, 255, 0.9); }
+.card-summary--word.is-long { font-size: 1.4rem; }
+.card-note { font-family: var(--dz-font-small); font-size: 1rem; color: var(--dz-mute); }

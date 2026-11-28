@@ -21,11 +21,12 @@ export function createMixClient({waitFor = async () => {}, timeoutMs = MIX_TIMEO
   }
 
   /**
-   * Lance un mix. Renvoie la réponse du serveur ({playlist, summary, route, source}), ou null si un mix plus récent
-   * est parti entre-temps (compteur de version). Lève une Error au message affichable si ce mix-ci échoue.
-   * @param {{members: object[], seeds: {trackId: number, memberId: string}[]}} room
+   * Lance un mix. Renvoie la réponse du serveur ({playlist, summary, route, source, tuning}), ou null si un mix plus
+   * récent est parti entre-temps (compteur de version). Lève une Error au message affichable si ce mix-ci échoue.
+   * `words` (mots des puces) et `removed` (titres retirés par la salle) partent avec la demande de mix (maquette 6).
+   * @param {{members: object[], seeds: {trackId: number, memberId: string}[], words?: {word: string, memberId: string}[], removed?: number[]}} room
    */
-  async function run(room) {
+  async function run({members, seeds, words = [], removed = []}) {
     cancel();
     const mine = version;
     const ctrl = new AbortController();
@@ -35,12 +36,13 @@ export function createMixClient({waitFor = async () => {}, timeoutMs = MIX_TIMEO
     try {
       await waitFor();
       if (stale()) return null;
-      const pairs = await post('/room/api/pairs', room).then((r) => r.json()).then((d) => (Array.isArray(d.pairs) ? d.pairs : [])).catch(() => []);
+      const pairs = await post('/room/api/pairs', {members, seeds}).then((r) => r.json()).then((d) => (Array.isArray(d.pairs) ? d.pairs : [])).catch(() => []);
       if (stale()) return null;
       const wanted = pairs.filter((p) => !p.cached);
       const deezerMix = await Promise.race([deezerMixes(wanted), new Promise((resolve) => setTimeout(() => resolve([]), timeoutMs))]);
       if (stale()) return null;
-      const response = await post('/room/api/mix', {...room, deezerMix});
+      const tuning = {...(words.length ? {words} : {}), ...(removed.length ? {removed} : {})};
+      const response = await post('/room/api/mix', {members, seeds, deezerMix, ...tuning});
       const data = await response.json().catch(() => ({}));
       if (stale()) return null; // une demande plus récente est partie
       if (!response.ok || !Array.isArray(data.playlist)) throw new Error(typeof data.error === 'string' ? data.error : 'Le mix n’a pas abouti.');
@@ -54,4 +56,19 @@ export function createMixClient({waitFor = async () => {}, timeoutMs = MIX_TIMEO
   }
 
   return {run, cancel, isCurrent: (v) => v === version, get version() { return version; }};
+}
+
+/** Puce de secours tant que GET /room/api/words ne répond pas (le serveur de l'alchimie peut manquer). */
+export const FALLBACK_WORDS = [{id: 'cuivres', label: 'Cuivres'}];
+
+/** Les mots proposés en puces : la liste du serveur dès qu'elle répond, sinon la puce de secours. */
+export async function loadWords() {
+  try {
+    const response = await fetch('/room/api/words', {credentials: 'same-origin'});
+    if (!response.ok) return FALLBACK_WORDS;
+    const data = await response.json();
+    const words = (Array.isArray(data?.words) ? data.words : [])
+      .filter((w) => w && typeof w.id === 'string' && w.id && typeof w.label === 'string' && w.label);
+    return words.length ? words : FALLBACK_WORDS;
+  } catch { return FALLBACK_WORDS; }
 }
