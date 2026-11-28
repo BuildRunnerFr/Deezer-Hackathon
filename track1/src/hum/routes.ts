@@ -5,10 +5,11 @@
 //        → { kind: 'refine', transcript, candidates (3 au plus, chacun avec `why`), found, why }
 // ACRCloud, la mélodie locale et la transcription tournent en parallèle. Seuls des identifiants de titres Deezer sortent.
 // Chaque réponse réussie est enregistrée dans <dépôt>/data/hum/cache/ ; HUM_DEMO=1 répond depuis ce cache d'abord.
+// Chaque WAV reçu est aussi gardé avec sa réponse dans <dépôt>/data/hum/essais/ (calibrage du moteur de mélodies) ; HUM_SAVE=0 le coupe.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {join} from 'node:path';
 import {decodeWav} from './wav.ts';
-import {cacheDir, cacheKey, readCache, writeCache} from './cache.ts';
+import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
 import {refine, FOUND_THRESHOLD, type RefineDeps} from './refine.ts';
 import * as contracts from './contracts.ts';
 import type {Candidate, Deezer} from './contracts.ts';
@@ -143,6 +144,9 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
     const repoRoot = join(root, '..');
     const dir = cacheDir(repoRoot);
     const demo = deps.env.HUM_DEMO === '1';
+    const keep = (audio: Buffer | undefined, reply: unknown) => {
+      if (audio?.length && deps.env.HUM_SAVE !== '0') saveTrial(essaisDir(repoRoot), audio, reply, deps.now?.() || new Date());
+    };
     try {
       if (req.method !== 'POST') throw new BadRequest('method_not_allowed', 405);
       const body = await readBody(req);
@@ -155,7 +159,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         try {pcm = decodeWav(audio);} catch {throw new BadRequest('invalid_wav');}
         const key = cacheKey('hum', audio, demoTranscript || '');
         const cached = demo ? readCache(dir, key) : null;
-        if (cached) return send(200, cached), true;
+        if (cached) return keep(audio, cached), send(200, cached), true;
         const [acr, local, transcript] = await Promise.all([
           deps.identifyWithAcr(audio).catch(() => [] as Candidate[]), // ACRCloud en panne : on continue avec la mélodie locale
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
@@ -168,7 +172,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
             const top = candidates.slice(0, MAX_CANDIDATES);
             return {kind: 'hum', candidates: top, found: (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD};
           })();
-        writeCache(dir, key, reply);
+        writeCache(dir, key, reply); keep(audio, reply);
         return send(200, reply), true;
       }
 
@@ -189,13 +193,13 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       }
       const key = cacheKey('refine', audio || Buffer.alloc(0), text, demoTranscript || '', JSON.stringify(candidates.map(c => c.trackId)));
       const cached = demo ? readCache(dir, key) : null;
-      if (cached) return send(200, cached), true;
+      if (cached) return keep(audio, cached), send(200, cached), true;
       if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
       if (!text) throw new BadRequest('empty_transcript');
       const refineDeps: RefineDeps = {deezer: deps.deezer, apiKey: deps.env.ANTHROPIC_API_KEY || undefined, fetch: deps.fetch, now: deps.now};
       const result = await refine(text, candidates, refineDeps);
       const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine};
-      writeCache(dir, key, reply);
+      writeCache(dir, key, reply); keep(audio, reply);
       return send(200, reply), true;
     } catch (error) {
       // Codes d'erreur seulement : ni corps reçu, ni en-têtes, ni clé.
