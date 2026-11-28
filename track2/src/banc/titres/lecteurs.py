@@ -42,7 +42,8 @@ SOURCES_ACTUELLES = (
 )  # fmt: skip
 PALIERS_ARTISTES = (10, 20, 40)
 K_SOURCE = 300
-PREDICTIONS_RECLASSEUR = "pred_V_arbitre-c8s_hybride.npy"
+# Le meilleur reclasseur disponible d'abord (`arbitre-d12` : 0,2009 sur V à 18:38).
+PREDICTIONS_RECLASSEUR = ("pred_V_arbitre-d12.npy", "pred_V_arbitre-c8s_hybride.npy")
 POIDS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0)
 
 
@@ -153,6 +154,23 @@ class Catalogue:
         m = self._morceaux_tries[self._debuts[artiste] : self._debuts[artiste + 1]]
         return m[np.argsort(-self.frequence[m], kind="stable")]
 
+    def precharger(self, artistes) -> None:
+        """Lit en une fois les titres des morceaux de ces artistes (au lieu d'un passage du
+        fichier des textes par artiste)."""
+        a_faire = [a for a in dict.fromkeys(artistes) if a >= 0 and a not in self._titres]
+        if not a_faire:
+            return
+        listes = [self.morceaux_de(a) for a in a_faire]
+        tous = np.concatenate(listes) if listes else np.empty(0, dtype=np.int64)
+        titres = dict(zip(tous.tolist(), self.titres_de(tous), strict=True))
+        for a, morceaux in zip(a_faire, listes, strict=True):
+            index: dict[str, int] = {}
+            for m in morceaux.tolist():
+                for cle in (cle_titre(titres[m]), normal(titres[m])):
+                    if cle and cle not in index:
+                        index[cle] = int(m)
+            self._titres[a] = index
+
     def _index_titres(self, artiste: int) -> dict[str, int]:
         if artiste not in self._titres:
             morceaux = self.morceaux_de(artiste)
@@ -225,6 +243,11 @@ def lire_sorties(dossier: Path) -> tuple[dict[int, dict], int]:
 def rattacher(reponses: dict[int, dict], catalogue: Catalogue) -> tuple[dict, dict]:
     """Par playlist : artistes (entiers, ordre du lecteur, sans doublon) et morceaux (entiers).
     Rend aussi les taux de rattachement."""
+    besoin = []
+    for r in reponses.values():
+        for texte in r.get("morceaux") or []:
+            besoin += catalogue.artistes(couper_morceau(texte)[0])[:3]
+    catalogue.precharger(besoin)
     sortie = {}
     compte = {"artistes_nommes": 0, "artistes_rattaches": 0, "morceaux_nommes": 0,
               "morceaux_rattaches": 0, "morceaux_artiste_rattache": 0}  # fmt: skip
@@ -452,7 +475,9 @@ def mesurer(dossier_sorties: Path | None = None) -> dict:
         del table_union
 
         # (d) mélanges avec les 50 du reclasseur
-        pred = np.load(dossier_lecteurs().parent / "arbitre" / PREDICTIONS_RECLASSEUR)
+        dossier_arbitre = dossier_lecteurs().parent / "arbitre"
+        nom_pred = next(n for n in PREDICTIONS_RECLASSEUR if (dossier_arbitre / n).exists())
+        pred = np.load(dossier_arbitre / nom_pred)
         base = {p: pred[p] for p in playlists}
         liste_source = dict(source.sort(["playlist_idx", "rang"])
                             .group_by("playlist_idx", maintain_order=True).agg("track_idx")
@@ -474,7 +499,25 @@ def mesurer(dossier_sorties: Path | None = None) -> dict:
 
     marche = pl.read_parquet(cache.dossier_cache() / "types_playlist_V.parquet",
                              columns=["marche"])["marche"].to_numpy()  # fmt: skip
+    # Les 5 artistes qui ont le plus de cachés : combien sont parmi les 5 premiers pariés ?
+    principaux = {}
+    for p in playlists:
+        a = artiste_de[caches[p]]
+        valeurs, nombres = np.unique(a[a >= 0], return_counts=True)
+        principaux[p] = set(valeurs[np.argsort(-nombres, kind="stable")][:5].tolist())
+    top5 = {
+        "lecteur": np.array([len(principaux[p] & set(listes_lecteur[p][:5])) for p in playlists]),
+        "votes": np.array([len(principaux[p] & set(list(listes_votes.get(p, []))[:5]))
+                           for p in playlists]),
+        "union": np.array([len(principaux[p] & (set(listes_lecteur[p][:5])
+                                                 | set(list(listes_votes.get(p, []))[:5])))
+                           for p in playlists]),
+    }  # fmt: skip
+    (dossier_sorties / "paris_V.json").write_text(
+        json.dumps({str(p): paris[p] for p in playlists}), encoding="utf-8"
+    )
     resultat = {
+        "top5": top5, "reclasseur": nom_pred,
         "playlists": len(playlists), "illisibles": illisibles, "rattachement": compte,
         "sources_union": presentes, "couverture": couverture, "source": mesures_source,
         "melanges": melanges, "notes_base": notes_base, "scenario": [scenario[p] for p in playlists],
@@ -504,6 +547,14 @@ def afficher(r: dict) -> str:
         d = r["couverture"][20]
         lignes.append(f"    k=20 {s:<16} lecteur {d['lecteur'][m].mean():.3f} | votes "
                       f"{d['votes'][m].mean():.3f} | union {d['union'][m].mean():.3f} (n={m.sum()})")  # fmt: skip
+    t5 = r["top5"]
+    lignes.append(f"ARTISTES CACHÉS PRINCIPAUX (les 5 qui ont le plus de cachés) parmi les 5 premiers "
+                  f"pariés, en moyenne : lecteur {t5['lecteur'].mean():.2f} | votes_artistes "
+                  f"{t5['votes'].mean():.2f} | union (jusqu'à 10 artistes) {t5['union'].mean():.2f}")
+    for sc in sorted(set(scenarios.tolist())):
+        m = scenarios == sc
+        lignes.append(f"    {sc:<16} lecteur {t5['lecteur'][m].mean():.2f} | votes "
+                      f"{t5['votes'][m].mean():.2f} | union {t5['union'][m].mean():.2f}")
     s = r["source"]
     lignes.append(f"SOURCE lecteur : rappel à 50 {s['rappel50'].mean():.3f}, à 300 "
                   f"{s['rappel300'].mean():.3f} ; union des {len(r['sources_union'])} sources "
@@ -516,7 +567,7 @@ def afficher(r: dict) -> str:
                       f"{s['rappel_union'][m].mean():.3f} | hors union "
                       f"{100 * s['hors_union300'][m].mean():.2f} points")  # fmt: skip
     base = r["notes_base"]
-    lignes.append(f"RECLASSEUR (50 de arbitre-c8s) sur ces playlists : {base.score()['score']:.4f}")
+    lignes.append(f"RECLASSEUR (50 de {r['reclasseur']}) sur ces playlists : {base.score()['score']:.4f}")
     impair = np.arange(r["playlists"]) % 2 == 1
     for nom, d in r["melanges"].items():
         ecart, bas, haut = d["impair"]["ecart"]["score"]

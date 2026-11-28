@@ -47,7 +47,8 @@ def produire(decoupe: str, modele=None, nom: str | None = "titre", parametres=No
     table = candidats.normaliser(lignes, morceaux[garde], scores[garde], e.visibles)
     if nom:
         candidats.ecrire(nom, decoupe, lignes, morceaux[garde], scores[garde], e.visibles,
-                         parametres={"modele": "titre", **parametres})  # fmt: skip
+                         parametres={"modele": "titre", **parametres},
+                         compte_vue=candidats.vue(decoupe).comptes())  # fmt: skip
     return table, modele, etages
 
 
@@ -105,15 +106,27 @@ def ligne(nom: str, d: dict) -> str:
     )
 
 
-def fusions_retenues() -> list[dict]:
-    """Les paires jugées sur la vue de validation, acceptées au seuil `familles.SEUIL_FUSION`.
+def pli(decoupe: str | None) -> bool:
+    """Vrai pour un pli du grand jeu d'entraînement (B2a, B2b...) : il a SA vue."""
+    return bool(decoupe) and decoupe.startswith("B2")
 
-    Les mêmes décisions servent pour V, V2, B et le test : elles ont été prises sans voir
-    aucun morceau caché.
+
+def fusions_retenues(decoupe: str | None = None) -> list[dict]:
+    """Les paires jugées sur une vue sans fuite, acceptées au seuil `familles.SEUIL_FUSION`.
+
+    V, V2, B et le test partagent les décisions prises sur la vue de validation (aucun de leurs
+    morceaux cachés n'y est). Un pli B2 est dans la partie A, donc dans cette vue : ses fusions
+    sont rejugées sur SA vue (`fusions_<pli>.parquet`, 30 s la première fois).
     """
+    nom = f"fusions_{decoupe}" if pli(decoupe) else "fusions_V"
+    if pli(decoupe) and not (familles.dossier_titres() / f"{nom}.parquet").exists():
+        vue = candidats.vue(decoupe)
+        grille = familles.construire_grille(vue)
+        jugees = familles.verifier_fusions(grille, vue, familles.proposer_fusions(grille))
+        familles.ecrire_fusions(jugees, nom)
     return [
         dict(f, fusion=True)
-        for f in familles.lire_fusions("fusions_V", acceptees=False)
+        for f in familles.lire_fusions(nom, acceptees=False)
         if not np.isnan(f["rapport"]) and f["rapport"] >= familles.SEUIL_FUSION
     ]
 
@@ -121,7 +134,7 @@ def fusions_retenues() -> list[dict]:
 def modele_retenu(decoupe: str) -> source.ModeleTitre:
     """Le modèle avec les réglages adoptés sur V (voir T-etiquettes.md)."""
     vue = candidats.vue(decoupe)
-    modele = source.construire(vue, fusions_retenues(), **REGLAGES)
+    modele = source.construire(vue, fusions_retenues(decoupe), **REGLAGES)
     if AVEC_MARCHE:
         source.ajouter_marche(modele, vue)
     return modele

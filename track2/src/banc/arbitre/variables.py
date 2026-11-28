@@ -287,6 +287,12 @@ def famille_de(colonne: str) -> str:
         return "titres"
     if colonne.startswith("g_"):
         return "signaux"
+    if colonne.startswith("l_"):
+        return "contexte"
+    if colonne.startswith("vd_"):
+        return "vote"
+    if colonne.startswith(("k2_", "cos2_")):
+        return "deux_passes"
     if colonne in ("version_part", "version_nb", "oeuvre_visible"):
         return "oeuvres"
     return "sources"

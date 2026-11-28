@@ -453,3 +453,38 @@ def test_groupes_depuis_un_vote_externe():
     p, t, s = modele.depuis_poids(poids, *csr([[3]]), RG(eta=1.0))
     # Groupe 1 : le 2 (2 playlists) vaut 2,0 ; le 3 est visible. Groupe 2 : 4 et 5 (1 playlist).
     assert t.tolist() == [2, 4, 5] and s.tolist() == pytest.approx([2.0, 1.0, 1.0])
+
+
+# ------------------------------------------------------------------ cooccurrence pleine
+
+
+def test_cooc_pleine_egale_la_formule_dense():
+    from banc.modeles.cooc_pleine import CoocPleine
+    from banc.modeles.cooc_pleine import Reglages as RP
+
+    rng = np.random.default_rng(5)
+    train = [rng.choice(40, int(rng.integers(3, 15)), replace=False).tolist() for _ in range(120)]
+    x = dense(train, 40)
+    r = RP(seuil=5, gamma=0.5, a=0.5, b=0.4)
+    modele = CoocPleine(*csr(train), n_morceaux=40, reglages=r)
+    pop, longueur = x.sum(axis=0), x.sum(axis=1)
+    S = (x.T * longueur**-0.5) @ x
+    np.fill_diagonal(S, 0)
+    courant = pop >= 5
+    requetes = [[1, 2, 3], [], [4]]
+    pseudo = {1: np.array([7, 8]), 2: np.array([9])}  # titre seul (1) et titre + 1 (2)
+    p, t, s = modele.candidats(*csr(requetes), pseudo=pseudo, n_candidats=40, exclure=None)
+    for i, (vrais, extra) in enumerate(((requetes[0], []), ([], [7, 8]), (requetes[2], [9]))):
+        votants = vrais + extra
+        w = np.array([1.0] * len(vrais) + [1.0 if not vrais else 0.5] * len(extra))
+        score = (w * pop[votants] ** -0.5) @ S[votants] * np.where(courant, pop, 1.0) ** -0.4
+        score[~courant] = 0
+        score[vrais] = 0
+        attendu = [j for j in np.lexsort((np.arange(40), -score)) if score[j] > 0]
+        assert t[p == i].tolist() == attendu
+        assert s[p == i].tolist() == pytest.approx(score[attendu].tolist(), rel=1e-4)
+    # Exclusion : les morceaux de la liste interdite disparaissent, sans autre changement.
+    base = 41
+    interdit = np.array([0 * base + t[p == 0][0]], dtype=np.int64)
+    p2, t2, _ = modele.candidats(*csr(requetes), pseudo=pseudo, n_candidats=40, exclure=interdit)
+    assert t2[p2 == 0].tolist() == t[p == 0][1:].tolist()

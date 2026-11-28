@@ -24,7 +24,7 @@ def test_recence_ecrite_dans_le_cache(data_complet):  # noqa: F811
     masquage.figer_decoupe(data, masquage.regle_uniforme("essai", 35), {"B": 60, "V": 30, "V2": 20})
     resume = signaux.construire_recence(data)
     table = cache.charger(data).recence
-    assert table.columns == ["recence_validation", "recence_test"]
+    assert table.columns == ["recence_validation", "recence_test", "recence_commune"]
     assert table.height == resume["morceaux"] == cache.charger(data).n_morceaux
     valeurs = table["recence_test"].to_numpy()
     assert np.nanmin(valeurs) > 0 and np.nanmax(valeurs) < 1 and 0 < resume["part_definie"] <= 1
@@ -207,3 +207,82 @@ def test_epoque_ecrite_dans_le_cache(data_complet):  # noqa: F811
     # Relancer ne duplique pas les colonnes.
     signaux.construire_epoque(data, dire=lambda _: None)
     assert cache.charger(data).annee.columns.count("epoque_test") == 1
+
+
+def test_morceau_sans_voisine_datee_ni_valeur_par_defaut(data_complet, monkeypatch):  # noqa: F811
+    """Un morceau sans voisine datée ne garde pas la valeur par défaut du modèle (1978) :
+    il prend la date de son album, sinon de son artiste, sinon NaN. Les autres ne bougent pas."""
+    import polars as pl
+
+    data, _ = data_complet
+    masquage.figer_decoupe(data, masquage.regle_uniforme("essai", 35), {"B": 60, "V": 30, "V2": 20})
+    signaux.construire_annee(data)
+    socle = cache.charger(data)
+    ids = socle.playlists["playlist_id"].to_list()
+    titres = pl.Series("title", [f"top {2010 + i % 10}" for i in range(len(ids))])
+    playlists = socle.playlists.with_columns(titres)
+    monkeypatch.setattr(type(socle), "playlists", property(lambda _: playlists))
+    defaut = pl.Series(np.full(socle.n_morceaux, 1978.0, dtype=np.float32))
+    socle.annee.with_columns(
+        defaut.alias("epoque_validation"), defaut.alias("epoque_test")
+    ).write_parquet(socle.dossier / "annee.parquet")
+    bilan = signaux.corriger_sans_voisin(data)
+    apres = cache.charger(data).annee["epoque_validation"].to_numpy()
+    vue = cache.charger_generateurs(data)
+    ip, ix = np.asarray(vue.indptr), np.asarray(vue.indices)
+    dates = np.array([signaux.date_du_titre(t) for t in titres.to_list()])
+    dates = np.where(np.asarray(vue.titre_visible), dates, 0)
+    e1, c = signaux.indice_brut(ip, ix, dates, socle.n_morceaux)
+    album, artiste = socle.morceaux["album"].to_numpy(), socle.morceaux["artiste"].to_numpy()
+    voies = signaux.secours(ip, ix, e1, c, album, artiste, socle.n_morceaux)
+    hors = ~np.isfinite(voies["propagation"])
+    assert hors.any() and (~hors).any()
+    assert bilan["validation"]["sans_voisine_datee"] == int(hors.sum())
+    assert np.allclose(apres[~hors], 1978.0)  # dans le domaine du modèle : inchangé
+    repli = np.where(np.isfinite(voies["album"]), voies["album"], voies["artiste"])
+    attendu = (c * np.nan_to_num(e1) + 3 * repli) / (c + 3)
+    attendu = np.where(np.isfinite(repli), attendu, np.where(c > 0, e1, np.nan))
+    assert np.allclose(apres[hors], attendu[hors], equal_nan=True, atol=1e-3)
+    assert not np.any(np.isclose(apres[hors], 1978.0))  # plus aucune valeur par défaut
+
+
+def test_epoque_des_visibles_sans_sa_propre_playlist(data_complet, monkeypatch):  # noqa: F811
+    """La playlist à compléter ne date pas ses propres graines (défaut relevé par RN1)."""
+    import polars as pl
+
+    data, _ = data_complet
+    masquage.figer_decoupe(data, masquage.regle_uniforme("essai", 35), {"B": 60, "V": 30, "V2": 20})
+    signaux.construire_annee(
+        data
+    )  # crée annee.parquet ; la colonne d'époque est remplacée plus bas
+    socle = cache.charger(data)
+    v = cache.charger_decoupe("V", data)
+    vue = cache.charger_generateurs(data)
+    # Titres fabriqués : chaque playlist porte une année ; époque = a priori constant 2000.
+    annees = {t: 2010 + i % 10 for i, t in enumerate(socle.playlists["playlist_id"].to_list())}
+    titres = [f"top {annees[pid]}" for pid in socle.playlists["playlist_id"].to_list()]
+    socle_playlists = socle.playlists.with_columns(pl.Series("title", titres))
+    monkeypatch.setattr(type(socle), "playlists", property(lambda _: socle_playlists))
+    dates = np.array([signaux.date_du_titre(t) for t in titres])
+    dates_vue = np.where(np.asarray(vue.titre_visible), dates, 0.0)
+    e1, c = signaux.indice_brut(
+        np.asarray(vue.indptr), np.asarray(vue.indices), dates_vue, socle.n_morceaux
+    )
+    epoque = ((c * np.nan_to_num(e1) + 3 * 2000.0) / (c + 3)).astype(np.float32)
+    annee = cache.charger(data).annee.with_columns(pl.Series("epoque_validation", epoque))
+    monkeypatch.setattr(type(socle), "annee", property(lambda _: annee))
+    table = signaux.epoque_des_visibles("V", data)
+    assert table.height == len(v)
+    # Contrôle à la main sur une playlist titrée avec des graines.
+    i = next(k for k in range(len(v)) if v.titre[k] is not None and len(v.visibles(k)) >= 5)
+    ligne = int(v.lignes[i])
+    attendu = []
+    for g in v.visibles(i):
+        reste_c = c[g] - 1
+        reste_somme = c[g] * e1[g] - dates[ligne]
+        attendu.append((reste_somme + 3 * 2000.0) / (reste_c + 3))
+    assert table["ep_med"][i] == pytest.approx(float(np.median(attendu)), abs=1e-3)
+    assert table["ep_n"][i] == len(v.visibles(i))
+    # Sans titre montré (scénario sans titre), rien n'est retiré : on lit la colonne telle quelle.
+    j = next(k for k in range(len(v)) if v.titre[k] is None and len(v.visibles(k)) >= 5)
+    assert table["ep_med"][j] == pytest.approx(float(np.median(epoque[v.visibles(j)])), abs=1e-3)

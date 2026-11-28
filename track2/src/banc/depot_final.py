@@ -39,6 +39,11 @@
 
    `python -m banc.depot_final entiers <fichier.csv> <sortie.parquet>` fait le chemin inverse.
 
+5. CONTRÔLES DE PROVENANCE (128 playlists facultatives, hors score) : ajouter `--controles cooc`
+   (cooccurrence sur tout le fichier d'entraînement fourni, y compris ses 512 playlists de
+   contrôle) ou `--controles <parquet>` à `convertir`. Le fichier est alors validé selon les
+   règles du script officiel, contrôles passés en playlists facultatives.
+
 Lecture seule, léger (moins de 1 Go), aucun verrou nécessaire. Rien n'est envoyé.
 """
 
@@ -515,7 +520,9 @@ def derniere_reference(sortie: Path) -> Path | None:
     return max(candidats, key=lambda f: f.stat().st_mtime) if candidats else None
 
 
-def convertir(predictions: Path, sortie: Path, reference: Path | None = None) -> dict:
+def convertir(
+    predictions: Path, sortie: Path, reference: Path | None = None, controles=None
+) -> dict:
     """Parquet d'entiers du test -> CSV validé, puis contrôle contre une référence."""
     import polars as pl
 
@@ -532,6 +539,8 @@ def convertir(predictions: Path, sortie: Path, reference: Path | None = None) ->
     ids = pl.read_parquet(socle.dossier / "morceaux.parquet", columns=["song_id"])["song_id"]
     ecrire_csv(pred, socle, sortie, ids)
     resultat = {"bilan": bilan, "sortie": str(sortie), "reference": None, "controle": None}
+    if controles is not None:
+        resultat["controles"] = ajouter_controles(sortie, socle, ids, controles)
     reference = Path(reference) if reference else derniere_reference(sortie)
     if reference:
         try:
@@ -608,8 +617,134 @@ def afficher_note(resultat: dict, nom: str, nom_decoupe: str) -> str:
     return "\n".join(lignes)
 
 
+# --------------------------------------------------------------------------------------
+# 5. Les 128 playlists de contrôle de provenance (facultatives, hors score)
+# --------------------------------------------------------------------------------------
+
+
+def predictions_controles_cooc(socle) -> np.ndarray:
+    """Propositions pour les 128 contrôles, comme les ferait une cooccurrence (pondérée par la
+    longueur des playlists) apprise sur TOUT le
+    fichier d'entraînement fourni, y compris `playlists_train-controls-v1.parquet` (que le socle
+    écarte de l'entraînement). Pour chaque graine : les morceaux qui partagent le plus de
+    playlists avec elle, puis les plus fréquents. Rend `(128, 50)` entiers."""
+    c = socle.controles
+    graines = np.asarray(c["test_indices"])
+    g_ptr = np.asarray(c["test_indptr"])
+    listes = [(np.asarray(socle.train_indptr), np.asarray(socle.train_indices))]
+    if "train_indptr" in c:  # + les 512 playlists de contrôle d'entraînement
+        listes.append((np.asarray(c["train_indptr"]), np.asarray(c["train_indices"])))
+    frequents = np.arange(200)  # entier i = i-ième morceau le plus fréquent
+    sortie = np.full((len(g_ptr) - 1, 50), -1, dtype=np.int64)
+    for k in range(len(g_ptr) - 1):
+        seed = graines[g_ptr[k] : g_ptr[k + 1]]
+        voisins = []
+        for indptr, indices in listes:
+            positions = np.flatnonzero(np.isin(indices, seed))
+            lignes = np.unique(np.searchsorted(indptr, positions, side="right") - 1)
+            voisins += [indices[indptr[ligne] : indptr[ligne + 1]] for ligne in lignes]
+        # Cooccurrence pondérée par la longueur (une playlist pèse 1 / nombre de ses morceaux) :
+        # la pondération classique, qui fait peser une courte playlist plus qu'une longue.
+        poids = [np.full(len(x), 1.0 / len(x)) for x in voisins]
+        morceaux = np.concatenate(voisins) if voisins else np.zeros(0, dtype=np.int64)
+        poids = np.concatenate(poids) if poids else np.zeros(0)
+        garde = ~np.isin(morceaux, seed)
+        morceaux, poids = morceaux[garde], poids[garde]
+        uniques, inverse = np.unique(morceaux, return_inverse=True)
+        scores = np.bincount(inverse, weights=poids) if len(uniques) else np.zeros(0)
+        classes = uniques[np.lexsort((uniques, -scores))].tolist()  # à égalité : le plus fréquent
+        classes += [
+            m for m in frequents.tolist() if m not in set(classes) and m not in set(seed.tolist())
+        ]
+        sortie[k] = classes[:50]
+    return sortie
+
+
+def valider_regles_officielles(chemin: Path, graines_test: dict, graines_facultatives: dict) -> int:
+    """Rejoue les règles de `predictions()` du script officiel (`data/_officiel/evaluate.py`) :
+    en-tête, trois colonnes, playlist du test ou facultative, rang de 1 à 50 sans doublon, aucun
+    morceau de départ, toutes les playlists du test, 50 morceaux distincts par playlist présente.
+    Lève `ValueError` comme le site refuserait ; rend le nombre de playlists du fichier."""
+    import csv
+
+    lignes: dict[str, dict[int, str]] = {}
+    with Path(chemin).open(encoding="utf-8-sig", newline="") as flux:
+        lecteur = csv.reader(flux)
+        if tuple(next(lecteur, [])) != ("playlist_id", "rank", "track_id"):
+            raise ValueError("En-tête attendu : playlist_id,rank,track_id.")
+        for valeurs in lecteur:
+            if not valeurs:
+                continue
+            if len(valeurs) != 3:
+                raise ValueError(f"Ligne {lecteur.line_num} : trois colonnes attendues.")
+            cle, rang, morceau = valeurs
+            if cle not in graines_test and cle not in graines_facultatives:
+                raise ValueError(f"Ligne {lecteur.line_num} : playlist inconnue.")
+            if rang not in {str(r) for r in range(1, 51)}:
+                raise ValueError(
+                    f"Ligne {lecteur.line_num} : rank doit être compris entre 1 et 50."
+                )
+            graines = graines_test.get(cle, graines_facultatives.get(cle))
+            if morceau in graines:
+                raise ValueError(f"Ligne {lecteur.line_num} : un morceau de départ est proposé.")
+            rangs = lignes.setdefault(cle, {})
+            if int(rang) in rangs:
+                raise ValueError(f"Ligne {lecteur.line_num} : rang dupliqué.")
+            rangs[int(rang)] = morceau
+    if not graines_test.keys() <= lignes.keys():
+        raise ValueError("Le CSV doit contenir toutes les playlists du test.")
+    for rangs in lignes.values():
+        if len(rangs) != 50 or len(set(rangs.values())) != 50:
+            raise ValueError("Chaque playlist doit avoir 50 morceaux distincts et 50 rangs.")
+    return len(lignes)
+
+
+def _graines_en_texte(socle, ids):
+    tp, ti = np.asarray(socle.test_indptr), np.asarray(socle.test_indices)
+    g = ids.gather(ti).to_list()
+    test = {
+        pid: set(g[tp[i] : tp[i + 1]]) for i, pid in enumerate(socle.test["playlist_id"].to_list())
+    }
+    c = socle.controles
+    cg = ids.gather(np.asarray(c["test_indices"])).to_list()
+    cp = np.asarray(c["test_indptr"])
+    facultatives = {str(pid): set(cg[cp[i] : cp[i + 1]]) for i, pid in enumerate(c["test_ids"])}
+    return test, facultatives
+
+
+def ajouter_controles(chemin_csv: Path, socle, ids, predictions_controles) -> dict:
+    """Ajoute au CSV les 128 playlists de contrôle, puis valide le tout selon les règles
+    officielles. `predictions_controles` : « cooc » (voir `predictions_controles_cooc`) ou un
+    parquet (`playlist_idx` = ligne dans `socle.controles["test_ids"]`, `track_idx`, `rang`)."""
+    import csv
+
+    c = socle.controles
+    n = len(c["test_ids"])
+    if str(predictions_controles) == "cooc":
+        brut = predictions_controles_cooc(socle)
+    else:
+        brut = lire_predictions(Path(predictions_controles), n)
+    pred, bilan = reparer(
+        brut, np.asarray(c["test_indptr"]), np.asarray(c["test_indices"]), np.arange(200)
+    )
+    noms = np.array(ids.gather(pred.ravel()).to_list(), dtype=object).reshape(pred.shape)
+    with Path(chemin_csv).open("a", encoding="utf-8", newline="") as flux:
+        ecrivain = csv.writer(flux, lineterminator="\n")
+        for i, pid in enumerate(c["test_ids"]):
+            for rang, morceau in enumerate(noms[i], start=1):
+                ecrivain.writerow([str(pid), rang, morceau])
+    test, facultatives = _graines_en_texte(socle, ids)
+    bilan["playlists_du_fichier"] = valider_regles_officielles(chemin_csv, test, facultatives)
+    return bilan
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    argv = list(sys.argv[1:] if argv is None else argv)
+    controles = None
+    if "--controles" in argv:  # « --controles cooc » ou « --controles <parquet> »
+        k = argv.index("--controles")
+        controles = argv[k + 1]
+        del argv[k : k + 2]
     if len(argv) >= 3 and argv[0] == "adverse":
         n = int(argv[3]) if len(argv) > 3 else 200_000
         table_a, total_a = lire_table(argv[1], n)
@@ -632,10 +767,15 @@ def main(argv: list[str] | None = None) -> int:
         print(afficher_note(resultat, Path(argv[1]).name, argv[3]))
         return 0
     if len(argv) in (3, 4) and argv[0] == "convertir":
-        resultat = convertir(
-            Path(argv[1]), Path(argv[2]), Path(argv[3]) if len(argv) == 4 else None
-        )
+        reference = Path(argv[3]) if len(argv) == 4 else None
+        resultat = convertir(Path(argv[1]), Path(argv[2]), reference, controles)
         print(afficher_bilan(resultat["bilan"]))
+        if "controles" in resultat:
+            print("CONTRÔLES : " + afficher_bilan(resultat["controles"]))
+            print(
+                f"{resultat['controles']['playlists_du_fichier']} playlists, règles du script "
+                "officiel respectées (contrôles passés en playlists facultatives)"
+            )
         print(f"FICHIER DE DÉPÔT VALIDÉ : {resultat['sortie']}")
         if resultat["controle"]:
             nom_reference = Path(resultat["reference"]).name

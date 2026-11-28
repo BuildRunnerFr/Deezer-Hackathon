@@ -26,6 +26,9 @@ Trois « rabatteurs » proposent chacun 300 morceaux par playlist (playlists voi
 | Le même + 9 variables de signaux (votes d'artistes, récence, année, audio, artiste du titre, type de playlist ; fichier `1758-arbitre-c8s.csv`) | 8 sources | 0,1970 | 0,2409 | 0,1667 | +0,0268 [+0,0256 ; +0,0280] ; +0,0009 [+0,0005 ; +0,0014] contre la ligne précédente, sous le seuil de +0,002 | +0,0266 / +0,0270 |
 | **`arbitre-d12` : 12 sources, 30 000 playlists de B (25 % des négatifs), poids IDCG et troncature 300 (X7), `freq` brute, sans `m_`** (88 variables ; fichier `1838-arbitre-d12r.csv`) | 12 sources | **0,2009** | 0,2456 | 0,1699 | **+0,0306 [+0,0294 ; +0,0319]** ; +0,0041 [+0,0036 ; +0,0046] contre la ligne précédente | +0,0308 / +0,0305 |
 | Contrôle V2 de `arbitre-d12` (regardé une fois) | 12 sources | **0,1998** | 0,2443 | 0,1690 | +0,0296 [+0,0278 ; +0,0313] ; +0,0044 [+0,0036 ; +0,0053] contre `c8` sur V2 | +0,0307 / +0,0285 |
+| `arbitre-f12` : le même, tables refaites avec `album` / `artiste` définitifs et la récence commune, + famille L « contexte de liste »** (100 variables ; fichier `2002-arbitre-f12.csv`) | 12 sources | **0,2012** | 0,2458 | 0,1703 | **+0,0310 [+0,0296 ; +0,0323]** ; +0,0003 [−0,0001 ; +0,0007] contre `d12` | +0,0309 / +0,0310 |
+| `arbitre-g12` : `f12` + second passage de RC1 (le candidat face aux 10 premiers de sa liste), `co_part_apres`, `deuxtours_b2` à la place de `deuxtours`, `recence_commune`** (109 variables ; fichier `2044-arbitre-g12.csv`) | 12 sources | **0,2021** | 0,2469 | 0,1711 | **+0,0319 [+0,0306 ; +0,0332]** ; +0,0009 [+0,0005 ; +0,0014] contre `f12` (tout vient du second passage : +0,0009 [+0,0005 ; +0,0012] sur les mêmes tables) | +0,0319 / +0,0318 |
+| **Moyenne `g12` + `f12`** (scores centrés-réduits par playlist ; fichier `2054-moyenne-g12-f12.csv`) | 12 sources | **0,2028** (V2 **0,2023**) | 0,2479 | 0,1716 | +0,0007 [+0,0004 ; +0,0010] sur `g12` ; V2 : +0,0010 [+0,0006 ; +0,0014] | +0,0007 / +0,0008 |
 
 Mélange : poids réglés sur une moitié de V (lignes paires), notés sur l'autre, et inversement. Les deux dernières lignes : modèle appris sur 15 000 playlists de B (une sur quatre), qui n'a jamais vu ni V ni V2. Les lignes « reclasseur » d'avant : « deux moitiés croisées », chaque moitié de V est classée par un modèle appris sur l'autre moitié seulement, sans aucun réglage fait sur V (paramètres du rapport E pris tels quels).
 
@@ -94,6 +97,21 @@ Famille « paires » (9 variables, `banc.arbitre.paires`, ajoutée à 16h) : le 
 
 Part du gain des arbres, modèle à 7 sources appris sur tout V : rangs réciproques 26,5 %, rang de `voisins` 16,4 %, rang de `cooc` 5,9 %, fréquence 4,7 %, part du même album 3,9 %, score de `voisins` 3,7 %, même album que le dernier visible 3,2 %, **place dans le fichier 2,3 %**, écart de fréquence 1,6 %, meilleur score de `suites` 1,6 %, cosinus maximum 1,6 %, cosinus moyen 1,4 %, puis les variables de paires (1,0 à 1,2 % chacune).
 
+## 5 quater. Ce que rapporte chaque source (retraits)
+Protocole : on retire les candidats que la source est seule à proposer, puis ses variables, et on recalcule `rrf` et `nb_sources` sans elle. On réentraîne sur 15 000 playlists de B et on note sur V entier. Repère, avec les 12 sources sur ces 15 000 playlists : 0,1998 (contre 0,2009 avec 30 000 : doubler B rend +0,0011).
+
+| Source | Apport (avec − sans) [95 %] | Moitiés | Remarque |
+|---|---|---|---|
+| `deuxtours` | **+0,0018 [+0,0013 ; +0,0022]** | +0,0016 / +0,0020 | titre + 1 +0,0029 ; seule source récente qui compte |
+| `artiste_vote` | +0,0003 [−0,0001 ; +0,0006] | +0,0001 / +0,0004 | dans le bruit |
+| `titre_passe2` | +0,0003 [0,0000 ; +0,0006] | 0,0000 / +0,0006 | titre seul +0,0025 |
+| `voisins_oeuvre` | +0,0001 [−0,0002 ; +0,0004] | −0,0002 / +0,0004 | rien |
+| `vecteurs_propages` | +0,0001 [−0,0002 ; +0,0004] | −0,0001 / +0,0003 | rien |
+
+Familles de variables, mêmes tables avec et sans : second passage de RC1 **+0,0009 [+0,0005 ; +0,0012]** ; signaux (votes d'artistes, récence, année, audio, artiste du titre, type de playlist) +0,0009 [+0,0005 ; +0,0014] ; contexte de liste (famille L de Y2) +0,0006 [+0,0002 ; +0,0009]. Le vote dense (famille N de Y2) est codé (`banc.arbitre.vote`) mais pas lancé : AUC 0,763 contre 0,792 pour `co_cond_moy`, corrélés à 0,88, et 1 h 30 de calcul.
+
+**Plateau.** Avec 12 sources, le plafond du Recall@50 passe 0,41 ; nous en tirons 0,170. Les ajouts de la soirée rendent chacun entre +0,0003 et +0,0018. Ni les sources ni les réglages ne donnent de grand saut : il manque de l'information par couple (playlist, morceau), comme le dit le rapport Y2.
+
 ## 6 bis. Réglages essayés (7 sources, 63 variables, deux moitiés croisées de V)
 Résultat attendu écrit au journal avant chaque essai. Règle d'adoption : +0,002, même sens sur les deux moitiés, sans perte sur « titre + 10 ».
 
@@ -123,10 +141,13 @@ La table des œuvres sert donc comme variables (part de la version dans son œuv
 | `1607-arbitre-s7.csv` | reclasseur appris sur tout V, 7 sources, 63 variables ; mélange pour « titre seul » | 0,1992 (croisé, gonflé par la fuite) | non contrôlé |
 | `1641-arbitre-b8.csv` (déposé à 16h53 : **0,199 public, 1er**) | reclasseur appris sur 15 000 playlists de B, 8 sources, 71 variables ; mélange pour « titre seul » | 0,2017 (gonflé de 0,0054 par la fuite) | 0,2002 (gonflé) |
 | `1728-arbitre-c8.csv` | le même, candidats « jamais vus » retirés | **0,1964** | **0,1954** |
-| **`1738-arbitre-c8m.csv`** (recommandé pour 17h53) | le même, sans les variables `m_<source>` | **0,1961** | non regardé |
+| `1738-arbitre-c8m.csv` | le même, sans les variables `m_<source>` | **0,1961** | non regardé |
 | `1758-arbitre-c8s.csv` | + 9 variables de signaux | 0,1970 | non regardé |
 | `1831-arbitre-d12.csv` | `arbitre-d12`, signaux du test calculés avec `recence_test` (décalé) | 0,2009 | 0,1998 |
-| **`1838-arbitre-d12r.csv`** (meilleur fichier propre) | `arbitre-d12`, signaux du test recalculés avec la récence commune ; adverse 0,555 ; contrôle contre `1641` sans alerte | **0,2009** | **0,1998** |
+| `1838-arbitre-d12r.csv` | `arbitre-d12`, signaux du test recalculés avec la récence commune ; adverse 0,555 ; contrôle contre `1641` sans alerte | **0,2009** | **0,1998** |
+| `2002-arbitre-f12.csv` | `arbitre-f12` ; adverse V contre test 0,543 ; contrôle contre `1641` sans alerte | **0,2012** | non regardé (jumeau `d12` : 0,1998) |
+| `2044-arbitre-g12.csv` | `arbitre-g12` ; adverse 0,540 ; contrôle contre `1838` (0,204 au public) sans alerte | **0,2021** | non regardé |
+| **`2054-moyenne-g12-f12.csv`** (meilleur fichier propre) | moyenne des scores de `g12` et `f12` ; contrôle contre `1838` sans alerte | **0,2028** | **0,2023** |
 
 Point d'entrée stable pour une chaîne extérieure (cascade du Mac d'Ethan) : `banc.arbitre.appliquer.scorer(decoupe, tables, modele)`. Entrée : des tables de candidats au format commun. Sortie : un classement au format commun. Les variables et le filtre « jamais vus » sont les mêmes qu'à l'apprentissage. Vérifié sur 61 playlists de V contre le classement de la chaîne : les 50 premiers sont identiques pour les 61 ; une seule playlist a des scores différents (jusqu'à 0,165), parce que les fichiers `album` et `artiste` ont été réécrits par la session Candidats après l'écriture de mes tables de V.
 
@@ -138,11 +159,12 @@ Avant chaque dépôt, contrôle de dérive entre la table d'apprentissage et cel
 | 14h52 `1439-voisins.csv` (session Candidats) | 0,1702 | 0,176 | +0,006 |
 | 15h53 `1543-arbitre-vt.csv` | 0,1821 | 0,188 | +0,006 |
 | 16h53 `1641-arbitre-b8.csv` | 0,2017 (0,1964 sans la fuite) | 0,199 | −0,003 (+0,003 une fois la fuite retirée du score local) |
+| 19h45 `1838-arbitre-d12r.csv` (déposé par la session principale) | 0,2009 | 0,204 | +0,003 |
 
 Le gain entre deux dépôts se lit à ±0,003 près sur le classement public (écart-type simulé d'un gain sur 30 % du test : 0,0015).
 
 ## 9. Non fait, non vérifié
-- Aucun fichier après 16h53 n'a été déposé (consigne d'Adem : pas de dépôt avant un grand saut, 0,25 sur V).
+- Après 16h53, seul `1838-arbitre-d12r.csv` a été déposé (par la session principale, 19h45 : 0,204). La consigne d'Adem pour les suivants : pas de dépôt avant un grand saut, 0,25 sur V.
 - Les tables de `arbitre-d12` ne sont pas toutes faites avec les mêmes fichiers `album` et `artiste`. Ceux de V et B datent d'avant leur réécriture sans fuite (les candidats « jamais vus » sont retirés de mon côté) ; ceux de V2 et du test, d'après (la liste est complétée par des morceaux valides). L'effet est petit (en partie le décalage de `c_album`). La reconstruction complète (`arbitre-e12`) est en file derrière les retraits.
 - Les 0,003 qui manquent encore au dépôt de 16h53 après correction de la fuite ne sont pas expliqués (décalage des `m_`, ou bruit du classement public).
 - Pas de modèle par groupe de scénarios de mon côté : la session Titres mesure des reclasseurs séparés par catégorie sur mes tables.

@@ -137,7 +137,7 @@ def test_colonnes_de_vue_sans_le_cache_du_pli(plis):
     nom = resume["plis"][0]
     bilan = signaux.colonnes_de_vue(nom, data, avec_epoque=True, dire=lambda _: None)
     table = pl.read_parquet(cache.dossier_cache(data) / "par_vue" / f"{nom}.parquet")
-    assert set(bilan["colonnes"]) == {"nb_playlists", "recence", "part_version", "epoque"}
+    assert set(bilan["colonnes"]) == {"nb_playlists", "part_version", "epoque"}
     vue = cache.charger_generateurs(data, decoupe=nom)
     assert (table["nb_playlists"].to_numpy() == vue.nb_playlists_par_morceau()).all()
     complet = np.bincount(np.asarray(cache.charger(data).train_indices), minlength=table.height)
@@ -162,3 +162,23 @@ def test_plis_sans_biais_de_longueur():
         for k in range(5)  # les cinq scénarios où les longues et les courtes sont éligibles
     ]
     assert min(parts) > 0.35 and max(parts) < 0.60
+
+
+def test_recence_commune_sans_fuite_pour_aucun_jeu(plis):
+    """La vue commune ne contient aucun morceau caché de B, V, V2 ni des plis."""
+    data, resume = plis
+    comptes = signaux.comptes_communs(data)
+    socle = cache.charger(data)
+    attendu = np.bincount(np.asarray(socle.train_indices), minlength=socle.n_morceaux)
+    for nom in ["B", "V", "V2", *resume["plis"]]:
+        attendu = attendu - np.bincount(
+            np.asarray(cache.charger_decoupe(nom, data).masques_indices), minlength=socle.n_morceaux
+        )
+    assert (comptes == attendu).all() and (comptes >= 0).all()
+    signaux.construire_recence(data)
+    table = cache.charger(data).recence
+    assert "recence_commune" in table.columns
+    pop = socle.morceaux["popularity_rank"].to_numpy()
+    assert np.allclose(
+        table["recence_commune"].to_numpy(), signaux.recence(pop, comptes), equal_nan=True
+    )

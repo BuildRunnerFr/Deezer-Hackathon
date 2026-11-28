@@ -10,6 +10,8 @@ que lui dans les playlists (tranches de fréquence qui doublent) : 0 = vieux suc
     r = cache.charger().recence          # polars, ligne i = morceau i
     r["recence_validation"]              # fréquences de la vue des générateurs (sans fuite)
     r["recence_test"]                    # fréquences comptées sur tout le train (pour le dépôt)
+    r["recence_commune"]                 # À UTILISER PARTOUT (V, B, V2, plis B2, test) : mêmes
+                                         # valeurs pour un morceau dans tous les jeux, sans fuite
     # NaN : morceau sans métadonnées, ou jamais vu dans une playlist de la vue.
 
 ANNÉE ESTIMÉE (rapport H1). 33 341 playlists portent une année dans leur titre : un morceau vu
@@ -70,6 +72,19 @@ def recence(popularity_rank: np.ndarray, frequence: np.ndarray) -> np.ndarray:
     return resultat
 
 
+def comptes_communs(data: Path | None = None) -> np.ndarray:
+    """Nombre de playlists qui contiennent chaque morceau dans la vue COMMUNE À TOUS LES JEUX :
+    l'entraînement sans les morceaux cachés de B, V, V2 ni des plis (B2a...). Aucun jeu n'y
+    retrouve un de ses morceaux cachés."""
+    from banc import cache
+
+    comptes = cache.charger_generateurs(data).nb_playlists_par_morceau().astype(np.int64)
+    for nom in cache.plis("B2", data):
+        caches = np.asarray(cache.charger_decoupe(nom, data).masques_indices)
+        comptes -= np.bincount(caches, minlength=len(comptes))
+    return comptes
+
+
 def construire_recence(data: Path | None = None) -> dict:
     """Écrit `recence.parquet` dans le cache (ligne i = morceau i)."""
     import polars as pl
@@ -84,6 +99,10 @@ def construire_recence(data: Path | None = None) -> dict:
         {
             "recence_validation": recence(pop, vue),
             "recence_test": recence(pop, complet),
+            # LA colonne à utiliser, pour V, B, V2, les plis et le test : mêmes valeurs pour un
+            # morceau quel que soit le jeu (deux colonnes différentes trahissent le test :
+            # validation adverse 0,80 au lieu de 0,65), et sans fuite pour aucun jeu.
+            "recence_commune": recence(pop, comptes_communs(data)),
         }
     )
     table.write_parquet(socle.dossier / "recence.parquet", compression="zstd")
@@ -315,6 +334,60 @@ def _variables(tranche, voies, vecteurs, echelles, pop, recence_) -> np.ndarray:
     return np.column_stack([brut, *autres, rang, recence_[tranche]]).astype(np.float32)
 
 
+def _hors_du_modele(a_priori, voies):
+    """Un morceau sans AUCUNE voisine datée (absent de la vue, ou seulement dans des playlists
+    dont aucun autre morceau n'est daté) n'a pas de `propagation` : le modèle, appris sur des
+    morceaux vus dans 5 playlists datées ou plus, lui rend une valeur par défaut (1978,6 ± 4,6
+    ans pour les 425 181 morceaux absents de la vue commune ; « White Claw Addict » en 1981).
+    Pour eux, l'a priori devient la date de son album, sinon de son artiste, sinon NaN : une
+    valeur manquante vaut mieux qu'une fausse année."""
+    repli = np.where(np.isfinite(voies["album"]), voies["album"], voies["artiste"])
+    return np.where(np.isfinite(voies["propagation"]), a_priori, repli).astype(np.float32)
+
+
+def corriger_sans_voisin(data: Path | None = None) -> dict:
+    """Applique `_hors_du_modele` aux colonnes `epoque_*` déjà écrites, sans réapprendre le
+    modèle : l'a priori se relit exactement, a = ((c + 3) × E − c × e1) / 3."""
+    import polars as pl
+
+    from banc import cache
+
+    socle = cache.charger(data)
+    dates = np.array([date_du_titre(t) for t in socle.playlists["title"].to_list()])
+    album = socle.morceaux["album"].to_numpy()
+    artiste = socle.morceaux["artiste"].to_numpy()
+    vue = cache.charger_generateurs(data)
+    colonnes, bilan = {}, {}
+    for nom, indptr, indices, d in (
+        ("validation", vue.indptr, vue.indices, np.where(np.asarray(vue.titre_visible), dates, 0)),
+        ("test", socle.train_indptr, socle.train_indices, dates),
+    ):
+        indptr, indices = np.asarray(indptr), np.asarray(indices)
+        ancien = socle.annee[f"epoque_{nom}"].to_numpy().astype(np.float64)
+        e1, c = indice_brut(indptr, indices, d, socle.n_morceaux)
+        voies = secours(indptr, indices, e1, c, album, artiste, socle.n_morceaux)
+        c = c.astype(np.float64)
+        somme = np.where(c > 0, c * np.nan_to_num(e1), 0.0)
+        a = np.where(c > 0, ((c + POIDS_A_PRIORI) * ancien - somme) / POIDS_A_PRIORI, ancien)
+        a = _hors_du_modele(a, voies).astype(np.float64)
+        e = (somme + POIDS_A_PRIORI * a) / (c + POIDS_A_PRIORI)
+        e = np.where(np.isfinite(a), e, np.where(c > 0, somme / np.maximum(c, 1), np.nan))
+        hors = ~np.isfinite(voies["propagation"])
+        colonnes[f"epoque_{nom}"] = e.astype(np.float32)
+        bilan[nom] = {
+            "sans_voisine_datee": int(hors.sum()),
+            "devenus_nan": int((hors & ~np.isfinite(e)).sum()),
+            "modifies": int(
+                (np.abs(np.nan_to_num(e, nan=-1) - np.nan_to_num(ancien, nan=-1)) > 1e-3).sum()
+            ),
+        }
+    table = socle.annee.drop(list(colonnes))
+    table.with_columns([pl.Series(k, v) for k, v in colonnes.items()]).write_parquet(
+        socle.dossier / "annee.parquet", compression="zstd"
+    )
+    return bilan
+
+
 def epoque_d_une_vue(indptr, indices, date_playlist, socle, recence_, dire=print, graine=0):
     """Indice d'époque E de tous les morceaux pour une vue, et un bilan d'erreur.
 
@@ -376,6 +449,7 @@ def epoque_d_une_vue(indptr, indices, date_playlist, socle, recence_, dire=print
             a_priori[tranche] = modele.predict(
                 _variables(tranche, voies, socle.embeddings, socle.echelles, pop, recence_)
             )
+    a_priori = _hors_du_modele(a_priori, voies)
     e = (c * np.where(c > 0, e1, 0) + POIDS_A_PRIORI * a_priori) / (c + POIDS_A_PRIORI)
     e = np.where(np.isfinite(a_priori), e, np.where(c > 0, e1, np.nan)).astype(np.float32)
     bilan["part_des_morceaux_dates"] = round(float(np.isfinite(e).mean()), 4)
@@ -417,6 +491,117 @@ def construire_epoque(data: Path | None = None, dire=print) -> dict:
 
 
 # --------------------------------------------------------------------------------------
+# Époque des morceaux VISIBLES d'une playlist, sans sa propre playlist (même règle pour tous)
+# --------------------------------------------------------------------------------------
+# Dans V, B, V2 et les plis, la playlist à compléter est dans la vue (sa partie visible et son
+# titre s'il est montré) : si son titre porte une année, elle date ses propres graines. Le test,
+# lui, n'est pas dans la vue. Sans correction, les graines de V et B paraissent plus récentes
+# que celles du test (rapport RN1 : 0,6 à 1,6 an). On retire donc, graine par graine, la
+# contribution de la playlist elle-même :
+# epoque = (c × e1 − date propre + 3 × a priori) / (c − 1 + 3).
+# L'a priori se relit exactement dans la colonne déjà calculée : a = ((c + 3) × E − c × e1) / 3.
+
+
+def _parts_de_l_epoque(indptr, indices, date_playlist, epoque, n_morceaux):
+    """(c, somme des dates, a priori) d'une vue, l'a priori relu dans la colonne `epoque`."""
+    e1, c = indice_brut(indptr, indices, date_playlist, n_morceaux)
+    somme = np.where(c > 0, c * np.nan_to_num(e1), 0.0)
+    a_priori = np.where(c > 0, ((c + POIDS_A_PRIORI) * epoque - somme) / POIDS_A_PRIORI, epoque)
+    return c.astype(np.float64), somme, a_priori
+
+
+def epoque_des_visibles(decoupe: str, data: Path | None = None):
+    """Par playlist : résumé de l'époque de ses morceaux visibles, SANS sa propre playlist.
+
+    Deux corrections, pour que V, B, V2, les plis et le test se ressemblent :
+    1. une graine vue ailleurs : on retire la date du titre de sa propre playlist ;
+    2. une graine vue NULLE PART ailleurs (6 % des graines de V et B, présentes dans leur seule
+       playlist ; 5,7 % des graines du test, absentes de l'entraînement) : l'époque calculée la
+       datait grâce à ses voisines de playlist dans V et B, mais pas au test, où le modèle rend
+       une valeur dégénérée (1980 ± 4,5 ans). Pour toutes ces graines, on prend la date moyenne
+       des autres morceaux de son album, sinon de son artiste, sinon rien.
+    Colonnes : `playlist_idx`, `ep_n` (visibles datés), `ep_med`, `ep_min`, `ep_max`, `ep_q1`,
+    `ep_q3`, `ep_std`. La colonne de morceaux qui va avec, pour les candidats : `epoque_validation`
+    (V, B, V2), `epoque_test` (test), `par_vue/<pli>.parquet` (plis).
+    """
+    import polars as pl
+
+    from banc import cache
+
+    socle = cache.charger(data)
+    dates_titres = np.array([date_du_titre(t) for t in socle.playlists["title"].to_list()])
+    album = socle.morceaux["album"].to_numpy()
+    artiste = socle.morceaux["artiste"].to_numpy()
+    if decoupe == "test":
+        epoque = socle.annee["epoque_test"].to_numpy().astype(np.float64)
+        indptr, indices = np.asarray(socle.train_indptr), np.asarray(socle.train_indices)
+        dates = dates_titres
+        g_ptr, g_ind = np.asarray(socle.test_indptr), np.asarray(socle.test_indices)
+        graines = [g_ind[g_ptr[i] : g_ptr[i + 1]] for i in range(len(g_ptr) - 1)]
+        propres = [0.0] * len(graines)  # le test n'est pas dans la vue
+    else:
+        d = cache.charger_decoupe(decoupe, data)
+        vue = cache.charger_generateurs(data, decoupe=decoupe)
+        if decoupe in cache.NOMS_DECOUPES:
+            epoque = socle.annee["epoque_validation"].to_numpy().astype(np.float64)
+        else:  # un pli : son époque est calculée sur sa vue (`colonnes_de_vue`)
+            epoque = pl.read_parquet(cache.dossier_cache(data) / "par_vue" / f"{decoupe}.parquet")
+            epoque = epoque["epoque"].to_numpy().astype(np.float64)
+        indptr, indices = np.asarray(vue.indptr), np.asarray(vue.indices)
+        dates = np.where(np.asarray(vue.titre_visible), dates_titres, 0.0)
+        graines = [np.asarray(d.visibles(i)) for i in range(len(d))]
+        propres = dates[np.asarray(d.lignes)]
+    c, somme, a_priori = _parts_de_l_epoque(indptr, indices, dates, epoque, socle.n_morceaux)
+    e1 = np.where(c > 0, somme / np.maximum(c, 1), np.nan)
+    secours = _secours_par_groupe(album, e1, c.astype(np.int64))
+    secours = np.where(
+        np.isfinite(secours), secours, _secours_par_groupe(artiste, e1, c.astype(np.int64))
+    )
+    presence = np.bincount(indices, minlength=socle.n_morceaux)
+    dans_la_vue = 0 if decoupe == "test" else 1  # la playlist elle-même compte-t-elle ?
+    par_graine = []
+    for g, propre in zip(graines, propres, strict=True):
+        if len(g) == 0:
+            par_graine.append(np.zeros(0))
+            continue
+        ailleurs = presence[g] - dans_la_vue
+        valeur = epoque[g].copy()
+        if propre > 0:  # sa propre playlist date ses graines : on retire sa date
+            reste = c[g] - 1
+            sans = (somme[g] - propre + POIDS_A_PRIORI * a_priori[g]) / (reste + POIDS_A_PRIORI)
+            valeur = np.where(np.isfinite(a_priori[g]), sans, valeur)
+        valeur = np.where(ailleurs > 0, valeur, secours[g])  # vue nulle part ailleurs : album
+        par_graine.append(valeur)
+    n = len(par_graine)
+    noms = ("ep_med", "ep_min", "ep_max", "ep_q1", "ep_q3", "ep_std")
+    colonnes = {k: np.full(n, np.nan, dtype=np.float32) for k in noms}
+    nb = np.zeros(n, dtype=np.int16)
+    for i, valeurs in enumerate(par_graine):
+        valeurs = valeurs[np.isfinite(valeurs)]
+        nb[i] = len(valeurs)
+        if len(valeurs):
+            q1, med, q3 = np.percentile(valeurs, [25, 50, 75])
+            colonnes["ep_med"][i], colonnes["ep_q1"][i], colonnes["ep_q3"][i] = med, q1, q3
+            colonnes["ep_min"][i], colonnes["ep_max"][i] = valeurs.min(), valeurs.max()
+            colonnes["ep_std"][i] = valeurs.std()
+    return pl.DataFrame({"playlist_idx": np.arange(n, dtype=np.int32), "ep_n": nb, **colonnes})
+
+
+def ecrire_epoque_des_visibles(decoupes=("V", "B", "V2", "test"), data: Path | None = None) -> dict:
+    """Écrit `cache/epoque_visibles_<decoupe>.parquet` pour chaque jeu."""
+    from banc import cache
+
+    tailles = {}
+    for nom in decoupes:
+        table = epoque_des_visibles(nom, data)
+        table.write_parquet(
+            cache.dossier_cache(data) / f"epoque_visibles_{nom}.parquet", compression="zstd"
+        )
+        tailles[nom] = table.height
+    return tailles
+
+
+# --------------------------------------------------------------------------------------
 # Les variables par morceau d'une vue donnée (pour les plis B2a, B2b...)
 # --------------------------------------------------------------------------------------
 
@@ -428,7 +613,8 @@ def colonnes_de_vue(decoupe: str, data: Path | None = None, avec_epoque: bool = 
     Pour un pli, les colonnes `*_validation` (calculées sur la vue commune, qui contient les
     playlists du pli ENTIÈRES) seraient une fuite : la fréquence, la part de la version, la
     récence et l'époque d'un morceau caché y comptent la playlist elle-même.
-    Colonnes : `nb_playlists` (int32), `part_version`, `recence`, `epoque` (float32).
+    Colonnes : `nb_playlists` (int32), `part_version`, `epoque` (float32). La récence n'y est pas :
+    prendre `cache.charger().recence["recence_commune"]`, la même pour tous les jeux.
     """
     import polars as pl
 
@@ -438,7 +624,8 @@ def colonnes_de_vue(decoupe: str, data: Path | None = None, avec_epoque: bool = 
     vue = cache.charger_generateurs(data, decoupe=decoupe)
     comptes = vue.nb_playlists_par_morceau()
     pop = socle.morceaux["popularity_rank"].to_numpy()
-    colonnes = {"nb_playlists": comptes.astype(np.int32), "recence": recence(pop, comptes)}
+    # Pas de récence ici : prendre `recence_commune` (une seule colonne pour tous les jeux).
+    colonnes = {"nb_playlists": comptes.astype(np.int32)}
     chemin_oeuvres = cache.dossier_cache(data) / "oeuvres.parquet"
     if chemin_oeuvres.exists():
         oeuvre = pl.read_parquet(chemin_oeuvres, columns=["oeuvre"])["oeuvre"].to_numpy()
@@ -449,7 +636,12 @@ def colonnes_de_vue(decoupe: str, data: Path | None = None, avec_epoque: bool = 
         )
         dates = np.where(np.asarray(vue.titre_visible), dates, 0).astype(np.float32)
         colonnes["epoque"], bilan = epoque_d_une_vue(
-            np.asarray(vue.indptr), np.asarray(vue.indices), dates, socle, colonnes["recence"], dire
+            np.asarray(vue.indptr),
+            np.asarray(vue.indices),
+            dates,
+            socle,
+            recence(pop, comptes),
+            dire,
         )
         dire(f"{decoupe} : époque, {bilan}")
     sortie = cache.dossier_cache(data) / "par_vue"
@@ -678,6 +870,20 @@ if __name__ == "__main__":
                 marge_go=0.4,
             ):
                 print(colonnes_de_vue(nom))
+    elif quoi == "epoque_visibles":
+        from banc import ressources
+
+        with ressources.reserver(
+            "lourd", 2.5, "époque des graines", "socle", attendre_s=3600, marge_go=0.4
+        ):
+            print(ecrire_epoque_des_visibles(tuple(sys.argv[2:]) or ("V", "B", "V2", "test")))
+    elif quoi == "epoque_sans_voisin":
+        from banc import ressources
+
+        with ressources.reserver(
+            "lourd", 1.5, "époque des morceaux sans voisine datée", "socle", attendre_s=3600
+        ):
+            print(corriger_sans_voisin())
     elif quoi == "tables":
         print(ecrire_tables_audio())
     else:

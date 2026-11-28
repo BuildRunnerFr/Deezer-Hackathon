@@ -38,12 +38,44 @@ def moities(notes_a, notes_b, masque) -> str:
     return " ; ".join(morceaux)
 
 
+def avant_tirage(decoupe: str, a) -> list:
+    """Calculs faits sur la liste ENTIÈRE avant le tirage des négatifs : la famille
+    `contexte` dépend de tous les candidats, et elle lit les variables de `paires`."""
+    if not (a.contexte or a.vote or a.deux_passes):
+        return []
+    from banc import cache
+    from banc.arbitre import contexte
+
+    paires = table.calculateur_paires(decoupe)
+    m = pl.read_parquet(cache.charger().dossier / "morceaux.parquet", columns=["artiste", "album"])
+    artiste, album = m["artiste"].to_numpy(), m["album"].to_numpy()
+    calculs = [lambda lot: paires(lot["playlist_idx"].to_numpy(), lot["track_idx"].to_numpy())]
+    if a.contexte:
+        calculs.append(lambda lot: contexte.calculer(lot, artiste, album))
+    if a.vote:
+        from banc.arbitre import vote
+
+        calculs.append(vote.calculateur(decoupe))
+    if a.deux_passes:
+        from banc.arbitre import deux_passes
+
+        calculs.append(deux_passes.calculateur(decoupe))
+    return calculs
+
+
 def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
     """Écrit la table si elle manque, et lui ajoute la famille « paires » si demandée."""
     if a.refaire or not table.lots(decoupe, nom):
         part = a.part_negatifs if decoupe == "B" else 1.0
         r = table.ecrire(
-            decoupe, a.sources, playlists, nom, plafonds=a.plafonds, part_negatifs=part, **SILENCE
+            decoupe,
+            a.sources,
+            playlists,
+            nom,
+            plafonds=a.plafonds,
+            part_negatifs=part,
+            avant_tirage=avant_tirage(decoupe, a),
+            **SILENCE,
         )
         print(
             f"table {decoupe}/{nom} : {r['playlists']} playlists, {r['lignes']} lignes, "
@@ -148,6 +180,9 @@ def main() -> None:
     p.add_argument("--titres", action="store_true", help="variables de la session Titres")
     p.add_argument("--oeuvres", action="store_true", help="variables de la table des œuvres")
     p.add_argument("--signaux", action="store_true", help="récence, année, audio, votes")
+    p.add_argument("--contexte", action="store_true", help="famille L du rapport Y2 (+ paires)")
+    p.add_argument("--vote", action="store_true", help="famille N du rapport Y2 (vote dense)")
+    p.add_argument("--deux-passes", action="store_true", help="second passage du rapport RC1")
     p.add_argument("--refaire", action="store_true")
     p.add_argument("--train-b", type=int, default=0, help="apprendre sur une playlist de B sur N")
     p.add_argument("--v2", action="store_true", help="contrôle unique sur V2")

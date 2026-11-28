@@ -102,7 +102,9 @@ def variables_playlists(modele: source.ModeleTitre, e, etages=None) -> pl.DataFr
 
     forme = np.where(nb_famille < 5, "petite", "moyenne").astype(object)
     forme[~connue | (nb_famille == 0)] = "inconnue"
-    chemin_table = cache.dossier_cache() / "etiquettes.parquet"
+    from banc.titres import table as table_etiquettes
+
+    chemin_table = table_etiquettes.chemin_table(getattr(e, "nom", None))
     if chemin_table.exists():
         table = pl.read_parquet(chemin_table, columns=["etiquette", "forme"])
         par_nom = dict(zip(table["etiquette"].to_list(), table["forme"].to_list(), strict=True))
