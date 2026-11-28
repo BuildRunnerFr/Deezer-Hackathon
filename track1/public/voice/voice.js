@@ -190,9 +190,28 @@ function stop() { recording?.stop(); speaking?.cancel(); }
 
 async function fiche(artistId) {
   const response = await fetch(`/api/fiche/${encodeURIComponent(artistId)}`, { cache: 'no-store' });
+  if (response.ok) return response.json();
+  // Pas de fiche vérifiée, ou source saturée : la biographie écrite par Deezer, si le compte est connecté.
+  const viaDeezer = await ficheFromDeezer(artistId).catch(() => null);
+  if (viaDeezer) return viaDeezer;
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error('fiche_failed');
-  return response.json();
+  throw new Error('fiche_failed');
+}
+
+/**
+ * La biographie que Deezer publie sur un artiste (API connectée, par le relais /api/pipe), remise au serveur qui la
+ * réduit pour la voix et la garde. Rend null si personne n'est connecté à Deezer ou si Deezer n'a pas de bio.
+ */
+async function ficheFromDeezer(artistId) {
+  const session = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());
+  if (!session?.authenticated) return null;
+  const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf };
+  const query = 'query($id: String!) { artist(artistId: $id) { name bio { full source } } }';
+  const reply = await fetch('/api/pipe', { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ query, variables: { id: String(artistId) } }) }).then((r) => (r.ok ? r.json() : null));
+  const artist = reply?.data?.artist, bio = artist?.bio?.full;
+  if (!artist?.name || typeof bio !== 'string' || bio.trim().length < 40) return null;
+  const saved = await fetch(`/api/fiche/${encodeURIComponent(artistId)}/bio`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: artist.name, bio }) });
+  return saved.ok ? saved.json() : null;
 }
 
 async function openFiche(artistId, { why } = {}) {

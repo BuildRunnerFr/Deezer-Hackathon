@@ -218,5 +218,21 @@ export function createFiches(options: FicheOptions = {}) {
     return facts ? {artistId, name: artist.name, facts} : null;
   }
 
-  return {fiche, findArtist, catalog};
+  /**
+   * Enregistre une fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté, via GraphQL).
+   * `bio20s` est le texte déjà réduit pour la voix. La fiche est gardée en mémoire et sur disque, comme les autres.
+   */
+  async function remember(artistId: string, name: string, bio20s: string): Promise<Fiche> {
+    if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
+    const found: Fiche = {artistId, name, country: null, bio20s, human: true, sources: [`https://www.deezer.com/artist/${artistId}`]};
+    const facts = await deezerFacts(artistId).catch(() => null);
+    if (facts) found.facts = facts;
+    memory.set(artistId, found);
+    if (options.cacheDir) {
+      try { await mkdir(options.cacheDir, {recursive: true}); await writeFile(join(options.cacheDir, `${artistId}.json`), JSON.stringify(found, null, 1)); } catch { /* cache facultatif */ }
+    }
+    return found;
+  }
+
+  return {fiche, findArtist, catalog, remember};
 }
