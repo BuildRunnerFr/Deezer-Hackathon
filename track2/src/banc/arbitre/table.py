@@ -201,7 +201,7 @@ def calculateur_paires(decoupe: str, n_fils: int = 8):
 
     e = candidats.entree(decoupe)
     vue = candidats.vue(decoupe)
-    genre = "test" if decoupe in ("test", "controles") else "validation"
+    genre = variables.nom_de_vue(decoupe)  # un pli : son propre index
     inverse = paires.index_inverse(
         vue.indptr, vue.indices, vue.n_morceaux, suivi.dossier() / f"inverse_{genre}"
     )

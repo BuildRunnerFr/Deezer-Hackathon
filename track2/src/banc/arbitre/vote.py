@@ -202,11 +202,11 @@ def calculer(p, t, vis_indptr, vis_indices, vue_indptr, vue_indices, inverse, ar
 def calculateur(decoupe: str, n_fils: int = 8):
     """Fonction `lot -> {nom: tableau}` pour une découpe (à passer en `avant_tirage`)."""
     from banc import cache, candidats
-    from banc.arbitre import paires, suivi
+    from banc.arbitre import paires, suivi, variables
 
     e = candidats.entree(decoupe)
     vue = candidats.vue(decoupe)
-    genre = "test" if decoupe in ("test", "controles") else "validation"
+    genre = variables.nom_de_vue(decoupe)  # un pli : son propre index
     inverse = paires.index_inverse(
         vue.indptr, vue.indices, vue.n_morceaux, suivi.dossier() / f"inverse_{genre}"
     )

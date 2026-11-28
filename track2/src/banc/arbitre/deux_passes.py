@@ -84,8 +84,16 @@ def cosinus_au_top(p, t, top_indptr, top_indices, vecteurs, echelles):
 
 
 def calculer(  # fmt: skip
-    lot: pl.DataFrame, n_playlists: int, vue_indptr, vue_indices, inverse, vecteurs, echelles,
-    k_top: int = K_TOP, k_lignes: int = K_LIGNES, n_fils: int = 8,
+    lot: pl.DataFrame,
+    n_playlists: int,
+    vue_indptr,
+    vue_indices,
+    inverse,
+    vecteurs,
+    echelles,
+    k_top: int = K_TOP,
+    k_lignes: int = K_LIGNES,
+    n_fils: int = 8,
 ) -> dict:
     """Variables de la famille pour un lot (playlists entières, trié par playlist)."""
     p = lot["playlist_idx"].to_numpy().astype(np.int64)
@@ -118,11 +126,11 @@ def calculer(  # fmt: skip
 def calculateur(decoupe: str, n_fils: int = 8):
     """Fonction `lot -> {nom: tableau}` pour une découpe (à passer en `avant_tirage`)."""
     from banc import cache, candidats
-    from banc.arbitre import suivi
+    from banc.arbitre import suivi, variables
 
     n_playlists = len(candidats.entree(decoupe))
     vue = candidats.vue(decoupe)
-    genre = "test" if decoupe in ("test", "controles") else "validation"
+    genre = variables.nom_de_vue(decoupe)  # un pli : son propre index
     inverse = paires.index_inverse(
         vue.indptr, vue.indices, vue.n_morceaux, suivi.dossier() / f"inverse_{genre}"
     )
