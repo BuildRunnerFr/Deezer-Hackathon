@@ -11,3 +11,9 @@
 - 28 nov., 13h00 (Adem) : les dossiers s'appellent `track1/` et `track2/` (avant : `app/` et `ml/`), pour qu'on lise le dépôt d'un coup d'œil.
 - 28 nov., 13h00 (Adem, « un truc bien propre ») : un `README.md` d'accueil à la racine, le mode d'emploi de l'équipe dans `docs/equipe.md`, les clés de l'application dans `track1/.env` et celles de l'outillage dans `.env`.
 - 28 nov., 13h15 (Adem) : tous les sous-agents tournent en Opus. Le garde-fou, qui imposait Sonnet ou Haiku, est inversé.
+- 28 nov., 14h (Titouan) : concept du track 1 choisi : un voyage raconté sur la galaxie d'artistes des maquettes de Nicolas (fredonner, trajet, « c'est qui ? » avec Gradium, soirée, jeu, partage). Plan : `docs/plan-track1.md`, script : `demo/SCRIPT.md`, recherche : `docs/recherche-track1.md`.
+- 28 nov., 14h (Titouan) : une seule carte, la galaxie d'artistes ; pas de carte du monde. Carte commune en 2D, personnalisation par une couche (constellation, chemins).
+- 28 nov., 14h (Titouan) : app web ; démo préparée avec beaucoup de cache ; agent simulé tant qu'on n'a pas de clé API ; profil utilisateur simulé ; le jury n'agit pas, pitch de 4 à 6 min mené par l'équipe.
+- 28 nov., 14h (Titouan) : répartition. Socle : tous. Nicolas : carte (#6), trajet + cerveau de l’agent + animation du voyage (#11), collectif (#7), jeu (#8). Titouan : fredonnement (#13) et embeddings (#14). Ethan : voix Gradium et fiche artiste (#15). Tickets alignés sur les fiches `kickoff/taches/` de Nicolas. Story Insta mise de côté, à faire ensemble à la fin. Adem : track 2.
+- 28 nov., 14h : que des artistes humains dans les découvertes (sources Deezer + fiche Wikidata ou MusicBrainz), aucune API ne signalant les sons générés par IA.
+- 28 nov., 14h (Titouan) : le jury n'agit pas pendant la démo ; potes de la soirée et joueurs du jeu simulés. Remplace l'étape « le jury agit » (QR code) de `kickoff/taches/README.md`.
