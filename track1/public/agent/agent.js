@@ -68,6 +68,8 @@ const MARKERS = [
         `\\b(?:(?:j'|on|nous|et)\\s*)?(?:arrive|arrivee|arriver|arrivons|atterri|atterris|atterrit|atterrir|atterrissage)\\s*:?\\s*${prep("en|a|au|aux|sur|dans|par|chez")}`,
         `\\bjusqu'\\s*(?:a la|a l'|a|au|aux|en|dans)(?:\\s+|(?<=')|$)`,
         `\\bdestination\\s*:?\\s*`,
+        `\\b(?:(?:je|on|nous|j')\\s+)?(?:rejoins|rejoint|rejoindre|rejoignons|retrouve|retrouver|retrouvons)\\s+(?:(?:mes|des|les|nos|ma|mon)\\s+(?:potes|pote|amis|ami|copains|copines|famille|cousins)\\s+)?${prep("a|au|aux|en|dans|chez")}`,
+        `\\b(?:je|on|nous|j')\\s+(?:vais|va|allons|file)\\s+${prep("a|au|aux|en")}`,
       ].join('|'),
       'g',
     ),
@@ -174,7 +176,8 @@ export function parse(text) {
   kept.forEach((h, i) => {
     if (h.role === 'minutes') return;
     const end = i + 1 < kept.length ? kept[i + 1].start : norm.length;
-    const raw = src.slice(map[h.end], map[end]);
+    // Un segment s'arrête à la fin de la phrase (« … à São Paulo. Fais-moi une playlist »).
+    const raw = src.slice(map[h.end], map[end]).split(/[.!?…](?:\s|$)/u)[0];
     if (h.role === 'via' || h.role === 'avoid') {
       for (const p of splitList(raw)) {
         out[h.role].push(p.query);
@@ -282,6 +285,18 @@ export function sayPlan(args, articles = {}) {
 
 export const EXAMPLE = 'Je pars de Paris, je finis en samba, en passant par la drill UK.';
 
+// Le fil rouge du pitch (kickoff/pitch-fil-rouge.md) : Paris → São Paulo, en finissant sur le son fredonné à l'étape 1.
+// Tant qu'il n'y a pas de modèle de langage, c'est ici que l'agent « choisit » les univers traversés (réponse préparée).
+export const ARRIVAL = { id: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP' };
+const BRAZIL = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro', 'samba', 'la samba', 'funk bresilien', 'baile funk']);
+const DETOURS = ['drill UK', 'samba'];
+
+// Le son d'arrivée : celui qui joue (retrouvé par le fredonnement), sinon celui du fil rouge.
+function arrival(context) {
+  const c = context.current;
+  return c?.id != null && /^\d+$/.test(String(c.id)) ? { id: Number(c.id), title: c.title || ARRIVAL.title, artist: c.artist || '' } : ARRIVAL;
+}
+
 // ---------------------------------------------------------------------------
 
 const SELECT_MAX_AGE_MS = 5 * 60 * 1000;
@@ -334,10 +349,20 @@ export function handle(input, context = {}) {
         calls: [],
       };
     }
+    let end = null;
+    const dest = fold(to);
+    if (BRAZIL.has(dest)) {
+      // Vers le Brésil : un détour par la drill UK puis la samba si la phrase n'en donne pas, et l'arrivée sur le son retrouvé.
+      if (!via.length) via.push(...DETOURS.filter((d) => fold(d) !== dest));
+      else if (!dest.endsWith('samba') && !via.some((v) => fold(v).endsWith('samba'))) via.push('samba');
+      end = arrival(context);
+    }
     const args = { from, via, to };
     if (intent.minutes) args.minutes = intent.minutes;
     if (intent.avoid.length) args.avoid = intent.avoid;
-    return { intent, say: sayPlan(args, intent.articles), calls: [{ tool: 'plan', args }] };
+    if (end) args.end = end.id;
+    const say = sayPlan(args, intent.articles) + (end ? ` On arrive sur ${end.title}.` : '');
+    return { intent, say, calls: [{ tool: 'plan', args }] };
   }
 
   return { intent, say: `Je n'ai pas compris. Essaie : « ${EXAMPLE} »`, calls: [] };
@@ -352,6 +377,7 @@ export function planUrl(args) {
   q.set('to', String(args.to));
   if (args.minutes) q.set('minutes', String(args.minutes));
   for (const a of args.avoid ?? []) q.append('avoid', a);
+  if (args.end) q.set('end', String(args.end));
   return `/plan/api/plan?${q}`;
 }
 
