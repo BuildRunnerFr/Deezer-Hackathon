@@ -709,6 +709,10 @@ export function createMap(container, options = {}) {
   root.addEventListener('keydown', onKey);
   homeBtn.addEventListener('click', () => { dismissHint(); goOverview(); canvas.focus({ preventScroll: true }); });
   storyBtn.addEventListener('click', () => { dismissHint(); openStoryNow(); });
+  // proposition en module qui tourne en boucle : un clic, un glisser ou la molette la met en pause (voir interact)
+  const persoInteract = () => { const P = scene.perso; if (P?.mod?.interact) P.mod.interact(P, performance.now()); };
+  canvas.addEventListener('pointerdown', persoInteract);
+  canvas.addEventListener('wheel', persoInteract, { passive: true });
   // ---------- galaxie personnelle, à l'essai (?perso=A|B|C, voir perso.js) ----------
   let persoArtists = null;
   /** Goûts de démo : profil local du compte de l'équipe (perso.json), sinon favoris Deezer connectés, sinon profil simulé. */
@@ -742,7 +746,7 @@ export function createMap(container, options = {}) {
       scene.perso = null; refreshSets(); invalidate();
       await startFlight(overview(), 700);
       const flat = await flatView();
-      scene.perso = { kind: k, model, source: t.source, mod, flat, t0: performance.now() };
+      scene.perso = { kind: k, model, source: t.source, mod, flat, data, t0: performance.now() };
       refreshSets(); invalidate();
       return { kind: k, source: t.source, artists: model.idxs.length, title: mod.title(model, scene.perso) };
     }
@@ -772,7 +776,7 @@ export function createMap(container, options = {}) {
   /** Infos de la ligne de titre de la story : titre du trajet, ou genres de départ et d'arrivée, ou artiste de l'étoile. */
   function storyInfo() {
     const P = scene.perso;
-    if (P?.mod) return { title: P.mod.title(P.model, P), stats: P.mod.stats?.(P.model, P) || '', loop: Boolean(P.mod.loop) };
+    if (P?.mod) return { title: P.mod.title(P.model, P), stats: P.mod.stats?.(P.model, P) || '', loop: Boolean(P.mod.loop), loopMs: P.mod.loopMs?.({ ...P, story: true }), full: Boolean(P.mod.storyFull) };
     if (P) return { title: persoTitle(P.kind, P.model, P.explored), loop: isRelief(P.kind) };
     const R = scene.route, gname = (i) => data.genres?.[data.nodes[i].g] || '';
     if (R && R.idxs?.length) return { title: R.title, from: gname(R.idxs[0]), to: gname(R.idxs[R.idxs.length - 1]) };
