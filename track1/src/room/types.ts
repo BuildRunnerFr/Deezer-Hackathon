@@ -31,8 +31,9 @@ export type PlaylistItem = {
 // POST /room/api/pairs         {members, seeds} → PairsResponse : les paires dont le navigateur doit demander trackMix
 // POST /room/api/mix           MixRequest → MixResponse (Content-Type: application/json obligatoire)
 // GET  /room/api/words         → WordsResponse : les mots proposés en puces (testés d'avance avec CLAP)
-// GET  /room/api/word?q=...    → WordResponse : un mot tapé (40 caractères au plus), compris par le dictionnaire,
-//                                le cache ou Claude ; 400 {error} lisible s'il ne l'est pas. À appeler avant le mix.
+// GET  /room/api/word?q=...    → WordResponse : un mot tapé (40 caractères au plus, une lettre au moins), compris
+//                                tout de suite (dictionnaire, cache, sinon repli CLAP et traduction en arrière-plan) ;
+//                                400 {error} seulement pour un texte vide, trop long ou sans lettre.
 // POST /room/api/team-token    {access_token, expiresAt?} → {ok, expiresAt} : le jeton du compte de l'équipe, remis par
 //                                une page connectée (/api/token du kit) ; le serveur appelle alors trackMix lui-même.
 // GET  /room/api/team-token    → {connected, expiresAt} : sans jamais rendre le jeton.
@@ -61,7 +62,8 @@ export type WordRef = {word: string; memberId: string};
 /** Un mot compris : `id` (« cuivres », ou le texte tapé), `label` affiché (« Cuivres », « Coucher de soleil »). */
 export type RoomWord = {id: string; label: string};
 export type WordsResponse = {words: RoomWord[]};
-export type WordResponse = {word: RoomWord};
+/** `refined: false` : le mot passe par le repli, sa traduction est en route (un nouvel appel la trouvera). */
+export type WordResponse = {word: RoomWord & {refined: boolean}};
 
 /**
  * `words` : la playlist penche vers ce que décrivent ces mots. `removed` : titres retirés par la salle ;

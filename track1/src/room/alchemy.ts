@@ -22,7 +22,7 @@ import type {JsonStore} from './store.ts';
 import type {Team} from './team.ts';
 import type {TunedWord} from './pairs.ts';
 import {REMOVED_WEIGHT, buildListening, dot, type Listening} from './tuning.ts';
-import {askedSentence, normalize} from './words.ts';
+import {askedSentence, normalize, quoted} from './words.ts';
 
 export const ALCHEMY = {
   size: 6,
@@ -195,10 +195,20 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
       && wordIds.every((d) => l.words.includes(d.id)) && vectored.length >= size);
     tuning.applied = applied;
 
-    const items = applied ? byEar(vectored, l!, input, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight) : byOrder(kept, origin, groups, size);
+    const ear = (inp: AlchemyInput) => byEar(vectored, l!, inp, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight);
+    const items = applied ? ear(input) : byOrder(kept, origin, groups, size);
+    // Un mot « a fait bouger » le mélange si, sans lui, la sélection serait autre, et qu'au moins un titre entré grâce
+    // à lui penche vers lui (score z au-dessus de levelOne). Sinon la phrase le dit, sans prétendre.
+    const moved = new Set<string>();
+    if (applied) {
+      for (const d of wordIds) {
+        const without = new Set(ear({...input, words: input.words.filter((w) => w.def.id !== d.id)}).map((it) => it.track.id));
+        if (items.some((it) => !without.has(it.track.id) && (l!.wordZ(d.id, it.track.id) ?? 0) > ALCHEMY.levelOne)) moved.add(d.id);
+      }
+    }
     // Le geste suivant est souvent « retirer un de ces titres » : on préchauffe leurs voisinages en arrière-plan.
     for (const it of items) warm(it.track);
-    return {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, l), source: applied ? 'clap' : 'deezer-order', tuning};
+    return {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, moved), source: applied ? 'clap' : 'deezer-order', tuning};
   }
 
   function warm(track: Track) {
@@ -419,7 +429,7 @@ export function recipeOf(input: AlchemyInput): string {
   return `${plus}${minus}${words}`.trim();
 }
 
-function summaryOf(n: number, input: AlchemyInput, groups: Group[], applied: boolean, fromMix: boolean, l: Listening | null): string {
+function summaryOf(n: number, input: AlchemyInput, groups: Group[], applied: boolean, fromMix: boolean, moved: Set<string>): string {
   const titles = `${n} titre${n > 1 ? 's' : ''}`;
   const names = listFr(groups.map((g) => g.member.name));
   const minus = input.minus.length ? `, loin ${deList(input.minus.map((s) => s.track.artist.name))}` : '';
@@ -431,7 +441,8 @@ function summaryOf(n: number, input: AlchemyInput, groups: Group[], applied: boo
   const head = groups.length > 1
     ? `${titles} pour plaire à tout le monde : classés à l’écoute parmi ${pool}, au plus près des sons de ${names}${minus}.`
     : `${titles} autour du son de ${names}, classés à l’écoute${minus}.`;
-  const asked = [...new Map(input.words.map((w) => [w.def.id, w.def])).values()].map((d) => ` ${askedSentence(d, askers(input, d.id))}`).join('');
+  const asked = [...new Map(input.words.map((w) => [w.def.id, w.def])).values()]
+    .map((d) => ` ${moved.has(d.id) ? askedSentence(d, askers(input, d.id)) : `« ${quoted(d)} » n’a pas changé grand-chose.`}`).join('');
   return head + asked;
 }
 

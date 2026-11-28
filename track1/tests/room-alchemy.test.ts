@@ -214,3 +214,14 @@ test('POST /room/api/alchemy et /alchemy/warm : la route rend le mélange ; GET 
   assert.equal((await post('/room/api/alchemy/warm', {trackId: 'x'})).status, 400);
   assert.equal((await fetch(base + '/room/api/alchemy')).status, 405);
 });
+
+test('creuset : un mot qui ne fait rien bouger, la phrase le dit au lieu de prétendre', async () => {
+  const free = {def: {id: 'orchestre de rue', label: 'orchestre de rue', prompt: 'orchestre de rue music', free: true}, memberId: 'bia'};
+  const words = {cuivres: [0, 0, 0, 1], 'orchestre de rue': [0, 0, 0, 1]};
+  const faint = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space(V, words), wordWeight: 1e-6}).run(input({words: [free]}));
+  assert.equal(faint.source, 'clap');
+  assert.match(faint.summary, /« orchestre de rue » n’a pas changé grand-chose\.$/);
+  assert.doesNotMatch(faint.summary, /penche/);
+  const strong = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space(V, words)}).run(input({words: [free]}));
+  assert.match(strong.summary, /Bia a demandé « orchestre de rue » : la playlist penche de ce côté\.$/);
+});

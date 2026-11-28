@@ -11,7 +11,7 @@ import {composePairMix, roomPairs, type RoomPair, type TunedWord} from './pairs.
 import {memoryStore, type JsonStore} from './store.ts';
 import {PAIR_CANDIDATES} from './tuning.ts';
 import {ROOM_WORDS, resolveWord, wordChips, type WordDef} from './words.ts';
-import {MAX_INPUT, NOT_UNDERSTOOD, cleanInput, createLexicon, type Lexicon} from './lexicon.ts';
+import {NOT_UNDERSTOOD, cleanInput, createLexicon, type Lexicon} from './lexicon.ts';
 import {createTeam, type Team} from './team.ts';
 import {createAlchemy, type Alchemy, type AlchemyInput, type NeighborIndex} from './alchemy.ts';
 
@@ -300,11 +300,7 @@ export function createRoom(options: RoomOptions): Room {
     if (text === null) { json(res, 413, {error: 'Requête trop grosse.'}); return null; }
     let body: unknown;
     try { body = JSON.parse(text); } catch { json(res, 400, {error: 'Requête de mix illisible.'}); return null; }
-    // Un mot tapé pas encore vu passe d'abord par le lexique (Claude), au plus 12 : il sera ensuite connu.
-    const rawWords = (body as {words?: unknown})?.words;
-    if (Array.isArray(rawWords) && rawWords.length <= LIMITS.words) {
-      await Promise.all(rawWords.map((w) => (lexicon.known((w as {word?: unknown})?.word) ? null : lexicon.resolve((w as {word?: unknown})?.word))));
-    }
+    // Le lexique comprend tout mot tout de suite (dictionnaire, cache ou repli) : rien à attendre ici.
     const request = parse(body, lexicon.known);
     if (typeof request === 'string') { json(res, 400, {error: request}); return null; }
     return request;
@@ -400,14 +396,14 @@ export function createRoom(options: RoomOptions): Room {
     json(res, 200, {ok: Boolean(track)});
   }
 
-  // GET /room/api/word?q= : le libellé d'un mot tapé, avant le mix (le dictionnaire, le cache, puis Claude).
-  async function wordRoute(res: ServerResponse, url: URL) {
+  // GET /room/api/word?q= : un mot tapé, compris tout de suite (dictionnaire, cache, sinon repli et traduction en
+  // arrière-plan). `refined: false` : une meilleure traduction est en route, un nouvel appel dans quelques secondes
+  // peut la trouver.
+  function wordRoute(res: ServerResponse, url: URL) {
     const all = url.searchParams.getAll('q');
-    const text = all.length === 1 ? cleanInput(all[0]) : null;
-    if (!text) return json(res, 400, {error: `Un mot de 1 à ${MAX_INPUT} caractères.`});
-    const def = await lexicon.resolve(text);
+    const def = all.length === 1 && cleanInput(all[0]) ? lexicon.known(all[0]) : null;
     if (!def) return json(res, 400, {error: NOT_UNDERSTOOD});
-    json(res, 200, {word: {id: def.id, label: def.label}} satisfies WordResponse);
+    json(res, 200, {word: {id: def.id, label: def.label, refined: !def.rough}} satisfies WordResponse);
   }
 
   // POST /room/api/team-token : le jeton du compte de l'équipe, remis par une page connectée de la même origine.

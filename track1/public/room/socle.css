@@ -68,6 +68,10 @@
 .al-recipe.is-faint { opacity: 0.18; }
 .al-wordtags { left: 0; top: 0; width: 0; height: 0; }
 .al-wordtag { position: absolute; transform: translateY(-50%); border: 0; font: 800 26px var(--f-ui); color: #000 !important; background: var(--acid); border-radius: 999px; padding: 8px 20px; white-space: nowrap; cursor: pointer; }
+/* Mot tapé, pas encore lu par le serveur : la pastille est là tout de suite, en retrait et qui respire. */
+.al-wordtag.is-pending { cursor: progress; opacity: .6; animation: al-word-pending 1.1s ease-in-out infinite alternate; }
+@keyframes al-word-pending { from { opacity: .45; } to { opacity: .8; } }
+@media (prefers-reduced-motion: reduce) { .al-wordtag.is-pending { animation: none; } }
 
 /* La case « − moins » (Demo6 : 140 px, en bas à gauche) */
 .al-minus { width: 140px; height: 140px; border-radius: 20px; border: 2px dashed rgba(255, 255, 255, 0.22); display: flex; align-items: center; justify-content: center; }
@@ -86,7 +90,7 @@
 .al-word__plus { font: 800 34px var(--f-title); color: var(--acid); }
 .al-word__input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: #fff; font: 700 max(26px, calc(15px * var(--inv, 1))) var(--f-ui); caret-color: var(--purple); }
 .al-word__input::placeholder { font-weight: 500; font-size: max(24px, calc(15px * var(--inv, 1))); color: rgba(255, 255, 255, 0.45); }
-.al-word__msg { margin: 0; width: 470px; font-size: max(17px, calc(12px * var(--inv, 1))); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.al-word__msg { margin: 0; width: max(470px, calc(270px * var(--inv, 1))); font-size: max(17px, calc(12px * var(--inv, 1))); line-height: 1.25; color: var(--mute); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .al-flyword { left: 0; top: 0; z-index: 55; font: 800 26px var(--f-ui); color: #000; background: var(--acid); border-radius: 999px; padding: 8px 20px; white-space: nowrap; pointer-events: none; }
 
 /* Glisser : la pochette suit le pointeur, puis elle est aspirée */

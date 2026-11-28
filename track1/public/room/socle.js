@@ -55,7 +55,7 @@ const place = (el, x, y) => { el.style.setProperty('left', `${x}px`); el.style.s
 const emptyState = () => ({
   friends: DEFAULT_FRIENDS.map((f) => ({...f})), turn: 'moi',
   shelf: [], // {track, memberId (null = suggestion), taken}
-  seeds: [], minus: [], words: [], // seeds/minus : {track, memberId} ; words : {word, label, memberId}
+  seeds: [], minus: [], words: [], // seeds/minus : {track, memberId} ; words : {word, label, memberId, pending?, refined?}
   result: null, // AlchemyResponse
 });
 function loadState() {
@@ -64,6 +64,7 @@ function loadState() {
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
       const st = {...emptyState(), ...saved};
       for (const k of ['shelf', 'minus', 'words']) if (!Array.isArray(st[k])) st[k] = [];
+      st.words = st.words.filter((w) => w && !w.pending && typeof w.word === 'string'); // un mot resté « en cours » ne revient pas
       return st;
     }
   } catch { /* stockage indisponible ou abîmé : on repart à zéro */ }
@@ -205,7 +206,7 @@ export function mount(root, dz) {
     place(minusBox, MS[0] - 70, MS[1] - 70);
     place(minusItem, MS[0] - 66, MS[1] - 66);
     place(wordField, 330, MS[1] - 36);
-    place(wordMsg, 356, MS[1] + 42);
+    place(wordMsg, 356, MS[1] + 36);
   }
   layout(H_MIN);
 
@@ -607,8 +608,9 @@ export function mount(root, dz) {
     }
     // Les mots : des étiquettes acides dans le creuset (t17)
     wordTags.replaceChildren(...state.words.map((w, i) => place(h('button', {
-      type: 'button', class: 'al-wordtag', title: 'Retirer ce mot',
-      onclick: () => { state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
+      type: 'button', class: w.pending ? 'al-wordtag is-pending' : 'al-wordtag',
+      title: w.pending ? 'Mot en cours de lecture' : 'Retirer ce mot', 'aria-busy': w.pending ? 'true' : null,
+      onclick: () => { if (w.pending) return; state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
     }, `+ ${w.label.toLocaleLowerCase('fr')}`), CX + 150 - i * 28, CY - 254 - i * 52)));
     wordInput.placeholder = state.words.length ? 'un autre mot' : 'un mot : cuivres, voix, piano…';
   }
@@ -616,20 +618,19 @@ export function mount(root, dz) {
     const plus = [...new Set(state.seeds.map((x) => x.track.artist.name))];
     if (!plus.length) return '';
     const minus = [...new Set(state.minus.map((x) => x.track.artist.name))];
-    return [plus.join(' + '), ...minus.map((m) => `− ${m}`), ...state.words.map((w) => `+ ${w.label.toLocaleLowerCase('fr')}`)].join(' ');
+    return [plus.join(' + '), ...minus.map((m) => `− ${m}`), ...confirmedWords().map((w) => `+ ${w.label.toLocaleLowerCase('fr')}`)].join(' ');
   }
 
   // ---- Les mots : tapés, compris par le serveur (/room/api/word), puis lancés dans le creuset ----
   let words = FALLBACK_WORDS;
   loadWords().then((wl) => { words = wl; });
   const fold = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  function addWord(word) {
-    if (state.words.some((w) => w.word === word.id)) { wordInput.value = ''; return; }
-    state.words.push({word: word.id, label: word.label, memberId: turnFriend().id});
-    wordMsg.textContent = '';
+  function confirmedWords() { return state.words.filter((w) => !w.pending); }
+  /** La pastille acide part du champ et vole jusqu'à sa place dans le creuset. */
+  function flyWord(label) {
     const a = wordField.getBoundingClientRect();
     const [x0, y0] = toStage(a.left + 100, a.top + a.height / 2);
-    const pill = h('span', {class: 'al-flyword'}, `+ ${word.label.toLocaleLowerCase('fr')}`);
+    const pill = h('span', {class: 'al-flyword'}, `+ ${label.toLocaleLowerCase('fr')}`);
     stage.append(pill);
     const x1 = CX + 150, y1 = CY - 230 - (state.words.length - 1) * 52;
     pill.animate([
@@ -637,22 +638,70 @@ export function mount(root, dz) {
       {transform: `translate(${(x0 + x1) / 2}px, ${(y0 + y1) / 2 - 120}px) translate(0, -50%) rotate(-4deg)`, offset: 0.5},
       {transform: `translate(${x1}px, ${y1}px) translate(0, -50%) rotate(0deg)`},
     ], {duration: 860, easing: 'cubic-bezier(0.45, 0, 0.2, 1)'}).onfinish = () => pill.remove();
+  }
+  /** Un mot de la liste connue : il entre tout de suite, confirmé. */
+  function addWord(word) {
+    if (state.words.some((w) => w.word === word.id)) { wordInput.value = ''; return; }
+    state.words.push({word: word.id, label: word.label, memberId: turnFriend().id});
+    wordMsg.textContent = '';
+    flyWord(word.label);
     wordInput.value = '';
     gesture();
   }
+  /**
+   * Remplace un mot du creuset (l'entrée « en cours » par sa lecture, ou plus tard une lecture
+   * provisoire `refined: false` par sa version raffinée) et refait le mélange si le sens a changé.
+   */
+  function replaceWord(entry, word) {
+    const i = state.words.indexOf(entry);
+    if (i < 0) return;
+    const wasPending = entry.pending;
+    const twin = state.words.find((w) => w !== entry && !w.pending && w.word === word.id);
+    if (twin) { state.words.splice(i, 1); renderAll(); return; } // déjà dans le creuset sous ce sens
+    const changed = wasPending || entry.word !== word.id;
+    state.words[i] = {word: word.id, label: word.label || entry.label, memberId: entry.memberId, ...(word.refined === false ? {refined: false} : {})};
+    if (wasPending) { gesture(); return; }
+    save(); renderAll();
+    if (changed) mix();
+  }
+  const WORD_TIMEOUT = 4000;
   async function addFreeWord(q) {
     const chip = words.find((w) => fold(w.id) === fold(q) || fold(w.label) === fold(q));
     if (chip) return addWord(chip);
-    wordMsg.textContent = `« ${q} » : je cherche ce que ça veut dire…`;
+    if (state.words.some((w) => fold(w.label) === fold(q) || w.word === fold(q))) { wordInput.value = ''; return; }
+    // Le mot entre TOUT DE SUITE en pastille acide, « en cours », hors du mélange tant qu'il n'est pas lu.
+    const entry = {word: null, label: q, memberId: turnFriend().id, pending: true};
+    state.words.push(entry);
+    wordMsg.textContent = '';
+    flyWord(q);
+    wordInput.value = '';
+    renderPot();
+    const fail = (message) => {
+      if (destroyed || !state.words.includes(entry)) return;
+      state.words = state.words.filter((x) => x !== entry);
+      renderAll();
+      wordMsg.textContent = message;
+      if (!wordInput.value) { wordInput.value = q; wordInput.select(); } // le champ reste utilisable, le mot prêt à corriger
+    };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WORD_TIMEOUT);
     try {
-      const response = await fetch(`/room/api/word?q=${encodeURIComponent(q.slice(0, 40))}`, {credentials: 'same-origin'});
+      const response = await fetch(`/room/api/word?q=${encodeURIComponent(q.slice(0, 40))}`, {credentials: 'same-origin', signal: controller.signal});
       const data = await response.json().catch(() => ({}));
       if (destroyed) return;
       const w = data.word && typeof data.word === 'object' ? data.word : null;
-      if (response.ok && typeof w?.id === 'string' && w.id) return addWord({id: w.id, label: typeof w.label === 'string' && w.label ? w.label : q});
-      wordMsg.textContent = typeof data.error === 'string' ? data.error : 'Ce mot n’est pas compris.';
+      if (response.ok && typeof w?.id === 'string' && w.id) {
+        // `refined: false` : lecture provisoire. Elle est gardée sur le mot ; une version raffinée
+        // pourra passer par replaceWord() et refaire le mélange (canal à brancher côté serveur).
+        return replaceWord(entry, {id: w.id, label: typeof w.label === 'string' && w.label ? w.label : q, refined: data.refined === false || w.refined === false ? false : undefined});
+      }
+      fail(typeof data.error === 'string' ? data.error : `« ${q} » n’est pas compris. Change de mot.`);
     } catch {
-      wordMsg.textContent = 'Ce mot n’est pas compris.';
+      fail(controller.signal.aborted
+        ? `« ${q} » ne répond pas, réessaie.`
+        : `« ${q} » n’a pas pu être lu, réessaie.`);
+    } finally {
+      clearTimeout(timer);
     }
   }
   wordInput.addEventListener('keydown', (event) => {
@@ -818,7 +867,7 @@ export function mount(root, dz) {
           members: state.friends,
           seeds: state.seeds.map((x) => ({trackId: x.track.id, memberId: x.memberId})),
           minus: state.minus.map((x) => ({trackId: x.track.id, memberId: x.memberId})),
-          words: state.words.map((w) => ({word: w.word, memberId: w.memberId})),
+          words: confirmedWords().map((w) => ({word: w.word, memberId: w.memberId})),
           size: SIZE,
         }),
       });

@@ -166,7 +166,7 @@ test('GET /room/api/words : les puces de mots, identifiant et libellé seulement
 test('parseMixRequest : mots du dictionnaire seulement, membres présents, 12 au plus ; retraits bornés', () => {
   const ok = parseMixRequest({members, seeds: [], words: [{word: 'Cuivre', memberId: 'b'}, {word: 'cuivres', memberId: 'b'}, {word: 'piano', memberId: 'a'}], removed: [5, '5', 6]});
   assert.deepEqual(ok, {members, seeds: [], words: [{word: 'cuivres', memberId: 'b'}, {word: 'piano', memberId: 'a'}], removed: [5, 6]});
-  assert.match(parseMixRequest({members, seeds: [], words: [{word: 'reggae', memberId: 'a'}]}) as string, /Je ne comprends pas ce mot/);
+  assert.match(parseMixRequest({members, seeds: [], words: [{word: 'grrrr', memberId: 'a'}]}) as string, /au moins une lettre/);
   assert.match(parseMixRequest({members, seeds: [], words: [{word: 'cuivres', memberId: 'zz'}]}) as string, /absente/);
   assert.equal(typeof parseMixRequest({members, seeds: [], words: Array.from({length: 13}, () => ({word: 'piano', memberId: 'a'}))}), 'string');
   assert.equal(typeof parseMixRequest({members, seeds: [], words: 'cuivres'}), 'string');
@@ -260,30 +260,33 @@ test('depuis le socle : /room/socle.js passe par l’application, en JavaScript,
   if (socle.status === 200) assert.match(socle.headers['content-type'], /^text\/javascript/);
 });
 
-const fakeClaude = (answers: Record<string, string>) => (async (_url: string, init: RequestInit) => {
-  const texte = JSON.parse(JSON.parse(String(init.body)).messages[0].content).texte;
-  return answers[texte] ? new Response(JSON.stringify({content: [{type: 'text', text: answers[texte]}]})) : new Response('{}', {status: 500});
-}) as unknown as typeof globalThis.fetch;
-
-test('GET /room/api/word : dictionnaire, mot libre par Claude, et refus lisible', async (t) => {
-  const lexicon = createLexicon({apiKey: 'k', fetch: fakeClaude({'coucher de soleil': '{"ok":true,"label":"Coucher de soleil","prompt":"warm mellow guitar, sunset mood"}'})});
+test('GET /room/api/word : dictionnaire, mot libre tout de suite par le repli puis traduit, refus seulement pour un texte absurde', async (t) => {
+  let release!: (v: string) => void;
+  const translate = (text: string) => text === 'soleil levant' ? new Promise<string>((r) => { release = r; }) : Promise.resolve(null);
+  const lexicon = createLexicon({translate});
   const {get} = await serverWith(t, {lexicon});
-  assert.deepEqual(await (await get('/room/api/word?q=Cuivre')).json(), {word: {id: 'cuivres', label: 'Cuivres'}});
-  assert.deepEqual(await (await get('/room/api/word?q=coucher%20de%20soleil')).json(), {word: {id: 'coucher de soleil', label: 'Coucher de soleil'}});
-  const no = await get('/room/api/word?q=blablabla');
-  assert.equal(no.status, 400);
-  assert.match((await no.json()).error, /Je ne comprends pas ce mot. Essaie cuivres, piano/);
-  assert.equal((await get('/room/api/word?q=')).status, 400);
-  assert.equal((await get('/room/api/word?q=' + 'x'.repeat(41))).status, 400);
+  assert.deepEqual(await (await get('/room/api/word?q=Cuivre')).json(), {word: {id: 'cuivres', label: 'Cuivres', refined: true}});
+  const t0 = performance.now();
+  const first = await get('/room/api/word?q=soleil%20levant');
+  assert.ok(performance.now() - t0 < 300, 'réponse en moins de 300 ms, traduction en attente');
+  assert.deepEqual(await first.json(), {word: {id: 'soleil levant', label: 'soleil levant', refined: false}});
+  release('{"ok":true,"prompt":"bright warm morning guitar"}');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(await (await get('/room/api/word?q=soleil%20levant')).json(), {word: {id: 'soleil levant', label: 'soleil levant', refined: true}});
+  assert.equal((await get('/room/api/word?q=blablabla')).status, 200, 'jamais refusé');
+  for (const bad of ['', '%20', '1234', 'x'.repeat(41)]) {
+    const no = await get('/room/api/word?q=' + bad);
+    assert.equal(no.status, 400, bad);
+    assert.match((await no.json()).error, /au moins une lettre/);
+  }
 });
 
-test('mix : un mot libre tapé est compris par le lexique et compte dans le réglage', async (t) => {
-  const lexicon = createLexicon({apiKey: 'k', fetch: fakeClaude({'pluie': '{"ok":true,"label":"Pluie","prompt":"soft rain ambience"}'})});
-  const {post} = await serverWith(t, {lexicon});
+test('mix et alchimie : un mot libre tapé est accepté et compte dans le réglage', async (t) => {
+  const {post} = await serverWith(t, {lexicon: createLexicon()});
   const seeds = [{trackId: 1, memberId: 'a'}, {trackId: 2, memberId: 'b'}];
-  const r = await (await post('/room/api/mix', {members, seeds, deezerMix: [{key: '1,2', trackIds: [12, 13]}], words: [{word: 'pluie', memberId: 'a'}]})).json();
-  assert.deepEqual(r.tuning, {words: ['pluie'], removed: 0, applied: false});
-  const refused = await post('/room/api/mix', {members, seeds, words: [{word: 'grrr', memberId: 'a'}]});
+  const r = await (await post('/room/api/mix', {members, seeds, deezerMix: [{key: '1,2', trackIds: [12, 13]}], words: [{word: 'pluie fine', memberId: 'a'}]})).json();
+  assert.deepEqual(r.tuning, {words: ['pluie fine'], removed: 0, applied: false});
+  const refused = await post('/room/api/mix', {members, seeds, words: [{word: '???', memberId: 'a'}]});
   assert.equal(refused.status, 400);
 });
 

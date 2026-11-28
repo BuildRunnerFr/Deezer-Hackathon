@@ -28,6 +28,8 @@ export type ClapSpace = AudioSpace & {
   online(): boolean;
 };
 
+const WORD_BATCH = 32; // le service en accepte 64 (clap_server.py)
+
 export function createClapSpace(opts: ClapOptions): ClapSpace {
   const base = (opts.url || DEFAULT_CLAP_URL).replace(/\/+$/, '');
   const doFetch = opts.fetch ?? globalThis.fetch;
@@ -110,10 +112,12 @@ export function createClapSpace(opts: ClapOptions): ClapSpace {
     if (!prompt) return null;
     const hit = cached(wordKey(prompt));
     if (hit) return hit;
-    // Ce mot, plus tous les mots du dictionnaire pas encore calculés : un seul appel, et les puces seront instantanées.
+    // Ce mot, plus des mots du dictionnaire pas encore calculés (WORD_BATCH en tout par appel, environ 0,5 s) : le
+    // dictionnaire se remplit au fil des mots demandés, et les puces sont instantanées.
     let job = wordJobs.get(prompt);
     if (!job) {
-      const prompts = [...new Set([prompt, ...ROOM_WORDS.map((d) => d.prompt).filter((p) => !cached(wordKey(p)))])];
+      const others = ROOM_WORDS.map((d) => d.prompt).filter((p) => p !== prompt && !cached(wordKey(p)) && !wordJobs.has(p));
+      const prompts = [prompt, ...new Set(others)].slice(0, WORD_BATCH);
       job = (async () => {
         const r = await post('/words', {words: Object.fromEntries(prompts.map((p, i) => [String(i), p]))}, wordTimeoutMs);
         prompts.forEach((p, i) => {

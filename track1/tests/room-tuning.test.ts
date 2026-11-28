@@ -85,7 +85,7 @@ test('dictionnaire des mots : une seule porte, tolérante, et des puces testées
   assert.equal(resolveWord('Guitare électrique')?.id, 'guitare');
   assert.equal(resolveWord('violons')?.id, 'violon');
   assert.equal(resolveWord('Métal')?.id, 'metal');
-  for (const bad of ['reggae', 'piano ballad', '', 42, null, 'x'.repeat(41)]) assert.equal(resolveWord(bad), null, String(bad));
+  for (const bad of ['grrrr', 'piano ballad', '', 42, null, 'x'.repeat(41)]) assert.equal(resolveWord(bad), null, String(bad));
   assert.ok(ROOM_WORDS.length >= 20);
   const chips = wordChips();
   assert.ok(chips.length >= 4 && chips.length <= 6);

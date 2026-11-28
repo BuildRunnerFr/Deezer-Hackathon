@@ -69,18 +69,22 @@ test('client CLAP : service coupé → le cache seul, et on ne réessaie qu’au
   assert.equal(space.online(), true);
 });
 
-test('client CLAP : un mot et tous ceux du dictionnaire en un appel, puis le cache par description', async () => {
+test('client CLAP : un mot et des mots du dictionnaire en un appel (32 au plus), puis le cache par description', async () => {
   const store = memoryStore();
   const svc = fakeService();
   const space = createClapSpace({store, fetch: svc.fetch});
   const brass = ROOM_WORDS.find((w) => w.id === 'cuivres')!;
   assert.ok(await space.word(brass));
   const sent = Object.values(svc.calls[0].body.words);
-  assert.deepEqual([...sent].sort(), ROOM_WORDS.map((w) => w.prompt).sort());
+  assert.equal(sent.length, 32);
+  assert.equal(sent[0], brass.prompt);
+  assert.equal(new Set(sent).size, 32);
   assert.ok(await space.word(ROOM_WORDS.find((w) => w.id === 'piano')!), 'les autres mots sont déjà là');
   assert.equal(svc.calls.length, 1);
   assert.ok(await space.word({id: 'coucher de soleil', prompt: 'warm mellow guitar, sunset mood'}));
-  assert.deepEqual(Object.values(svc.calls[1].body.words), ['warm mellow guitar, sunset mood'], 'un mot libre seul, le dictionnaire est déjà en cache');
+  const second = Object.values(svc.calls[1].body.words);
+  assert.equal(second[0], 'warm mellow guitar, sunset mood');
+  assert.ok(!second.some((p) => sent.includes(p)), 'les mots déjà calculés ne repartent pas');
   assert.equal(await space.word({id: 'x', prompt: ''}), null);
   assert.equal(svc.calls.length, 2);
 });

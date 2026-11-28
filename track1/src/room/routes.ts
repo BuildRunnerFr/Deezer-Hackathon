@@ -14,6 +14,7 @@ import {mapGraphSource} from './sources.ts';
 import {createJsonStore} from './store.ts';
 import {createClapSpace, DEFAULT_CLAP_URL} from './clap.ts';
 import {createLexicon} from './lexicon.ts';
+import {createClaudeTranslator} from './translator.ts';
 import {createTeam} from './team.ts';
 
 let room: Room | null = null;
@@ -23,13 +24,13 @@ export async function serve({path, req, res, root}: LotRequest): Promise<boolean
   if (!room) {
     const log = (message: string, error?: unknown) => console.error(`[salle] ${message}`, error ?? '');
     const data = join(root, '..', 'data');
-    const apiKey = process.env.ANTHROPIC_API_KEY || undefined;
-    if (!apiKey) log('ANTHROPIC_API_KEY absente : seuls les mots du dictionnaire (et ceux déjà traduits) sont compris');
+    // Les mots libres : repli immédiat, puis `claude -p` en arrière-plan (ROOM_CLAUDE_CLI=0 le coupe).
+    const translate = process.env.ROOM_CLAUDE_CLI === '0' ? undefined : createClaudeTranslator({cwd: join(data, 'room', 'claude-cwd'), log});
     room = createRoom({
       catalog: createDeezerCatalog({store: createJsonStore(join(data, 'room', 'catalogue.json'), log)}),
       pairMixes: createJsonStore(join(data, 'room', 'trackmix.json'), log),
       sources: [mapGraphSource({file: process.env.ROOM_MAP_GRAPH || join(data, 'map', 'map.json'), log})],
-      lexicon: createLexicon({store: createJsonStore(join(data, 'room', 'words.json'), log), apiKey, log}),
+      lexicon: createLexicon({store: createJsonStore(join(data, 'room', 'words.json'), log), translate, log}),
       team: createTeam({file: join(data, 'room', 'token.json'), log}),
       space: createClapSpace({url: process.env.ROOM_CLAP_URL || DEFAULT_CLAP_URL, store: createJsonStore(join(data, 'room', 'clap.json'), log), log}),
       root,
