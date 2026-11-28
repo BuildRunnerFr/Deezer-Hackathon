@@ -87,6 +87,23 @@ export function createStore({ storage = null, now = () => Date.now() } = {}) {
     list: () => items.map(copy),
     get: (id) => copy(items.find((p) => p.id === String(id))),
     findByTitle: (title) => copy(items.find((p) => norm(p.title) === norm(title))),
+    /** Modifie une playlist existante : { title?, tracks?, sub?, cover?, collaborative?, members? }. Émet 'update'.
+     *  Rend la playlist modifiée, ou null si l'id est inconnu. Sert à enrichir à plusieurs la playlist d'un voyage. */
+    update(id, patch = {}) {
+      const p = items.find((x) => x.id === String(id));
+      if (!p) return null;
+      if (patch.title !== undefined) p.title = String(patch.title).trim() || p.title;
+      if (Array.isArray(patch.tracks)) p.tracks = patch.tracks.map(compactTrack).filter(Boolean);
+      if (patch.sub !== undefined) p.sub = String(patch.sub || '');
+      if (patch.cover !== undefined) p.cover = String(patch.cover || '');
+      if (patch.collaborative !== undefined) p.collaborative = !!patch.collaborative;
+      if (Array.isArray(patch.members) && patch.members.length) p.members = patch.members.map(String);
+      else if (p.collaborative && !p.members.length) p.members = DEFAULT_MEMBERS.slice();
+      if (!p.collaborative) p.members = [];
+      p.updated = now();
+      save(); emit('update', copy(p));
+      return copy(p);
+    },
     remove(id) {
       const i = items.findIndex((p) => p.id === String(id));
       if (i < 0) return false;

@@ -175,6 +175,16 @@ dz.playlists.on('create', (p) => {});   // aussi 'update' et 'remove' ; renvoie 
 - La page `#/playlist/local-<n>` a le gabarit des playlists Deezer de la réplique : mosaïque, titre, « par toi » (ou les membres), nombre de titres et durée, Écouter, liste des titres avec le menu « … ». En plus, un lien « ‹ Playlists » vers `#/bibliotheque/playlists` et un bouton « Voir sur la galaxie ».
 - Les pages qui affichent une playlist locale (la page elle-même, Bibliothèque > Playlists) se redessinent à chaque `create`, `update` ou `remove`.
 
+### Enrichir une playlist à plusieurs : « Inviter des amis »
+
+La page d'une playlist créée ici porte le bouton « Inviter des amis », qui ouvre `#/soiree?playlist=<id>`. Le lot collectif (#7) y part des titres de cette playlist (`dz.playlists.get(id)`), laisse chacun ajouter ses sons, puis enregistre dans la MÊME playlist :
+
+```js
+dz.playlists.update(id, { tracks, collaborative: true, members: ['Thiago', 'Inès', 'Sam'] }); // null si l'id est inconnu
+```
+
+La playlist garde son id, son titre et sa place ; elle gagne la pastille « Collaborative » et ses membres. `update` accepte aussi `title`, `sub` et `cover`.
+
 ### Couture avec le lot carte : `dz:playlist-on-map`
 
 « Voir sur la galaxie » ouvre `#/galaxie`, attend que `mount()` de `/map/socle.js` soit résolu, puis envoie sur `window` :

@@ -101,3 +101,20 @@ test('playlists locales : ids, mise à jour sans doublon, persistance et membres
   assert.equal(S.membersLine([]), '');
   assert.equal(S.totalDuration([{duration: 60}, {duration: 30}, {}]), 90);
 });
+test('playlists locales : update enrichit une playlist à plusieurs sans en créer une autre', async () => {
+  const S: any = await import(new URL('../public/socle/js/playlist-store.js', import.meta.url).href);
+  const store = S.createStore({now: () => 2000});
+  const t = (id: number) => ({id, title: `T${id}`, artist: {id, name: `A${id}`}, album: {id, title: 'x'}, duration: 100, preview: ''});
+  const {id} = store.create({title: 'Paris → São Paulo', tracks: [t(1), t(2)], kind: 'voyage'});
+  const events: string[] = [];
+  store.on('update', (p: any) => events.push(`${p.id} ${p.tracks.length} ${p.collaborative}`));
+  const p = store.update(id, {tracks: [t(1), t(2), t(3)], collaborative: true, members: ['Thiago', 'Inès']});
+  assert.equal(p.tracks.length, 3);
+  assert.deepEqual(p.members, ['Thiago', 'Inès']);
+  assert.equal(p.kind, 'voyage');
+  assert.equal(store.list().length, 1);
+  assert.deepEqual(events, ['local-1 3 true']);
+  assert.equal(store.update('local-99', {title: 'x'}), null);
+  assert.equal(store.update(id, {collaborative: false}).members.length, 0);
+});
+
