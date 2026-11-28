@@ -45,7 +45,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.dz-beat i').length > 0);
   await page.waitForSelector('.answer', T);
   assert.equal(await page.locator('.warn').count(), 0, 'l’extrait de Menina de Vermelho joue (pas d’avertissement)');
-  await page.click('.tile[data-choice="0"]');
+  assert.equal(await page.locator('.tile:not([disabled])').count(), 0, 'le présentateur écrit sa phrase sans toucher de tuile');
   await shot('3-reponse');
   await page.fill('#note', 'Thiago me l’a envoyée depuis São Paulo, c’est le son du voyage');
   await page.click('#send-note');
@@ -87,7 +87,6 @@ try {
   await page.click('.pick[data-track="3045191821"]');
   await page.waitForFunction(() => String(window.dz.current()?.id) === '3045191821' && window.dz.isPlaying(), null, T);
   await page.waitForSelector('.answer', T);
-  await page.click('.tile[data-choice="0"]');
   await page.fill('#note', 'Mes potes de São Paulo');
   await shot('9-socle-reponse');
   await page.click('#send-note');

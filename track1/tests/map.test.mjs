@@ -162,6 +162,12 @@ test('caméra : écran ↔ monde, zoom sous le curseur, bornes', () => {
   assert.equal(clampCamera({ x: 0, y: 0, z: 1e6 }, b, lim).z, lim.max);
   assert.equal(clampCamera({ x: 0, y: 0, z: 1e-6 }, b, lim).z, lim.min);
   assert.equal(clampCamera({ x: 1e5, y: -1e5, z: 1 }, b, lim).x, 680);
+  // en pixels écran : à tout zoom, au moins un tiers de l'écran reste sur la galaxie
+  for (const z of [lim.min, 1, 4, lim.max]) {
+    const c = clampCamera({ x: 1e6, y: -1e6, z }, b, lim, W, H);
+    const left = W / 2 - (c.x - b.maxX) * c.z, top = H / 2 + (b.minY - c.y) * c.z; // bord droit et bord haut à l’écran
+    assert.ok(near(left, W / 3) && near(top, (2 * H) / 3), `zoom ${z} : bord de la galaxie à ${left.toFixed(1)} px`);
+  }
   const fit = fitCamera(b, W, H, 0);
   assert.ok(near(fit.z, Math.min(W / 1200, H / 1000)));
   assert.ok(districtZoom(1920, 1080) > fit.z);
@@ -292,4 +298,186 @@ test('les étiquettes de continents ne se chevauchent plus à la vue d’ensembl
     const [wa, ha] = box(a), [wb, hb] = box(b);
     assert.ok(Math.abs(a.x - b.x) >= (wa + wb) / 2 - 1 || Math.abs(a.y - b.y) >= (ha + hb) / 2 - 1, `${a.name} / ${b.name}`);
   }
+});
+
+// ---------- passe 2 : petites pochettes, vue d'ensemble, voisins, API Deezer ----------
+
+test('petites pochettes : entre 8 et 24 px, plafond, rien ne chevauche (ni entre elles, ni les grandes)', async () => {
+  const { placeSmallCovers, SMALL_CAP } = await import('../public/map/core.js');
+  const nodes = prepareData({ genres: ['Rap'], nodes: cloud(3000) }, {}).nodes;
+  const cam = { x: 0, y: 0, z: 2.5 }, W = 1440, H = 900;
+  const S = new Float32Array(nodes.length * 2);
+  nodes.forEach((n, i) => { S[i * 2] = W / 2 + (n.x - cam.x) * cam.z; S[i * 2 + 1] = H / 2 + (n.y - cam.y) * cam.z; });
+  const all = nodes.map((_, i) => i);
+  const big = placeCovers({ nodes, S, candidates: all, z: cam.z, W, H });
+  const small = placeSmallCovers({ nodes, S, candidates: all, z: cam.z, W, H, taken: big });
+  assert.ok(small.length > 50 && small.length <= SMALL_CAP, `${small.length} petites pochettes`);
+  const bigIdx = new Set(big.map((p) => p.idx));
+  for (const p of small) {
+    assert.ok(p.size >= 8 && p.size <= 24, `taille ${p.size}`);
+    assert.equal(p.small, true);
+    assert.ok(!bigIdx.has(p.idx), 'une pochette n’est jamais dessinée deux fois');
+  }
+  const every = [...big, ...small];
+  for (let a = 0; a < small.length; a++) for (const q of every) {
+    const p = small[a]; if (p === q) continue;
+    const gap = Math.max(Math.abs(p.sx - q.sx), Math.abs(p.sy - q.sy)) - (p.size + q.size) / 2;
+    assert.ok(gap >= 2.9, `petites pochettes ${p.idx} et ${q.idx} se chevauchent`);
+  }
+  assert.ok(placeSmallCovers({ nodes, S, candidates: all, z: cam.z, W, H, taken: big, cap: 30 }).length <= 30);
+  // trop loin : les vignettes passeraient sous 8 px, on n'en pose aucune
+  assert.equal(placeSmallCovers({ nodes, S, candidates: all, z: 0.3, W, H, taken: [] }).length, 0);
+});
+
+test('survol d’une petite pochette : elle grandit jusqu’à une taille lisible et reste attrapable', async () => {
+  const { hoverSize } = await import('../public/map/core.js');
+  assert.equal(hoverSize({ size: 12, small: true }, 0), 12);
+  assert.equal(hoverSize({ size: 12, small: true }, 1), 64);
+  assert.ok(near(hoverSize({ size: 60 }, 1), 93));
+  const data = prepareData({ genres: ['Rap'], nodes: cloud(200) }, {});
+  data.grid = buildGrid(data.nodes.map((n) => n.x), data.nodes.map((n) => n.y));
+  const s = { nodes: data.nodes, grid: data.grid, cam: { x: 0, y: 0, z: 1 }, W: 1000, H: 800, placements: [], small: [{ idx: 3, sx: 5000, sy: 5000, size: 12, a: 1, small: true }] };
+  assert.equal(hitTest(s, 5004, 5004), 3);
+  assert.equal(hitTest({ ...s, hover: { idx: 3, k: 1 } }, 5030, 5000), 3, 'agrandie, elle attrape à 30 px');
+});
+
+test('vue d’ensemble : cadrée sur les centiles 2 à 98, pas sur les artistes isolés', async () => {
+  const { coreBounds } = await import('../public/map/core.js');
+  const nodes = Array.from({ length: 1000 }, (_, i) => ({ x: (i % 100) - 50, y: Math.floor(i / 100) * 10 - 50 }));
+  nodes.push({ x: 5000, y: 0 }, { x: 0, y: -4000 });
+  const b = coreBounds(nodes);
+  assert.ok(b.maxX < 60 && b.minY > -60, JSON.stringify(b));
+  assert.ok(b.minX <= -45 && b.maxX >= 45);
+  assert.deepEqual(coreBounds([]), { minX: -100, minY: -100, maxX: 100, maxY: 100 });
+});
+
+test('voisins d’un artiste : liens de la carte triés par fans, mix sans doublon', async () => {
+  const { focusNeighbours, arcControl } = await import('../public/map/core.js');
+  const d = prepareData({ genres: ['Rap'], nodes: [0, 1, 2, 3, 4].map((k) => ({ id: 100 + k, n: `A${k}`, x: k * 10, y: 0, g: 0, f: [5, 50, 500, 5000, 1][k] })), links: [[0, 1], [2, 0], [0, 3], [0, 1], [3, 4]] }, {});
+  assert.deepEqual(d.adj[0].slice().sort(), [1, 1, 2, 3]);
+  const f = focusNeighbours(d, 0, [3, 4, 0, 4], 2);
+  assert.deepEqual(f.nb, [3, 2, 1]);
+  assert.deepEqual(f.named, [3, 2]);
+  assert.deepEqual(f.mix, [4], 'le mix ne répète ni les voisins ni l’artiste');
+  assert.deepEqual(focusNeighbours({ nodes: d.nodes }, 0).nb, []);
+  const [cx, cy] = arcControl(0, 0, 100, 0);
+  assert.ok(near(cx, 50) && Math.abs(cy) > 10, 'l’arc se bombe sur le côté');
+});
+
+test('API Deezer : analyse des réponses (ids en chaînes, doublons, champs absents)', async () => {
+  const { artistsFromMine, artistsFromMix } = await import('../public/map/deezer.js');
+  const mine = artistsFromMine({ me: {
+    userFavorites: { artists: { edges: [{ node: { id: '27', name: 'Daft Punk' } }, { node: { id: '1606' } }, { node: { id: 'x' } }, { node: null }] } },
+    charts: { artists: { edges: [{ node: { id: '1606' } }, { node: { id: '9052' } }] } },
+  } });
+  assert.deepEqual(mine, { favorites: [27, 1606], charts: [1606, 9052], all: [27, 1606, 9052] });
+  assert.deepEqual(artistsFromMine({ me: { userFavorites: null, charts: { artists: { edges: [] } } } }).all, []);
+  assert.deepEqual(artistsFromMine(null).all, []);
+  const mix = { artistMix: { tracks: [
+    { track: { id: '1', contributors: { edges: [{ node: { id: '4917' } }, { node: { id: '232' } }] } } },
+    { track: { id: '2', contributors: { edges: [{ node: { id: '4917' } }, { node: {} }] } } },
+    { track: null },
+  ] } };
+  assert.deepEqual(artistsFromMix(mix), [4917, 232]);
+  assert.deepEqual(artistsFromMix({ trackMix: { tracks: [{ track: { contributors: { edges: [{ node: { id: '13523' } }] } } }] } }), [13523]);
+  assert.deepEqual(artistsFromMix({}), []);
+});
+
+/** Faux fetch : enregistre les appels et répond selon l'URL et la requête. */
+function fakeFetch({ authenticated, mix = {}, mine = null, fail = false }) {
+  const calls = [];
+  const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+  const f = async (url, init = {}) => {
+    calls.push({ url, init, body: init.body ? JSON.parse(init.body) : null });
+    if (url === '/api/session') return fail ? Promise.reject(new Error('hors ligne')) : json({ authenticated, csrf: 'jeton' });
+    if (url === '/api/pipe') {
+      const { query, variables } = JSON.parse(init.body);
+      if (query.includes('MapMine')) return json({ data: mine });
+      const key = query.includes('MapArtistMix') ? 'artist' : 'track';
+      const ids = mix[`${key}:${variables.ids[0]}`];
+      if (!ids) return json({ data: { [key === 'artist' ? 'artistMix' : 'trackMix']: { tracks: [] } } });
+      return json({ data: { [key === 'artist' ? 'artistMix' : 'trackMix']: { tracks: ids.map((id) => ({ track: { id: '9', contributors: { edges: [{ node: { id: String(id) } }] } } })) } } });
+    }
+    return json({}, 404);
+  };
+  return { f, calls };
+}
+
+test('API Deezer : sans connexion, aucune requête GraphQL et aucune erreur', async () => {
+  const { createDeezer } = await import('../public/map/deezer.js');
+  for (const opts of [{ authenticated: false }, { fail: true }]) {
+    const { f, calls } = fakeFetch(opts);
+    const dz = createDeezer({ fetch: f });
+    assert.equal(await dz.connected(), false);
+    assert.equal(await dz.mine(), null);
+    assert.deepEqual(await dz.mix(1606, 123), []);
+    assert.equal(calls.filter((c) => c.url === '/api/pipe').length, 0);
+    assert.equal(calls.filter((c) => c.url === '/api/session').length, 1, 'session demandée une seule fois');
+  }
+});
+
+test('API Deezer : connecté, favoris et mix en lecture seule avec le jeton CSRF, mix gardé en mémoire', async () => {
+  const { createDeezer, MINE_QUERY, ARTIST_MIX_QUERY, TRACK_MIX_QUERY } = await import('../public/map/deezer.js');
+  for (const q of [MINE_QUERY, ARTIST_MIX_QUERY, TRACK_MIX_QUERY]) assert.match(q, /^query /, 'jamais de mutation');
+  const { f, calls } = fakeFetch({
+    authenticated: true,
+    mine: { me: { userFavorites: { artists: { edges: [{ node: { id: '27' } }] } }, charts: { artists: { edges: [] } } } },
+    mix: { 'artist:1606': [1606, 4917, 232], 'track:555': [13523] },
+  });
+  const dz = createDeezer({ fetch: f, mixLimit: 30 });
+  assert.deepEqual((await dz.mine()).all, [27]);
+  assert.deepEqual(await dz.mix(1606, 1), [4917, 232], 'l’artiste lui-même est retiré du mix');
+  const pipe = calls.filter((c) => c.url === '/api/pipe');
+  assert.ok(pipe.every((c) => c.init.method === 'POST' && c.init.headers['X-CSRF-Token'] === 'jeton'));
+  assert.deepEqual(pipe[1].body.variables, { ids: ['1606'], limit: 30 }, 'ids GraphQL en chaînes');
+  await dz.mix(1606, 1);
+  assert.equal(calls.filter((c) => c.body?.query === ARTIST_MIX_QUERY).length, 1, 'second clic : depuis la mémoire');
+  assert.ok(dz.cachedMix(1606));
+  // artistMix vide : repli sur trackMix du titre phare
+  assert.deepEqual(await dz.mix(7, 555), [13523]);
+  assert.equal(calls.at(-1).body.query, TRACK_MIX_QUERY);
+  // un mix vide n'est pas gardé : il sera redemandé
+  assert.deepEqual(await dz.mix(8, 0), []);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(dz.cachedMix(8), undefined);
+});
+
+// ---------- passe 3 : apparition de la galaxie et caméra du trajet ----------
+
+test('apparition : l’étoile d’abord, puis la galaxie ; B allume les continents l’un après l’autre ; fin sans masque', async () => {
+  const { revealPhase, REVEAL, staggerAlpha, revealFloor, continentOrder } = await import('../public/map/core.js');
+  assert.deepEqual(revealPhase(0), { star: 0, t: 0 });
+  assert.equal(revealPhase(REVEAL.star).t, 0, 'pendant l’étoile seule, rien de la galaxie');
+  assert.equal(revealPhase(REVEAL.star).star, 1);
+  assert.ok(near(revealPhase(REVEAL.star + REVEAL.galaxy / 2).t, 0.5));
+  assert.equal(revealPhase(REVEAL.star + REVEAL.galaxy + 50).t, 1);
+  // B : le premier continent s'allume avant le dernier, tous sont allumés à la fin
+  assert.ok(staggerAlpha(0, 10, 0.2) > staggerAlpha(9, 10, 0.2));
+  assert.equal(staggerAlpha(9, 10, 0.2), 0);
+  for (let k = 0; k < 10; k++) assert.ok(near(staggerAlpha(k, 10, 0.95), 1, 1e-9), `continent ${k}`);
+  assert.equal(revealFloor(0.5), 0); assert.equal(revealFloor(1), 1);
+  const order = continentOrder([{ x: 100, y: 0 }, { x: 5, y: 0 }, { x: -40, y: 0 }], 0, 0);
+  assert.deepEqual(order, [1, 2, 0]);
+});
+
+test('caméra du trajet : la tête suit la spline, les plongées choisissent départ, milieu et arrivée', async () => {
+  const { pointAt, diveStops } = await import('../public/map/core.js');
+  const pts = [[0, 0], [10, 0], [10, 10]], cum = pathLengths(pts);
+  assert.deepEqual(pointAt(pts, cum, 0), [0, 0]);
+  assert.deepEqual(pointAt(pts, cum, 0.25), [5, 0]);
+  assert.deepEqual(pointAt(pts, cum, 0.75), [10, 5]);
+  assert.deepEqual(pointAt(pts, cum, 1), [10, 10]);
+  assert.deepEqual(diveStops([4, 5, 6, 7, 8, 9, 10]), [4, 7, 10]);
+  assert.deepEqual(diveStops([4, 5]), [4, 5]);
+  assert.deepEqual(diveStops([4, 5, 6, 7], [7, 99, 4]), [7, 4], 'escales demandées, dans l’ordre, absentes ignorées');
+});
+
+test('page d’essai : le voyage figé ne porte que des ids d’artistes', async () => {
+  const { readFileSync } = await import('node:fs');
+  const trip = JSON.parse(readFileSync(new URL('../public/map/essai-trajet.json', import.meta.url), 'utf8'));
+  assert.equal(trip.star.artistId, 286253401);
+  assert.equal(trip.artistIds.at(-1), 286253401);
+  assert.ok(trip.artistIds.length >= 3 && trip.artistIds.every((id) => Number.isSafeInteger(id)));
+  for (const s of trip.stops) assert.ok(trip.artistIds.includes(s.artistId));
+  assert.ok(!/"[xy]"\s*:/.test(JSON.stringify(trip)), 'aucune coordonnée figée');
 });
