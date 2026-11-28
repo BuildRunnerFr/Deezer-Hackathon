@@ -26,7 +26,7 @@ from banc import cache, comparer
 
 N_MAX = 300  # candidats au plus par playlist et par source
 PALIERS = (50, 100, 300)
-DECOUPES = ("V", "V2", "B", "test", "controles")
+DECOUPES = ("V", "V2", "B", "test", "controles", "B2a", "B2b", "B2c", "B2d")  # + plis B2
 SCHEMA = {
     "playlist_idx": pl.Int32,
     "track_idx": pl.Int32,
@@ -157,6 +157,28 @@ def entree(decoupe: str) -> Entree:
     )
 
 
+def cle_de_vue(decoupe: str) -> str:
+    """Les découpes qui partagent une même vue : « validation » (B, V, V2), « test » (test,
+    controles), et chaque pli B2 pour lui seul."""
+    if decoupe in ("test", "controles"):
+        return "test"
+    if decoupe.startswith("B2"):
+        return decoupe
+    return "validation"
+
+
+def groupes_par_vue(decoupes) -> list[list[str]]:
+    """Range les découpes demandées par vue partagée, dans l'ordre de première apparition
+    (« test » entraîne « controles » avec lui)."""
+    demandees = list(dict.fromkeys(decoupes))
+    if "test" in demandees and "controles" not in demandees:
+        demandees.append("controles")
+    groupes: dict[str, list[str]] = {}
+    for d in demandees:
+        groupes.setdefault(cle_de_vue(d), []).append(d)
+    return list(groupes.values())
+
+
 def vue(decoupe: str) -> Vue:
     """La matrice que les sources peuvent lire pour cette découpe (voir `Vue`)."""
     socle = cache.charger()
@@ -167,7 +189,8 @@ def vue(decoupe: str) -> Vue:
         indices = np.concatenate([socle.train_indices, socle.test_indices]).astype(np.int32)
         titres = np.concatenate([titres, socle.test["title"].to_numpy()])
         return Vue(indptr, indices, titres, socle.n_morceaux)
-    g = cache.charger_generateurs()
+    # Un pli B2 a SA vue (tout l'entraînement moins ses seuls cachés) ; B, V, V2 : vue commune.
+    g = cache.charger_generateurs(decoupe=decoupe)
     titres = np.where(np.asarray(g.titre_visible), titres, None)
     return Vue(np.asarray(g.indptr), np.asarray(g.indices), titres, g.n_morceaux)
 
