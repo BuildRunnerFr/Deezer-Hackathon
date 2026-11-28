@@ -281,3 +281,12 @@ test('fredonner reste fredonner pendant une écoute, ouvrir sans page ne passe p
   const chat = await createBrain({apiKey: 'k', fetcher: gemini(() => say('**Je ne connais pas** la météo, mais je peux te faire une playlist.')).fetcher}).understand({text: 'il fait quel temps demain'});
   assert.deepEqual(chat, {intent: {intent: 'inconnu'}, say: 'Je ne connais pas la météo, mais je peux te faire une playlist.', model: DEFAULT_MODELS[0]});
 });
+
+test("compte connecté : les styles aimés se déduisent des artistes favoris, par leur quartier sur la carte", async () => {
+  const zoneOf: Record<string, string> = {damso: 'Rap français', ninho: 'Rap français', 'stan getz': 'Jazz'};
+  const {fetcher, seen} = gemini(() => call('trajet', {from: 'quelque chose de triste', to: 'quelque chose de tonique'}));
+  const brain = createBrain({apiKey: 'k', fetcher, zones: ['Blues', 'Soul', 'Jazz', 'Jazz vocal', 'Dance', 'Rap français', 'Funk'], zoneOfArtist: name => zoneOf[name.toLowerCase()] ?? null});
+  const out = await brain.understand({text: 'pars de quelque chose de triste et va vers quelque chose de tonique', tastes: {artists: ['Damso', 'Ninho', 'Stan Getz', 'Inconnu']}});
+  assert.match(seen[0].body.contents[0].parts[0].text, /Ses styles préférés : Rap français, Jazz\./);
+  assert.deepEqual(out.intent, {intent: 'plan', from: 'Jazz vocal', via: [], to: 'Rap français', avoid: [], mood: true});
+});

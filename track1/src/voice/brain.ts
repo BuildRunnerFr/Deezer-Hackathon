@@ -42,6 +42,8 @@ export type BrainOptions = {
   places?: Place[];
   /** Les zones que la carte de ce poste connaît (genres et quartiers) : la table des humeurs ne propose que celles-là. */
   zones?: string[];
+  /** La zone de la carte où se trouve un artiste (son quartier), ou null : sert à déduire les styles aimés des artistes favoris. */
+  zoneOfArtist?: (name: string) => string | null;
   now?: () => Date;
   log?: (message: string, error?: unknown) => void;
 };
@@ -180,9 +182,17 @@ export function createBrain(options: BrainOptions) {
   async function understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
     const text = clean(input.text, LIMITS.textLength);
     if (!text) return {intent: {intent: 'inconnu'}, say: '', model: ''};
-    const hour = (options.now?.() ?? new Date()).getHours();
-    const contents: any[] = [{role: 'user', parts: [{text: `${describe(text, input.tastes, input.context)}\nHeure locale : ${hour} h, c'est ${momentOf(hour).label}.`}]}];
+    // Un compte Deezer connecté donne des artistes favoris, pas des styles : on les déduit de la carte (le quartier de
+    // chaque artiste), du plus fréquent au moins fréquent. C'est ce qui personnalise les humeurs et les voyages.
     const liked = list(input.tastes?.genres, 12);
+    if (!liked.length && options.zoneOfArtist) {
+      const count = new Map<string, number>();
+      for (const artist of list(input.tastes?.artists, LIMITS.tastes)) { const zone = options.zoneOfArtist(artist); if (zone) count.set(zone, (count.get(zone) || 0) + 1); }
+      liked.push(...[...count].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([zone]) => zone));
+    }
+    const tastes: Tastes | undefined = liked.length ? {...input.tastes, genres: liked} : input.tastes;
+    const hour = (options.now?.() ?? new Date()).getHours();
+    const contents: any[] = [{role: 'user', parts: [{text: `${describe(text, tastes, input.context)}\nHeure locale : ${hour} h, c'est ${momentOf(hour).label}.`}]}];
     const spokeOfMood = findMoods(text).length > 0;
     let asked: {artistId: string | null; artist: string | null; verified: boolean} | null = null;
     let index = 0, model = '';

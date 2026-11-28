@@ -257,10 +257,14 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   try { const table = JSON.parse(await readFile(join(data, 'styles', 'styles-par-pays.json'), 'utf8')); if (Array.isArray(table?.places)) places = table.places; } catch { /* pas de table sur ce poste */ }
   // Les zones que la carte de ce poste connaît (genres et quartiers) : la table des humeurs ne propose que celles-là.
   let zones: string[] = [];
+  // Le quartier de chaque artiste de la carte, par nom : sert à déduire les styles aimés des artistes favoris d'un compte.
+  const artistZones = new Map<string, string>();
+  const foldName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   try {
     const map = JSON.parse(await readFile(join(data, 'map', 'map.json'), 'utf8'));
     const names = [...(Array.isArray(map?.genres) ? map.genres : []), ...(Array.isArray(map?.districts) ? map.districts.map((d: any) => d?.name) : [])];
     zones = [...new Set(names.filter((n: unknown): n is string => typeof n === 'string' && n.length > 0 && n.length <= 60))].slice(0, 300);
+    for (const node of Array.isArray(map?.nodes) ? map.nodes : []) if (typeof node?.n === 'string' && typeof node?.s === 'string') artistZones.set(foldName(node.n), node.s);
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
@@ -269,7 +273,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
     brain: gemini ? createBrain({
-      apiKey: gemini, models, log, places: places as never, zones,
+      apiKey: gemini, models, log, places: places as never, zones, zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
       ficheById: async id => (await fiches.fiche(id)) || fiches.catalog(id),
       lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? (await fiches.fiche(id)) || fiches.catalog(id) : null; },
