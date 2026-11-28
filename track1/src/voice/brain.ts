@@ -2,7 +2,7 @@
 // Il rend une intention au format de l'agent du lot trajet (public/agent/agent.js : parse → handle → run),
 // pour remplacer son `parse` simulé sans toucher au reste :
 //   { intent: 'plan', from, via, to, avoid, minutes? } | { intent: 'fiche' } | { intent: 'why' }
-//   | { intent: 'hum' } | { intent: 'question', artistId, artist, answer } | { intent: 'inconnu' }
+//   | { intent: 'hum' } | { intent: 'question', artistId, artist, answer } | { intent: 'ouvrir', page } | { intent: 'inconnu' }
 // Une question libre sur un artiste est traitée ici de bout en bout : le modèle demande la fiche,
 // le serveur la lui donne (faits vérifiés), et il répond à partir de ces faits seulement.
 // La clé reste sur le serveur. Sans clé, ou si aucun modèle ne répond, l'appelant garde son `parse` local.
@@ -20,8 +20,11 @@ export type Intent =
   | {intent: 'fiche'}
   | {intent: 'why'}
   | {intent: 'hum'}
+  | {intent: 'ouvrir'; page: Page}
   | {intent: 'question'; artistId: string | null; artist: string | null; answer: string}
   | {intent: 'inconnu'};
+export const PAGES = ['galaxie', 'voyage', 'soiree', 'jeu', 'accueil'] as const;
+export type Page = (typeof PAGES)[number];
 export type Understanding = {intent: Intent; say: string; model: string};
 
 export type BrainOptions = {
@@ -63,6 +66,7 @@ Règles :
 - "fiche_courante" : il demande qui est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ("c'est qui ?").
 - "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question précise sur l'artiste en cours (son style, son pays, ses titres, à qui il ressemble). Tu recevras ses faits, puis tu répondras.
 - "pourquoi_ce_titre" : il demande pourquoi ce titre ou cet artiste est dans sa playlist (« pourquoi tu m'as mis ça ? »).
+- "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
 - "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
 - Ne confonds pas : "pourquoi_ce_titre" répond à POURQUOI un titre est là ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre"
 
@@ -93,6 +97,7 @@ const TOOLS = [{
       parameters: {type: 'object', properties: {artiste: {type: 'string', description: "Nom de l'artiste, ou vide pour l'artiste en cours"}}},
     },
     {name: 'pourquoi_ce_titre', description: 'Explique pourquoi le titre en cours est dans la playlist.', parameters: {type: 'object', properties: {}}},
+    {name: 'ouvrir', description: "Ouvre une page de l'application, sans rien calculer.", parameters: {type: 'object', properties: {page: {type: 'string', enum: ['galaxie', 'voyage', 'soiree', 'jeu', 'accueil']}}, required: ['page']}},
     {name: 'fredonner', description: "Lance la recherche d'un son en le fredonnant.", parameters: {type: 'object', properties: {}}},
   ],
 }];
@@ -182,6 +187,10 @@ export function createBrain(options: BrainOptions) {
       if (call.name === 'fiche_courante') return {intent: {intent: 'fiche'}, say: '', model};
       if (call.name === 'pourquoi_ce_titre') return {intent: {intent: 'why'}, say: '', model};
       if (call.name === 'fredonner') return {intent: {intent: 'hum'}, say: '', model};
+      if (call.name === 'ouvrir') {
+        const page = (PAGES as readonly string[]).includes(args.page) ? (args.page as Page) : null;
+        return page ? {intent: {intent: 'ouvrir', page}, say: '', model} : {intent: {intent: 'inconnu'}, say: '', model};
+      }
       if (call.name !== 'question_artiste' || asked) break; // outil inconnu, ou seconde demande de faits : on s'arrête là
 
       // Le modèle demande des faits : on les lui donne, il rédige la réponse au tour suivant.
