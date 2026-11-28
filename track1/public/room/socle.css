@@ -127,6 +127,11 @@
 .al-row__dur { font: 400 clamp(13px, 2.7cqw, 18px) var(--f-ui); color: var(--mute); font-variant-numeric: tabular-nums; }
 .al-eq { display: flex; align-items: center; gap: 3px; height: 26px; }
 .al-eq i { width: 5px; height: max(5px, calc(26px * var(--h, 0.22))); border-radius: 5px; background: var(--purple); }
+.al-save { flex: none; align-self: flex-start; margin-top: 12px; border: 0; border-radius: 999px; padding: 0 clamp(18px, 4cqw, 26px); height: clamp(40px, 7.6cqw, 48px); background: var(--purple); color: #fff; font: 700 clamp(14px, 2.8cqw, 17px) var(--f-ui); cursor: pointer; transition: background 150ms, transform 150ms; }
+.al-save:hover:not(:disabled) { background: #B35CFF; transform: scale(1.03); }
+.al-save:disabled { cursor: default; opacity: 0.75; }
+.al-save.is-done { background: rgba(255, 255, 255, 0.12); }
+.al-save[hidden] { display: none; }
 .al-summary { flex: none; margin: 10px 0 0; padding-top: 12px; padding-right: 64px; /* le bouton agent du socle */ border-top: 1px solid rgba(255, 255, 255, 0.08); font: 500 clamp(13px, 2.6cqw, 18px)/1.35 var(--f-ui); color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 2.4em; }
 .al-summary:empty { border-top-color: transparent; }
 .al-summary[data-kind="error"] { color: #FF673D; }

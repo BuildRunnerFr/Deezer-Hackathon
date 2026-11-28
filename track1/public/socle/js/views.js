@@ -4,6 +4,7 @@ import * as D from '../data.js';
 import * as P from './player.js';
 import { esc, icon, num, fans, mmss, longDuration, relativeDay } from './util.js';
 import { moodIcons } from './icons.js';
+import * as PL from './playlists.js';
 
 // Registre des listes de titres affichées : data-list="<clé>" data-index="<i>" retrouve le titre.
 export const lists = new Map();
@@ -104,7 +105,7 @@ function trackTable(tracks, { added = true, addedLabel } = {}) {
     ${tracks.map((t, i) => `
     <div class="track${isCur(t) ? ' is-current' : ''}" role="row" data-action="row-play" data-list="${key}" data-index="${i}" data-track-id="${t.id}">
       <div class="track__main">
-        <div class="track__cover"><img loading="lazy" src="${D.cover(t.album.md5, 56)}" alt=""><span class="track__playov">${icon(isCur(t) && P.isPlaying() ? 'pause' : 'play')}</span></div>
+        <div class="track__cover"><img loading="lazy" src="${t.album.md5 ? D.cover(t.album.md5, 56) : P.trackCover(t, 56)}" alt=""><span class="track__playov">${icon(isCur(t) && P.isPlaying() ? 'pause' : 'play')}</span></div>
         <span class="track__title"><span>${esc(t.title)}</span>${explicit(t)}</span>
         <span class="track__btns">${added ? '' : micBtn()}${likeBtn(t, key, i)}${moreBtn(key, i)}</span>
       </div>
@@ -120,6 +121,7 @@ function trackTable(tracks, { added = true, addedLabel } = {}) {
 
 // ================= Playlist =================
 export async function playlist(id) {
+  if (/^local-\d+$/.test(String(id))) return localPlaylist(id);
   const p = await D.getPlaylist(id);
   if (!p) return notFound('Playlist introuvable');
   if (p.isFavorites) return favorites();
@@ -144,6 +146,40 @@ export async function playlist(id) {
       <label class="filter-box actions__search">${icon('search')}<input type="search" data-filter placeholder="Rechercher parmi les titres" aria-label="Rechercher parmi les titres"></label>
     </div>
     ${trackTable(p.list)}
+  </div>`;
+}
+
+// Une playlist créée dans la réplique (dz.playlists) : même gabarit, pochette en mosaïque, retour vers la liste
+// et passage vers la galaxie.
+const AVATAR_COLORS = ['', 'hero__avatar--violet', 'hero__avatar--acid', 'hero__avatar--turquoise'];
+function localPlaylist(id) {
+  const p = PL.asPlaylist(id);
+  if (!p) return notFound('Playlist introuvable');
+  const key = registerList(p.list);
+  const people = p.collaborative ? ['U', ...p.members.map((m) => m.trim().charAt(0).toUpperCase())].slice(0, 4) : ['U'];
+  const avatars = `<span class="hero__avatars">${people.map((c, i) => `<span class="hero__avatar ${AVATAR_COLORS[i] || ''}">${esc(c)}</span>`).join('')}</span>`;
+  const n = p.list.length;
+  return `<div class="playlist playlist--local">
+    <a class="back-link" href="#/bibliotheque/playlists">${icon('chevronLeft')}<span>Playlists</span></a>
+    <div class="hero">
+      ${PL.mosaicHtml(p, 'hero__cover', 500)}
+      <div class="hero__body">
+        ${p.collaborative ? '<span class="hero__tag">Collaborative</span>' : ''}
+        <h1 class="hero__title">${esc(p.title)}</h1>
+        <div class="hero__creator">${avatars}<span>${esc(PL.ownerLine(p))}</span></div>
+        <p class="hero__meta">${n} titre${n > 1 ? 's' : ''}<span class="dot"></span>${longDuration(p.duration)}<br>Mise à jour : ${esc(relativeDay(Math.floor(p.updated / 1000)).toLowerCase())}</p>
+        ${p.sub ? `<p class="hero__desc">${esc(p.sub)}</p>` : ''}
+      </div>
+    </div>
+    <div class="actions">
+      <button class="play-btn" type="button" data-action="play-list" data-list="${key}" aria-label="Écouter"${n ? '' : ' disabled'}>${icon('play')}</button>
+      <button class="icon-btn" type="button" aria-label="Ajouter aux favoris">${icon('heart')}</button>
+      <button class="icon-btn" type="button" aria-label="Partager">${icon('share')}</button>
+      <button class="icon-btn" type="button" aria-label="Plus d'options">${icon('more')}</button>
+      <button class="pill-btn actions__galaxy" type="button" data-action="playlist-on-map" data-id="${esc(p.id)}">${icon('galaxy')}Voir sur la galaxie</button>
+      <label class="filter-box actions__search">${icon('search')}<input type="search" data-filter placeholder="Rechercher parmi les titres" aria-label="Rechercher parmi les titres"></label>
+    </div>
+    ${n ? trackTable(p.list, { addedLabel: "Aujourd'hui" }) : '<p class="search-empty">Aucun titre pour l’instant.</p>'}
   </div>`;
 }
 
@@ -208,7 +244,7 @@ export async function artist(id) {
         ${sectionHead('Top titres', { more: `#/artiste/${a.id}` })}
         <div class="toptracks">${top.map((t, i) => `
           <div class="toptrack${isCur(t) ? ' is-current' : ''}" data-action="row-play" data-list="${key}" data-index="${i}" data-track-id="${t.id}">
-            <div class="track__cover"><img loading="lazy" src="${D.cover(t.album.md5, 56)}" alt=""><span class="track__playov">${icon('play')}</span></div>
+            <div class="track__cover"><img loading="lazy" src="${t.album.md5 ? D.cover(t.album.md5, 56) : P.trackCover(t, 56)}" alt=""><span class="track__playov">${icon('play')}</span></div>
             <span class="track__title"><span>${i + 1}. ${esc(t.title)}</span>${explicit(t)}</span>
             <span class="track__btns">${micBtn()}${likeBtn(t, key, i)}${moreBtn(key, i)}</span>
           </div>`).join('')}</div>
@@ -274,6 +310,12 @@ const genericIcon = {
   top: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 4 4 14h16zM12 10l-6 8h12z"/></svg>',
   heart: icon('heartFill'),
 };
+function localCard(p) {
+  const n = p.tracks.length;
+  return `<a class="card" href="#/playlist/${esc(p.id)}"><div class="card__media">${PL.mosaicHtml(p, 'card__mosaic', 250)}
+      ${n ? `<button class="card__play" type="button" data-action="play-playlist" data-id="${esc(p.id)}" aria-label="Écouter ${esc(p.title)}">${icon('play')}</button>` : ''}</div>
+    <p class="card__title ellipsis">${esc(p.title)}</p><p class="card__sub card__sub--2">${esc(p.collaborative ? 'Collaborative' : 'par toi')}</p><p class="card__sub">${n} titre${n > 1 ? 's' : ''}</p></a>`;
+}
 export async function library(tab) {
   const lib = await D.getLibrary();
   if (tab === 'albums') {
@@ -293,11 +335,12 @@ export async function library(tab) {
   if (tab === 'podcasts') {
     return `<div class="lib"><div class="lib__head"><h1 class="lib__title">Podcasts</h1><span class="count">0</span></div><p class="search-empty">Aucun podcast suivi pour l'instant.</p></div>`;
   }
+  const locals = PL.playlistsApi.list();
   return `<div class="lib">
-    <div class="lib__head"><h1 class="lib__title">Playlists</h1><span class="count">${lib.playlists.length}</span><button class="pill-btn" type="button" data-action="create-playlist">${icon('plus')}Créer une playlist</button></div>
+    <div class="lib__head"><h1 class="lib__title">Playlists</h1><span class="count">${lib.playlists.length + locals.length}</span><button class="pill-btn" type="button" data-action="create-playlist" aria-haspopup="menu" aria-expanded="false">${icon('plus')}Créer une playlist</button></div>
     <div class="chips"><button class="chip is-active" type="button">Toutes</button><button class="chip" type="button">Personnelles</button><button class="chip" type="button">Ajoutées</button><button class="chip" type="button">Autres</button></div>
     <div class="lib__tools"><button class="sort-btn" type="button">${icon('sort')}Écoutées récemment</button><label class="filter-box filter-box--sm">${icon('search')}<input type="search" placeholder="Rechercher une playlist" aria-label="Rechercher une playlist"></label></div>
-    <div class="lib-grid">${lib.playlists.map((p) => {
+    <div class="lib-grid">${locals.map(localCard).join('')}${lib.playlists.map((p) => {
       const href = p.generic ? (p.generic === 'heart' ? '#/coups-de-coeur' : '#/bibliotheque/playlists') : `#/playlist/${p.id}`;
       const media = p.generic ? `<div class="generic generic--${p.generic}">${genericIcon[p.generic]}</div>` : `<img src="${D.playlistPicture(p, 500)}" alt="">`;
       const sub = p.generic ? `<p class="card__sub">${esc(p.user)}</p>${p.generic === 'heart' ? `<p class="card__sub">${p.tracks} titres</p>` : ''}`
