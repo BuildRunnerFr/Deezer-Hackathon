@@ -35,3 +35,5 @@ Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la quest
 
 ## 28 nov., soir : le trajet garde les Hits
 - Décision de Nicolas : le planificateur du trajet (#11) n'évite pas le quartier Hits par défaut. Le plus court chemin peut passer par des titres très connus ; l'underground vérifié reste l'étape de découverte.
+## 28 nov., soir : le présentateur écrit sa phrase
+Décision de Nicolas (lot jeu, #8) : dans « Que t'évoque ce son ? », le présentateur écrit librement ce que le son lui évoque, au clavier, au lieu d'un souvenir enregistré au micro. Il touche la bonne tuile pour les points, sa phrase s'affiche à la révélation et entre dans la playlist de la soirée.
