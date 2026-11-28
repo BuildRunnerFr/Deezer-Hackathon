@@ -11,7 +11,7 @@ import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
 const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
-import { buildPerso, persoKind, exploredShare, persoTitle, isRelief } from './perso.js';
+import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, covering, EXTRA_KINDS } from './perso.js';
 
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
 const HOVER_DELAY = 250; // ms de survol avant l'extrait
@@ -273,7 +273,7 @@ export function createMap(container, options = {}) {
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
     storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
-    const relief = scene.perso && isRelief(scene.perso.kind);
+    const relief = covering(scene.perso);
     if (visible && !hintGone && !hintTimer) hintTimer = setTimeout(dismissHint, HINT_MS); // un indice, pas un bandeau
     hint.textContent = W && W < 720 ? HINT_SHORT : HINT_LONG;
     hint.classList.toggle('is-shown', visible && !hintGone && !relief);
@@ -735,6 +735,17 @@ export function createMap(container, options = {}) {
     if (!k) { scene.perso = null; refreshSets(); invalidate(); return null; }
     const t = await persoTastes();
     const model = buildPerso(data, t.artists);
+    if (EXTRA_KINDS.includes(k)) {
+      // proposition en module (perso-<lettre>.js) : elle part de la galaxie 2D, vue d'ensemble, prise en image juste avant
+      let mod;
+      try { mod = await import(`./perso-${k.toLowerCase()}.js`); } catch (e) { console.warn(`carte : proposition ${k} introuvable`, e); return null; }
+      scene.perso = null; refreshSets(); invalidate();
+      await startFlight(overview(), 700);
+      const flat = await flatView();
+      scene.perso = { kind: k, model, source: t.source, mod, flat, t0: performance.now() };
+      refreshSets(); invalidate();
+      return { kind: k, source: t.source, artists: model.idxs.length, title: mod.title(model, scene.perso) };
+    }
     scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined };
     if (k === 'B') persoClear(scene.perso, 0);
     refreshSets(); invalidate();
@@ -746,9 +757,23 @@ export function createMap(container, options = {}) {
     return { kind: k, source: t.source, artists: model.idxs.length, title: persoTitle(k, model, scene.perso.explored) };
   }
 
+  /** Image 2D de la vue courante (pochettes, quartiers), sans rien de personnel : départ des propositions en module. */
+  async function flatView() {
+    const v = { W, H, dpr, cam: { ...cam } };
+    const cv = makeCanvas(Math.max(1, Math.round(W * dpr)), Math.max(1, Math.round(H * dpr))), c = cv.getContext('2d');
+    const still = { ...scene, perso: null, hover: null, focus: null, layers: [], dim: 0, route: null, ghost: null };
+    const ids = renderer.prefetch(v, still);
+    const t0 = performance.now();
+    while (!ids.every((id) => renderer.hasImage(id)) && performance.now() - t0 < 2500) await new Promise((r) => setTimeout(r, 50));
+    renderer.drawBase(c, still, v, { budgetMs: Infinity, noStill: true });
+    return { cv, W, H, dpr, cam: v.cam };
+  }
+
   /** Infos de la ligne de titre de la story : titre du trajet, ou genres de départ et d'arrivée, ou artiste de l'étoile. */
   function storyInfo() {
-    if (scene.perso) return { title: persoTitle(scene.perso.kind, scene.perso.model, scene.perso.explored), loop: isRelief(scene.perso.kind) };
+    const P = scene.perso;
+    if (P?.mod) return { title: P.mod.title(P.model, P), stats: P.mod.stats?.(P.model, P) || '', loop: Boolean(P.mod.loop) };
+    if (P) return { title: persoTitle(P.kind, P.model, P.explored), loop: isRelief(P.kind) };
     const R = scene.route, gname = (i) => data.genres?.[data.nodes[i].g] || '';
     if (R && R.idxs?.length) return { title: R.title, from: gname(R.idxs[0]), to: gname(R.idxs[R.idxs.length - 1]) };
     if (scene.star) return { artist: data.nodes[scene.star.idx].n };
@@ -1085,7 +1110,7 @@ export function createMap(container, options = {}) {
    * redessiné (il couvre toute la carte), quelques millisecondes par image. false hors relief.
    */
   function persoFrame(c, w, h, theta) {
-    if (!data || !scene.perso || !isRelief(scene.perso.kind)) return false;
+    if (!data || !scene.perso || !(isRelief(scene.perso.kind) || scene.perso.mod?.loop)) return false;
     const still = { ...scene, hover: null, focus: null, perso: { ...scene.perso, still: true, story: true, theta, fog: null } };
     renderer.drawOverlay(c, still, { W: w, H: h, dpr: 1, cam: { ...cam } }, performance.now());
     return true;

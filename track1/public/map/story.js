@@ -22,7 +22,7 @@ export async function composeStory(map, o) {
   cv.width = STORY_W; cv.height = STORY_H;
   const assets = await storyAssets();
   const shot = await map.snapshot({ width: STORY_W, height: MAP_H, frame: 'content' });
-  paintStory(cv.getContext('2d'), o.title, assets, shot);
+  paintStory(cv.getContext('2d'), o.title, assets, shot, o.stats);
   shot.close?.();
   return cv;
 }
@@ -39,7 +39,7 @@ async function storyAssets() {
 }
 
 /** Peint la story entière ; mapImg (1080 × 1100) est la carte, image fixe ou image courante de la boucle. */
-function paintStory(c, title, assets, mapImg) {
+function paintStory(c, title, assets, mapImg, stats = '') {
   const M = SAFE.margin, top = SAFE.safeTop, bottom = STORY_H - SAFE.safeBottom;
   const mapY = MAP_Y, mapH = MAP_H;
   // fond, puis la carte cadrée sur son contenu (constellation, trajet, étoile), fondue en haut et en bas
@@ -57,6 +57,8 @@ function paintStory(c, title, assets, mapImg) {
   c.font = `800 80px ${fonts.title}`;
   const lines = wrapText((t) => c.measureText(t).width, title, STORY_W - 2 * M, 2);
   lines.forEach((l, k) => c.fillText(l, M, top + 104 + k * 84));
+  // statistiques personnelles sous le titre (propositions de galaxie personnelle)
+  if (stats) { c.font = `700 40px ${fonts.ui}`; c.fillStyle = colors.purple300; c.fillText(stats, M, top + 104 + lines.length * 84 + 18); }
   // mention du récap, en bas de la zone sûre
   c.font = `700 48px ${fonts.ui}`; c.fillStyle = colors.purple300; c.textBaseline = 'alphabetic';
   c.fillText(STORY_NOTE, M, bottom - 8);
@@ -68,7 +70,7 @@ export const LOOP_MS = 8000;
  * Boucle animée (relief C ou D) : l'aperçu tourne en direct ; record() enregistre un tour complet en vidéo.
  * @returns {{ stop: () => void, record: () => Promise<Blob|null> } | null}
  */
-function animateStory(canvas, map, title, assets) {
+function animateStory(canvas, map, title, assets, stats = '') {
   if (typeof map.persoFrame !== 'function') return null;
   const layer = document.createElement('canvas'); layer.width = STORY_W; layer.height = MAP_H;
   const lc = layer.getContext('2d');
@@ -77,7 +79,7 @@ function animateStory(canvas, map, title, assets) {
   const frame = (now) => {
     if (stopped) return;
     const theta = 0.6 + (((now - t0) % LOOP_MS) / LOOP_MS) * Math.PI * 2;
-    if (map.persoFrame(lc, STORY_W, MAP_H, theta)) paintStory(c, title, assets, layer);
+    if (map.persoFrame(lc, STORY_W, MAP_H, theta)) paintStory(c, title, assets, layer, stats);
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
@@ -130,14 +132,15 @@ export async function openStory(root, map, info) {
   sheet.addEventListener('pointerdown', (e) => e.stopPropagation());
   sheet.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
   const title = storyTitle(info);
-  const canvas = await composeStory(map, { title });
+  const stats = info?.stats || '';
+  const canvas = await composeStory(map, { title, stats });
   canvas.className = 'map-story-image';
   wait.replaceWith(canvas);
   dl.disabled = false;
   dl.addEventListener('click', () => canvas.toBlob((blob) => { if (blob) download(blob, 'story-deezer.png'); }, 'image/png'));
   // relief (C, D) : la story tourne, et « Boucle vidéo » enregistre un tour complet (fichier local, rien n'est envoyé)
   if (info?.loop && sheet.isConnected) {
-    anim = animateStory(canvas, map, title, await storyAssets());
+    anim = animateStory(canvas, map, title, await storyAssets(), stats);
     if (anim?.format) {
       const vid = document.createElement('button'); vid.type = 'button'; vid.className = 'dz-btn dz-btn--ghost map-story-loop';
       vid.textContent = 'Boucle vidéo';

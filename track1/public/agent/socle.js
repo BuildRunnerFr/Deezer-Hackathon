@@ -17,6 +17,11 @@ const ROUTE_CAMERA = 'B';
 // La file du voyage remplace la file d'attente un instant après la fin du tracé (le son en cours n'est pas coupé net).
 // Le lecteur en grand ne s'ouvre plus : la suite de la démo se joue sur cette page (« c'est qui ? », « Voir la playlist »).
 const QUEUE_DELAY_MS = 1800;
+const FOLLOW_IDLE_MS = 5000;
+const voyageTitle = (plan) => {
+  const stops = plan?.stops ?? [];
+  return stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
+};
 
 const STYLES = ['/brand/kit/fonts.css', '/brand/kit/tokens.css', '/agent/voyage.css', '/agent/socle.css'];
 function loadStyles() {
@@ -80,7 +85,7 @@ export async function mount(root, dz) {
       <p class="voyage-page__said" aria-live="polite"></p>
       <div class="voyage-page__stage">
         <section id="map" class="voyage-page__map" aria-label="Galaxie d'artistes"></section>
-        <aside id="playlist" class="voyage-page__playlist" aria-label="File du voyage"></aside>
+        <aside id="playlist" class="voyage-page__playlist" aria-label="Playlist du voyage"></aside>
       </div>
     </div>`;
   const $ = (sel) => root.querySelector(sel);
@@ -129,12 +134,63 @@ export async function mount(root, dz) {
       }, QUEUE_DELAY_MS);
     },
   };
+  // La liste du voyage : l'aperçu de playlist du socle (dz.ui.playlistPreview), titres révélés au rythme du trait.
+  // Défilement : la liste du socle défile seule ; elle ne suit le dernier titre apparu que si l'auditeur n'a pas
+  // touché à la liste depuis 5 s, et seulement vers le bas, sans jamais le ramener de force.
+  const column = $('#playlist');
+  let lastTouch = -Infinity;
+  const touched = () => { lastTouch = Date.now(); };
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) column.addEventListener(type, touched, { passive: true });
+  let rows = [];
+  let shown = -1;
+  let viewSeq = 0;
+  const reveal = (row) => {
+    if (!row || !row.hidden) return;
+    row.hidden = false;
+    row.classList.add('voyage-in');
+    const box = row.closest('.pl-mini__list');
+    if (!box || Date.now() - lastTouch < FOLLOW_IDLE_MS) return;
+    const below = row.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+    if (below > 0) box.scrollBy({ top: below + 8, behavior: 'smooth' });
+  };
+  const listView = {
+    async start(plan) {
+      const mine = ++viewSeq;
+      shown = -1;
+      rows = [];
+      column.dataset.voyage = 'trace';
+      const items = plan.tracks ?? [];
+      const full = await tracks.all(items);
+      if (mine !== viewSeq) return;
+      const preview = dz.ui.playlistPreview({ title: voyageTitle(plan), tracks: full, numbered: true, badge: (t, i) => items[i]?.stop ?? '' });
+      // Un titre cliqué dans la liste devient la cible de « C'est qui ? » et « Pourquoi ce son ? ».
+      preview.addEventListener('click', (ev) => {
+        const t = items[Number(ev.target.closest?.('.track')?.dataset.index)];
+        if (t) state.lastSelect = { artistId: t.artistId, trackId: t.id, at: Date.now() };
+      }, true);
+      rows = [...preview.querySelectorAll('.track')];
+      rows.forEach((row, i) => { row.hidden = i > shown; });
+      column.replaceChildren(preview);
+      if (column.dataset.voyage === 'done') rows.forEach(reveal);
+    },
+    reveal(i) {
+      shown = Math.max(shown, i);
+      reveal(rows[i]);
+    },
+    done() {
+      shown = Infinity;
+      rows.forEach(reveal);
+      column.dataset.voyage = 'done';
+    },
+  };
+
   const animate = (plan, env) => {
+    root.querySelector('.voyage-page__open')?.remove(); // un nouveau voyage efface le bouton du précédent
     const list = plan?.tracks ?? [];
     tracks.all(list); // les extraits se chargent pendant le tracé
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
-    const run = voyageAnimate(plan, { ...env, camera });
+    const run = voyageAnimate(plan, { ...env, camera, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
     const phrase = lastPhrase;
     run.then((done) => { if (done) offerPlaylist(plan, phrase); });
     return run;
@@ -147,8 +203,7 @@ export async function mount(root, dz) {
     const head = root.querySelector('.voyage-page__head');
     if (typeof api?.create !== 'function' || typeof api?.open !== 'function' || !head) return;
     head.querySelector('.voyage-page__open')?.remove();
-    const stops = plan.stops ?? [];
-    const title = stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
+    const title = voyageTitle(plan);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'voyage-page__open';
@@ -184,7 +239,6 @@ export async function mount(root, dz) {
   window.addEventListener('map:select', onSelect);
 
   function send(text) {
-    root.querySelector('.voyage-page__open')?.remove(); // un nouveau voyage efface le bouton du précédent
     const clean = String(text ?? '').trim();
     if (!clean) return null;
     syncCurrent();

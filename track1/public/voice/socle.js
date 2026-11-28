@@ -10,7 +10,7 @@ const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite v
 // 13 s, trouvé à 0,97). L'arrêt automatique coupe à la première respiration : on redemande alors l'air, 11 s sans arrêt automatique.
 const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000;
 const wavSeconds = (wav) => Math.max(0, ((wav?.size || 0) - 44) / (24000 * 2));
-const DUCKED = 0.08; // volume de la musique pendant un échange avec la voix (0,25 laissait la musique trop présente)
+const DUCKED = 0.15, DUCK_MS = 300, RAISE_MS = 600; // la musique glisse à 15 % en 0,3 s, et remonte en 0,6 s // volume de la musique pendant un échange avec la voix (0,25 laissait la musique trop présente)
 // La musique reste baissée tant qu'une raison tient : la voix écoute ou parle ('voice'), ou un échange avec l'agent est
 // en cours ('agent'). Sans cela, elle remontait à plein volume entre la fin de l'écoute et le début de la réponse.
 const duckReasons = new Set();
@@ -255,18 +255,52 @@ export function setup(dz = window.dz) {
 
   // La musique baisse pendant que la voix écoute, réfléchit ou parle, puis revient à son volume.
   // Par dz.duck quand le socle l'expose (il suit aussi le lecteur complet du SDK), sinon par le volume de l'extrait.
-  let before = null, ducked = false;
+  // Le socle baisse lui aussi la musique à l'ouverture de l'agent et la remet à sa fermeture, et son dz.duck ne compte
+  // pas les demandes : quand l'agent se fermait avant la réponse, la musique revenait à plein volume pendant que la voix
+  // parlait (retour d'Ethan : « le son ne descend pas »). On ne s'appuie donc plus sur lui : tant qu'une raison tient, un
+  // garde ramène le volume à DUCKED dès que quelqu'un le remonte, et on rend à la fin le volume le plus haut qu'on a vu.
+  // dz.audio.volume est recopié par le socle sur le lecteur des morceaux complets.
+  let ducked = false, restore = null, guard = 0, release = 0, fade = 0;
+  // Glisse le volume vers `goal` en `ms` : un effet de baisse, pas une coupure. Rend la main si quelqu'un d'autre a changé le volume.
+  const glide = (goal, ms, then) => {
+    clearInterval(fade);
+    const audio = dz.audio; if (!audio) return then?.();
+    const from = audio.volume, t0 = performance.now();
+    fade = setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      audio.volume = Math.max(0, Math.min(1, from + (goal - from) * k));
+      if (k >= 1) { clearInterval(fade); fade = 0; then?.(); }
+    }, 30);
+  };
+  // Tant qu'on tient : si le volume est remonté par quelqu'un d'autre (le socle qui ferme l'agent), on note ce niveau
+  // comme celui à rendre, et on rebaisse.
+  const enforce = () => {
+    const audio = dz.audio;
+    if (!fade && audio && audio.volume > DUCKED + 0.01) { restore = Math.max(restore ?? 0, audio.volume); audio.volume = DUCKED; }
+  };
+  dz.audio?.addEventListener?.('volumechange', () => { if (guard) enforce(); });
   applyDuck = (busy) => {
     if (busy === ducked) return;
     ducked = busy;
-    if (typeof dz.duck === 'function') {
-      dz.duck(busy, DUCKED);
-      // Le socle a pu baisser avant nous, à un niveau plus haut (0,2 à l'ouverture de l'agent) : on descend jusqu'au nôtre.
-      if (busy && dz.audio && dz.audio.volume > DUCKED) dz.audio.volume = DUCKED;
+    clearTimeout(release);
+    if (busy) {
+      if (guard) return; // déjà baissée : on continue de tenir
+      const audio = dz.audio;
+      restore = audio && audio.volume > DUCKED + 0.01 ? audio.volume : null;
+      guard = setInterval(enforce, 100);
+      if (restore != null) glide(DUCKED, DUCK_MS);
       return;
     }
-    if (busy) { before = dz.audio.volume; dz.audio.volume = Math.min(before, DUCKED); }
-    else if (before !== null) { dz.audio.volume = before; before = null; }
+    // On attend un instant avant de remonter : entre la fin de l'écoute et le début de la réponse, plus rien ne « tient »
+    // pendant quelques dixièmes de seconde, et la musique ne doit pas faire un aller-retour.
+    release = setTimeout(() => {
+      clearInterval(guard); guard = 0;
+      const audio = dz.audio;
+      // Le volume rendu est le plus haut vu : celui d'avant nous, ou celui que le socle a remis entre-temps en fermant l'agent.
+      const back = audio ? Math.max(restore ?? 0, audio.volume > DUCKED + 0.01 ? audio.volume : 0) : 0;
+      restore = null;
+      if (audio && back > audio.volume) glide(back, RAISE_MS);
+    }, 450);
   };
   document.addEventListener('voice:state', (event) => holdMusic('voice', event.detail.state !== 'idle'));
 
