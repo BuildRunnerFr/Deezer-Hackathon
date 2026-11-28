@@ -103,6 +103,8 @@ const DURATIONS = [
 
 const FICHE_RE = /\b(?:c'?\s*est\s+qui|c\s+qui|cest\s+qui|ses\s+qui|qui\s+c'?\s*est|qui\s+est\s+ce|qui\s+est\s+cet?\s+(?:artiste|mec|gars|chanteur|chanteuse|rappeur|rappeuse|groupe)|qui\s+chante|c'?\s*est\s+quoi\s+cet?\s+artiste)\b/;
 const WHY_RE = /\bpourquoi\b/;
+// Mots qui disent un déplacement d'un univers à un autre, pour le repli « de X à Y ».
+const TRAVEL_RE = /\b(?:voyage|trajet|route|chemin|parcours|emmene|emmener|amene|amener|transporte|aller|va|vais|passe|passer|glisse|glisser|transition|playlist|musique|traverse|traverser|balade)\b/;
 
 // Mots qu'on retire en bout de requête (liaisons entre deux marqueurs).
 const TRAILING = new Set([
@@ -192,14 +194,16 @@ export function parse(text) {
     }
   });
 
-  // Repli « un voyage de Paris à la samba », seulement si aucun marqueur n'a servi.
-  if (!out.from && !out.to && !out.via.length && /\b(?:voyage|trajet|route|chemin|parcours)\b/.test(norm)) {
-    const m = norm.match(/\b(?:de|depuis)\s+(\S.*?)\s+(?:a|au|aux|jusqu'a|jusqu'au|vers)\s+(\S.*)$/);
+  // Repli « un voyage de Paris à la samba », « emmène-moi du jazz à la techno », seulement si aucun marqueur n'a servi.
+  if (!out.from && !out.to && !out.via.length && TRAVEL_RE.test(norm)) {
+    const m = norm.match(/\b(?:(?:de|du|des|depuis)\s+|d'\s*)(\S.*?)\s+(?:a|au|aux|jusqu'a|jusqu'au|jusqu'en|vers|en)\s+(\S.*?)(?:[.!?]|$)/);
     if (m) {
       const s1 = m.index + m[0].indexOf(m[1]);
       const s2 = m.index + m[0].lastIndexOf(m[2]);
-      const a = clean(src.slice(map[s1], map[s1 + m[1].length]));
-      const b = clean(src.slice(map[s2], map[s2 + m[2].length]));
+      // Une durée dite dans le segment (« … à la K-pop en 20 minutes ») n'en fait pas partie.
+      const cut = (start, end) => Math.min(end, ...hits.filter((h) => h.role === 'minutes' && h.start > start).map((h) => h.start));
+      const a = clean(src.slice(map[s1], map[cut(s1, s1 + m[1].length)]));
+      const b = clean(src.slice(map[s2], map[cut(s2, s2 + m[2].length)]));
       if (a.query && b.query) {
         out.from = a.query;
         out.to = b.query;
@@ -408,8 +412,8 @@ export function handle(input, context = {}) {
     }
     let end = null;
     const dest = fold(to);
-    if (BRAZIL.has(dest)) {
-      // Vers le Brésil : un détour par la drill UK puis la samba si la phrase n'en donne pas, et l'arrivée sur le son retrouvé.
+    if (BRAZIL.has(dest) && /\bparis\b|rap parisien/.test(fold(from))) {
+      // Le voyage du pitch (Paris → Brésil) : un détour par la drill UK puis la samba si la phrase n'en donne pas, et l'arrivée sur le son retrouvé.
       if (!via.length) via.push(...DETOURS.filter((d) => fold(d) !== dest));
       else if (!dest.endsWith('samba') && !via.some((v) => fold(v).endsWith('samba'))) via.push('samba');
       end = arrival(context);
