@@ -10,17 +10,30 @@
 export const UNDERGROUND_FANS = 5000;
 /** Plancher : en dessous, ce sont surtout des doublons ou des comptes vides. */
 export const UNDERGROUND_MIN_FANS = 1000;
-const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+// nom comparable : sans accents ni ponctuation, « & » lu « and », espaces réduits
+const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
 
 /**
- * Pépites : entre le plancher et le seuil de fans, une par quartier (meilleur classement du titre phare), avec une
- * pochette. Un homonyme d'un artiste dix fois plus suivi est écarté (la carte a deux « Thalia » : 102 et 1,5 million).
+ * Doublon d'un artiste célèbre : un autre nœud porte le même nom, ou un nom qui en est le début (« Duke Ellington »
+ * devant « Duke Ellington & His Famous Orchestra »), avec dix fois plus de fans. La carte a deux « Thalia » (102 et
+ * 1,5 million) et quatre Duke Ellington (de 1 216 à 668 510).
  */
+export function famousTwin(data) {
+  const top = new Map();
+  for (const n of data.nodes) { const k = plain(n.n); if (k) top.set(k, Math.max(top.get(k) || 0, n.f || 0)); }
+  return (n) => {
+    const words = plain(n.n).split(' ');
+    // un préfixe d'un seul mot (« Joe », « Chloe ») ne suffit pas : Joe Turner n'est pas un doublon de Joe
+    for (let k = Math.min(2, words.length); k <= words.length; k++) if ((top.get(words.slice(0, k).join(' ')) || 0) > 10 * (n.f || 0)) return true;
+    return false;
+  };
+}
+
+/** Pépites : entre le plancher et le seuil de fans, sans doublon célèbre, une par quartier (meilleur classement du titre phare), avec une pochette. */
 export function undergroundPicks(data, maxFans = UNDERGROUND_FANS, minFans = UNDERGROUND_MIN_FANS) {
-  const D = data.districts || [], best = new Map(), top = new Map();
-  for (const n of data.nodes) { const k = plain(n.n); top.set(k, Math.max(top.get(k) || 0, n.f || 0)); }
+  const D = data.districts || [], best = new Map(), twin = famousTwin(data);
   data.nodes.forEach((n, i) => {
-    if (!(n.f < maxFans) || !(n.f >= minFans) || !n.c || top.get(plain(n.n)) > 10 * n.f) return;
+    if (!(n.f < maxFans) || !(n.f >= minFans) || !n.c || twin(n)) return;
     let d = null, bd = Infinity;
     for (const q of D) { const dd = (q.x - n.x) ** 2 + (q.y - n.y) ** 2; if (dd < bd) { bd = dd; d = q.name; } }
     const cur = best.get(d);
