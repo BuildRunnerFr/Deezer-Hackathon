@@ -12,7 +12,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import type {Gradium} from './gradium.ts';
+import {tightenPauses, type Gradium} from './gradium.ts';
 import type {Fiche} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 
@@ -30,6 +30,8 @@ export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes:
 
 export type VoiceOptions = {
   gradium?: Gradium; // absent : pas de clé, seules les phrases déjà en cache se jouent
+  /** Rythme de la voix : débit (padding_bonus de Gradium, négatif = plus vif) et pause maximale entre deux phrases, en secondes. */
+  pace?: {paddingBonus?: number; maxPause?: number};
   /** Voix personnalisée du compte Gradium (GRADIUM_VOICE_ID) : elle devient la voix par défaut, sous le nom « maison ». */
   customVoiceId?: string;
   fiches?: {fiche(artistId: string): Promise<Fiche | null>};
@@ -81,9 +83,13 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
   const voices: Record<string, string> = custom ? {maison: custom, ...VOICES} : VOICES;
   const defaultVoice = custom ? 'maison' : DEFAULT_VOICE;
+  const bonus = Number.isFinite(options.pace?.paddingBonus) ? Math.max(-2, Math.min(2, options.pace!.paddingBonus!)) : 0;
+  const maxPause = Number.isFinite(options.pace?.maxPause) ? Math.max(0, Math.min(2, options.pace!.maxPause!)) : 0;
+  // Le rythme fait partie de la clé de cache : une phrase gardée à l'ancien rythme n'est pas resservie.
+  const paceTag = bonus || maxPause ? `|${bonus}|${maxPause}` : '';
 
   async function speech(text: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
-    const key = cacheKey(voiceId, text);
+    const key = cacheKey(voiceId + paceTag, text);
     const file = options.cacheDir ? join(options.cacheDir, `${key}.wav`) : null;
     if (file) {
       try { return {audio: await readFile(file), cached: true}; } catch { /* pas encore dite */ }
@@ -91,7 +97,8 @@ export function createVoice(options: VoiceOptions = {}): Voice {
     if (!options.gradium) throw new HttpError(503, 'voice_not_configured');
     let job = pending.get(key);
     if (!job) {
-      job = options.gradium.tts(normalizeText(text), voiceId).finally(() => pending.delete(key));
+      const raw = bonus ? options.gradium.tts(normalizeText(text), voiceId, bonus) : options.gradium.tts(normalizeText(text), voiceId);
+      job = raw.then(audio => (maxPause ? tightenPauses(audio, maxPause) : audio)).finally(() => pending.delete(key));
       pending.set(key, job);
     }
     const audio = await job;
@@ -204,6 +211,8 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
     customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
+    // Rythme par défaut : un peu plus vif, et jamais plus de 0,28 s de blanc entre deux phrases. VOICE_PADDING_BONUS=0 et VOICE_MAX_PAUSE=0 rendent le rythme d'origine.
+    pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never,
