@@ -367,3 +367,28 @@ test('nom dicté : chiffres en toutes lettres, et un résultat de recherche n\'e
   assert.deepEqual(await fiches.catalog('4346637'), {artistId: '4346637', name: 'MA2X', facts: {fans: 85687, genres: [], topTracks: [{id: 9, title: 'Te quiero'}], related: [{id: 1651095, name: 'RIDSA'}], firstRelease: null, lastRelease: null}});
   assert.equal(await fiches.catalog('5'), null);
 });
+
+test('biographie Deezer : réduite par le modèle, gardée comme fiche, refus si elle est vide', async t => {
+  const kept: string[][] = [];
+  const fiches = {
+    async fiche() {return null;},
+    async remember(artistId: string, name: string, bio20s: string) {kept.push([artistId, name, bio20s]); return {artistId, name, country: null, bio20s, human: true as const, sources: [`https://www.deezer.com/artist/${artistId}`]};},
+  };
+  const brain = {async understand() {return {intent: {intent: 'inconnu' as const}, say: '', model: ''};}, async condense(name: string) {return `${name} est un chanteur de funk de São Paulo.`;}};
+  const bio = '<p>MC Menor JP is a Brazilian funk singer from São Paulo.</p> ' + 'He started young. '.repeat(40);
+  const withBrain = await serve(createVoice({fiches, brain}), t);
+  const ok = await withBrain.json('/api/fiche/286253401/bio', {name: 'MC Menor JP', bio});
+  assert.equal(ok.status, 200);
+  assert.deepEqual(JSON.parse(ok.body.toString()).sources, ['https://www.deezer.com/artist/286253401']);
+  assert.deepEqual(kept[0], ['286253401', 'MC Menor JP', 'MC Menor JP est un chanteur de funk de São Paulo.']);
+  // Sans modèle : le texte de Deezer, sans balises, coupé à la phrase entière.
+  const plain = await serve(createVoice({fiches}), t);
+  await plain.json('/api/fiche/286253401/bio', {name: 'MC Menor JP', bio});
+  assert.ok(kept[1][2].startsWith('MC Menor JP is a Brazilian funk singer') && kept[1][2].length <= BIO_MAX && !kept[1][2].includes('<'));
+  const error = (r: Reply) => [r.status, JSON.parse(r.body.toString()).error];
+  assert.deepEqual(error(await plain.json('/api/fiche/286253401/bio', {name: 'MC Menor JP', bio: 'trop court'})), [400, 'invalid_bio']);
+  assert.deepEqual(error(await plain.json('/api/fiche/286253401/bio', {name: '', bio})), [400, 'invalid_bio']);
+  assert.deepEqual(error(await plain.json('/api/fiche/286253401/bio', {name: 'x', bio}, {origin: 'https://ailleurs.example'})), [403, 'forbidden']);
+  assert.equal((await plain.json('/api/fiche/abc/bio', {name: 'x', bio})).status, 404);
+  assert.equal(kept.length, 2);
+});

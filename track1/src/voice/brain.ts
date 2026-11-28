@@ -213,5 +213,30 @@ export function createBrain(options: BrainOptions) {
     return {intent: {intent: 'inconnu'}, say: '', model};
   }
 
-  return {understand};
+  /**
+   * Réduit une biographie (celle de Deezer, parfois longue ou en anglais) à deux ou trois phrases en français à dire
+   * à voix haute. Le modèle ne garde que ce qui est écrit dans le texte. Rend '' si aucun modèle ne répond.
+   */
+  async function condense(name: string, bio: string): Promise<string> {
+    const text = clean(bio, 6000);
+    if (!text) return '';
+    const prompt = `Voici la biographie de ${clean(name, 80)} publiée par Deezer :\n\n${text}\n\nRésume-la en français, en deux ou trois phrases courtes à dire à voix haute (350 caractères au plus) : qui c'est, d'où il vient, ce qui le caractérise. N'utilise QUE ce qui est écrit ci-dessus, n'ajoute aucun fait, aucun chiffre, aucune date qui n'y figure pas. Pas de liste, pas de guillemets, pas d'introduction.`;
+    for (const model of models) {
+      if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
+      try {
+        const response = await fetcher(`${API}${model}:generateContent`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
+          headers: {'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json'},
+          body: JSON.stringify({contents: [{role: 'user', parts: [{text: prompt}]}], generationConfig: {temperature: 0.2, maxOutputTokens: 300}}),
+        });
+        if (!response.ok) continue;
+        const data: any = await response.json();
+        const out = clean((data?.candidates?.[0]?.content?.parts || []).map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join(' '), 600);
+        if (out) return out;
+      } catch { /* modèle suivant */ }
+    }
+    return '';
+  }
+
+  return {understand, condense};
 }

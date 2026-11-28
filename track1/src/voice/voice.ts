@@ -6,6 +6,7 @@
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
 //   GET  /api/voice/status                   → {configured, brain, voice, voices}
 //   GET  /api/fiche/:artistId                → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
+//   POST /api/fiche/:artistId/bio {name, bio} → fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté), réduite pour la voix
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {createHash} from 'node:crypto';
@@ -13,7 +14,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {tightenPauses, type Gradium} from './gradium.ts';
-import type {Fiche} from '../fiche/fiche.ts';
+import {spokenBio, type Fiche} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 
 const ORIGIN = 'http://localhost:3000';
@@ -34,8 +35,8 @@ export type VoiceOptions = {
   pace?: {paddingBonus?: number; maxPause?: number};
   /** Voix personnalisée du compte Gradium (GRADIUM_VOICE_ID) : elle devient la voix par défaut, sous le nom « maison ». */
   customVoiceId?: string;
-  fiches?: {fiche(artistId: string): Promise<Fiche | null>};
-  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>}; // absent : pas de clé de modèle
+  fiches?: {fiche(artistId: string): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string): Promise<Fiche>};
+  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -153,6 +154,20 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         res.setHeader('Content-Length', String(audio.length));
         res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss');
         return res.end(audio);
+      }
+      const bioMatch = /^\/api\/fiche\/(\d{1,12})\/bio$/.exec(path);
+      if (bioMatch) {
+        if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
+        if (!options.fiches?.remember) throw new HttpError(503, 'fiche_not_configured');
+        let body: any;
+        try { body = JSON.parse((await readBody(req, 4 * LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        const name = typeof body?.name === 'string' ? normalizeText(body.name).slice(0, 120) : '';
+        // La bio de Deezer arrive parfois avec des balises : on ne garde que le texte.
+        const bio = typeof body?.bio === 'string' ? normalizeText(body.bio.replace(/<[^>]*>/g, ' ')) : '';
+        if (!name || bio.length < 40) throw new HttpError(400, 'invalid_bio');
+        // Réduite par le modèle (français, deux ou trois phrases) ; sans modèle, coupée à la phrase entière.
+        const short = (await options.brain?.condense?.(name, bio).catch(() => '')) || '';
+        return send(200, await options.fiches.remember(bioMatch[1], name, spokenBio(short || bio)));
       }
       if (path === '/api/voice/understand') {
         if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
