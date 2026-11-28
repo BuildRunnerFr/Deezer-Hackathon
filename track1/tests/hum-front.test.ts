@@ -30,13 +30,21 @@ test('estimatePitch retrouve un la 220 Hz et ignore le silence', () => {
   assert.ok(Math.abs(A.estimatePitch(sine(440, 16000, 1024), 16000) - 440) < 6);
 });
 
-test('le détecteur coupe après 1,2 s de silence, seulement une fois la voix entendue', () => {
-  const d = A.createSilenceDetector({silenceMs: 1200});
-  for (let t = 0; t < 2000; t += 40) assert.equal(d.push(0.002, 40).stop, false); // silence avant la voix : on attend
-  assert.equal(d.push(0.1, 40).voiced, true);
-  let stop = false, waited = 0;
-  while (!stop && waited < 3000) { waited += 40; stop = d.push(0.002, 40).stop; }
-  assert.ok(stop && waited >= 1200 && waited <= 1240, `${waited}`);
+test('le détecteur ne coupe jamais avant 8 s, puis après 1,5 s de silence', () => {
+  const d = A.createSilenceDetector();
+  for (let t = 0; t < 1000; t += 40) assert.equal(d.push(0.002, 40).stop, false); // silence avant la voix : on attend
+  for (let t = 0; t < 1000; t += 40) d.push(0.1, 40);
+  let stop = false, t = 2000;
+  while (!stop && t < 8000) { t += 40; stop = d.push(0.002, 40).stop; } // long silence à 2 s : pas d'arrêt avant 8 s
+  assert.ok(stop && t >= 8000, `${t}`);
+  const e = A.createSilenceDetector();
+  for (let k = 0; k < 10; k++) e.push(0.002, 40); // calibrage du bruit
+  for (let k = 0; k < 250; k++) e.push(0.1, 40); // 10 s de voix
+  let waited = 0; stop = false;
+  while (!stop && waited < 3000) { waited += 40; stop = e.push(0.002, 40).stop; }
+  assert.ok(waited >= 1500 && waited <= 1540, `${waited}`);
+  assert.deepEqual(A.takeProgress(5000), {ratio: 0.625, label: 'encore 3 s…'});
+  assert.equal(A.takeProgress(9000).label, "tu peux t'arrêter");
 });
 
 test('normalizeResponse trie, filtre et déduit found', () => {
