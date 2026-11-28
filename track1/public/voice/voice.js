@@ -188,14 +188,39 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
 
 function stop() { recording?.stop(); speaking?.cancel(); }
 
+const fromDeezer = (f) => (f?.sources || []).some((url) => url.includes('deezer.com/artist'));
+
+/**
+ * La fiche d'un artiste. Ordre des sources : la biographie écrite par Deezer d'abord (compte connecté), puis Wikidata et
+ * Wikipédia, puis MusicBrainz. Une fiche déjà gardée à partir de Deezer, ou préparée à la main, sort sans rien rappeler.
+ */
 async function fiche(artistId) {
-  const response = await fetch(`/api/fiche/${encodeURIComponent(artistId)}`, { cache: 'no-store' });
-  if (response.ok) return response.json();
-  // Pas de fiche vérifiée, ou source saturée : la biographie écrite par Deezer, si le compte est connecté.
+  const id = encodeURIComponent(artistId);
+  const kept = await fetch(`/api/fiche/${id}?cached=1`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (kept && (fromDeezer(kept) || kept.sources?.length === 0 || kept.prepared)) return kept;
   const viaDeezer = await ficheFromDeezer(artistId).catch(() => null);
   if (viaDeezer) return viaDeezer;
+  if (kept) return kept; // pas de bio chez Deezer (ou pas connecté) : la fiche Wikipédia déjà en cache
+  const response = await fetch(`/api/fiche/${id}`, { cache: 'no-store' });
+  if (response.ok) return response.json();
   if (response.status === 404) return null;
   throw new Error('fiche_failed');
+}
+
+/**
+ * Prépare les fiches et leurs voix pour une liste d'artistes (ceux du voyage, avant la démo) : chaque fiche est cherchée
+ * dans l'ordre des sources, puis sa phrase est générée et gardée, sans être jouée. `onStep(i, total, nom ou null)`.
+ */
+async function prepare(artistIds, onStep) {
+  const done = [];
+  for (let i = 0; i < artistIds.length; i++) {
+    const found = await fiche(artistIds[i]).catch(() => null);
+    if (found) await post('/api/voice/say', JSON.stringify({ text: found.bio20s }), { 'Content-Type': 'application/json' }).catch(() => null);
+    done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
+    onStep?.(i + 1, artistIds.length, found?.name || null);
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return done;
 }
 
 /**
@@ -300,5 +325,5 @@ function mount(zone, { onHeard, keyboard = true } = {}) {
   return { transcript, bar, showSaid(text) { const words = text.split(/\s+/).filter(Boolean); return (index) => show(words, index); } };
 }
 
-export const voice = { say, listen, stop, fiche, openFiche, understand, mount, get state() { return state; } };
+export const voice = { say, listen, stop, fiche, openFiche, prepare, understand, mount, get state() { return state; } };
 window.voice = voice;

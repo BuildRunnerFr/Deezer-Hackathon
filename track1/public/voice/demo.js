@@ -47,6 +47,21 @@ $('fiche-form').addEventListener('submit', async (event) => {
   finally { button.disabled = false; }
 });
 
+$('prepare-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = event.submitter; button.disabled = true;
+  try {
+    const plan = await (await fetch('/plan/api/plan?from=Paris&via=drill%20UK&to=S%C3%A3o%20Paulo', { cache: 'no-store' })).json();
+    const ids = [...new Set((plan.tracks || []).map((t) => t.artistId))];
+    if (!ids.length) { status.textContent = 'Le voyage est vide : la carte est-elle générée sur ce poste ?'; return; }
+    const done = await voice.prepare(ids, (i, total, name) => { status.textContent = `Préparation ${i}/${total} : ${name || 'sans fiche'}`; });
+    const count = (source) => done.filter((d) => d.source === source).length;
+    const missing = done.filter((d) => !d.source).length;
+    status.textContent = `Voyage prêt : ${count('Deezer')} fiches Deezer, ${count('Wikipédia')} fiches Wikipédia, ${missing} sans fiche.`;
+  } catch { status.textContent = 'La préparation a échoué. Le serveur tourne-t-il ?'; }
+  finally { button.disabled = false; }
+});
+
 document.addEventListener('fiche:open', (event) => {
   const { fiche } = event.detail;
   $('fiche-country').textContent = fiche.country || '';

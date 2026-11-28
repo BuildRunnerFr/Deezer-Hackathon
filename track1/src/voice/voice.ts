@@ -5,7 +5,8 @@
 //   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
 //   GET  /api/voice/status                   → {configured, brain, voice, voices}
-//   GET  /api/fiche/:artistId                → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
+//   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
+//        (cached=1 : seulement une fiche déjà gardée, sans interroger Wikidata ; sert à donner la priorité à la bio Deezer)
 //   POST /api/fiche/:artistId/bio {name, bio} → fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté), réduite pour la voix
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
@@ -35,7 +36,7 @@ export type VoiceOptions = {
   pace?: {paddingBonus?: number; maxPause?: number};
   /** Voix personnalisée du compte Gradium (GRADIUM_VOICE_ID) : elle devient la voix par défaut, sous le nom « maison ». */
   customVoiceId?: string;
-  fiches?: {fiche(artistId: string): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string): Promise<Fiche>};
+  fiches?: {fiche(artistId: string, options?: {cachedOnly?: boolean}): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string): Promise<Fiche>};
   brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
@@ -130,7 +131,8 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         const match = /^\/api\/fiche\/(\d{1,12})$/.exec(path);
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
-          const fiche = await options.fiches.fiche(match[1]);
+          const cachedOnly = new URL(req.url || '/', ORIGIN).searchParams.get('cached') === '1';
+          const fiche = await options.fiches.fiche(match[1], cachedOnly ? {cachedOnly: true} : undefined);
           return fiche ? send(200, fiche) : send(404, {error: 'not_verified'});
         }
         return send(404, {error: 'not_found'});
