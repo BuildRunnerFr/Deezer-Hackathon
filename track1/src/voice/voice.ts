@@ -199,11 +199,18 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
           const cachedOnly = new URL(req.url || '/', ORIGIN).searchParams.get('cached') === '1';
-          const fiche = await options.fiches.fiche(match[1], cachedOnly ? {cachedOnly: true} : undefined);
+          const wantsCatalog = new URL(req.url || '/', ORIGIN).searchParams.get('catalog') === '1' && Boolean(options.fiches.catalog);
+          let fiche: Fiche | null = null, failure: unknown = null;
+          // Wikipédia ou MusicBrainz saturés (toute la salle partage la même adresse) : avec catalog=1, on ne rend pas une
+          // erreur, on dit ce que le catalogue Deezer montre. Sans lui, l'erreur remonte comme avant.
+          try { fiche = await options.fiches.fiche(match[1], cachedOnly ? {cachedOnly: true} : undefined); }
+          catch (error) { if (!wantsCatalog) throw error; failure = error; log('fiche : sources saturées, repli sur le catalogue', error); }
           if (fiche) return send(200, fiche);
           // catalog=1 : pas de fiche vérifiée, mais l'artiste est au catalogue : on rend ce que Deezer en montre (style, fans, titres, proches).
-          const known = new URL(req.url || '/', ORIGIN).searchParams.get('catalog') === '1' && options.fiches.catalog ? await options.fiches.catalog(match[1]).catch(() => null) : null;
-          return known ? send(200, catalogFiche(known)) : send(404, {error: 'not_verified'});
+          const known = wantsCatalog ? await options.fiches.catalog!(match[1]).catch(() => null) : null;
+          if (known) return send(200, catalogFiche(known));
+          if (failure) throw failure;
+          return send(404, {error: 'not_verified'});
         }
         return send(404, {error: 'not_found'});
       }
