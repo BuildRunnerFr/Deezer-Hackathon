@@ -256,3 +256,34 @@ test('avec une caméra, les titres entrent au rythme du trait (distance entre é
   assert.ok(gaps[1] > gaps[0] * 5); // le long saut prend plus de temps
   assert.ok(gaps[2] >= 100); // deux étoiles au même endroit : un écart minimal, pas zéro
 });
+
+test('un trajet de la grammaire dont une étape est absente de la carte passe au modèle ; sans réponse de la carte, la grammaire reste', async () => {
+  const { understand } = await import('../public/agent/agent.js');
+  const calls = [];
+  const fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).startsWith('/plan/api/known')) return { ok: true, json: async () => ({ known: [false, true] }) };
+    return { ok: true, json: async () => ({ intent: { intent: 'plan', from: 'Rap français', to: 'Rap UK', via: [], avoid: [] } }) };
+  };
+  const r = await understand('Je pars de chez moi et je finis à Londres', {}, { demo: false, fetch, voice: null });
+  assert.equal(r.source, 'claude');
+  assert.equal(r.intent.from, 'Rap français');
+  assert.ok(calls[0].includes('q=chez%20moi'), calls[0]);
+  const silent = await understand('Je pars de Paris et je finis à Londres', {}, { demo: false, fetch: () => new Promise(() => {}), knownTimeoutMs: 30, voice: null, claude: false });
+  assert.equal(silent.source, 'local');
+});
+
+test('« c\'est qui ? » sans artiste choisi vise le dernier underground du trajet', async () => {
+  const { handle } = await import('../public/agent/agent.js');
+  const lastPlan = { at: 1, plan: { tracks: [{ id: 1, artistId: 10 }, { id: 2, artistId: 20, underground: true }, { id: 3, artistId: 30, underground: true }, { id: 4, artistId: 40 }] } };
+  const r = handle({ intent: { intent: 'fiche' } }, { lastPlan, now: 2 });
+  assert.equal(r.calls.find((c) => c.tool === 'fiche').args.artistId, 30);
+});
+
+test('une durée en tête de phrase n\'avale pas le départ', async () => {
+  const { parse } = await import('../public/agent/agent.js');
+  const i = parse('Une demi-heure de musique, de Paris à Londres');
+  assert.equal(i.from, 'Paris');
+  assert.equal(i.to, 'Londres');
+  assert.equal(i.minutes, 30);
+});

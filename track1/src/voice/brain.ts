@@ -42,6 +42,8 @@ export type BrainOptions = {
   places?: Place[];
   /** Les zones que la carte de ce poste connaît (genres et quartiers) : la table des humeurs ne propose que celles-là. */
   zones?: string[];
+  /** La zone de la carte où se trouve un artiste (son quartier), ou null : sert à déduire les styles aimés des artistes favoris. */
+  zoneOfArtist?: (name: string) => string | null;
   now?: () => Date;
   log?: (message: string, error?: unknown) => void;
 };
@@ -69,12 +71,12 @@ Choisis UN outil quand la demande s'y prête. Sinon réponds en une phrase.
 Règles :
 - "trajet" : dès qu'il veut une playlist, un voyage, aller d'un endroit ou d'un style à un autre. Traduis chaque LIEU en STYLE MUSICAL emblématique de ce lieu, en t'appuyant sur ses goûts quand ils sont donnés (ex. Paris + goûts rap → "rap parisien" ; Londres → "drill UK" ; Rio, São Paulo ou Brésil → "samba" ; Lagos → "afrobeats" ; Kingston → "reggae"). Garde un style ou un artiste tel quel s'il en nomme un. Vocabulaire que la carte connaît bien : rap parisien, rap français, drill UK, grime, samba, bossa nova, années 80, deep house. Ne mets jamais un nom de ville dans from, via ou to.
 - Une humeur, une émotion, une activité ou un moment de la journée (« j'ai le moral à zéro », « un truc pour courir », « pour ce soir ») est aussi un "trajet" : traduis-la en zone de la carte avec la table des humeurs plus bas.
-- "fiche_courante" : il demande qui est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ("c'est qui ?").
-- "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question précise sur l'artiste en cours (son style, son pays, ses titres, à qui il ressemble). Tu recevras ses faits, puis tu répondras.
+- "fiche_courante" : il demande seulement QUI est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ni poser de question précise (« c'est qui ? », « c'est qui lui ? », et même mal transcrit : « c'est quoi cet article »).
+- "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question PRÉCISE sur l'artiste en cours (d'où il vient, son style, ses titres, à qui il ressemble, depuis quand il chante) : pour l'artiste en cours, laisse "artiste" vide. Tu recevras ses faits, puis tu répondras.
 - "pourquoi_ce_titre" : il demande pourquoi ce titre ou cet artiste est dans sa playlist (« pourquoi tu m'as mis ça ? »).
 - "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
 - "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
-- Ne confonds pas : "pourquoi_ce_titre" répond à POURQUOI un titre est là ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre"
+- Ne confonds pas : "pourquoi_ce_titre" répond seulement à POURQUOI un titre est là ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre", et « c'est quel style ça ? » est une "question_artiste" sur l'artiste en cours.
 
 Dans "question_artiste", recopie le nom EXACTEMENT comme il a été dit, mot pour mot, même s'il te semble bizarre ou mal transcrit (« ma deux x » reste « ma deux x ») : ne le corrige pas et ne le remplace jamais par un artiste plus connu. C'est la recherche du catalogue qui retrouve le bon artiste.
 
@@ -98,11 +100,11 @@ const TOOLS = [{
         required: ['from', 'to'],
       },
     },
-    {name: 'fiche_courante', description: "Lit la fiche de l'artiste en cours d'écoute ou sélectionné sur la carte.", parameters: {type: 'object', properties: {}}},
+    {name: 'fiche_courante', description: "Présente l'artiste en cours d'écoute ou sélectionné sur la carte (qui c'est), quand aucune question précise n'est posée.", parameters: {type: 'object', properties: {}}},
     {
       name: 'question_artiste',
       description: "Récupère les faits vérifiés sur un artiste (bio, pays, genres, fans, titres phares, artistes proches) pour répondre à une question.",
-      parameters: {type: 'object', properties: {artiste: {type: 'string', description: "Nom de l'artiste, ou vide pour l'artiste en cours"}}},
+      parameters: {type: 'object', properties: {artiste: {type: 'string', description: "Nom de l'artiste recopié mot pour mot tel qu'il a été dit, ou vide pour l'artiste en cours"}}},
     },
     {name: 'pourquoi_ce_titre', description: 'Explique pourquoi le titre en cours est dans la playlist.', parameters: {type: 'object', properties: {}}},
     {name: 'ouvrir', description: "Ouvre une page de l'application, sans rien calculer.", parameters: {type: 'object', properties: {page: {type: 'string', enum: ['galaxie', 'voyage', 'soiree', 'jeu', 'accueil']}}, required: ['page']}},
@@ -144,6 +146,9 @@ export function createBrain(options: BrainOptions) {
   const models = options.models?.length ? options.models : DEFAULT_MODELS;
   const log = options.log || (() => {});
   const zones = options.zones || [];
+  // Villes et pays de la table lieu → styles, pour reconnaître qu'une phrase nomme un lieu.
+  const placeNames = (options.places || []).flatMap(p => [p.city, p.country]).map(n => fold(clean(n, 40))).filter(n => n.length >= 3);
+  const namesPlace = (sentence: string) => placeNames.some(name => new RegExp(`\\b${name.replace(/[^a-z0-9 ]/g, '')}\\b`).test(sentence));
   const system = SYSTEM + placesGuide(options.places) + moodsGuide(zones);
 
   /** Un tour de conversation avec le premier modèle qui répond. */
@@ -177,9 +182,17 @@ export function createBrain(options: BrainOptions) {
   async function understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
     const text = clean(input.text, LIMITS.textLength);
     if (!text) return {intent: {intent: 'inconnu'}, say: '', model: ''};
-    const hour = (options.now?.() ?? new Date()).getHours();
-    const contents: any[] = [{role: 'user', parts: [{text: `${describe(text, input.tastes, input.context)}\nHeure locale : ${hour} h, c'est ${momentOf(hour).label}.`}]}];
+    // Un compte Deezer connecté donne des artistes favoris, pas des styles : on les déduit de la carte (le quartier de
+    // chaque artiste), du plus fréquent au moins fréquent. C'est ce qui personnalise les humeurs et les voyages.
     const liked = list(input.tastes?.genres, 12);
+    if (!liked.length && options.zoneOfArtist) {
+      const count = new Map<string, number>();
+      for (const artist of list(input.tastes?.artists, LIMITS.tastes)) { const zone = options.zoneOfArtist(artist); if (zone) count.set(zone, (count.get(zone) || 0) + 1); }
+      liked.push(...[...count].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([zone]) => zone));
+    }
+    const tastes: Tastes | undefined = liked.length ? {...input.tastes, genres: liked} : input.tastes;
+    const hour = (options.now?.() ?? new Date()).getHours();
+    const contents: any[] = [{role: 'user', parts: [{text: `${describe(text, tastes, input.context)}\nHeure locale : ${hour} h, c'est ${momentOf(hour).label}.`}]}];
     const spokeOfMood = findMoods(text).length > 0;
     let asked: {artistId: string | null; artist: string | null; verified: boolean} | null = null;
     let index = 0, model = '';
@@ -189,7 +202,9 @@ export function createBrain(options: BrainOptions) {
       try { reply = await generate(contents, index); }
       catch (error) {
         // Aucun modèle ne répond : une phrase d'humeur se traduit quand même, avec la table seule.
-        const plan = round === 0 ? moodPlan(text, liked, zones) : null;
+        // Pas de secours pour une demande qui n'est visiblement pas une playlist (« ouvre la soirée », « c'est qui… »).
+        const other = /\b(?:ouvre|ouvrir|montre|affiche|c est qui|qui est|c est quoi|pourquoi)\b/.test(fold(text));
+        const plan = round === 0 && !other ? moodPlan(text, liked, zones) : null;
         if (!plan) throw error;
         log('cerveau : modèle muet, humeur traduite par la table', error);
         return {intent: {intent: 'plan', from: plan.from, via: [], to: plan.to, avoid: [], mood: true}, say: '', model: 'table'};
@@ -210,15 +225,27 @@ export function createBrain(options: BrainOptions) {
         const start = translate(clean(args.from, 80) || null, liked, zones);
         const end = translate(clean(args.to, 80) || null, liked, zones, start.zone || '');
         const table = spokeOfMood ? moodPlan(text, liked, zones) : null;
-        // Deux humeurs dans la phrase (« du moral à zéro à quelque chose de tonique ») : la table donne le départ et
-        // l'arrivée, sauf si le modèle a repris un style que l'auditeur a vraiment prononcé (« du jazz à la bossa »).
-        const sentence = fold(text), twoMoods = findMoods(text).length >= 2;
-        const keep = (term: string | null) => Boolean(term) && !(twoMoods && table && !sentence.includes(fold(term!)));
-        const from = (keep(start.zone) ? start.zone : table?.from) || start.zone || null, to = (keep(end.zone) ? end.zone : table?.to) || end.zone || null;
+        // Phrase qui ne parle QUE d'humeur, des deux côtés (« du moral à zéro à quelque chose de tonique ») : le modèle
+        // répond parfois par les goûts de l'auditeur au lieu des humeurs. La table décide alors, mais seulement si aucun
+        // des deux styles rendus n'a été prononcé et si la phrase ne nomme aucun lieu connu (une ville traduite en style,
+        // « Londres » → drill UK, n'est jamais prononcée telle quelle : elle doit rester).
+        const sentence = fold(text);
+        const spoken = (term: string | null) => Boolean(term) && sentence.includes(fold(term!));
+        const pureMood = Boolean(table) && findMoods(text).length >= 2 && !spoken(start.zone) && !spoken(end.zone) && !namesPlace(sentence);
+        const fromTable = pureMood || !start.zone, toTable = pureMood || !end.zone;
+        const from = (fromTable ? table?.from : null) || start.zone || null;
+        let to = (toTable ? table?.to : null) || end.zone || null;
+        // Départ et arrivée identiques : on garde ce que le modèle avait donné pour l'arrivée s'il diffère.
+        if (from && to && fold(from) === fold(to) && end.zone && fold(end.zone) !== fold(from)) to = end.zone;
+        // `mood` ne marque que les trajets où la table a vraiment servi : un mot banal (« ce soir ») ne détourne pas un voyage.
+        // Est aussi une demande d'humeur la phrase qui en parle sans nommer ni style ni lieu (« un truc pour courir ») :
+        // le modèle a choisi lui-même les deux styles, à partir de l'humeur.
+        const moodDriven = spokeOfMood && !spoken(start.zone) && !spoken(end.zone) && !namesPlace(sentence);
+        const usedTable = moodDriven || start.changed || end.changed || (fromTable && Boolean(table?.from)) || (toTable && Boolean(table?.to));
         return {
           intent: {
             intent: 'plan', from, via: list(args.via).map(v => translate(v, liked, zones).zone || v), to, avoid: list(args.avoid),
-            ...(Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? {minutes} : {}), ...(spokeOfMood || start.changed || end.changed ? {mood: true as const} : {}),
+            ...(Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? {minutes} : {}), ...(usedTable ? {mood: true as const} : {}),
           },
           say: '', model,
         };

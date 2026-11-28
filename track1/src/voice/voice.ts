@@ -3,6 +3,8 @@
 //
 //   POST /api/voice/say      {text, voice?}  → audio/wav   (chaque phrase est gardée sur disque : rejouable sans réseau)
 //   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
+//   POST /api/voice/live → {id} ; POST /api/voice/live/:id (PCM 16 bits mono 24 kHz) → {text, quiet} ; POST /api/voice/live/:id/end → {text, words}
+//        (transcription en direct : le texte est prêt 0,3 s après la fin de la phrase, au lieu de 2,5 à 4,5 s)
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
 //   GET  /api/voice/status                   → {configured, brain, voice, voices}
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
@@ -12,11 +14,11 @@
 //   POST /api/fiche/:artistId/bio {name, bio, facts?} → fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté), réduite pour la voix
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {tightenPauses, type Gradium} from './gradium.ts';
+import {forSpeech, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 
@@ -30,6 +32,8 @@ export const VOICES: Record<string, string> = {
   apolline: '6oIkS98REoVZ1dEw',
 };
 export const DEFAULT_VOICE = 'clemence';
+/** Écoute en direct : 3 sessions au plus (limite de l'offre gratuite de Gradium), 3 s pour ouvrir, 45 s de vie, 512 Ko par envoi (10 s de son). */
+export const LIVE = {sessions: 3, openMs: 3000, lifeMs: 45_000, chunkBytes: 512 * 1024};
 export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes: 16 * 1024};
 
 export type VoiceOptions = {
@@ -83,6 +87,8 @@ async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
 export function createVoice(options: VoiceOptions = {}): Voice {
   const root = options.root || fileURLToPath(new URL('../../', import.meta.url));
   const log = options.log || (() => {});
+  // Écoutes en direct ouvertes : identifiant tiré au hasard → session Gradium et son minuteur d'abandon.
+  const live = new Map<string, {session: LiveAsr; timer: ReturnType<typeof setTimeout>}>();
   const pending = new Map<string, Promise<Buffer>>(); // une même phrase demandée deux fois ne coûte qu'un appel
   // Un identifiant de voix Gradium fait 16 caractères alphanumériques ; autre chose est ignoré.
   const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
@@ -93,7 +99,60 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   // Le rythme fait partie de la clé de cache : une phrase gardée à l'ancien rythme n'est pas resservie.
   const paceTag = bonus || maxPause ? `|${bonus}|${maxPause}` : '';
 
-  async function speech(text: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
+  /**
+   * Dit une phrase neuve au fil de l'eau : chaque morceau reçu de Gradium part aussitôt vers la page, silences déjà
+   * raccourcis, puis le tout est gardé en cache tel qu'il a été entendu. Rend `false` sans rien envoyer quand le chemin
+   * habituel s'applique (phrase déjà en cache ou en cours de synthèse, pas de synthèse au fil de l'eau).
+   */
+  async function sayStream(shown: string, voiceId: string, res: ServerResponse): Promise<boolean> {
+    if (!options.gradium?.ttsStream) return false;
+    const text = normalizeText(forSpeech(normalizeText(shown)));
+    const key = cacheKey(voiceId + paceTag, text);
+    const file = options.cacheDir ? join(options.cacheDir, `${key}.wav`) : null;
+    if (pending.has(key)) return false;
+    if (file) { try { await readFile(file); return false; } catch { /* pas encore dite */ } }
+    let finish!: (audio: Buffer) => void, fail!: (error: unknown) => void;
+    const job = new Promise<Buffer>((resolve, reject) => { finish = resolve; fail = reject; });
+    job.catch(() => {}); // une demande parallèle de la même phrase attend ce résultat ; seule, l'erreur ne doit pas rester sans suite
+    pending.set(key, job);
+    try {
+      const stream = await (bonus ? options.gradium.ttsStream(text, voiceId, bonus) : options.gradium.ttsStream(text, voiceId));
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('X-Voice-Cache', 'miss');
+      res.setHeader('X-Voice-Stream', '1');
+      const tightener = createTightener(maxPause);
+      let size = 0;
+      for await (const chunk of stream) {
+        size += chunk.length;
+        if (size > LIMITS.audioBytes * 3) throw new Error('upstream_too_large');
+        const out = tightener.push(Buffer.from(chunk));
+        // La page a pu fermer la connexion (phrase coupée) : on continue de lire pour garder la phrase en cache.
+        if (out.length && !res.destroyed && !res.writableEnded) res.write(out);
+      }
+      const audio = tightener.file();
+      if (!audio) throw new Error('tts_invalid_audio');
+      if (file) {
+        try { await mkdir(options.cacheDir!, {recursive: true}); await writeFile(file, audio); } catch (error) { log('cache voix non écrit', error); }
+      }
+      finish(audio);
+      if (!res.writableEnded) res.end();
+    } catch (error) {
+      fail(error);
+      if (!res.headersSent) throw error; // rien n'est parti : l'erreur habituelle est rendue
+      log("voix au fil de l'eau interrompue", error);
+      res.destroy(); // le son était en route : on coupe, la page le voit comme une lecture ratée
+    } finally { pending.delete(key); }
+    return true;
+  }
+
+  async function speech(shown: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
+    // La clé de cache est bâtie sur le texte DIT (après forSpeech), pas sur le texte affiché :
+    // - un texte que forSpeech ne change pas (presque toutes les phrases) garde exactement sa clé d'avant : les voix déjà
+    //   gardées pour la démo restent servies, sans nouvel appel ;
+    // - un texte qu'il change reçoit une nouvelle clé : l'ancien fichier, mal prononcé, n'est plus resservi ;
+    // - deux textes qui se disent pareil (« MA2X » et « Ma deux X ») partagent le même fichier.
+    const text = normalizeText(forSpeech(normalizeText(shown)));
     const key = cacheKey(voiceId + paceTag, text);
     const file = options.cacheDir ? join(options.cacheDir, `${key}.wav`) : null;
     if (file) {
@@ -156,6 +215,9 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         const voiceName = body.voice === undefined ? defaultVoice : body.voice;
         const voiceId = typeof voiceName === 'string' && Object.hasOwn(voices, voiceName) ? voices[voiceName] : '';
         if (!voiceId) throw new HttpError(400, 'invalid_voice');
+        // Phrase neuve : le son part vers la page à mesure que Gradium le produit (la voix commence en moins d'une seconde
+        // au lieu d'attendre la phrase entière, 5 à 7 s). Phrase déjà dite : le fichier gardé, d'un bloc.
+        if (await sayStream(text, voiceId, res)) return;
         const {audio, cached} = await speech(text, voiceId);
         res.statusCode = 200;
         res.setHeader('Content-Type', 'audio/wav');
@@ -206,6 +268,31 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         }
         catch (error) { log('cerveau : aucun modèle ne répond', error); throw new HttpError(503, 'brain_unavailable'); } // l'appelant garde son analyse locale
       }
+      // Transcription en direct, en trois temps : ouvrir, envoyer le son par petits morceaux pendant qu'on parle, conclure.
+      if (path === '/api/voice/live') {
+        if (!options.gradium?.asrLive) throw new HttpError(503, 'live_unavailable');
+        if (live.size >= LIVE.sessions) throw new HttpError(429, 'too_many_live');
+        const session = options.gradium.asrLive('fr');
+        const opened = await Promise.race([session.ready.then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), LIVE.openMs))]);
+        if (!opened) { session.close(); throw new HttpError(502, 'live_failed'); }
+        const id = randomBytes(12).toString('hex');
+        // Une écoute abandonnée (page fermée) se referme seule : Gradium limite le nombre d'écoutes ouvertes en même temps.
+        const timer = setTimeout(() => { session.close(); live.delete(id); }, LIVE.lifeMs);
+        live.set(id, {session, timer});
+        return send(200, {id});
+      }
+      const liveMatch = /^\/api\/voice\/live\/([a-f0-9]{24})(\/end)?$/.exec(path);
+      if (liveMatch) {
+        const entry = live.get(liveMatch[1]);
+        if (!entry) throw new HttpError(404, 'live_unknown');
+        if (liveMatch[2]) {
+          clearTimeout(entry.timer); live.delete(liveMatch[1]);
+          return send(200, await entry.session.finish());
+        }
+        if (!type.startsWith('application/octet-stream')) throw new HttpError(415, 'unsupported_content_type');
+        entry.session.send(await readBody(req, LIVE.chunkBytes)); // PCM 16 bits mono à 24 kHz
+        return send(200, entry.session.state());
+      }
       if (path === '/api/voice/listen') {
         if (!type.startsWith('audio/wav')) throw new HttpError(415, 'unsupported_content_type');
         if (!options.gradium) throw new HttpError(503, 'voice_not_configured');
@@ -251,10 +338,14 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   try { const table = JSON.parse(await readFile(join(data, 'styles', 'styles-par-pays.json'), 'utf8')); if (Array.isArray(table?.places)) places = table.places; } catch { /* pas de table sur ce poste */ }
   // Les zones que la carte de ce poste connaît (genres et quartiers) : la table des humeurs ne propose que celles-là.
   let zones: string[] = [];
+  // Le quartier de chaque artiste de la carte, par nom : sert à déduire les styles aimés des artistes favoris d'un compte.
+  const artistZones = new Map<string, string>();
+  const foldName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   try {
     const map = JSON.parse(await readFile(join(data, 'map', 'map.json'), 'utf8'));
     const names = [...(Array.isArray(map?.genres) ? map.genres : []), ...(Array.isArray(map?.districts) ? map.districts.map((d: any) => d?.name) : [])];
     zones = [...new Set(names.filter((n: unknown): n is string => typeof n === 'string' && n.length > 0 && n.length <= 60))].slice(0, 300);
+    for (const node of Array.isArray(map?.nodes) ? map.nodes : []) if (typeof node?.n === 'string' && typeof node?.s === 'string') artistZones.set(foldName(node.n), node.s);
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
@@ -263,7 +354,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
     brain: gemini ? createBrain({
-      apiKey: gemini, models, log, places: places as never, zones,
+      apiKey: gemini, models, log, places: places as never, zones, zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
       ficheById: async id => (await fiches.fiche(id)) || fiches.catalog(id),
       lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? (await fiches.fiche(id)) || fiches.catalog(id) : null; },
