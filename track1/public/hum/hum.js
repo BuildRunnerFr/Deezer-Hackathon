@@ -259,7 +259,14 @@ function mountUi(mount, panelHost, dz) {
     nowText.append(nowTitle, nowSub);
     now.append(play, nowText);
     const src = el('div', 'hum-source'); // « Morceau complet » ou « Extrait 30 s », et la connexion à Deezer si besoin
-    big.append(cover, name, row, now, src);
+    big.append(cover, name, row, now);
+    // action principale de la carte : aller voir l'artiste sur la galaxie (la musique continue)
+    if ((dz?.navigate || window.map?.flyTo) && top.artistId) {
+      const go = el('button', 'dz-btn hum-galaxie', 'Voir dans la galaxie'); go.type = 'button';
+      go.addEventListener('click', () => flyToOnGalaxy(dz, top.artistId));
+      big.append(go);
+    }
+    big.append(src); // mention discrète sous l'action : source de la lecture, connexion si besoin
     view.player = { play, playBeat, nowTitle, nowSub, top, beat: null, src };
     play.addEventListener('click', () => {
       if (current?.c === top && current.ctl) { current.ctl.toggle(); syncPlay(); } else emit({ type: 'pick', candidate: top });
@@ -280,11 +287,6 @@ function mountUi(mount, panelHost, dz) {
     const actions = el('div', 'hum-actions');
     const no = el('button', 'hum-lien', 'Pas ça'); no.type = 'button';
     no.addEventListener('click', () => emit({ type: 'reject', candidate: order[0], all: order.slice() }));
-    if (dz?.navigate && top.artistId) { // dans la réplique Deezer : aller voir l'artiste sur la galaxie, la musique continue
-      const go = el('button', 'dz-btn dz-btn--ghost hum-galaxie', 'Voir sur la galaxie'); go.type = 'button';
-      go.addEventListener('click', () => flyToOnGalaxy(dz, order[0].artistId));
-      actions.append(go);
-    }
     const precise = el('button', 'dz-btn dz-btn--ghost hum-preciser', 'Préciser'); precise.type = 'button';
     precise.addEventListener('click', () => emit({ type: 'refine', all: order.slice() }));
     actions.append(precise, no);
@@ -299,18 +301,23 @@ function mountUi(mount, panelHost, dz) {
     const p = view.player; if (!p?.src) return;
     const playingTop = current?.c === p.top && current.ctl;
     p.src.replaceChildren();
+    const needLogin = fullStatus?.reason === 'login' && fullStatus.configured;
+    const line = el('p', 'dz-caption hum-source__ligne');
     if (playingTop && current.ctl.source !== 'none') {
       const full = current.ctl.source === 'full' || current.ctl.source === 'player';
-      p.src.append(el('span', `dz-caption hum-source__tag${full ? ' is-full' : ''}`, full ? 'Morceau complet' : 'Extrait 30 s'));
-      if (current.ctl.startMs) p.src.append(el('span', 'dz-caption', `depuis ${formatPosition(current.ctl.startMs)}`));
+      line.append(full ? 'Morceau complet' : 'Extrait 30 s');
+      if (current.ctl.startMs) line.append(` · depuis ${formatPosition(current.ctl.startMs)}`);
     }
-    if (fullStatus?.reason === 'login' && fullStatus.configured) {
-      // connexion OAuth par la route du kit (POST /login avec le jeton anti-CSRF) ; le retour se fait sur l'accueil du kit
+    if (needLogin) {
+      // texte discret, jamais un bouton : connexion OAuth par la route du kit (POST /login avec le jeton anti-CSRF)
       const form = el('form', 'hum-connexion'); form.method = 'post'; form.action = '/login';
       const csrf = el('input'); csrf.type = 'hidden'; csrf.name = 'csrf'; csrf.value = fullStatus.csrf;
-      const go = el('button', 'hum-lien', 'Se connecter à Deezer'); go.type = 'submit';
-      form.append(csrf, go); p.src.append(form);
+      const go = el('button', 'hum-connexion__lien', 'se connecter pour le morceau complet'); go.type = 'submit';
+      form.append(csrf, go);
+      if (line.childNodes.length) line.append(' · ');
+      line.append(form);
     }
+    if (line.childNodes.length) p.src.append(line);
   }
 
   function syncPlay() {
@@ -363,6 +370,7 @@ function mountUi(mount, panelHost, dz) {
 
 // Galaxie (lot carte) : on change de page, puis on vole vers l'artiste dès que window.map est monté.
 function flyToOnGalaxy(dz, artistId) {
+  if (!dz?.navigate) { try { window.map?.flyTo?.(artistId); } catch (e) { console.warn('map.flyTo', e); } return; }
   dz.navigate('#/galaxie');
   const t0 = Date.now();
   const tick = () => {
