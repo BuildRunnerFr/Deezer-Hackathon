@@ -12,6 +12,6 @@
 
   {"n": 5, "nom": "jeu", "lots": ["jeu #8"], "etat": "fige", "actions": [{"goto": "/socle/?demo=1#/blind-test"}, {"click": "[data-tile=\"jeu\"]"}, {"attendre": ".pick"}, {"click": ".pick[data-track=\"3045191821\"]"}, {"attendre": "#note"}, {"fill": {"selector": "#note", "texte": "Mes potes de São Paulo, c’est le son du voyage"}}, {"click": "#send-note"}, {"attendre": "[data-testid=playlist] li[data-entry]"}, {"pause": 1200}]},
 
-  {"n": 6, "nom": "story", "lots": ["story, ensemble à la fin"], "etat": "vide", "actions": [{"goto": "/"}]}
+  {"n": 6, "nom": "story", "lots": ["carte #6"], "etat": "vrai", "actions": [{"goto": "/socle/#/galaxie?reveal=286253401"}, {"attendre": ".map-story.is-shown", "timeout": 20000}, {"click": ".map-story"}, {"attendre": ".map-story-image", "timeout": 15000}, {"pause": 2000}]}
  ]
 }

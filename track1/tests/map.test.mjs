@@ -492,3 +492,22 @@ test('page d’essai : le voyage figé ne porte que des ids d’artistes', async
   for (const s of trip.stops) assert.ok(trip.artistIds.includes(s.artistId));
   assert.ok(!/"[xy]"\s*:/.test(JSON.stringify(trip)), 'aucune coordonnée figée');
 });
+
+test('story : la ligne de titre vient du titre donné, sinon des genres du trajet, sinon de l’étoile', async () => {
+  const { storyTitle } = await import('../public/map/core.js');
+  assert.equal(storyTitle({ title: 'Mon voyage : Paris → São Paulo', from: 'Rap', to: 'Latino' }), 'Mon voyage : Paris → São Paulo');
+  assert.equal(storyTitle({ from: 'Rap', to: 'Latino' }), 'Mon voyage : Rap → Latino');
+  assert.equal(storyTitle({ from: 'Jazz', to: 'Jazz' }), 'Mon voyage en Jazz');
+  assert.equal(storyTitle({ artist: 'MC Menor JP' }), 'Mon son du moment : MC Menor JP');
+  assert.equal(storyTitle({}), 'Ma galaxie musicale');
+});
+
+test('story : le titre tient sur deux lignes au plus, la dernière finie par « … »', async () => {
+  const { wrapText } = await import('../public/map/core.js');
+  const m = (t) => t.length * 10;
+  assert.deepEqual(wrapText(m, 'Mon voyage : Rap → Latino', 1000), ['Mon voyage : Rap → Latino']);
+  assert.deepEqual(wrapText(m, 'aaaa bbbb cccc', 90), ['aaaa bbbb', 'cccc']);
+  const out = wrapText(m, 'aaaa bbbb cccc dddd eeee', 90, 2);
+  assert.equal(out.length, 2);
+  assert.ok(out[1].endsWith('…') && m(out[1]) <= 90);
+});

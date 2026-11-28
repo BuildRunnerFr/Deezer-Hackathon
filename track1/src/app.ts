@@ -99,7 +99,7 @@ async function streamMedia(url: string, range: string, res: ServerResponse, vali
   if (!validMedia(url, range)) throw new HttpError(400, 'invalid_media');
   const upstream = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30_000), headers: range ? {Range: range} : {}});
   const type = upstream.headers.get('content-type')?.split(';')[0] || '';
-  if (![200, 206].includes(upstream.status) || !upstream.body || !['audio/mpeg', 'audio/mp3', 'application/octet-stream'].includes(type)) throw new Error('media_failed');
+  if (![200, 206].includes(upstream.status) || !upstream.body || !['audio/mpeg', 'audio/mp3', 'application/octet-stream'].includes(type)) throw new Error(`media_failed (CDN ${upstream.status}, ${type || 'sans type'})`);
   const length = Number(upstream.headers.get('content-length'));
   if (length > MEDIA_MAX) throw new Error('media_too_large');
   if (!valid()) throw new HttpError(401, 'login_required');
@@ -108,14 +108,20 @@ async function streamMedia(url: string, range: string, res: ServerResponse, vali
   const contentRange = upstream.headers.get('content-range');
   if (contentRange && /^bytes \d+-\d+\/\d+$/.test(contentRange)) res.setHeader('content-range', contentRange);
   if (Number.isInteger(length) && length > 0) res.setHeader('content-length', String(length));
-  let size = 0;
+  let size = 0, gone = false;
+  // Le lecteur abandonne souvent une demande en cours (saut dans le titre, titre suivant) : on arrête alors de lire le CDN.
+  const stop = () => { gone = true; };
+  res.once('close', stop);
   try {
     for await (const chunk of upstream.body) {
       size += chunk.length;
-      if (size > MEDIA_MAX || !valid()) break; // trop gros, ou session fermée en cours de route : on coupe
-      if (!res.write(chunk)) await new Promise<void>(resolve => res.once('drain', resolve));
+      if (gone || size > MEDIA_MAX || !valid()) break; // navigateur parti, trop gros, ou session fermée : on coupe
+      if (!res.write(chunk)) await new Promise<void>(resolve => { const done = () => { res.off('drain', done); res.off('close', done); resolve(); }; res.once('drain', done); res.once('close', done); });
     }
-  } finally { res.end(); }
+  } catch (error) {
+    // Les en-têtes sont déjà partis : on ne peut plus répondre par une erreur, on ferme simplement la réponse.
+    console.error('relais audio interrompu :', error instanceof Error ? error.name : 'erreur');
+  } finally { res.off('close', stop); if (!res.writableEnded) res.end(); }
 }
 
 export function createApp(options: Options) {
@@ -251,7 +257,11 @@ export function createApp(options: Options) {
         if (!validMedia(body.url, body.range ?? '')) throw new HttpError(400, 'invalid_media');
         // Sans transport injecté (tests), le son est transmis au fil de l'eau : la lecture démarre dès les premiers octets,
         // au lieu d'attendre que le serveur ait téléchargé tout le morceau.
-        if (!options.mediaTransport) return await streamMedia(body.url, body.range || '', res, () => session!.valid);
+        if (!options.mediaTransport) {
+          // Un refus avant le premier octet est journalisé (sans l'adresse signée) : c'est ce qui fait retomber le lecteur sur l'extrait de 30 s.
+          try { return await streamMedia(body.url, body.range || '', res, () => session!.valid); }
+          catch (error) { console.error('relais audio refusé :', error instanceof Error ? error.message : 'erreur', '· plage', body.range || 'entière'); throw error; }
+        }
         const media = await options.mediaTransport(body.url, body.range || '');
         if (!session.valid) throw new HttpError(401, 'login_required');
         res.statusCode = media.status;

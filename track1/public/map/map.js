@@ -94,6 +94,9 @@ export function createMap(container, options = {}) {
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button'; homeBtn.className = 'dz-btn dz-btn--ghost map-home'; homeBtn.textContent = 'Vue d’ensemble';
   homeBtn.title = 'Vue d’ensemble (Échap)';
+  // story (étape 6) : visible après un trajet dessiné ou une étoile née
+  const storyBtn = document.createElement('button');
+  storyBtn.type = 'button'; storyBtn.className = 'dz-btn map-story'; storyBtn.textContent = 'Partager en story';
   // indice d'usage, effacé au premier geste
   const hint = document.createElement('div');
   hint.className = 'map-hint';
@@ -106,9 +109,9 @@ export function createMap(container, options = {}) {
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button'; retryBtn.className = 'dz-btn map-status__retry'; retryBtn.textContent = 'Réessayer';
   status.append(statusText, retryBtn);
-  root.append(canvas, tip, homeBtn, hint, status, live);
+  root.append(canvas, tip, homeBtn, storyBtn, hint, status, live);
   // tant que map-ui.css n'est pas arrivé, ces commandes restent masquées (sinon elles s'affichent puis s'effacent en fondu)
-  const uiParts = [homeBtn, hint, status];
+  const uiParts = [homeBtn, storyBtn, hint, status];
   const uiReady = () => { for (const el of uiParts) el.hidden = false; };
   if (uiLink.sheet) uiReady();
   else { for (const el of uiParts) el.hidden = true; uiLink.addEventListener('load', uiReady, { once: true }); uiLink.addEventListener('error', uiReady, { once: true }); }
@@ -255,6 +258,7 @@ export function createMap(container, options = {}) {
     let away = false;
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
+    storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star));
     hint.classList.toggle('is-shown', visible && !hintGone);
   }
   function dismissHint() { if (!hintGone) { hintGone = true; updateUi(); } }
@@ -683,6 +687,19 @@ export function createMap(container, options = {}) {
   }
   root.addEventListener('keydown', onKey);
   homeBtn.addEventListener('click', () => { dismissHint(); goOverview(); canvas.focus({ preventScroll: true }); });
+  storyBtn.addEventListener('click', () => { dismissHint(); openStoryNow(); });
+  /** Infos de la ligne de titre de la story : titre du trajet, ou genres de départ et d'arrivée, ou artiste de l'étoile. */
+  function storyInfo() {
+    const R = scene.route, gname = (i) => data.genres?.[data.nodes[i].g] || '';
+    if (R && R.idxs?.length) return { title: R.title, from: gname(R.idxs[0]), to: gname(R.idxs[R.idxs.length - 1]) };
+    if (scene.star) return { artist: data.nodes[scene.star.idx].n };
+    return {};
+  }
+  async function openStoryNow(info) {
+    if (!(await loading)) return null;
+    const mod = await import('./story.js');
+    return mod.openStory(root, api, { ...storyInfo(), ...(info || {}) });
+  }
 
   // ---------- coutures ----------
   function startFlight(target, duration) {
@@ -731,7 +748,7 @@ export function createMap(container, options = {}) {
     const begin = (dur, follow = false) => {
       const now = performance.now();
       scene.ghost = ghost && prev ? { pts: prev.pts, a: animate ? 0 : 1, start: now } : null;
-      scene.route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow };
+      scene.route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
       refreshSets(); invalidate();
       return animate ? new Promise((resolve) => { routeState = { resolve }; }) : Promise.resolve(true);
     };
@@ -1051,6 +1068,8 @@ export function createMap(container, options = {}) {
     get revealing() { return Boolean(scene.reveal); },
     stats: () => ({ ...stats.summary(), covers: renderer ? renderer.placements.length : 0, small: renderer ? renderer.smallPlacements.length : 0, prepMs, firstMs }),
     camera, setCamera, whenIdle, benchmark,
+    /** Ouvre l'aperçu de la story (étape 6) ; info.title remplace la ligne de titre. */
+    story: (info) => openStoryNow(info),
     /** Bornes de la galaxie en coordonnées monde (banc). */
     bounds: () => (data ? { ...data.bounds } : null),
     get canvas() { return canvas; },
