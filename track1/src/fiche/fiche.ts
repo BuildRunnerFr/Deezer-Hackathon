@@ -73,7 +73,6 @@ export function sameName(a: string, b: string): boolean {
 
 const roundDown = (n: number) => { const unit = 10 ** Math.max(0, String(Math.floor(n)).length - 2); return Math.floor(n / unit) * unit; };
 const spaced = (n: number) => String(n).replace(/\B(?=(\d{3})+$)/g, ' ');
-const eitherOr = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} ou ${names.at(-1)}` : names[0]);
 /**
  * Ce qu'on peut dire à voix haute d'un artiste connu du seul catalogue : son style, son audience, ses titres, ses
  * voisins. Phrases bâties sur les chiffres de Deezer, sans modèle de langage : rien n'est inventé, et rien n'est dit
@@ -85,11 +84,10 @@ export function spokenCatalog(found: Catalog): string {
   const genre = f.genres[0]?.toLowerCase().replace(/\s*\/\s*/g, ' et ');
   const fans = f.fans != null && f.fans >= 100 ? `plus de ${spaced(roundDown(f.fans))} fans` : '';
   parts.push(genre ? `${found.name} est classé en ${genre} sur Deezer${fans ? `, avec ${fans}` : ''}.` : `${found.name} est sur Deezer${fans ? `, avec ${fans}` : ''}.`);
+  // Deux phrases, pas plus (demande d'Ethan : court à l'oreille). Les artistes proches sont affichés dans la fiche, qui
+  // porte aussi la mention « Catalogue Deezer, pas de biographie vérifiée » : inutile de les dire.
   const titles = f.topTracks.slice(0, 2).map(t => t.title);
-  if (titles.length) parts.push(titles.length > 1 ? `Ses titres les plus écoutés : ${titles[0]} et ${titles[1]}.` : `Son titre le plus écouté : ${titles[0]}.`);
-  const near = f.related.slice(0, 2).map(a => a.name);
-  if (near.length) parts.push(`Si tu aimes ${eitherOr(near)}, ça devrait te parler.`);
-  parts.push("Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
+  if (titles.length) parts.push(titles.length > 1 ? `Titres phares : ${titles[0]} et ${titles[1]}.` : `Titre phare : ${titles[0]}.`);
   return parts.join(' ');
 }
 /** Borne des chiffres venus du navigateur (lus par GraphQL avec le compte connecté) : types, tailles et nombres d'éléments. */

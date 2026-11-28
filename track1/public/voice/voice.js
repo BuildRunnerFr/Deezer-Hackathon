@@ -228,7 +228,7 @@ async function prepare(artistIds, onStep) {
   const done = [];
   for (let i = 0; i < artistIds.length; i++) {
     const found = await fiche(artistIds[i]).catch(() => null);
-    if (found) await post('/api/voice/say', JSON.stringify({ text: found.bio20s }), { 'Content-Type': 'application/json' }).catch(() => null);
+    if (found) await post('/api/voice/say', JSON.stringify({ text: shortBio(found.bio20s) }), { 'Content-Type': 'application/json' }).catch(() => null);
     done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (found.catalog ? 'Catalogue' : fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
     onStep?.(i + 1, artistIds.length, found?.name || null);
     await new Promise((r) => setTimeout(r, 400));
@@ -282,11 +282,26 @@ export function factsFromGraphql(reply) {
   };
 }
 
+/**
+ * Ce que la voix dit d'une fiche : les premières phrases entières qui tiennent en `max` caractères (une dizaine de
+ * secondes), au moins la première. Le texte complet reste affiché dans la fiche. Demande d'Ethan : plus court à l'oreille.
+ */
+export function shortBio(text, max = 200) {
+  const sentences = String(text || '').replace(/\s+/g, ' ').trim().match(/[^.!?…]+[.!?…]+(?=\s|$)|[^.!?…]+$/g) || [];
+  let out = '';
+  for (const sentence of sentences) {
+    const next = out ? `${out} ${sentence.trim()}` : sentence.trim();
+    if (out && next.length > max) break;
+    out = next;
+  }
+  return out;
+}
+
 async function openFiche(artistId, { why } = {}) {
   const found = await fiche(artistId);
   if (!found) return null;
   emit('fiche:open', { fiche: found, why: why || null });
-  try { await say(why ? `${found.bio20s} ${why}` : found.bio20s); }
+  try { await say(why ? `${shortBio(found.bio20s)} ${why}` : shortBio(found.bio20s)); }
   finally { emit('fiche:close', { artistId: String(artistId) }); }
   return found;
 }
