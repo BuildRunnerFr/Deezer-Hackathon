@@ -129,11 +129,12 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     return top.length > 1 ? `Égalité entre ${names(top.map((p) => p.name))}.` : `${top[0].name} gagne.`;
   }
 
-  // Le présentateur écrit sa propre phrase (décision de Nicolas, 28 nov.) : elle s'affiche et entre dans la playlist.
+  // Le présentateur écrit librement ce que le son lui évoque (décision de Nicolas, 28 nov.) : pas de tuile à toucher.
+  // Les tuiles sont les devinettes des potes ; la bonne réponse du tour vient du scénario figé de la démo (content.js).
   function finishAnswer() {
-    if (ui.answer == null || game.state.phase !== 'answer') return;
+    if (game.state.phase !== 'answer') return;
     const text = (ui.text || '').trim().slice(0, T.noteMaxChars);
-    game.reveal(me().id, ui.answer, text ? { kind: 'text', text, ms: speechMs(text) } : null);
+    game.reveal(me().id, game.state.prompt.bot.answer, text ? { kind: 'text', text, ms: speechMs(text) } : null);
   }
 
   // La note passe avant le titre (maquette 5).
@@ -184,7 +185,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     const revealed = s.phase === 'reveal' || s.phase === 'end';
     return `<div class="tiles">${s.prompt.choices.map((c, k) => {
       const by = [...s.guesses].filter(([, g]) => g === k).map(([id]) => byId(id));
-      const mine = s.guesses.get(me().id) === k || (s.chooser === me().id && ui.answer === k && !revealed);
+      const mine = s.guesses.get(me().id) === k;
       const state = revealed ? (k === s.answer ? 'is-answer' : 'is-out') : mine ? 'is-mine' : '';
       return `<button class="tile tile--${TILES[k % TILES.length]} ${state}" data-choice="${k}" ${interactive ? '' : 'disabled'}>
         ${stickers(k + s.round, TILES[k % TILES.length])}
@@ -236,11 +237,11 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
       if (!iChoose) {
         return `${head}${question}${tilesHtml(false)}<p class="status quote">${avatar(chooser, 'sm')} ${ui.speaking ? esc(ui.speaking) : `${esc(chooser.name)} raconte…`}</p>`;
       }
-      return `${head}${question}${tilesHtml(true)}
-        <form class="answer ${ui.answer == null ? 'is-locked' : ''}" id="note-form" autocomplete="off">
+      return `${head}${question}${tilesHtml(false)}
+        <form class="answer" id="note-form" autocomplete="off">
           <label class="sr-only" for="note">Ce que ce son t’évoque</label>
-          <input id="note" class="field answer__field" maxlength="${T.noteMaxChars}" placeholder="${ui.answer == null ? 'Touche d’abord la bonne tuile' : 'Écris ce que ce son t’évoque'}" value="${esc(ui.text || '')}">
-          <button id="send-note" class="dz-btn" type="submit" ${ui.answer == null ? 'disabled' : ''}>Valider</button>
+          <input id="note" class="field answer__field" maxlength="${T.noteMaxChars}" placeholder="Écris ce que ce son t’évoque" value="${esc(ui.text || '')}">
+          <button id="send-note" class="dz-btn" type="submit">Valider</button>
         </div>`;
     }
     const won = [...s.guesses].filter(([, g]) => g === s.answer).map(([id]) => id);
@@ -300,7 +301,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     else if (b.classList.contains('play-entry')) playEntry(game.state.playlist[Number(b.dataset.entry)]);
     else if (b.dataset.choice != null) {
       const k = Number(b.dataset.choice);
-      if (game.state.phase === 'guess') { game.guess(me().id, k); afterGuess(); } else { ui.answer = k; render(); }
+      if (game.state.phase === 'guess') { game.guess(me().id, k); afterGuess(); }
     }
   });
   root.addEventListener('input', (e) => { if (e.target.id === 'note') ui.text = e.target.value; });

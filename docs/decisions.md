@@ -34,4 +34,4 @@ Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la quest
 - Le fond de la soirée (#7) est le creuset de l'alchimie (maquette 6), pas la carte.
 
 ## 28 nov., soir : le présentateur écrit sa phrase
-Décision de Nicolas (lot jeu, #8) : dans « Que t'évoque ce son ? », le présentateur écrit librement ce que le son lui évoque, au clavier, au lieu d'un souvenir enregistré au micro. Il touche la bonne tuile pour les points, sa phrase s'affiche à la révélation et entre dans la playlist de la soirée.
+Décision de Nicolas (lot jeu, #8) : dans « Que t'évoque ce son ? », le présentateur écrit librement ce que le son lui évoque, au clavier, au lieu d'un souvenir enregistré au micro. Il ne touche aucune tuile : les tuiles sont les devinettes des potes, et la bonne réponse du tour vient du scénario figé de la démo. Sa phrase s'affiche à la révélation et entre dans la playlist de la soirée.
