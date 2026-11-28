@@ -171,13 +171,15 @@ export function createFiches(options: FicheOptions = {}) {
   }
 
   /** La fiche d'un artiste Deezer, ou `null` si son identité n'est pas vérifiable (ni Wikidata, ni MusicBrainz). */
-  async function fiche(artistId: string): Promise<Fiche | null> {
+  async function fiche(artistId: string, {cachedOnly = false}: {cachedOnly?: boolean} = {}): Promise<Fiche | null> {
     if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
     if (memory.has(artistId)) return memory.get(artistId)!;
     const file = options.cacheDir ? join(options.cacheDir, `${artistId}.json`) : null;
     if (file) {
       try { const cached = JSON.parse(await readFile(file, 'utf8')); memory.set(artistId, cached); return cached; } catch { /* pas en cache */ }
     }
+    // `cachedOnly` : seulement ce qu'on a déjà (préparée, mémoire, disque), sans interroger Wikidata ni MusicBrainz.
+    if (cachedOnly && !prepared[artistId]) return null;
     // Une fiche préparée ne demande aucune vérification en ligne ; les faits Deezer s'y ajoutent si le réseau répond.
     const found = prepared[artistId] ? {...prepared[artistId]} : (await fromWikidata(artistId)) || (await fromMusicBrainz(artistId));
     if (found) { const facts = await deezerFacts(artistId).catch(() => null); if (facts) found.facts = facts; }
