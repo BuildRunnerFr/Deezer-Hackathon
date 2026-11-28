@@ -65,6 +65,7 @@ export type AlchemyInput = {
   words: TunedWord[];
   deezerMix?: number[]; // trackMix de tous les ingrédients, envoyé par la page
   size?: number;
+  base?: Track[]; // la playlist enrichie : ses titres sortent du vivier, chaque titre du mélange s'insère après son plus proche
 };
 
 export type AlchemyDeps = {
@@ -129,7 +130,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
   async function buildPool(input: AlchemyInput) {
     const ingredients = input.seeds.map((s) => s.track);
     const minus = input.minus.map((s) => s.track);
-    const excludedIds = new Set([...ingredients, ...minus].map((t) => t.id));
+    const excludedIds = new Set([...ingredients, ...minus, ...(input.base ?? [])].map((t) => t.id));
     const excludedArtists = new Set([...ingredients, ...minus].map((t) => t.artist.id));
     // Deezer a parfois deux fiches pour un même artiste (« MC Menor JP » : 286253401 et 114234722) : le nom compte aussi.
     const excludedNames = new Set([...ingredients, ...minus].map((t) => normalize(t.artist.name)));
@@ -176,7 +177,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     let listening: Listening | null = null;
     if (space) {
       const left = budgetMs - (now() - start);
-      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat()], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
+      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat(), ...(input.base ?? [])], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
       const wordVectors = new Map<string, number[]>();
       for (const d of wordIds) {
         const v = await space.word(d).catch(() => null);
@@ -198,7 +199,8 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     tuning.applied = applied;
 
     const ear = (inp: AlchemyInput) => byEar(vectored, l!, inp, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight);
-    const items = applied ? ear(input) : byOrder(kept, origin, groups, size);
+    const chosen = applied ? ear(input) : byOrder(kept, origin, groups, size);
+    const items = l && input.base?.length ? placeAfter(chosen, input.base, l) : chosen;
     // Un mot « a fait bouger » le mélange si, sans lui, la sélection serait autre, et qu'au moins un titre entré grâce
     // à lui penche vers lui (score z au-dessus de levelOne). Sinon la phrase le dit, sans prétendre.
     const moved = new Set<string>();
@@ -223,6 +225,19 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
   }
 
   return {run, warm};
+}
+
+/** Chaque titre du mélange s'insère après le titre de la playlist de base le plus proche à l'écoute (cosinus centré). */
+export function placeAfter(items: AlchemyItem[], base: Track[], l: Pick<Listening, 'vector'>): AlchemyItem[] {
+  const baseVectors = base.map((t, j) => [j, l.vector(t.id)] as const).filter((x): x is readonly [number, number[]] => x[1] !== undefined);
+  if (!baseVectors.length) return items;
+  return items.map((it) => {
+    const v = l.vector(it.track.id);
+    if (!v) return it;
+    let best = baseVectors[0][0], score = -Infinity;
+    for (const [j, b] of baseVectors) { const s = dot(v, b); if (s > score) { score = s; best = j; } }
+    return {...it, after: best};
+  });
 }
 
 /**
