@@ -1,0 +1,12 @@
+/* Polices Deezer, servies depuis brand/polices/ (relevées sur deezerbrand.com).
+   Rôles : Deezer Condensed 800 pour les titres, Deezer Normal 500/700 pour l'interface,
+   NaN Metrify pour les légendes et les petits boutons. */
+@font-face { font-family: "Deezer Condensed"; font-weight: 700; font-display: swap; src: url("../polices/deezer/DeezerCondensed-700.ttf") format("truetype"); }
+@font-face { font-family: "Deezer Condensed"; font-weight: 800; font-display: swap; src: url("../polices/deezer/DeezerCondensed-800.ttf") format("truetype"); }
+@font-face { font-family: "Deezer Normal"; font-weight: 400; font-display: swap; src: url("../polices/deezer/DeezerNormal-400.ttf") format("truetype"); }
+@font-face { font-family: "Deezer Normal"; font-weight: 500; font-display: swap; src: url("../polices/deezer/DeezerNormal-500.ttf") format("truetype"); }
+@font-face { font-family: "Deezer Normal"; font-weight: 700; font-display: swap; src: url("../polices/deezer/DeezerNormal-700.ttf") format("truetype"); }
+@font-face { font-family: "Deezer Normal"; font-weight: 800; font-display: swap; src: url("../polices/deezer/DeezerNormal-800.ttf") format("truetype"); }
+@font-face { font-family: "Deezer Narrow"; font-weight: 500; font-display: swap; src: url("../polices/deezer/DeezerNarrow-500.ttf") format("truetype"); }
+@font-face { font-family: "Deezer Narrow"; font-weight: 700; font-display: swap; src: url("../polices/deezer/DeezerNarrow-700.ttf") format("truetype"); }
+@font-face { font-family: "NaN Metrify"; font-weight: 500; font-display: swap; src: url("../polices/NaNMetrifyANarrow-Med.ttf") format("truetype"); }
