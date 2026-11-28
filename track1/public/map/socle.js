@@ -255,13 +255,13 @@ export async function mount(root, dz) {
       .then(async ({ mountEssaiPerso }) => { await map.ready; if (gone) return; persoOff = (await mountEssaiPerso(map, { parent: box, kind: params.get('perso') })).unmount; })
       .catch((e) => console.warn('carte : essai de la galaxie personnelle indisponible', e));
   }
-  // filtres (Underground, Mes artistes) : sur la carte ordinaire et dans « Ma galaxie » (?moi=1), voir filtres.js.
+  // filtres (Pépites, Mes artistes) : sur la carte ordinaire et dans « Ma galaxie » (?moi=1), voir filtres.js.
   // Dans « Ma galaxie », un filtre montre toute la galaxie (le relief personnel couvrirait les pochettes retenues).
   let filtresOff = null;
   if (!params.get('perso') && !essai && !replay) {
     const onPick = (key) => { if (moi && key !== 'tous' && map.perso) return setMoi(false); };
     map.ready.then((ok) => (ok && !gone ? import('./filtres.js') : null))
-      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick, variant: params.get('filtres') })).unmount; })
+      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick })).unmount; })
       .catch((e) => console.warn('carte : filtres indisponibles', e));
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
