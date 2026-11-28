@@ -53,38 +53,9 @@ span.side-pl__cover.fx-mosaic { border-radius: 6px; }
 .fx-new .side-pl__item { animation: fx-flash 1.6s ease-out; }
 @keyframes fx-flash { 0%, 30% { background: rgba(162,56,255,.35); } 100% { background: transparent; } }
 
-/* ===================== Son trouvé : le grand moment (fx.reveal) =====================
-   Tout le visuel est ici, pour le refaire d'après une capture sans toucher au JS.
-   Structure : .fx-reveal > .fx-reveal__veil + .fx-reveal__box > kicker, stage (canvas du beat + pochette), texte, ligne « en lecture ».
-   La pochette reçoit --lvl (0 à 1, niveau des graves de l'extrait) à chaque image. */
-.fx-reveal { position: fixed; z-index: 80; display: grid; place-items: center; cursor: pointer; --cover: min(340px, 38vh); }
-.fx-reveal__veil { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 55% at 50% 47%, rgba(162,56,255,.30), rgba(0,0,0,.94) 70%), #000; }
-.fx-reveal__box { position: relative; display: flex; flex-direction: column; align-items: center; width: min(1040px, 94%); }
-.fx-reveal__kicker, .fx-reveal__text, .fx-reveal__live { position: relative; } /* peints au-dessus du halo de la pochette */
-.fx-reveal__kicker { font: 800 clamp(40px, 5.6vh, 60px)/1.05 var(--font-head); color: #fff; text-align: center; margin-bottom: 26px; transform-origin: 50% 100%; }
-.fx-reveal__stage { position: relative; width: 100%; height: var(--cover); display: grid; place-items: center; }
-.fx-reveal__beat { position: absolute; inset: 0; width: 100%; height: 100%; }
-.fx-reveal__cover { position: relative; width: var(--cover); height: var(--cover); --lvl: 0; transform: scale(calc(1 + var(--lvl) * .035)); }
-.fx-reveal__cover img { width: 100%; height: 100%; border-radius: 18px; object-fit: cover; box-shadow: 0 0 0 4px #A238FF, 0 30px 90px rgba(162,56,255,calc(.35 + var(--lvl) * .4)); }
-.fx-reveal__cover.is-landed::after { content: ""; position: absolute; inset: -4px; border-radius: 22px; border: 3px solid #D09AFF; animation: fx-ring 900ms cubic-bezier(.2,.9,.3,1) forwards; pointer-events: none; }
-@keyframes fx-ring { from { transform: scale(1); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
-.fx-reveal__text { display: grid; justify-items: center; margin-top: 26px; text-align: center; }
-.fx-reveal__text strong { font: 800 clamp(34px, 4.6vh, 48px)/1.05 var(--font-head); color: #fff; max-width: 900px; transform-origin: 50% 100%; }
-.fx-reveal__text span { margin-top: 6px; font-size: 20px; font-weight: 550; color: #D09AFF; }
-.fx-reveal__live { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 8px 16px; border-radius: 999px; background: rgba(255,255,255,.08); color: #fff; font-size: 14px; font-weight: 600; }
-.fx-eq { display: inline-flex; align-items: center; gap: 3px; height: 18px; }
-.fx-eq i { width: 4px; height: 18px; border-radius: 4px; background: #A238FF; transform: scaleY(.3); transform-origin: center; }
-.fx-reveal__bar { width: 120px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; }
-.fx-reveal__bar i { display: block; height: 100%; background: #fff; transform: scaleX(0); transform-origin: left; }
-
-/* L'étoile qui reste un instant là où la pochette s'est posée (la carte dessine la sienne) */
-.fx-star { position: fixed; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 7px rgba(208,154,255,.55), 0 0 36px 16px rgba(162,56,255,.9), 0 0 120px 50px rgba(162,56,255,.45); }
-
 @media (max-width: 700px) {
   .fx-banner { left: 50%; min-width: 0; width: calc(100vw - 32px); }
-  .fx-reveal { --cover: min(240px, 60vw); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fx-reveal__cover { transform: none; }
-  .fx-reveal__cover.is-landed::after, .fx-new .side-pl__item { animation: none; }
+  .fx-new .side-pl__item { animation: none; }
 }

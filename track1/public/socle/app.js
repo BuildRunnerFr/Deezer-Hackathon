@@ -7,6 +7,7 @@ import { initMenu, openMenu, menuApi, close as closeMenu } from './js/menu.js';
 import { agentApi, initAgent } from './js/agent.js';
 import { fxApi, initFx, queued as fxQueued } from './js/fx.js';
 import { initMeter } from './js/meter.js';
+import { initFound } from './js/found.js';
 import { initFullPlayer, openQueue, closeQueue, toggleQueue, queueOpen } from './js/fullplayer.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -363,6 +364,8 @@ window.dz = Object.freeze({
   play: (track, list, index, opts) => P.play(track, list, index, opts),
   /** Va à `ms` millisecondes dans le titre en cours. */
   seek: (ms) => P.seek(ms),
+  /** Position du titre en cours, en millisecondes (morceau complet du SDK ou extrait). */
+  position: () => Math.round(P.position() * 1000),
   /** Baisse (true) ou remet (false) la musique, SDK ou extrait. level : volume pendant la baisse (0.25). */
   duck: (on, level) => P.duck(on, level),
   /** { full, connected, canLogin, reason } : morceau complet (SDK) ou extrait de 30 s. Événement « source ». */
@@ -397,6 +400,7 @@ window.dz = Object.freeze({
 hydrateIcons(document);
 initMeter(P.player.audio, P.isPlaying);
 initFx(window.dz);
+initFound(window.dz);
 initMenu();
 initFullPlayer();
 (async () => {

@@ -2,20 +2,18 @@
 // Vanilla JS + Web Animations API, styles dans fx.css (rien en ligne : CSP du kit). prefers-reduced-motion respecté :
 // les vols deviennent des fondus courts, rien ne rebondit.
 //
-// Le moment fort, « Son trouvé » (fx.reveal), est un composant à part (calque .fx-reveal) : pochette au centre,
-// titre, artiste, et le beat qui suit l'extrait en cours (meter.js). L'agent s'en sert après un fredonnement ;
-// tout son visuel est dans le bloc « Son trouvé » de fx.css, pour le refaire d'après une capture sans toucher au JS.
+// Le moment fort, « Son trouvé » (fx.reveal), est la fiche E de js/found.js (styles dans found.css).
 
 import * as P from './player.js';
 import { bands, wire, level as meterLevel, live as meterLive } from './meter.js';
+import { showFound } from './found.js';
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
 const list = (t) => (Array.isArray(t) ? t : t ? [t] : []).map(P.normalizeTrack).filter(Boolean);
 export const coverOf = (t, size = 500) => { const n = P.normalizeTrack(t); return n ? P.trackCover(n, size) : ''; };
-const EASE_OUT = 'cubic-bezier(.2,.9,.3,1)', EASE_POP = 'cubic-bezier(.2,.9,.25,1.18)', EASE_FLY = 'cubic-bezier(.55,0,.25,1)';
+const EASE_OUT = 'cubic-bezier(.2,.9,.3,1)', EASE_FLY = 'cubic-bezier(.55,0,.25,1)';
 
 let dzRef = null;
 
@@ -36,16 +34,6 @@ const center = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
 function contentRect() {
   const m = document.getElementById('main');
   return m ? m.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight - 81 };
-}
-/** La partie visible d'un élément dans la zone de contenu (sous la barre du haut) ; la zone entière s'il est petit. */
-function visibleRect(sel) {
-  const c = contentRect(), bar = document.querySelector('.topbar')?.getBoundingClientRect();
-  const top = Math.max(c.top, bar ? bar.bottom : c.top), area = { left: c.left, top, width: c.width, height: c.top + c.height - top };
-  const r = rectOf(sel);
-  if (!r) return area;
-  const l = Math.max(r.left, area.left), t = Math.max(r.top, area.top);
-  const w = Math.min(r.left + r.width, area.left + area.width) - l, h = Math.min(r.top + r.height, area.top + area.height) - t;
-  return w > area.width * 0.5 && h > area.height * 0.6 ? { left: l, top: t, width: w, height: h } : area;
 }
 function layer() {
   let l = document.getElementById('fx-layer');
@@ -320,170 +308,17 @@ function addSidebarEntry({ id, title, covers, href, tracks }) {
   return li;
 }
 
-// ---------------------------------------------------------------- Son trouvé : le grand moment
-let current = null; // { skip } du « Son trouvé » à l'écran
-
+// ---------------------------------------------------------------- Son trouvé : la fiche E
 /**
- * « Son trouvé » : la pochette au centre de l'écran, le titre, l'artiste et le beat qui suit l'extrait qui joue.
- * Puis la pochette rétrécit et vole vers sa destination.
- * opts :
- *   from    élément ou rectangle d'où part la pochette (une carte candidate) ; sinon elle éclot au centre
- *   phrase  la phrase du haut (« Ah oui, c’est ce son ! »)
- *   play    true (défaut) : dz.play(track) ; false si l'appelant joue lui-même
- *   hold    durée d'affichage en ms (défaut 3200) ; un clic ou Échap abrège
- *   land    où la pochette se pose : 'player' (défaut, la pochette du lecteur), 'star' (une étoile au centre
- *           de #lot-root, la galaxie), un élément, un rectangle, ou false (simple fondu)
- *   beforeLand  fonction (async) appelée juste avant le vol : naviguer, prévenir la carte…
- * Renvoie une promesse résolue à l'atterrissage.
+ * « Son trouvé » : la fiche E (js/found.js) au centre de la page, la musique part à son apparition.
+ * tracks : un titre ou une liste de candidats (le premier joue, les autres vont dans « Ou peut-être »).
+ * opts : { kicker, play, onChoose, onRefine, onReject, onClose } (voir found.js).
+ * Renvoie une promesse résolue à la fermeture : 'close' | 'reject' | 'galaxy' | 'replace'.
  */
-export async function reveal(track, { from = null, phrase = 'Ah oui, c’est ce son !', play = true, hold = 3200, land = 'player', beforeLand = null } = {}) {
-  const t = P.normalizeTrack(track);
-  if (!t) return;
-  current?.skip?.('replace');
-  const R = reduced();
+export function reveal(tracks, opts = {}) {
   wire();
-  if (play && dzRef) dzRef.play(t);
-
-  const root = el('div', 'fx-reveal'); root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', `Son trouvé : ${t.title}, ${t.artist?.name || ''}`);
-  const veil = el('div', 'fx-reveal__veil');
-  const box = el('div', 'fx-reveal__box');
-  const kicker = el('p', 'fx-reveal__kicker', phrase);
-  const stageEl = el('div', 'fx-reveal__stage');
-  const beat = el('canvas', 'fx-reveal__beat');
-  const coverWrap = el('div', 'fx-reveal__cover');
-  const im = el('img'); im.alt = ''; im.src = coverOf(t, 500);
-  coverWrap.append(im);
-  stageEl.append(beat, coverWrap);
-  const text = el('div', 'fx-reveal__text');
-  const title = el('strong', '', t.title), artist = el('span', '', t.artist?.name || '');
-  text.append(title, artist);
-  const live = el('div', 'fx-reveal__live');
-  const eq = el('span', 'fx-eq'); for (let i = 0; i < 4; i++) eq.append(el('i'));
-  const liveLabel = el('span', 'fx-reveal__livelabel', 'Chargement de l’extrait…');
-  const bar = el('span', 'fx-reveal__bar'); const fill = el('i'); bar.append(fill);
-  live.append(eq, liveLabel, bar);
-  box.append(kicker, stageEl, text, live);
-  root.append(veil, box);
-  const c = contentRect();
-  Object.assign(root.style, { left: `${c.left}px`, top: `${c.top}px`, width: `${c.width}px`, height: `${c.height}px` });
-  document.body.append(root);
-
-  // ---- le beat : des ovales en miroir autour de la pochette, qui suivent l'extrait (graves au centre)
-  let raf = 0, intro = 0, outro = 0, burstAt = -1;
-  const drawBeat = (now) => {
-    const r = beat.getBoundingClientRect(), d = devicePixelRatio || 1;
-    if (!r.width) { raf = requestAnimationFrame(drawBeat); return; }
-    if (beat.width !== Math.round(r.width * d) || beat.height !== Math.round(r.height * d)) { beat.width = Math.round(r.width * d); beat.height = Math.round(r.height * d); }
-    const ctx = beat.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, r.width, r.height);
-    const playingThis = !!dzRef?.isPlaying() && String(P.current()?.id) === String(t.id);
-    const half = Math.max(8, Math.round(r.width / 2 / 20)), cw = r.width / 2 / half, rx = cw * 0.36, mid = r.height / 2;
-    const b = bands(half, now);
-    const lvl = b.slice(0, 6).reduce((s, v) => s + v, 0) / 6;
-    coverWrap.style.setProperty('--lvl', playingThis ? lvl.toFixed(3) : '0');
-    const since = burstAt < 0 ? 9 : (now - burstAt) / 650;
-    for (let k = 0; k < half; k++) {
-      const u = (k + 0.5) / half; // 0 au centre, 1 au bord
-      const grow = Math.max(0, Math.min(1, intro * 1.6 - u * 0.6)) * (1 - outro);
-      if (grow <= 0) continue;
-      const wave = since < 1 ? Math.exp(-Math.pow((u - since) * 5, 2)) * (1 - since) : 0;
-      const v = Math.min(1, (playingThis ? b[k] : 0.08 + 0.05 * Math.sin(now / 300 + k)) + wave * 0.8);
-      const ry = Math.max(rx, (mid - 4) * (0.12 + 0.88 * v) * grow);
-      const alpha = (1 - u * 0.75) * grow;
-      ctx.fillStyle = wave > 0.3 ? `rgba(208,154,255,${alpha})` : `rgba(162,56,255,${alpha})`;
-      for (const side of [-1, 1]) {
-        ctx.beginPath(); ctx.ellipse(r.width / 2 + side * (k + 0.5) * cw, mid, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
-      }
-    }
-    // la ligne « en lecture » : état et progression de l'extrait
-    if (playingThis) {
-      const a = dzRef.audio;
-      liveLabel.textContent = 'En lecture';
-      if (a.duration) fill.style.transform = `scaleX(${Math.min(1, a.currentTime / a.duration)})`;
-      eq.querySelectorAll('i').forEach((e, i) => { e.style.transform = `scaleY(${(0.25 + 0.75 * b[Math.min(b.length - 1, i * 2)]).toFixed(3)})`; });
-    }
-    raf = requestAnimationFrame(drawBeat);
-  };
-  raf = requestAnimationFrame(drawBeat);
-  const ramp = (ms, set) => new Promise((res) => { const s = performance.now(); const step = (n) => { const k = Math.min(1, (n - s) / ms); set(1 - Math.pow(1 - k, 3)); if (k < 1) requestAnimationFrame(step); else res(); }; requestAnimationFrame(step); });
-
-  // ---- entrée
-  veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: R ? 120 : 320, fill: 'forwards' });
-  const enter = (e, delay) => e.animate([{ opacity: 0, transform: 'translateY(.6em) scaleY(1.25)' }, { opacity: 1, transform: 'translateY(-.04em) scaleY(.96)', offset: 0.7 }, { opacity: 1, transform: 'none' }], { duration: R ? 150 : 420, delay: R ? 0 : delay, easing: EASE_OUT, fill: 'backwards' });
-  enter(kicker, 0);
-  await frame();
-  const target = coverWrap.getBoundingClientRect();
-  const src = rectOf(from);
-  if (src && !R) {
-    // La pochette de départ est déjà chargée (la carte candidate) : c'est elle qui vole, la grande la remplace ensuite.
-    const loaded = from instanceof HTMLImageElement && from.complete && from.naturalWidth ? from.currentSrc || from.src : im.src;
-    im.style.opacity = '0';
-    await fly(src, target, { src: loaded, size: target.width, radius: [8, 18], duration: 680, arc: 0.12, easing: EASE_POP });
-    im.style.opacity = '';
-  } else if (!R) {
-    await im.animate([{ opacity: 0, transform: 'scale(.45) rotate(-7deg)' }, { opacity: 1, transform: 'scale(1.06) rotate(1.5deg)', offset: 0.62 }, { transform: 'none' }], { duration: 640, easing: EASE_OUT }).finished.catch(() => {});
-  }
-  burstAt = performance.now();
-  ramp(R ? 1 : 700, (k) => { intro = k; });
-  if (!R) coverWrap.classList.add('is-landed');
-  enter(title, 60); enter(artist, 140); enter(live, 240);
-
-  // ---- on reste, puis on part (clic, Échap ou fin du délai)
-  let skipped = null;
-  const held = new Promise((res) => {
-    const timer = setTimeout(res, hold);
-    const done = (why) => { clearTimeout(timer); skipped = why || 'skip'; res(); };
-    current = { skip: done };
-    root.addEventListener('click', () => done('click'));
-    const onKey = (e) => { if (e.key === 'Escape') { done('escape'); } };
-    document.addEventListener('keydown', onKey);
-    root._offKey = () => document.removeEventListener('keydown', onKey);
-  });
-  await held;
-  root._offKey?.();
-  if (skipped === 'replace') { cancelAnimationFrame(raf); root.remove(); return; }
-  current = null;
-  root.style.pointerEvents = 'none';
-
-  // ---- sortie : le texte s'efface, le beat se replie, la pochette vole
-  if (beforeLand) { try { await beforeLand(); } catch (e) { console.warn('[dz.fx] reveal beforeLand', e); } }
-  const fade = (e, d = 0) => e.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-.3em)' }], { duration: R ? 120 : 220, delay: R ? 0 : d, easing: 'ease-in', fill: 'forwards' });
-  fade(kicker); fade(text, 40); fade(live, 80);
-  ramp(R ? 1 : 320, (k) => { outro = k; });
-  const coverRect = coverWrap.getBoundingClientRect();
-  let dest = null, star = false;
-  if (land === 'star') { const cc = center(visibleRect('#lot-root')); dest = { left: cc.x - 32, top: cc.y - 32, width: 64, height: 64 }; star = true; }
-  else if (land === 'player') dest = rectOf('#pl-cover');
-  else if (land) dest = rectOf(land);
-  veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: R ? 150 : 520, delay: R ? 0 : 260, easing: 'ease-in', fill: 'forwards' });
-  if (dest && !R) {
-    coverWrap.style.visibility = 'hidden';
-    const flyer = await fly(coverRect, dest, { src: im.src, size: dest.width, radius: [18, star ? dest.width / 2 : 6], duration: star ? 950 : 820, arc: star ? 0.22 : 0.3, keep: star });
-    cancelAnimationFrame(raf); root.remove();
-    if (star) {
-      // Atterrissage : la pochette ronde se contracte en une étoile blanche qui brille, puis s'éteint doucement
-      // (la carte, si elle est là, fait naître la sienne au même endroit).
-      const s = el('div', 'fx-star'); const cc = center(dest);
-      s.style.left = `${cc.x}px`; s.style.top = `${cc.y}px`;
-      layer().append(s);
-      burst(dest, { color: 'light', size: 1.4 });
-      const fin = flyer?.getAnimations()[0];
-      flyer?.animate([{ opacity: 1, filter: 'brightness(1)' }, { opacity: 1, filter: 'brightness(1.8)', offset: 0.4 }, { opacity: 0, filter: 'brightness(3)' }], { duration: 520, easing: 'ease-in', fill: 'forwards' })
-        .finished.then(() => { fin?.cancel(); flyer.remove(); }, () => flyer?.remove());
-      s.animate([
-        { transform: 'translate(-50%,-50%) scale(0)', opacity: 0 },
-        { transform: 'translate(-50%,-50%) scale(1.5)', opacity: 1, offset: 0.12 },
-        { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: 0.22 },
-        { transform: 'translate(-50%,-50%) scale(1.15)', opacity: 1, offset: 0.5 },
-        { transform: 'translate(-50%,-50%) scale(.5)', opacity: 0 },
-      ], { duration: 2400, easing: 'ease-out', fill: 'forwards' }).finished.then(() => s.remove(), () => s.remove());
-    } else {
-      burst(dest, { size: 0.7 });
-      pulse(document.querySelector('.player__cover'), { scale: 1.12 });
-    }
-  } else {
-    await coverWrap.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.92)' }], { duration: 220, fill: 'forwards' }).finished.catch(() => {});
-    cancelAnimationFrame(raf); root.remove();
-  }
+  const f = showFound(tracks, opts);
+  return f ? f.done : Promise.resolve('close');
 }
 
 /** API publique, exposée en dz.fx. */

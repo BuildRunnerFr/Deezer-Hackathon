@@ -1,4 +1,4 @@
-/* L'agent Deezer : pastille, rideau, candidats. La révélation du son trouvé est dans fx.css (dz.fx.reveal).
+/* L'agent Deezer : pastille et rideau. La fiche du son trouvé est dans found.css (js/found.js).
    Couleurs de la marque uniquement. */
 .ag-button { position: fixed; z-index: 60; right: 24px; bottom: calc(var(--player-h) + 20px); width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--purple, #A238FF); color: #fff; display: grid; place-items: center; cursor: pointer; box-shadow: 0 8px 30px rgba(162,56,255,.5); transition: transform .3s cubic-bezier(.2,.9,.3,1.3), opacity .2s; }
 .ag-button:hover { transform: scale(1.06); }
@@ -52,22 +52,8 @@
 .ag-say { position: relative; margin: 0; font: 800 52px/1.05 var(--font-head); text-align: center; text-wrap: balance; min-height: 1.05em; transform-origin: 50% 100%; }
 .ag-say .ag-line, .ag-say .ag-word { display: inline-block; transform-origin: 50% 100%; white-space: pre-wrap; }
 
-/* Trois candidats */
-.ag-cands { position: relative; display: flex; justify-content: center; gap: 18px; margin-top: 24px; flex-wrap: wrap; }
-.ag-cand { display: flex; align-items: center; gap: 14px; width: 300px; padding: 10px 16px 10px 10px; border-radius: 18px; border: 2px solid transparent; background: #1c1a20; color: #fff; text-align: left; cursor: pointer; animation: ag-pop .42s cubic-bezier(.2,.9,.3,1.2) both; transition: border-color .15s, background-color .15s, transform .25s cubic-bezier(.2,.9,.3,1.2), opacity .22s; }
-.ag-cand:nth-child(2) { animation-delay: .08s; } .ag-cand:nth-child(3) { animation-delay: .16s; }
-.ag-cand:hover, .ag-cand:focus-visible { border-color: var(--purple, #A238FF); background: #241f2b; transform: translateY(-3px); }
-.ag-cand img { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; }
-.ag-cand__n { font: 800 28px/1 var(--font-head); color: #D09AFF; width: 18px; }
-.ag-cand__text { display: grid; min-width: 0; } .ag-cand__text strong { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ag-cand__text span { color: #a9a6aa; font-size: 14px; }
-@keyframes ag-pop { from { opacity: 0; transform: translateY(16px) scale(.94); } }
-/* Le choix : les deux autres s'effacent, l'élue grandit (sa pochette part ensuite au centre de l'écran) */
-.ag-cands.is-choosing .ag-cand { pointer-events: none; }
-.ag-cands.is-choosing .ag-cand:not(.is-chosen) { opacity: 0; transform: translateY(10px) scale(.92); }
-.ag-cands.is-choosing .ag-cand.is-chosen { border-color: #A238FF; background: #2a1a3d; transform: scale(1.06); box-shadow: 0 14px 40px rgba(162,56,255,.45); }
-
-@media (max-width: 700px) { .ag-curtain { left: 0; padding: 18px 16px 22px; } .ag-say { font-size: 32px; } .ag-cand { width: 100%; } .ag-wavebox { height: 150px; } }
+@media (max-width: 700px) { .ag-curtain { left: 0; padding: 18px 16px 22px; } .ag-say { font-size: 32px; } .ag-wavebox { height: 150px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ag-heart ellipse, .ag-memo ellipse, .ag-button::after, .ag-cand { animation: none !important; }
-  .ag-wavebox, .ag-cand, .ag-button { transition: none; }
+  .ag-heart ellipse, .ag-memo ellipse, .ag-button::after { animation: none !important; }
+  .ag-wavebox, .ag-button { transition: none; }
 }

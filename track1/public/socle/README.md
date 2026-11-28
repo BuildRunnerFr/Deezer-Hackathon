@@ -47,14 +47,43 @@ Icône de rechange, le **mémo vocal** (une onde d'ovales qui respire) : `http:/
 dz.agent.on('open', () => { /* l'utilisateur a appuyé : écoute le micro */ });
 dz.agent.state('parle', 'Deezer, c’est quoi cette musique déjà ?');   // ecoute, parle, fredonne, cherche, candidats, trouve
 dz.agent.level(0.6);                 // niveau du micro à chaque image (sinon l'onde est simulée)
-dz.agent.found([t1, t2, t3]);        // trois candidats ; un clic ou dz.agent.choose(1) choisit
-dz.agent.found(track);               // révélation directe
-dz.agent.on('choose', (track) => {}); dz.agent.close();
+dz.agent.found([t1, t2, t3]);        // la fiche « son trouvé » : t1 joue, t2 et t3 en « Ou peut-être »
+dz.agent.found(track);               // un seul titre (track.confidence, 0 à 1, donne « 93 % de ressemblance »)
+dz.agent.choose(1);                  // joue un autre candidat de la fiche (index ou titre)
+dz.agent.on('choose', (track) => {});            // titre joué dans la fiche (le premier, puis chaque pastille)
+dz.agent.on('refine', async (track, cands) => {  // micro « Préciser » : écoute, puis rappelle dz.agent.found(nouvelle liste)
+});
+dz.agent.on('reject', (track) => {});            // « Pas ça »
+dz.agent.close();
 ```
 
 Le rideau a une hauteur fixe : d'un état à l'autre, seuls la vague et la phrase bougent. La phrase entre par le bas avec une légère déformation (motion de la marque) ; si elle prolonge la précédente (transcription mot à mot), seuls les mots ajoutés entrent. `cherche` a sa propre animation (une bande claire balaie la vague, la lueur du cœur de l'en-tête accélère). En mode `candidats`, la vague devient le « beat » (un ovale par colonne, comme un égaliseur).
 
-Quand un titre est choisi : les deux autres cartes s'effacent, l'élue grandit, sa pochette vole au centre de l'écran et devient la révélation « Ah oui, c'est ce son ! » (le composant `dz.fx.reveal`, ci-dessous) pendant que le titre joue. Le rideau descend sous le voile. Puis la pochette rétrécit, s'arrondit et se pose au centre de `#/galaxie`, où elle devient une étoile qui brille. Juste avant ce vol, le socle envoie `dz:agent-found` (`detail.track`) sur `window` et ouvre `#/galaxie` ; à l'atterrissage, il appelle `map.flyTo(artistId)` (réessayé 6 s, rien ne casse si `window.map` manque) : au lot carte de faire naître son étoile au même endroit. Un titre sans `artist.id` se pose sur la pochette du lecteur.
+### La fiche « son trouvé » (proposition E)
+
+`dz.agent.found(tracks)` descend le rideau et ouvre la fiche au centre de la page (module `js/found.js`, styles `found.css`). La musique part à l'apparition. La fiche fait 860 px de large :
+
+- à gauche, le titre, l'artiste, la progression du morceau et la ressemblance en violet (si `track.confidence` est fourni) ;
+- au centre, la pochette entre deux beats qui suivent le son réel (analyse Web Audio de `meter.js`, simulée si l'analyse est impossible) ;
+- la couleur de la pochette en flou sur le bord droit ;
+- une colonne d'actions (infobulle au survol, retour au clic) : coup de cœur (`dz.like`), file d'attente (`dz.addToQueue` + `dz.fx.queued`), « Placer sur la galaxie », micro « Préciser » ;
+- en pied, « Ou peut-être » (les autres candidats en pastilles : un clic le joue et met la fiche à jour) et « Pas ça » (ferme et met en pause).
+
+Rappeler `dz.agent.found()` pendant que la fiche est ouverte la met à jour sur place (après « Préciser », par exemple). `dz.agent.found` renvoie une promesse de la fiche : `{ update(tracks), choose(i), close(), done }`, où `done` se résout à la fermeture avec `'close'`, `'reject'` ou `'galaxy'`.
+
+### Passation vers la galaxie (contrat avec le lot carte)
+
+« Placer sur la galaxie » ne fait pas le vol : le lot carte (`lot/carte-arrivee`) s'en charge. Le socle s'arrête ici :
+
+1. la fiche se replie, la pochette reste en place sous forme de clone fixe (`img.trg-disc`, `position: fixed`, z-index 80, coins de 8 px) ;
+2. l'écran passe au noir et `#/galaxie` s'ouvre ;
+3. dès que `window.map.flyTo` existe (2 s au plus), le socle envoie sur `window` :
+   ```js
+   new CustomEvent('dz:agent-found', { detail: { track, cover, from: { x, y, width, height }, handoff: clone } })
+   ```
+   `cover` est l'URL de la pochette, `from` le rectangle du clone à l'écran, `handoff` le clone lui-même ;
+4. puis `await map.ready; map.flyTo(artistId, { duration: 1600 })` si la carte et `track.artist.id` existent ;
+5. le noir s'efface. **Si la carte n'a pas posé `handoff.dataset.taken = '1'` dans les 300 ms qui suivent l'événement, le clone s'efface tout seul.** Une carte qui le prend en a la charge (le déplacer, le retirer).
 
 Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredonnement, recherche, trois titres du chart).
 
@@ -63,6 +92,7 @@ Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredo
 ```js
 dz.play(track, list?, index?, { startMs }?)   // joue un titre ; `list` devient la file d'attente ; startMs : départ à cette position
 dz.seek(ms)                     // va à `ms` millisecondes dans le titre en cours
+dz.position()                   // position du titre en cours, en ms (SDK ou extrait)
 dz.duck(on, level = 0.25)       // baisse (true) ou remet (false) la musique pendant une voix, SDK ou extrait
 dz.source()                     // { full, connected, canLogin, reason } : morceau complet ou extrait (événement « source »)
 dz.queue(tracks, {play, startIndex}?)  // remplace la file ; sans argument, la renvoie
@@ -116,15 +146,12 @@ dz.play(track, null, null, { startMs: 61500 });
 Pour que chaque résultat se ressente. Module `js/fx.js`, styles `fx.css` (aucun style en ligne), Web Animations API, `prefers-reduced-motion` respecté (les vols deviennent des fondus courts). Toutes les fonctions renvoient une promesse résolue quand l'animation est finie. Les titres ont la forme habituelle (`{ id, title, artist, album: { md5 } | coverUrl }`).
 
 ```js
-// Son trouvé : pochette au centre de l'écran, titre, artiste, « En lecture » et le beat qui suit l'extrait.
-// C'est le moment de l'étape 1, utilisé par l'agent. Un clic ou Échap l'abrège.
-await dz.fx.reveal(track, {
-  from: imgElement,          // facultatif : la pochette part de là (une carte candidate), sinon elle éclot au centre
-  phrase: 'Ah oui, c’est ce son !',
-  play: true,                // dz.play(track) ; false si tu joues toi-même
-  hold: 3200,                // ms à l'écran
-  land: 'player',            // 'player' (pochette du lecteur), 'star' (étoile au centre de #lot-root), un élément, ou false
-  beforeLand: async () => {} // juste avant le vol : naviguer, prévenir un lot
+// Son trouvé : la fiche E décrite plus haut (même composant que dz.agent.found, sans le rideau).
+// Renvoie une promesse résolue à la fermeture : 'close' | 'reject' | 'galaxy'.
+await dz.fx.reveal([t1, t2, t3], {
+  kicker: 'Trouvé en fredonnant',   // ligne d'en-tête
+  play: true,                       // dz.play(t1) à l'apparition ; false si tu joues toi-même
+  onChoose, onRefine, onReject, onClose,
 });
 
 // Playlist créée : les pochettes tombent en cascade et se rangent en mosaïque, le bandeau « Playlist créée » monte,

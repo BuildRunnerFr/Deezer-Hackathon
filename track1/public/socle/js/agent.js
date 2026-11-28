@@ -4,10 +4,11 @@
 //
 // Les lots pilotent l'agent par dz.agent (voir README) ; tant qu'aucun lot n'écoute 'open', l'appui joue une démo figée.
 // Le rideau a une hauteur fixe : seuls la vague et le texte bougent d'un état à l'autre, sans saut.
-// La révélation (« Ah oui, c'est ce son ! ») est le composant dz.fx.reveal : la pochette choisie y vole depuis sa carte.
+// Le son trouvé s'affiche dans la fiche E (js/found.js) : dz.agent.found(tracks) ferme le rideau et ouvre la fiche,
+// le premier candidat joue, les autres sont proposés en pastilles (« Ou peut-être »).
 
 import { img } from '../data.js';
-import { reveal as fxReveal } from './fx.js';
+import { showFound, currentFound } from './found.js';
 import { wire } from './meter.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -80,9 +81,9 @@ function drawWave(ctx, w, now) {
 }
 
 // ---------------------------------------------------------------- état
-const listeners = { open: new Set(), close: new Set(), choose: new Set() };
+const listeners = { open: new Set(), close: new Set(), choose: new Set(), refine: new Set(), reject: new Set() };
 let ui = null, dzRef = null;
-let state = 'repos', since = 0, fedLevel = null, fedAt = 0, timers = [], candidates = [], openedAt = 0, choosing = false;
+let state = 'repos', since = 0, fedLevel = null, fedAt = 0, timers = [], openedAt = 0;
 
 function setState(name, text) {
   if (!ui) return;
@@ -94,8 +95,6 @@ function setState(name, text) {
   target.cut = state === 'candidats' || state === 'trouve' ? 1 : 0;
   target.scan = state === 'cherche' ? 1 : 0;
   target.alpha = state === 'candidats' ? 0.75 : 1;
-  if (state !== 'candidats') { ui.cands.hidden = true; ui.cands.classList.remove('is-choosing'); }
-  else ui.cands.hidden = false;
 }
 
 // Le petit libellé d'état, à côté de « Deezer » : il glisse vers le haut et le suivant monte.
@@ -137,12 +136,12 @@ const later = (ms, fn) => timers.push(setTimeout(fn, ms));
 
 function open() {
   if (!ui || (!ui.panel.hidden && !ui.panel.classList.contains('is-closing'))) return;
-  clearTimers(); choosing = false;
+  clearTimers();
   ui.panel.getAnimations().forEach((a) => a.cancel());
   ui.panel.classList.remove('is-closing');
   ui.panel.hidden = false; document.body.classList.add('agent-open'); ui.button.setAttribute('aria-expanded', 'true');
   wire(); // le geste de l'appui autorise l'analyse du son : le beat de la révélation suivra l'extrait
-  ui.prevVolume = dzRef.audio.volume; dzRef.audio.volume = Math.min(ui.prevVolume, 0.2);
+  duck(true);
   openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0;
   sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
   setState('ecoute', 'Parle ou fredonne, je m’occupe du reste.');
@@ -153,9 +152,9 @@ function open() {
 }
 function close() {
   if (!ui || ui.panel.hidden || ui.panel.classList.contains('is-closing')) return;
-  clearTimers(); choosing = false;
+  clearTimers();
   document.body.classList.remove('agent-open'); ui.button.setAttribute('aria-expanded', 'false');
-  if (ui.prevVolume != null) { dzRef.audio.volume = ui.prevVolume; ui.prevVolume = null; }
+  duck(false);
   const done = () => { ui.panel.hidden = true; ui.panel.classList.remove('is-closing'); };
   if (reduced()) done();
   else {
@@ -166,77 +165,43 @@ function close() {
   setState('repos', ''); listeners.close.forEach((fn) => fn());
 }
 
-function showCandidates(list) {
-  candidates = list.slice(0, 3);
-  choosing = false;
-  ui.cands.replaceChildren(...candidates.map((t, i) => {
-    const b = el('button', 'ag-cand'); b.type = 'button';
-    const im = el('img'); im.src = cover(t, 250); im.alt = '';
-    const tx = el('span', 'ag-cand__text'); tx.append(el('strong', '', t.title), el('span', '', t.artist?.name || ''));
-    b.append(el('span', 'ag-cand__n', String(i + 1)), im, tx);
-    b.addEventListener('click', () => choose(t));
-    return b;
-  }));
-  setState('candidats', candidates.length > 1 ? 'J’hésite entre trois sons :' : 'Je crois que c’est ça :');
-}
+// La musique baisse pendant que l'agent écoute (dz.duck : morceau complet du SDK ou extrait).
+function duck(on) { if (ui.ducked !== on) { ui.ducked = on; dzRef.duck(on, 0.2); } }
 
-// « Ah oui, c'est ce son » : les deux autres cartes s'effacent, l'élue grandit, sa pochette vole au centre de l'écran
-// (dz.fx.reveal), le titre joue, puis la pochette part se poser sur la galaxie.
-async function choose(track) {
-  if (!track || choosing) return;
-  choosing = true;
-  clearTimers(); listeners.choose.forEach((fn) => fn(track));
-  const idx = candidates.indexOf(track);
-  const card = !ui.cands.hidden && idx >= 0 ? ui.cands.children[idx] : null;
-  let from = null;
-  if (card) {
-    ui.cands.classList.add('is-choosing');
-    [...ui.cands.children].forEach((c, i) => c.classList.toggle('is-chosen', i === idx));
-    await new Promise((r) => setTimeout(r, reduced() ? 0 : 240));
-    from = card.querySelector('img') || null;
-  }
-  setState('trouve', '');
-  if (ui.prevVolume != null) { dzRef.audio.volume = ui.prevVolume; ui.prevVolume = null; }
-  const toGalaxy = !!track.artist?.id;
-  // Le rideau descend sous le voile de la révélation (l'appel à close() prévient aussi les lots : la voix s'arrête).
-  setTimeout(() => close(), reduced() ? 0 : 380);
-  await fxReveal(track, {
-    from,
-    phrase: 'Ah oui, c’est ce son !',
-    hold: 3800,
-    land: toGalaxy ? 'star' : 'player',
-    beforeLand: toGalaxy ? () => goToGalaxy(track) : null,
-  });
-  choosing = false;
-  if (toGalaxy) flyMap(track);
+// Le son trouvé : le rideau descend, la fiche E apparaît et le premier candidat joue (found.js).
+// Appelé à nouveau pendant que la fiche est ouverte (après « Préciser »), il la met à jour sur place.
+function found(tracks) {
+  const list = (Array.isArray(tracks) ? tracks : [tracks]).filter(Boolean);
+  if (!list.length) return Promise.resolve(null);
+  clearTimers();
+  const wasOpen = ui && !ui.panel.hidden && !currentFound();
+  close(); // rend le volume et prévient les lots (la voix arrête d'écouter)
+  const opts = {
+    onChoose: (t) => listeners.choose.forEach((fn) => fn(t)),
+    onRefine: listeners.refine.size ? (t, cands) => Promise.all([...listeners.refine].map((fn) => fn(t, cands))) : null,
+    onReject: (t) => listeners.reject.forEach((fn) => fn(t)),
+  };
+  // Le rideau descend d'abord (320 ms), la fiche monte derrière lui : on ne voit pas les deux mêlés.
+  if (wasOpen && !reduced()) return new Promise((r) => setTimeout(() => r(showFound(list, opts)), 220));
+  return Promise.resolve(showFound(list, opts));
 }
-
-// Avant le vol : on prévient la carte (elle passe au noir et attend son étoile), on ouvre #/galaxie.
-async function goToGalaxy(track) {
-  window.dispatchEvent(new CustomEvent('dz:agent-found', { detail: { track } }));
-  if (location.hash !== '#/galaxie') dzRef.navigate('#/galaxie');
-  for (let i = 0; i < 12 && !document.querySelector('[data-route="galaxie"] #lot-root'); i++) await new Promise((r) => setTimeout(r, 50));
-}
-// À l'atterrissage : la carte fait naître l'étoile (map.flyTo). Le lot carte peut ne pas être là : on réessaie 6 s.
-async function flyMap(track) {
-  const id = Number(track.artist.id);
-  for (let n = 0; n < 20; n++) {
-    if (typeof window.map?.flyTo === 'function') { try { return await window.map.flyTo(id, { duration: 1600 }); } catch { return false; } }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  return false;
+function choose(trackOrIndex) {
+  const f = currentFound();
+  if (f) return f.choose(trackOrIndex);
+  if (trackOrIndex && typeof trackOrIndex === 'object') return found([trackOrIndex]);
+  return Promise.resolve(null);
 }
 
 // Démo figée : la phrase, le fredonnement, la recherche, trois candidats. Utilisée tant qu'aucun lot n'écoute 'open'.
 async function demo() {
   const home = await dzRef.data.getHome().catch(() => null);
-  const pool = (home?.chart || []).filter((t) => t.preview || t.id).slice(0, 3);
+  const pool = (home?.chart || []).filter((t) => t.preview || t.id).slice(0, 3).map((t, i) => ({ ...t, confidence: [0.93, 0.71, 0.64][i] }));
   const words = 'Deezer, c’est quoi cette musique déjà ?'.split(' ');
   later(900, () => { setState('parle', ''); words.forEach((w, i) => later(i * 230, () => say(words.slice(0, i + 1).join(' ')))); });
   const t1 = 900 + words.length * 230 + 500;
   later(t1, () => setState('fredonne', '♪ mmm-mm, mm-mmm…'));
   later(t1 + 3200, () => setState('cherche', 'Je compare ton air au catalogue…'));
-  later(t1 + 5200, () => (pool.length ? showCandidates(pool) : setState('cherche', 'Aucun titre de démo chargé.')));
+  later(t1 + 4800, () => (pool.length ? found(pool) : setState('cherche', 'Aucun titre de démo chargé.')));
 }
 
 function build() {
@@ -251,11 +216,10 @@ function build() {
   const stage = el('div', 'ag-stage');
   const waveBox = el('div', 'ag-wavebox');
   const sayEl = el('p', 'ag-say');
-  const cands = el('div', 'ag-cands'); cands.hidden = true;
-  stage.append(waveBox, sayEl, cands);
+  stage.append(waveBox, sayEl);
   panel.append(canvas, head, stage);
   document.body.append(button, panel);
-  ui = { button, panel, state: stateEl, say: sayEl, cands, canvas, waveBox, prevVolume: null };
+  ui = { button, panel, state: stateEl, say: sayEl, canvas, waveBox, ducked: false };
   setIcon(new URLSearchParams(location.search).get('agent-icon') || 'coeur');
 
   button.addEventListener('click', () => (panel.hidden || panel.classList.contains('is-closing') ? open() : close()));
@@ -298,10 +262,14 @@ export const agentApi = Object.freeze({
   say,
   /** Niveau du micro, 0 à 1, à chaque image ; sans lui, l'onde est simulée selon l'état. */
   level: (v) => { fedLevel = Math.max(0, Math.min(1, Number(v) || 0)); fedAt = performance.now(); },
-  /** Un titre : révélation directe. Une liste : trois candidats à choisir (clic, ou dz.agent.choose). */
-  found: (tracks) => (Array.isArray(tracks) ? (tracks.length > 1 ? showCandidates(tracks) : choose(tracks[0])) : choose(tracks)),
-  choose: (trackOrIndex) => choose(typeof trackOrIndex === 'number' ? candidates[trackOrIndex] : trackOrIndex),
-  /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre choisi). Renvoie le désabonnement. */
+  /** Un titre ou une liste de candidats (track.confidence facultatif, 0 à 1) : la fiche « son trouvé » s'ouvre,
+   *  le premier joue, les autres vont dans « Ou peut-être ». Rappelé fiche ouverte : elle se met à jour. */
+  found: (tracks) => found(tracks), // promesse de la fiche ({ update, choose, close, done })
+  /** Joue un autre candidat de la fiche (index ou titre). */
+  choose: (trackOrIndex) => choose(trackOrIndex),
+  /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre joué dans la fiche),
+   *  'refine' (micro « Préciser » : fn(track, candidates), peut renvoyer une promesse ; rappelle found() avec la
+   *  nouvelle liste), 'reject' (« Pas ça »). Renvoie le désabonnement. */
   on: (event, fn) => { listeners[event]?.add(fn); return () => listeners[event]?.delete(fn); },
   icon: (name) => setIcon(name),
 });
