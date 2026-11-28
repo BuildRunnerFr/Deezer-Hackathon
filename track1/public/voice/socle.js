@@ -1,6 +1,6 @@
 // La voix dans la réplique de la web app Deezer (lot « voix », ticket #15).
-//   setup(dz)        à appeler une fois au démarrage de l'appli : pose le bouton micro sur toutes les pages,
-//                    l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
+//   setup(dz)        appelé une fois par le socle au démarrage : branche la voix sur le bouton « agent Deezer » (dz.agent),
+//                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
 import { voice } from '/voice/voice.js';
@@ -82,6 +82,54 @@ async function cestQuiPanelOnly(artistId) {
   try { const found = await voice.fiche(artistId); if (found) document.dispatchEvent(new CustomEvent('fiche:open', { detail: { fiche: found, why: null } })), document.dispatchEvent(new CustomEvent('fiche:close', { detail: { artistId: String(artistId) } })); } catch { /* la réponse parlée suffit */ }
 }
 
+/**
+ * Le bouton « agent Deezer » du socle (dz.agent) est l'entrée unique de la voix : un appui ouvre le rideau, on écoute
+ * jusqu'au silence, le modèle choisit l'outil. Un air sans paroles, ou une demande de fredonnement, part au lot
+ * fredonnement par l'événement `agent:hum` avec l'enregistrement ({ wav, text, words, speechEnd }).
+ */
+function wireAgent(dz) {
+  let run = 0;
+  const hum = (heard) => {
+    dz.agent.state('cherche', heard.text || '♪ …');
+    window.dispatchEvent(new CustomEvent('agent:hum', { detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } }));
+  };
+  dz.agent.on('close', () => { run++; voice.stop(); });
+  dz.agent.on('open', async () => {
+    const mine = ++run;
+    const still = () => mine === run;
+    try {
+      dz.agent.state('ecoute');
+      const heard = await voice.listen({ autoStop: true, maxMs: 14000, onLevel: (v) => dz.agent.level(Math.min(1, v * 4)) });
+      if (!still()) return;
+      if (!heard.text) return hum(heard); // rien de dit : c'est un air
+      dz.agent.state('parle', heard.text);
+      if (location.hash.startsWith('#/voyage') && window.agentVoyage?.send) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
+      const current = dz.current?.();
+      const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
+      const understood = await voice.understand(heard.text, { context });
+      if (!still()) return;
+      window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
+      const intent = understood?.intent;
+      if (!intent) { dz.agent.state('parle', 'Je n’ai pas pu réfléchir à ta phrase. Réessaie.'); return; }
+      if (intent.intent === 'hum') return hum(heard);
+      if (intent.intent === 'plan') { dz.agent.close(); return toVoyage(heard.text, dz); }
+      if (intent.intent === 'fiche') {
+        dz.agent.close();
+        return current?.artist?.id ? cestQui(current.artist.id) : voice.say('Lance un titre, puis redemande-moi qui c’est.');
+      }
+      if (intent.intent === 'why') { dz.agent.close(); return; } // lot trajet, par voice:intent
+      const answer = intent.intent === 'question' ? intent.answer || 'Je ne sais pas.' : understood.say;
+      if (intent.intent === 'question' && intent.artistId) cestQuiPanelOnly(intent.artistId);
+      if (!answer) { dz.agent.close(); return; }
+      dz.agent.state('parle', answer);
+      await voice.say(answer);
+      if (still()) dz.agent.close();
+    } catch (error) {
+      if (still()) dz.agent.state('parle', error?.name === 'NotAllowedError' ? 'Autorise le micro dans le navigateur, puis rappuie.' : 'La voix est indisponible pour le moment.');
+    }
+  });
+}
+
 export function setup(dz = window.dz) {
   if (ready) return ready;
   const link = el('link'); link.rel = 'stylesheet'; link.href = '/voice/socle.css'; document.head.append(link);
@@ -94,10 +142,15 @@ export function setup(dz = window.dz) {
     else if (!busy && before !== null) { dz.audio.volume = before; before = null; }
   });
 
-  const dock = el('div', 'vx-dock');
-  document.body.append(dock, fichePanel());
-  const ui = voice.mount(dock, { keyboard: false, onHeard: (heard) => onHeard(heard, dz) });
-  document.addEventListener('voice:word', (event) => { if (event.detail.source === 'said') ui.transcript.textContent = ''; });
+  document.body.append(fichePanel());
+  if (dz.agent?.on) wireAgent(dz);
+  else {
+    // Socle sans bouton agent : notre barre « Maintiens pour parler », au-dessus du lecteur.
+    const dock = el('div', 'vx-dock');
+    document.body.append(dock);
+    const ui = voice.mount(dock, { keyboard: false, onHeard: (heard) => onHeard(heard, dz) });
+    document.addEventListener('voice:word', (event) => { if (event.detail.source === 'said') ui.transcript.textContent = ''; });
+  }
 
   dz.menu.add({ id: 'cest-qui', label: "C'est qui ?", icon: 'mix', onClick: (track) => track?.artist?.id && cestQui(track.artist.id) });
   ready = { voice, cestQui };
@@ -109,7 +162,7 @@ export function mount(root, dz) {
   setup(dz);
   const page = el('div', 'vx-page');
   page.append(el('p', 'vx-page__eyebrow', 'Deezer · la voix'), el('h1', 'vx-page__title', 'Parle, Deezer répond.'));
-  page.append(el('p', 'vx-page__text', 'Maintiens le micro en bas de l’écran. Demande un voyage, qui est l’artiste que tu écoutes, ou cherche un son en le fredonnant.'));
+  page.append(el('p', 'vx-page__text', 'Appuie sur le bouton Deezer en bas à droite, puis parle. Demande un voyage, qui est l’artiste que tu écoutes, ou cherche un son en le fredonnant.'));
   const examples = el('ul', 'vx-page__examples');
   for (const phrase of ['« Je pars de Paris et je rejoins mes potes à São Paulo. »', '« C’est qui, lui ? »', '« Il fait quel style, et il ressemble à qui ? »', '« C’est quoi cette musique déjà ? »']) examples.append(el('li', null, phrase));
   const demo = el('button', 'vx-page__btn', `C'est qui, ${DEMO_ARTIST.name} ?`); demo.type = 'button'; demo.dataset.demoFiche = String(DEMO_ARTIST.id);
