@@ -4,8 +4,10 @@
 //   #/galaxie?essai=1          page d'essai : six boutons (apparitions et caméras du trajet) et « Recommencer »
 //   #/galaxie?arrivee=1        rejoue l'arrivée du son trouvé (l'astéroïde, arrivee.js) sans refaire le parcours (&trajet=A|B|C)
 // Arrivée de l'agent (socle, js/agent.js) : il joue le son trouvé, envoie dz:agent-found, ouvre #/galaxie puis appelle
-// map.flyTo(artistId). Si un son vient de démarrer à l'ouverture (ou si dz:agent-found arrive page ouverte), la carte
+// map.flyTo(artistId). Si l'agent vient de trouver un son à l'ouverture (ou si dz:agent-found arrive page ouverte), la carte
 // attend noire et ce flyTo devient la naissance de l'étoile (map.reveal) ; sans flyTo dans les 3 s, elle naît quand même.
+// « Vient de trouver » ne lit pas dz.audio (avec le SDK Deezer, il reste en pause) : un dz:agent-found de moins de 8 s,
+// la révélation du socle (.fx-reveal) encore à l'écran, ou, en mode extrait seulement, un extrait démarré il y a moins de 8 s.
 // Le clic sur une étoile joue dans le vrai lecteur du bas (dz.play) ; l'extrait de survol baisse sa musique.
 import { createMap } from './map.js';
 import { arrive, fakeHandoff } from './arrivee.js';
@@ -13,8 +15,22 @@ import { arrive, fakeHandoff } from './arrivee.js';
 const DUCK = 0.15;
 /** Apparition par défaut tant que Nicolas n'a pas choisi sur la page d'essai : A, l'onde qui part de l'étoile. */
 export const DEFAULT_VARIANT = 'A';
-const ARRIVAL_WINDOW_S = 8; // un son démarré il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
+const ARRIVAL_WINDOW_S = 8; // un son trouvé il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
 const FALLBACK_MS = 3000;
+
+// L'agent envoie dz:agent-found juste avant d'ouvrir #/galaxie : une fois ce module chargé, on garde l'heure du dernier.
+let lastFound = null;
+window.addEventListener('dz:agent-found', (e) => { lastFound = { id: Number(e.detail?.track?.artist?.id) || null, at: performance.now() }; });
+
+/** L'artiste du son que l'agent vient de trouver à l'ouverture de la galaxie, sinon null. */
+function arrivingArtist(dz) {
+  if (lastFound?.id && performance.now() - lastFound.at < ARRIVAL_WINDOW_S * 1000) return lastFound.id;
+  const cur = Number(dz?.current?.()?.artist?.id) || null;
+  if (!cur || !dz?.isPlaying?.()) return null;
+  if (document.querySelector('.fx-reveal')) return cur; // la pochette de la révélation du socle est en train d'atterrir
+  const full = Boolean(dz.source?.()?.full);
+  return !full && (dz.audio?.currentTime ?? 99) < ARRIVAL_WINDOW_S ? cur : null;
+}
 
 /**
  * @param {HTMLElement} root conteneur #lot-root du socle
@@ -41,9 +57,9 @@ export async function mount(root, dz) {
   const essai = params.get('essai') === '1';
   const replay = params.get('arrivee') === '1';
   const trajet = (params.get('trajet') || 'A').toUpperCase();
-  // arrivée de l'agent sans paramètre : le son trouvé vient de démarrer dans le lecteur du bas
-  const cur = dz?.current?.();
-  let pendingId = !revealId && !essai && dz?.isPlaying?.() && (dz.audio?.currentTime ?? 99) < ARRIVAL_WINDOW_S && Number(cur?.artist?.id) ? Number(cur.artist.id) : null;
+  // arrivée de l'agent sans paramètre : il vient de trouver un son
+  let pendingId = !revealId && !essai && !replay ? arrivingArtist(dz) : null;
+  lastFound = null;
 
   root.classList.add('map-socle');
   const box = document.createElement('div');
@@ -102,6 +118,7 @@ export async function mount(root, dz) {
   };
   const onAgentFound = (e) => {
     const id = Number(e.detail?.track?.artist?.id);
+    lastFound = null; // pris en charge ici
     if (!id) return;
     pendingId = id; born = null;
     map.hide();
