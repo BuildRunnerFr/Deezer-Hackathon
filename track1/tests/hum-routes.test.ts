@@ -22,6 +22,8 @@ function fakeDeezer(calls: string[] = []): Deezer {
     async trackDetails(id) {calls.push(`details:${id}`); return TRACKS[id] || null;},
     async search(q) {calls.push(`search:${q}`); return [];},
     async related() {return [];},
+    async searchArtist() {return [];},
+    async artistTop() {return [];},
   };
 }
 
@@ -454,4 +456,81 @@ test('secours local (ACR indisponible ou trop lent) : found seulement avec une m
   assert.equal(routes.ACR_TIMEOUT_MS, 10_000);
   assert.deepEqual(routes.decide(null, [cand(MENINA, 0.9, 'local')], false).engine, 'local');
   assert.deepEqual(routes.decide([], [cand(MENINA, 0.9, 'local')], false).list, []);
+});
+
+test('artistes cités mal transcrits (« cobaladé » → Koba LaD, Niska) : RR 9.1 dans le top 3, avant le reclassement', async t => {
+  const {root} = fakeRoot(t);
+  const RR = 667799802, NINEONEONE = 2971852171, MD = 1001, SOLO = 1002;
+  const tracks: Record<number, TrackInfo> = {
+    [RR]: {trackId: RR, title: 'RR 9.1', artist: 'Koba LaD', contributors: ['Koba LaD', 'Niska'], rank: 929_019, releaseDate: '2019-05-03'},
+    [NINEONEONE]: {trackId: NINEONEONE, title: '911', artist: 'Ninho', contributors: ['Ninho', 'Niska', 'Koba LaD'], rank: 713_521},
+    [MD]: {trackId: MD, title: 'MD (feat. Niska)', artist: '4Keus', contributors: ['4Keus', 'Niska'], rank: 500_000},
+    [SOLO]: {trackId: SOLO, title: 'Daddy chocolat', artist: 'Koba LaD', contributors: ['Koba LaD'], rank: 896_162},
+  };
+  const artistsDb: Record<string, {artistId: number; name: string}> = {'koba lad': {artistId: 14621667, name: 'Koba LaD'}, niska: {artistId: 4429, name: 'Niska'}};
+  const asked: string[] = [];
+  const deezer: Deezer = {
+    ...fakeDeezer(),
+    async track(id) {return tracks[id] || null;}, async trackDetails(id) {return tracks[id] || null;},
+    async searchArtist(name) {asked.push(`artist:${name}`); const a = artistsDb[name.toLowerCase()]; return a ? [a] : [];},
+    async artistTop(id) {asked.push(`top:${id}`); return id === 14621667 ? [tracks[SOLO], tracks[RR], tracks[NINEONEONE]] : [tracks[MD], tracks[RR]];},
+    async search(q) {asked.push(`search:${q}`); return q === 'artist:"Koba LaD" "Niska"' ? [tracks[RR]] : [];},
+  };
+  const seen: {url: string; headers: any; body: any}[] = [];
+  // Le faux Gemini corrige les noms et, comme en vrai, garde « MD (feat. Niska) » au reclassement.
+  const gemini = fakeGemini([{artistes: ['Koba LaD', 'Niska'], paroles_devinees: [], match: true, top: [{trackId: MD, confidence: 0.7, why: 'Niska figure sur ce titre.'}], queries: []}], seen);
+  const serve = createHumServe(deps({deezer, fetch: gemini, env: {GEMINI_API_KEY: 'k', HUM_SAVE: '0'}}));
+  const payload = {text: "un site Niska est cobaladé mais j'arrive pas à trouver", candidates: [cand(MD, 0.4, 'acr', {title: 'MD (feat. Niska)', artist: '4Keus'})]};
+  const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify(payload)), {'content-type': 'application/json'});
+  const ids = r.json.candidates.map((c: Candidate) => c.trackId);
+  assert.ok(ids.slice(0, 3).includes(RR), String(ids));
+  assert.equal(ids[0], RR); // tous les artistes cités crédités, le plus écouté
+  assert.equal(ids[1], NINEONEONE);
+  assert.match(r.json.why, /Koba LaD et Niska y sont tous crédités/);
+  assert.equal(r.json.found, false); // pas entendu par la mélodie : on propose, on n'affirme pas
+  assert.match(seen[0].body.systemInstruction.parts[0].text, /PHONÉTIQUEMENT FAUSSE/);
+  assert.match(seen[0].body.contents[0].parts[0].text, /un site Niska est cobaladé/);
+  assert.ok(asked.includes('artist:Koba LaD') && asked.includes('top:14621667') && asked.includes('search:artist:"Koba LaD" "Niska"'));
+});
+
+test('paroles reconnues par Gemini : gardées seulement si le titre existe chez Deezer avec le bon artiste', async t => {
+  const {root} = fakeRoot(t);
+  const deezer: Deezer = {...fakeDeezer(), async search(q) {return q.includes('Menina de Vermelho') ? [TRACKS[MENINA], {trackId: 42, title: 'Menina de Vermelho (Remix)', artist: 'Autre', rank: 10}] : [];}};
+  const gemini = fakeGemini([{artistes: [], paroles_devinees: [{titre: 'Menina de Vermelho', artiste: 'MC Menor JP'}, {titre: 'Titre Inventé', artiste: 'Personne'}], match: false, top: [], queries: []}]);
+  const serve = createHumServe(deps({deezer, fetch: gemini, env: {GEMINI_API_KEY: 'k', HUM_SAVE: '0'}}));
+  const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify({lyrics: 'menina de vermelho tu me deixa louco', candidates: []})), {'content-type': 'application/json'});
+  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA]);
+  assert.match(r.json.why, /paroles/);
+});
+
+test('startMs : passage fredonné dans le morceau complet (moins 2 s), seulement sur le 1er candidat et s’il est cohérent', async t => {
+  const {passageStart, parseAcrResponse, START_LEAD_MS} = await import('../src/hum/acr.ts');
+  assert.equal(START_LEAD_MS, 2000);
+  // music : début du passage reconnu dans le morceau de référence.
+  assert.equal(passageStart({db_begin_time_offset_ms: 61_000, db_end_time_offset_ms: 70_280, sample_begin_time_offset_ms: 0, play_offset_ms: 70_040, duration_ms: 213_000}), 59_000);
+  // humming : play_offset_ms (fin de l'extrait) moins la durée de l'enregistrement ; durée en texte acceptée.
+  assert.equal(passageStart({play_offset_ms: 95_000, duration_ms: '213093'}, 10_000), 83_000);
+  assert.equal(passageStart({play_offset_ms: '1500'}, 10_000), 0); // borné à 0
+  // absents ou incohérents : rien
+  assert.equal(passageStart({}), undefined);
+  assert.equal(passageStart({play_offset_ms: -5}), undefined);
+  assert.equal(passageStart({play_offset_ms: 'n/a'}), undefined);
+  assert.equal(passageStart({db_begin_time_offset_ms: 300_000, duration_ms: 213_000}), undefined);
+  const raws = parseAcrResponse({status: {code: 0}, metadata: {humming: [{title: 'Menina de Vermelho', artists: [{name: 'MC Menor JP'}], score: '0.96', play_offset_ms: 42_000, external_metadata: {deezer: {track: {id: String(MENINA)}}}}]}}, 8000);
+  assert.equal(raws[0].startMs, 32_000);
+
+  // Route : startMs gardé sur le 1er candidat seulement.
+  const {root} = fakeRoot(t);
+  const serve = createHumServe(deps({env: {HUM_SAVE: '0'}, identifyWithAcr: async () => [
+    cand(MENINA, 0.96, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP', startMs: 32_000}),
+    cand(7, 0.5, 'acr', {title: 'Vieux Tube', artist: 'Quelqu’un', startMs: 10_000}),
+  ]}));
+  const {body, type} = await multipart({audio: wav(81)});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type});
+  assert.equal(r.json.candidates[0].startMs, 32_000);
+  assert.equal(r.json.candidates[1].startMs, undefined);
+  // Pas d'offset : pas de startMs.
+  const none = createHumServe(deps({env: {HUM_SAVE: '0'}, identifyWithAcr: async () => [cand(MENINA, 0.96, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
+  const b = await multipart({audio: wav(82)});
+  assert.equal(('startMs' in (await call(none, root, '/api/hum', b.body, {'content-type': b.type})).json.candidates[0]), false);
 });

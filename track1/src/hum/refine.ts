@@ -47,10 +47,14 @@ const SYSTEM = `Tu aides à retrouver un titre qu'une personne a fredonné ou ch
 Sa précision dite à voix haute décrit le style, l'époque, la langue, le pays ou la voix du morceau, presque jamais son titre.
 Règle absolue : ne choisis ni ne propose JAMAIS un morceau parce que son titre ou son nom d'artiste contient les mots de la précision (« rap français » ne désigne pas un morceau intitulé « Rap français »).
 Juge avec les données Deezer : genre de l'album, date de sortie, artiste et ce que tu sais de lui (pays, langue), nombre de fans. Deezer classe mal certains genres (un funk brésilien peut être rangé en « Rap/Hip Hop »).
+La précision vient d'une transcription vocale qui peut être PHONÉTIQUEMENT FAUSSE, surtout pour les noms d'artistes (« cobaladé » peut être « Koba LaD », « un site Niska » peut être « un son de Niska ») : corrige les noms d'artistes que tu reconnais.
 Réponds uniquement par un objet JSON, sans autre texte.`;
-const ASK_RERANK = `Étape 1 : reclasse les candidats selon la précision. "match" vaut true si au moins un candidat correspond à la précision.
+const ASK_RERANK = `Étape 1 :
+- "artistes" : les artistes nommés dans la précision ou les paroles, avec leur nom corrigé tel qu'il s'écrit sur Deezer (liste vide si aucun) ;
+- "paroles_devinees" : si le texte ressemble à des paroles chantées ou rappées, ou cite un titre, les titres que tu reconnais [{"titre":"…","artiste":"…"}] (vide sinon) ;
+- reclasse les candidats selon la précision ; "match" vaut true si au moins un candidat correspond à la précision.
 Si aucun ne correspond, "queries" donne jusqu'à ${MAX_QUERIES} recherches Deezer d'ARTISTES (artist:"…") ou de mots-clés de style ; jamais le texte de la précision comme titre.
-Format : {"match":true,"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données (genre, date, artiste…)"}],"queries":[]} ; au plus ${TOP} titres, confidence entre 0 et 1.`;
+Format : {"artistes":[],"paroles_devinees":[],"match":true,"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données (genre, date, artiste…)"}],"queries":[]} ; au plus ${TOP} titres, confidence entre 0 et 1.`;
 const ASK_TOP = `Étape 2 : voici les résultats des recherches Deezer. Choisis au plus ${TOP} titres parmi les candidats et ces résultats UNIQUEMENT (identifiants vus ici), du plus probable au moins probable,
 toujours sans jamais retenir un morceau parce que son titre contient les mots de la précision.
 Format : {"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données Deezer"}]} ; confidence entre 0 et 1.`;
@@ -112,6 +116,15 @@ async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDep
   const step1 = parseJson(one.text);
   // Étape 1 : seulement des candidats entendus.
   const reranked = await fromAnswer((step1?.top || []).filter((x: any) => heard.has(Number(x?.trackId))), seen, deps);
+  // Artistes nommés ou paroles reconnues : on fusionne leurs morceaux Deezer avec le reclassement, sans s'arrêter à celui-ci.
+  const strings = (v: unknown, n: number) => (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && x.trim().length > 1).map(x => x.trim().slice(0, 80)).slice(0, n);
+  const artists = strings(step1?.artistes, 3);
+  const guesses = (Array.isArray(step1?.paroles_devinees) ? step1.paroles_devinees : []).slice(0, 2)
+    .map((g: any) => ({title: String(g?.titre || '').trim().slice(0, 100), artist: String(g?.artiste || '').trim().slice(0, 80)})).filter((g: {title: string}) => g.title);
+  if (artists.length || guesses.length) {
+    const [named, verified] = await Promise.all([namedArtistTracks(artists, deps), verifyGuesses(guesses, deps)]);
+    if (named.tracks.length || verified.length) return mergeNamed(named, verified, reranked.candidates, enriched, heard);
+  }
   if (step1?.match !== false && reranked.candidates.length) return reranked;
 
   // Étape 2 : aucun candidat ne correspond → recherches d'artistes ou de style.
@@ -134,6 +147,76 @@ async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDep
     ...picked.candidates.filter(c => !heard.has(c.trackId)).map(c => ({...c, confidence: Math.min(c.confidence, UNHEARD_MAX_CONFIDENCE)})),
   ];
   return {candidates: ordered, found: (ordered[0]?.confidence ?? 0) >= FOUND_THRESHOLD && heard.has(ordered[0].trackId), why: ordered[0]?.why || '', engine: 'gemini'};
+}
+
+// --- Artistes cités et paroles reconnues ---
+const titleKey = (title: string) => plain(title.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/\s[-–—]\s/)[0]);
+// Est-ce que `name` est crédité sur ce titre (artiste principal, contributeurs, ou « feat. » dans le titre) ?
+export function credits(t: Partial<TrackInfo>, name: string): boolean {
+  const n = plain(name);
+  if (!n) return false;
+  return [t.artist || '', ...(t.contributors || [])].some(a => plain(a) === n) || ` ${plain(t.title || '')} `.includes(` ${n} `);
+}
+
+type Named = {artists: string[]; tracks: (TrackInfo & {all: boolean})[]};
+// Pour chaque artiste cité : identifiant Deezer (/search/artist), ses morceaux (/artist/{id}/top?limit=50), et une recherche
+// artist:"A" "B" pour les collaborations. En premier, les morceaux où TOUS les artistes cités sont crédités.
+async function namedArtistTracks(names: string[], deps: RefineDeps): Promise<Named> {
+  const found = (await Promise.all(names.map(n => deps.deezer.searchArtist(n).then(r => r[0]).catch(() => undefined)))).filter((a): a is NonNullable<typeof a> => Boolean(a));
+  const artists = [...new Map(found.map(a => [a.artistId, a])).values()];
+  if (!artists.length) return {artists: [], tracks: []};
+  const lists = await Promise.all([
+    ...artists.map(a => deps.deezer.artistTop(a.artistId, 50).catch(() => [] as TrackInfo[])),
+    artists.length > 1 ? deps.deezer.search(`artist:"${artists[0].name}" "${artists[1].name}"`, 25).catch(() => [] as TrackInfo[]) : Promise.resolve([] as TrackInfo[]),
+  ]);
+  const byId = new Map<number, TrackInfo>();
+  for (const t of lists.flat()) if (Number.isInteger(t.trackId) && t.trackId > 0 && !byId.has(t.trackId)) byId.set(t.trackId, t);
+  const tracks = [...byId.values()].map(t => ({...t, all: artists.every(a => credits(t, a.name))}));
+  // Une seule version par titre (la plus écoutée), tous crédités d'abord, puis par rang.
+  const best = new Map<string, TrackInfo & {all: boolean}>();
+  for (const t of tracks) {
+    const k = titleKey(t.title);
+    const prev = best.get(k);
+    if (!prev || Number(t.all) > Number(prev.all) || (t.all === prev.all && (t.rank ?? 0) > (prev.rank ?? 0))) best.set(k, t);
+  }
+  const sorted = [...best.values()].sort((a, b) => Number(b.all) - Number(a.all) || (b.rank ?? 0) - (a.rank ?? 0));
+  return {artists: artists.map(a => a.name), tracks: sorted};
+}
+
+// Titres devinés à partir des paroles : gardés seulement s'ils existent chez Deezer (même titre normalisé, artiste concordant).
+async function verifyGuesses(guesses: {title: string; artist: string}[], deps: RefineDeps): Promise<TrackInfo[]> {
+  const out: TrackInfo[] = [];
+  for (const g of guesses) {
+    const q = g.artist ? `artist:"${g.artist.replace(/"/g, '')}" track:"${g.title.replace(/"/g, '')}"` : `track:"${g.title.replace(/"/g, '')}"`;
+    const results = await deps.deezer.search(q, 10).catch(() => [] as TrackInfo[]);
+    const hit = results.filter(t => titleKey(t.title) === titleKey(g.title) && (!g.artist || credits(t, g.artist) || plain(t.artist).includes(plain(g.artist))))
+      .sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0))[0];
+    if (hit && !out.some(t => t.trackId === hit.trackId)) out.push(hit);
+  }
+  return out;
+}
+
+function mergeNamed(named: Named, verified: TrackInfo[], reranked: Refined[], enriched: Candidate[], heard: Set<number>): RefineResult {
+  const out: Refined[] = [];
+  const push = (t: Partial<TrackInfo> & {trackId: number}, confidence: number, why: string, source: Candidate['source'] = 'acr') => {
+    if (out.some(c => c.trackId === t.trackId) || !t.title) return;
+    const wasHeard = heard.has(t.trackId);
+    out.push({
+      trackId: t.trackId, title: t.title, artist: t.artist || '', artistId: t.artistId, cover: t.cover,
+      confidence: clamp(wasHeard ? confidence : Math.min(confidence, UNHEARD_MAX_CONFIDENCE)), source, why,
+    });
+  };
+  const fromPool = (id: number) => enriched.find(c => c.trackId === id);
+  const who = named.artists.join(' et ');
+  for (const t of named.tracks.filter(t => t.all)) {
+    const pool = fromPool(t.trackId);
+    push(t, pool ? Math.max(0.85, pool.confidence) : 0.6, `${t.title} : ${named.artists.length > 1 ? `${who} y sont tous crédités` : `un titre de ${who}`}${t.releaseDate ? `, sorti en ${t.releaseDate.slice(0, 4)}` : ''}${pool ? ', et proche de la mélodie' : ''}.`, pool?.source);
+  }
+  for (const t of verified) push(t, 0.6, `${t.title} (${t.artist}) : reconnu dans les paroles chantées et trouvé chez Deezer.`);
+  for (const c of reranked) push(c, c.confidence, c.why, c.source);
+  for (const t of named.tracks.filter(t => !t.all)) push(t, 0.4, `${t.title} (${t.artist}) : crédite une partie des artistes cités (${who}).`);
+  const top = out.slice(0, TOP);
+  return {candidates: top, found: Boolean(top[0]) && heard.has(top[0].trackId) && top[0].confidence >= FOUND_THRESHOLD, why: top[0]?.why || '', engine: 'gemini'};
 }
 
 async function fromAnswer(top: any[], seen: Map<number, Partial<TrackInfo> & Partial<Candidate>>, deps: RefineDeps): Promise<RefineResult> {

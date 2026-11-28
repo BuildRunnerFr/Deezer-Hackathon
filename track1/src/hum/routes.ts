@@ -34,6 +34,10 @@ export function decide(acr: Candidate[] | null, local: Candidate[], demo: boolea
   const useLocal = acr === null || demo;
   return {list: useLocal ? mergeCandidates([acr || [], local]) : mergeCandidates([acr!]), engine: acr?.length ? 'acr' : useLocal ? 'local' : 'acr', useLocal};
 }
+// startMs (passage fredonné dans le morceau complet) : seulement sur le 1er candidat, entier positif ou rien.
+export function firstOnlyStart(list: Candidate[]): Candidate[] {
+  return list.map(({startMs, ...c}, i) => (i === 0 && Number.isInteger(startMs) && startMs! >= 0 ? {...c, startMs} : c));
+}
 export function isFound(top: Candidate[]): boolean {
   const [first, second] = top;
   if (!first || first.confidence < FOUND_THRESHOLD) return false;
@@ -183,7 +187,7 @@ export async function preferReference(list: Candidate[], deezer: Deezer): Promis
     if (!clear || (isGenericTitle(key) && !huge)) continue;
     out[i] = {
       ...c, trackId: best.trackId, title: best.title, artist: best.artist, artistId: best.artistId, cover: best.cover,
-      preview: best.preview, isrc: best.isrc, originalOf: c.trackId,
+      preview: best.preview, isrc: best.isrc, originalOf: c.trackId, startMs: undefined, // l'offset valait pour la reprise, pas pour cet enregistrement
     };
   }
   return out;
@@ -272,7 +276,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const merged = await complete(decision.list.slice(0, MAX_CANDIDATES * 2), deps.deezer);
         const candidates = await keepOriginals(await preferReference(merged, deps.deezer), deps.deezer);
         const found = isFound(candidates);
-        const top = candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX);
+        const top = firstOnlyStart(candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX));
         const lyrics = isSpeech(transcript) ? transcript : '';
         let reply: Record<string, unknown>;
         if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
