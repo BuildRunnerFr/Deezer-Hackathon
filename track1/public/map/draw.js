@@ -603,6 +603,14 @@ export function createRenderer(o) {
       const sc = size / s.tier;
       c.globalAlpha = alpha;
       c.drawImage(s.cv, x - s.pad * sc, y - s.pad * sc, s.side * sc, s.side * sc);
+      // marque du filtre (variante D des filtres) : point jaune des pépites, liseré blanc de mes artistes
+      const mk = fset && fset.has(p.idx) ? scene.filter?.mark : null;
+      if (mk) {
+        c.globalAlpha = alpha * fa;
+        if (mk === 'ring') { c.strokeStyle = '#FFFFFF'; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x - 1, y - 1, size + 2, size + 2, Math.max(3, size * 0.12) + 1); c.stroke(); }
+        else { c.fillStyle = '#FCFF60'; c.strokeStyle = '#000000'; c.lineWidth = 1.5; c.beginPath(); c.arc(x + size - 1, y + 1, 4.5, 0, 6.2832); c.fill(); c.stroke(); }
+        c.globalAlpha = alpha;
+      }
       if (p.idx === hl) { c.strokeStyle = '#FFFFFF'; c.lineWidth = 2.5; c.beginPath(); c.roundRect(x - 3, y - 3, size + 6, size + 6, Math.max(3, size * 0.12) + 3); c.stroke(); }
       // l'étoile du son a déjà sa pastille (nom et titre, drawSongStar) : pas de second nom sous sa pochette
       const starred = scene.star && scene.star.idx === p.idx && scene.star.a > 0;
