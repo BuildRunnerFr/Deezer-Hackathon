@@ -16,7 +16,7 @@ const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 
 /** Cadrage final : resserré sur le quartier où tombe l'étoile (zoom × la vue d'ensemble), l’étoile un peu à gauche et
  * dans le bas de l'écran : son nom reste lisible, la galaxie s'étend au-dessus. */
-const SPOT = { x: 0.44, y: 0.7, zoom: 2.4 };
+const SPOT = { x: 0.46, y: 0.62, zoom: 5 };
 const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, lead: 520 };
 
 /**

@@ -646,11 +646,15 @@ export function createRenderer(o) {
     c.quadraticCurveTo(x - w * 0.4, y + w * 0.4, x - L, y); c.quadraticCurveTo(x - w * 0.4, y - w * 0.4, x, y - L); c.fill();
     c.beginPath(); c.arc(x, y, 3.5, 0, 6.2832); c.fill();
     const n1 = textSprite(N[S0.idx].n, `700 18px ${UI}`, '#FFFFFF', 8, view.dpr);
+    const n2 = N[S0.idx].t ? textSprite(N[S0.idx].t, `500 14px ${UI}`, colors.purple300, 8, view.dpr) : null;
+    // pastille sombre sous le nom : il reste lisible par-dessus les pochettes d'un cadrage serré
+    const bw = Math.max(n1.textW, n2 ? n2.textW : 0) + 24, bh = n2 ? 50 : 30;
+    c.globalAlpha = a * 0.72; c.fillStyle = '#000000'; c.beginPath();
+    if (c.roundRect) c.roundRect(x - bw / 2, y + 22, bw, bh, 10); else c.rect(x - bw / 2, y + 22, bw, bh);
+    c.fill();
+    c.globalAlpha = a;
     c.drawImage(n1.cv, x - n1.cx, y + 26 - n1.pad, n1.w, n1.h);
-    if (N[S0.idx].t) {
-      const n2 = textSprite(N[S0.idx].t, `500 14px ${UI}`, colors.purple300, 8, view.dpr);
-      c.drawImage(n2.cv, x - n2.cx, y + 48 - n2.pad, n2.w, n2.h);
-    }
+    if (n2) c.drawImage(n2.cv, x - n2.cx, y + 48 - n2.pad, n2.w, n2.h);
     c.globalAlpha = 1;
   }
 
