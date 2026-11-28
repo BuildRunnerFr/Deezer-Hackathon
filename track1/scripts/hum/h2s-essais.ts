@@ -25,6 +25,8 @@ const LABELS: Record<string, readonly [number, string]> = {
   '163928': ANOTHER, '172642': ANOTHER, '171226': RR, '170151': RR, '170340': RR,
   // Soirée du 28 : 212559 et 212803 d'après la prise et la précision suivantes ; 213045 d'après ACRCloud à 0,99.
   '212559': SIRENES, '212803': SIRENES, '213045': PAPA, '215946': [3484365861, 'PARISIENNE'],
+  // 233802 et 234007 d'après ACRCloud à 0,96 et plus ; 234517 et 234546 : les paroles transcrites sont les siennes.
+  '233802': PAPA, '234007': PAPA, '234430': MENINA, '234517': SIRENES, '234546': SIRENES,
 };
 const isIt = (c: {trackId: number; title: string}, [id, title]: readonly [number, string]) => c.trackId === id || workKey(c.title) === workKey(title);
 const rankOf = (list: {trackId: number; title: string}[], want: readonly [number, string]) => {

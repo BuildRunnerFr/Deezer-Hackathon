@@ -121,3 +121,15 @@ test('lecteur complet : saut au passage fredonné sur un faux Player du SDK', as
   assert.deepEqual(await S.playFull(f.p, 1, 0, {G}), {jumped: false});
   assert.equal(S.pickSeek({setPosition() {}}), 'setPosition');
 });
+
+test('openingEnd : seule la question d’ouverture est coupée, jamais les paroles chantées', () => {
+  const words = (text: string, from = 0) => text.split(' ').map((t, i) => ({text: t, start: from + i * 0.4, stop: from + i * 0.4 + 0.3}));
+  const question = words("Deezer, c'est quoi cette musique déjà ?");
+  const end = question[5].stop; // « déjà »
+  assert.equal(A.openingEnd(question), end);
+  assert.equal(A.openingEnd([...question, ...words('au gré des saisons des photomathons', end + 2)]), end);
+  assert.equal(A.openingEnd(words('au gré des saisons des photomathons je m’abandonne')), 0);
+  assert.equal(A.openingEnd(words('je sais pas quoi te dire')), 0);
+  assert.equal(A.openingEnd(words("Tout à l'heure,")), 0);
+  assert.equal(A.openingEnd([]), 0); assert.equal(A.openingEnd(undefined), 0);
+});

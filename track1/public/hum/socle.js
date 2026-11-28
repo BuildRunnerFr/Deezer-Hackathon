@@ -28,9 +28,10 @@ export function setup(dz = window.dz) {
 async function recognise(heard, dz, mine, current) {
   const say = (text) => window.voice?.say?.(text)?.catch?.(() => {});
   try {
-    const [{ normalizeResponse, ASK_CHOICE }, { socleTrack }, { trimWav }] = await Promise.all([import('./audio.js'), import('./lecture.js'), import('/voice/voice.js')]);
+    const [{ normalizeResponse, ASK_CHOICE, openingEnd }, { socleTrack }, { trimWav }] = await Promise.all([import('./audio.js'), import('./lecture.js'), import('/voice/voice.js')]);
     const form = new FormData();
-    form.append('audio', heard.speechEnd ? await trimWav(heard.wav, heard.speechEnd) : heard.wav, 'fredonnement.wav');
+    const cut = openingEnd(heard.words); // seulement la question d'ouverture ; des paroles chantées restent
+    form.append('audio', cut ? await trimWav(heard.wav, cut) : heard.wav, 'fredonnement.wav');
     const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
     const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
