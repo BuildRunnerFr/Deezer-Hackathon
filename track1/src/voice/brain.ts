@@ -2,11 +2,13 @@
 // Il rend une intention au format de l'agent du lot trajet (public/agent/agent.js : parse → handle → run),
 // pour remplacer son `parse` simulé sans toucher au reste :
 //   { intent: 'plan', from, via, to, avoid, minutes? } | { intent: 'fiche' } | { intent: 'why' }
+//   (une phrase d'humeur donne aussi un 'plan', avec mood: true : from et to viennent de la table de humeur.ts)
 //   | { intent: 'hum' } | { intent: 'question', artistId, artist, answer } | { intent: 'ouvrir', page } | { intent: 'inconnu' }
 // Une question libre sur un artiste est traitée ici de bout en bout : le modèle demande la fiche,
 // le serveur la lui donne (faits vérifiés), et il répond à partir de ces faits seulement.
 // La clé reste sur le serveur. Sans clé, ou si aucun modèle ne répond, l'appelant garde son `parse` local.
 import type {Fiche, Catalog} from '../fiche/fiche.ts';
+import {moodsGuide, moodPlan, translate, findMoods, momentOf, fold} from './humeur.ts';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
 /** Du plus rapide au plus capable : la voix ne doit pas attendre, et un modèle saturé (503) passe la main au suivant. */
@@ -16,12 +18,12 @@ export const LIMITS = {textLength: 600, tastes: 40, tasteLength: 80, rounds: 3, 
 export type Tastes = {artists?: string[]; genres?: string[]};
 export type Context = {current?: {title?: string; artist?: string; artistId?: number | string}};
 export type Intent =
-  | {intent: 'plan'; from: string | null; via: string[]; to: string | null; avoid: string[]; minutes?: number}
+  | {intent: 'plan'; from: string | null; via: string[]; to: string | null; avoid: string[]; minutes?: number; mood?: true} // mood : la phrase parlait d'humeur, from/to viennent de la table (humeur.ts)
   | {intent: 'fiche'}
   | {intent: 'why'}
   | {intent: 'hum'}
   | {intent: 'ouvrir'; page: Page}
-  | {intent: 'question'; artistId: string | null; artist: string | null; answer: string}
+  | {intent: 'question'; artistId: string | null; artist: string | null; answer: string; verified?: boolean} // verified false : réponse tirée du seul catalogue, sans biographie
   | {intent: 'inconnu'};
 export const PAGES = ['galaxie', 'voyage', 'soiree', 'jeu', 'accueil'] as const;
 export type Page = (typeof PAGES)[number];
@@ -38,6 +40,9 @@ export type BrainOptions = {
   ficheById?: (artistId: string) => Promise<Fiche | Catalog | null>;
   /** Table lieu → styles emblématiques (data/styles/styles-par-pays.json), ajoutée à la consigne quand elle existe. */
   places?: Place[];
+  /** Les zones que la carte de ce poste connaît (genres et quartiers) : la table des humeurs ne propose que celles-là. */
+  zones?: string[];
+  now?: () => Date;
   log?: (message: string, error?: unknown) => void;
 };
 
@@ -63,6 +68,7 @@ Choisis UN outil quand la demande s'y prête. Sinon réponds en une phrase.
 
 Règles :
 - "trajet" : dès qu'il veut une playlist, un voyage, aller d'un endroit ou d'un style à un autre. Traduis chaque LIEU en STYLE MUSICAL emblématique de ce lieu, en t'appuyant sur ses goûts quand ils sont donnés (ex. Paris + goûts rap → "rap parisien" ; Londres → "drill UK" ; Rio, São Paulo ou Brésil → "samba" ; Lagos → "afrobeats" ; Kingston → "reggae"). Garde un style ou un artiste tel quel s'il en nomme un. Vocabulaire que la carte connaît bien : rap parisien, rap français, drill UK, grime, samba, bossa nova, années 80, deep house. Ne mets jamais un nom de ville dans from, via ou to.
+- Une humeur, une émotion, une activité ou un moment de la journée (« j'ai le moral à zéro », « un truc pour courir », « pour ce soir ») est aussi un "trajet" : traduis-la en zone de la carte avec la table des humeurs plus bas.
 - "fiche_courante" : il demande qui est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ("c'est qui ?").
 - "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question précise sur l'artiste en cours (son style, son pays, ses titres, à qui il ressemble). Tu recevras ses faits, puis tu répondras.
 - "pourquoi_ce_titre" : il demande pourquoi ce titre ou cet artiste est dans sa playlist (« pourquoi tu m'as mis ça ? »).
@@ -137,17 +143,21 @@ export function createBrain(options: BrainOptions) {
   const fetcher = options.fetcher || fetch;
   const models = options.models?.length ? options.models : DEFAULT_MODELS;
   const log = options.log || (() => {});
-  const system = SYSTEM + placesGuide(options.places);
+  const zones = options.zones || [];
+  const system = SYSTEM + placesGuide(options.places) + moodsGuide(zones);
 
   /** Un tour de conversation avec le premier modèle qui répond. */
   async function generate(contents: unknown[], from = 0): Promise<{content: any; model: string; index: number}> {
     let last: unknown = new Error('no_model');
-    for (let i = from; i < models.length; i++) {
+    // Un passage sur chaque modèle, puis une seconde chance au premier : un délai dépassé est souvent passager.
+    const order = [...models.keys()].filter(i => i >= from);
+    if (order.length) order.push(order[0]);
+    for (const i of order) {
       const model = models[i];
       if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
       try {
         const response = await fetcher(`${API}${model}:generateContent`, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 6000),
           headers: {'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json'},
           body: JSON.stringify({
             systemInstruction: {parts: [{text: system}]}, contents, tools: TOOLS,
@@ -167,15 +177,27 @@ export function createBrain(options: BrainOptions) {
   async function understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
     const text = clean(input.text, LIMITS.textLength);
     if (!text) return {intent: {intent: 'inconnu'}, say: '', model: ''};
-    const contents: any[] = [{role: 'user', parts: [{text: describe(text, input.tastes, input.context)}]}];
-    let asked: {artistId: string | null; artist: string | null} | null = null;
+    const hour = (options.now?.() ?? new Date()).getHours();
+    const contents: any[] = [{role: 'user', parts: [{text: `${describe(text, input.tastes, input.context)}\nHeure locale : ${hour} h, c'est ${momentOf(hour).label}.`}]}];
+    const liked = list(input.tastes?.genres, 12);
+    const spokeOfMood = findMoods(text).length > 0;
+    let asked: {artistId: string | null; artist: string | null; verified: boolean} | null = null;
     let index = 0, model = '';
 
     for (let round = 0; round < LIMITS.rounds; round++) {
-      const reply = await generate(contents, index);
+      let reply;
+      try { reply = await generate(contents, index); }
+      catch (error) {
+        // Aucun modèle ne répond : une phrase d'humeur se traduit quand même, avec la table seule.
+        const plan = round === 0 ? moodPlan(text, liked, zones) : null;
+        if (!plan) throw error;
+        log('cerveau : modèle muet, humeur traduite par la table', error);
+        return {intent: {intent: 'plan', from: plan.from, via: [], to: plan.to, avoid: [], mood: true}, say: '', model: 'table'};
+      }
       index = reply.index; model = reply.model;
       const call = reply.content.parts.find((p: any) => p?.functionCall)?.functionCall;
-      const said = clean(reply.content.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join(' '), LIMITS.sayLength);
+      // Le texte est dit à voix haute : on retire la mise en forme (astérisques, dièses) que le modèle ajoute parfois.
+      const said = clean(reply.content.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join(' ').replace(/[*_`#]+/g, ''), LIMITS.sayLength);
 
       if (!call) {
         if (asked) return {intent: {intent: 'question', ...asked, answer: said}, say: said, model};
@@ -184,8 +206,20 @@ export function createBrain(options: BrainOptions) {
       const args = call.args && typeof call.args === 'object' ? call.args : {};
       if (call.name === 'trajet') {
         const minutes = Number(args.minutes);
+        // Le modèle laisse parfois une humeur telle quelle (« quelque chose de badant ») ou un bout vide : la table tranche.
+        const start = translate(clean(args.from, 80) || null, liked, zones);
+        const end = translate(clean(args.to, 80) || null, liked, zones, start.zone || '');
+        const table = spokeOfMood ? moodPlan(text, liked, zones) : null;
+        // Deux humeurs dans la phrase (« du moral à zéro à quelque chose de tonique ») : la table donne le départ et
+        // l'arrivée, sauf si le modèle a repris un style que l'auditeur a vraiment prononcé (« du jazz à la bossa »).
+        const sentence = fold(text), twoMoods = findMoods(text).length >= 2;
+        const keep = (term: string | null) => Boolean(term) && !(twoMoods && table && !sentence.includes(fold(term!)));
+        const from = (keep(start.zone) ? start.zone : table?.from) || start.zone || null, to = (keep(end.zone) ? end.zone : table?.to) || end.zone || null;
         return {
-          intent: {intent: 'plan', from: clean(args.from, 80) || null, via: list(args.via), to: clean(args.to, 80) || null, avoid: list(args.avoid), ...(Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? {minutes} : {})},
+          intent: {
+            intent: 'plan', from, via: list(args.via).map(v => translate(v, liked, zones).zone || v), to, avoid: list(args.avoid),
+            ...(Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? {minutes} : {}), ...(spokeOfMood || start.changed || end.changed ? {mood: true as const} : {}),
+          },
           say: '', model,
         };
       }
@@ -206,7 +240,7 @@ export function createBrain(options: BrainOptions) {
         if (name && options.lookupArtist) fiche = await options.lookupArtist(name);
         else if (currentId != null && options.ficheById) fiche = await options.ficheById(String(currentId));
       } catch (error) { log('cerveau : fiche indisponible', error); }
-      asked = {artistId: fiche?.artistId ?? null, artist: fiche?.name ?? (name || null)};
+      asked = {artistId: fiche?.artistId ?? null, artist: fiche?.name ?? (name || null), verified: Boolean(fiche && 'bio20s' in fiche)};
       contents.push(reply.content); // renvoyé tel quel : il porte la signature de réflexion du modèle
       contents.push({role: 'user', parts: [{functionResponse: {name: 'question_artiste', response: fiche ? {trouve: true, faits: factsOf(fiche)} : {trouve: false, raison: "Aucune fiche vérifiable pour cet artiste : dis que tu ne peux pas le présenter, sans rien inventer."}}}]});
     }

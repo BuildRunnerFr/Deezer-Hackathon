@@ -6,6 +6,7 @@
 // Pour tenir 16 ms par image : pochettes plafonnées (COVER_CAP), préparées une fois par palier de taille dans un
 // canvas déjà arrondi et ombré, étiquettes à ombre floue préparées en sprites, points dessinés par lots de couleur.
 import { createFar, farAlpha } from './far.js';
+import { drawPerso } from './perso.js';
 import { clamp01, pointRadius, placeCovers, placeSmallCovers, hoverSize, arcControl, slicePath, gridQuery, LRU, COVER_CAP, SMALL_CAP, staggerAlpha, revealFloor } from './core.js';
 
 /** Canvas hors écran (OffscreenCanvas si disponible). */
@@ -180,6 +181,7 @@ export function createRenderer(o) {
   // ---------- sprites de pochettes ----------
   const sprites = new Map(TIERS.map((t) => [t, new LRU(t === 48 ? 1500 : t === 96 ? 500 : 140)]));
   let missingSprites = 0;
+  let persoActive = false; // la galaxie personnelle s'anime (voir drawOverlay)
   let drawMisses = 0; // pochettes et vignettes placées mais pas encore chargées, dans la dernière passe de fond
   let revealCache = null; // passe de fond d'une apparition A ou B, sans masque (voir drawBase)
   function buildSprite(img, tier) {
@@ -940,7 +942,16 @@ export function createRenderer(o) {
       }
     }
     c.globalAlpha = 1;
-    drawSongStar(c, scene, view, now);
+    // galaxie personnelle à l'essai (?perso=, voir perso.js) : C couvre tout, l'étoile du son reste au-dessus de A et B
+    persoActive = false;
+    if (scene.perso) {
+      persoActive = drawPerso(c, scene.perso, view, now, {
+        N, data, colors, fonts: o.fonts, makeCanvas, hexA, drawDeep, glow: glowSprite(colors.purple),
+        sc: (i) => [W / 2 + (N[i].x - cam.x) * z, H / 2 + (N[i].y - cam.y) * z],
+      });
+      c.setTransform(dpr, 0, 0, dpr, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+    }
+    if (!(scene.perso && scene.perso.kind === 'C')) drawSongStar(c, scene, view, now);
   }
 
   /** Charge en avance les pochettes d'une vue future (destination d'un vol). */
@@ -969,6 +980,7 @@ export function createRenderer(o) {
     pending: () => inflight.size + queue.length + missingSprites + thumbQueue.length + [...thumbInflight.keys()].filter((id) => thumbWanted.has(id)).length,
     /** Des sprites manquent alors que leur image est chargée : une image de plus les préparera. */
     missingBuildable: () => missingSprites > 0,
+    persoActive: () => persoActive,
     hasImage: (albumId) => images.has(albumId) || failed.has(albumId),
     clearText() { texts.clear(); fits.clear(); far.clearText(); },
     /** Prépare tout de suite le calque du plan large pour la vue donnée (banc) ; false si le zoom est trop fort. */

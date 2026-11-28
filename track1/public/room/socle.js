@@ -107,7 +107,6 @@ async function shareTeamToken() {
 }
 // Préchauffage : un seul appel à la fois, réponse lue, doublons ignorés. Cinq appels lancés d'un coup et jamais lus
 // occupaient les connexions du navigateur (6 par hôte) : le POST du mélange restait en file (vitrine, 28 nov.).
-const listNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}` : names[0] || '');
 
 const warmQueue = [];
 const warmSeen = new Set();
@@ -845,18 +844,25 @@ export function mount(root, dz) {
     if (!items.length || saving) return;
     const key = mixKeyOf(items);
     if (saved?.key === key) { if (saved.id != null) dz.playlists?.open?.(saved.id); return; }
-    const tracks = items.map((it) => it.track);
+    // Le socle lit la pochette dans album.md5 ou coverUrl (pas album.cover) : on lui donne les deux.
+    const tracks = items.map(({track: t}) => ({...t, coverUrl: t.album?.cover || '', album: {...t.album, md5: /\/images\/cover\/([0-9a-f]{32})\//.exec(t.album?.cover || '')?.[1] || ''}}));
     const title = `Soirée : ${state.result.recipe || tracks.slice(0, 3).map((t) => t.artist?.name).join(' + ')}`;
-    const members = state.friends.map((f) => f.name);
-    const cover = img(tracks[0]?.album?.cover);
+    // « avec Bia et Caio » : la page playlist dit déjà « par toi », le pote « Moi » n'est pas un membre de plus.
+    const members = state.friends.filter((f) => f.id !== 'moi').map((f) => f.name);
+    const cover = img(tracks[0]?.coverUrl);
     saving = true; renderSave(items);
     try {
+      const open = (id) => () => dz.playlists?.open?.(id);
       if (dz.playlists?.create) {
-        const created = await dz.playlists.create({title, tracks, sub: `Playlist collaborative · ${listNames(members)}`, cover, kind: 'soiree', collaborative: true, members});
+        // Une seule entrée et une seule animation : create range la playlist, playlistCreated la fait tomber et voler
+        // vers son entrée de la barre latérale (même id). On reste sur la soirée ; le bandeau propose « Ouvrir ».
+        const created = dz.playlists.create({title, tracks, sub: state.result.summary || '', kind: 'soiree', collaborative: true, members});
         saved = {key, id: created?.id ?? null};
-        dz.fx?.banner?.('Playlist créée', {sub: title, cover, action: saved.id != null && dz.playlists.open ? {label: 'Ouvrir', onClick: () => dz.playlists.open(saved.id)} : undefined});
-      } else if (dz.fx?.playlistCreated) { // repli tant que la couture manque : l'animation de la réplique, sans page
-        dz.fx.playlistCreated({title, tracks, from: saveBtn, cover});
+        const action = saved.id != null && dz.playlists.open ? {label: 'Ouvrir', onClick: open(saved.id)} : undefined;
+        if (dz.fx?.playlistCreated) dz.fx.playlistCreated({id: saved.id, title, tracks, from: saveBtn, kind: 'soiree', collaborative: true, members, action}).catch?.(() => {});
+        else dz.fx?.banner?.('Playlist créée', {sub: title, cover, action});
+      } else if (dz.fx?.playlistCreated) { // repli sans la couture : l'animation de la réplique seule
+        dz.fx.playlistCreated({title, tracks, from: saveBtn, kind: 'soiree', collaborative: true, members});
         saved = {key, id: null};
       } else {
         saved = {key, id: null};
