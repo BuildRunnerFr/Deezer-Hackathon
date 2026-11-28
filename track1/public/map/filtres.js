@@ -2,18 +2,25 @@
 // filtres de la page Playlists du socle (.chips / .chip, « Tous » actif par défaut). Un filtre garde nettes les
 // pochettes retenues (un peu plus grandes, halo violet) et descend tout le reste à 20 % en 300 ms (map.setFilter) ;
 // les noms des quartiers restent, et seules les pochettes retenues se survolent et se jouent.
-//  - Underground : les artistes de moins de 5 000 fans sur Deezer (à 50 000 il en resterait 3 500, la moitié de la carte), un par quartier (celui dont le titre phare est le
+//  - Underground : les artistes de 1 000 à 5 000 fans sur Deezer, sans homonyme célèbre (à 50 000 il en resterait 3 500, la moitié de la carte), un par quartier (celui dont le titre phare est le
 //    mieux classé) : une pépite dans chaque coin de la galaxie plutôt que des centaines au même endroit.
 //  - Mes artistes : ceux de mon profil (map.tastes()).
 // Pas de « Nouveautés » : la carte n'a aucune date de sortie, on n'invente rien.
 
 export const UNDERGROUND_FANS = 5000;
+/** Plancher : en dessous, ce sont surtout des doublons ou des comptes vides. */
+export const UNDERGROUND_MIN_FANS = 1000;
+const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
-/** Pépites : sous le seuil de fans, une par quartier (meilleur classement du titre phare), avec une pochette. */
-export function undergroundPicks(data, maxFans = UNDERGROUND_FANS) {
-  const D = data.districts || [], best = new Map();
+/**
+ * Pépites : entre le plancher et le seuil de fans, une par quartier (meilleur classement du titre phare), avec une
+ * pochette. Un homonyme d'un artiste dix fois plus suivi est écarté (la carte a deux « Thalia » : 102 et 1,5 million).
+ */
+export function undergroundPicks(data, maxFans = UNDERGROUND_FANS, minFans = UNDERGROUND_MIN_FANS) {
+  const D = data.districts || [], best = new Map(), top = new Map();
+  for (const n of data.nodes) { const k = plain(n.n); top.set(k, Math.max(top.get(k) || 0, n.f || 0)); }
   data.nodes.forEach((n, i) => {
-    if (!(n.f < maxFans) || !n.c) return;
+    if (!(n.f < maxFans) || !(n.f >= minFans) || !n.c || top.get(plain(n.n)) > 10 * n.f) return;
     let d = null, bd = Infinity;
     for (const q of D) { const dd = (q.x - n.x) ** 2 + (q.y - n.y) ** 2; if (dd < bd) { bd = dd; d = q.name; } }
     const cur = best.get(d);
