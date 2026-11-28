@@ -232,7 +232,8 @@ export async function mount(root, dz) {
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
   const showPlaylist = (p) => {
-    const ids = (p?.tracks || []).map((t) => Number(t?.artist?.id ?? t?.artistId ?? t?.ART_ID)).filter((id) => id && map.artist(id));
+    // un artiste qui revient dans la playlist n'est visité qu'une fois (sinon le chemin fait des allers-retours)
+    const ids = [...new Set((p?.tracks || []).map((t) => Number(t?.artist?.id ?? t?.artistId ?? t?.ART_ID)))].filter((id) => id && map.artist(id));
     if (ids.length) map.showRoute(ids, { camera: 'A', ghost: false, title: p.title ? `Playlist : ${p.title}` : undefined });
   };
   map.ready.then((ok) => { if (ok && !gone && pendingPlaylist) { const p = pendingPlaylist; pendingPlaylist = null; showPlaylist(p); } });

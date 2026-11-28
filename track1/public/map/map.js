@@ -9,7 +9,7 @@ import {
 } from './core.js';
 import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 import { createDeezer } from './deezer.js';
-import { buildPerso, persoKind, exploredShare, persoTitle } from './perso.js';
+import { buildPerso, persoKind, exploredShare, persoTitle, isRelief } from './perso.js';
 
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
 const HOVER_DELAY = 250; // ms de survol avant l'extrait
@@ -725,7 +725,7 @@ export function createMap(container, options = {}) {
     scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined };
     if (k === 'B') persoClear(scene.perso, 0);
     refreshSets(); invalidate();
-    if (k !== 'C' && model.idxs.length) {
+    if (!isRelief(k) && model.idxs.length) {
       const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
       for (const i of model.idxs) { const n = data.nodes[i]; b.minX = Math.min(b.minX, n.x); b.maxX = Math.max(b.maxX, n.x); b.minY = Math.min(b.minY, n.y); b.maxY = Math.max(b.maxY, n.y); }
       startFlight(fitCamera(b, W, H, 0.18));
@@ -735,7 +735,7 @@ export function createMap(container, options = {}) {
 
   /** Infos de la ligne de titre de la story : titre du trajet, ou genres de départ et d'arrivée, ou artiste de l'étoile. */
   function storyInfo() {
-    if (scene.perso) return { title: persoTitle(scene.perso.kind, scene.perso.model, scene.perso.explored) };
+    if (scene.perso) return { title: persoTitle(scene.perso.kind, scene.perso.model, scene.perso.explored), loop: isRelief(scene.perso.kind) };
     const R = scene.route, gname = (i) => data.genres?.[data.nodes[i].g] || '';
     if (R && R.idxs?.length) return { title: R.title, from: gname(R.idxs[0]), to: gname(R.idxs[R.idxs.length - 1]) };
     if (scene.star) return { artist: data.nodes[scene.star.idx].n };
@@ -1031,6 +1031,17 @@ export function createMap(container, options = {}) {
     return createImageBitmap(cv);
   }
 
+  /**
+   * Une image du relief (C, D) tourné de theta, pour la boucle animée de la story : seul le calque du relief est
+   * redessiné (il couvre toute la carte), quelques millisecondes par image. false hors relief.
+   */
+  function persoFrame(c, w, h, theta) {
+    if (!data || !scene.perso || !isRelief(scene.perso.kind)) return false;
+    const still = { ...scene, hover: null, focus: null, perso: { ...scene.perso, still: true, story: true, theta, fog: null } };
+    renderer.drawOverlay(c, still, { W: w, H: h, dpr: 1, cam: { ...cam } }, performance.now());
+    return true;
+  }
+
   function artist(artistId) {
     if (!data) return null;
     const idx = data.byId.get(Number(artistId));
@@ -1119,6 +1130,7 @@ export function createMap(container, options = {}) {
     story: (info) => openStoryNow(info),
     /** Galaxie personnelle à l'essai : 'A' constellation, 'B' territoires, 'C' relief ; null l'éteint. */
     setPerso,
+    persoFrame,
     get perso() { return scene.perso ? scene.perso.kind : null; },
     /** Bornes de la galaxie en coordonnées monde (banc). */
     bounds: () => (data ? { ...data.bounds } : null),

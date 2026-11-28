@@ -535,3 +535,14 @@ test('galaxie personnelle : arbre couvrant, sommets regroupés, titres, part exp
   const etat = { recherches: { a: { statut: 'trouve', artisteId: 1, artiste: 'X' }, b: { statut: 'trouve', artisteId: 1, artiste: 'X' }, c: { statut: 'trouve', artisteId: 2, artiste: 'Refus' }, d: { statut: 'douteux', artisteId: 3, artiste: 'Y' } }, suivis: { 1: true } };
   assert.deepEqual(likedArtists(etat, { negatifs: [{ artiste: 'refus' }] }), [{ id: 1, n: 'X', w: 3 }]);
 });
+
+test('galaxie personnelle : D (constellation en relief) et format de la boucle vidéo de la story', async () => {
+  const { isRelief, persoTitle, persoKind } = await import('../public/map/perso.js');
+  assert.equal(persoKind('d'), 'D');
+  assert.ok(isRelief('C') && isRelief('D') && !isRelief('A') && !isRelief('B'));
+  assert.equal(persoTitle('D', { idxs: [1, 2, 3], districts: [], peaks: [] }), 'Mes 3 artistes en relief');
+  const { loopFormat } = await import('../public/map/core.js');
+  assert.deepEqual(loopFormat((t) => t === 'video/webm'), { mime: 'video/webm', ext: 'webm' });
+  assert.deepEqual(loopFormat((t) => t.startsWith('video/mp4')), { mime: 'video/mp4;codecs=avc1', ext: 'mp4' });
+  assert.equal(loopFormat(() => false), null);
+});

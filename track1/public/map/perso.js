@@ -3,9 +3,12 @@
 // B « Territoires » : brouillard sur ce que je n'ai jamais écouté, nébuleuses de genre là où j'écoute, part explorée ;
 //   un trajet ou une étoile née dissipe le brouillard sur son passage.
 // C « Relief » : la galaxie vue en perspective, la hauteur dit combien j'écoute chaque quartier, rotation lente.
+// D : le relief de C avec la constellation de A posée sur les crêtes (cachée derrière les montagnes qui la masquent).
 // Tout se dessine dans la passe animée (drawOverlay), par-dessus la galaxie ; rien ne change sans scene.perso.
 
-export const PERSO_KINDS = ['A', 'B', 'C'];
+export const PERSO_KINDS = ['A', 'B', 'C', 'D'];
+/** Propositions qui couvrent toute la carte (relief) et peuvent tourner en boucle dans la story. */
+export const isRelief = (kind) => kind === 'C' || kind === 'D';
 export const persoKind = (v) => (v && PERSO_KINDS.includes(String(v).toUpperCase()) ? String(v).toUpperCase() : null);
 
 /** Arbre couvrant minimal (Prim, distance euclidienne) des indices idxs : arêtes [a, b]. */
@@ -97,6 +100,7 @@ export function persoTitle(kind, model, explored = 0) {
   if (kind === 'A') return `Ta galaxie · ${n} artistes · ${q} quartiers`;
   if (kind === 'B') return `J’ai exploré ${Math.max(1, Math.round(explored * 100))} % de la galaxie`;
   const top = model.peaks.slice(0, 3).map((d) => d.name);
+  if (kind === 'D') return `Mes ${n} artistes en relief`;
   return top.length ? `Mes montagnes : ${top.join(' · ')}` : 'Ma galaxie en relief';
 }
 
@@ -186,12 +190,35 @@ export function drawPerso(c, P, view, now, h) {
   // C : relief en lignes de crête, vu en perspective, qui tourne lentement
   if (!M.field) M.field = heightField(h.data, M);
   const F = M.field, b = h.data.bounds, cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
-  const theta = P.still ? 0.6 : now * 0.00006, ct = Math.cos(theta), st = Math.sin(theta);
-  const span = Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.62, s = Math.min(W, H * 1.35) / (2 * span);
+  const theta = P.theta ?? (P.still ? 0.6 : 0.6 + now * 0.00006), ct = Math.cos(theta), st = Math.sin(theta);
+  const span = Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.62, s = Math.min(W * 0.92, H * 1.3) / (2 * span);
   const tilt = 1.05, ctl = Math.cos(tilt), stl = Math.sin(tilt), Fp = 2.6 * span, hmax = 0.42 * span;
-  const proj = (u, v, hh) => { const depth = Fp + v * stl, k = Fp / depth; return [W / 2 + u * s * k, H * 0.56 + (v * ctl - hh * hmax) * s * k]; };
+  const base = H * (H > W * 0.8 ? 0.4 : 0.5); // cadre presque carré (story) : le relief remonte vers le titre
+  // v grand = près de l'œil, donc en bas et plus large ; les rangées se peignent du fond vers l'avant
+  const proj = (u, v, hh) => { const depth = Fp - v * stl, k = Fp / depth; return [W / 2 + u * s * k, base + (v * ctl - hh * hmax) * s * k]; };
   c.globalAlpha = 1; c.fillStyle = h.colors.bg; c.fillRect(0, 0, W, H);
   const rows = 56, cols = 110;
+  const toUV = (x, y) => { const dx = x - cx, dy = y - cy; return [dx * ct + dy * st, -dx * st + dy * ct]; };
+  const rowOf = (v) => Math.max(0, Math.min(rows - 1, Math.floor(((v + span) / (2 * span)) * (rows - 1))));
+  // D : la constellation, découpée en petits morceaux rangés par profondeur, peinte juste après la rangée qui la précède
+  const after = isRelief(P.kind) && P.kind === 'D' ? Array.from({ length: rows }, () => ({ segs: [], dots: [] })) : null;
+  if (after) {
+    const lift = 0.025;
+    for (const [a, bb] of M.tree) {
+      const A = N[a], B = N[bb], n = Math.max(2, Math.ceil(Math.hypot(B.x - A.x, B.y - A.y) / 18));
+      let prev = null;
+      for (let q = 0; q <= n; q++) {
+        const x = A.x + ((B.x - A.x) * q) / n, y = A.y + ((B.y - A.y) * q) / n, [u, v] = toUV(x, y);
+        const pt = { p: proj(u, v, sampleField(F, x, y) + lift), v };
+        if (prev) after[rowOf(Math.max(prev.v, pt.v))].segs.push([prev.p, pt.p]);
+        prev = pt;
+      }
+    }
+    for (const i of M.idxs) {
+      const [u, v] = toUV(N[i].x, N[i].y);
+      after[rowOf(v)].dots.push({ p: proj(u, v, sampleField(F, N[i].x, N[i].y) + lift), r: 2.5 + 4 * (M.w.get(i) / M.wmax), i });
+    }
+  }
   for (let j = 0; j < rows; j++) {
     const v = -span + (2 * span * j) / (rows - 1), pts = [];
     let peak = 0;
@@ -209,16 +236,31 @@ export function drawPerso(c, P, view, now, h) {
     const a = 0.22 + 0.5 * (j / rows);
     c.strokeStyle = peak > 0.25 ? h.hexA(h.colors.purple300, Math.min(1, a + 0.25)) : `rgba(255,255,255,${a.toFixed(3)})`;
     c.lineWidth = peak > 0.25 ? 1.6 : 1; c.stroke();
+    const A = after?.[j];
+    if (A && (A.segs.length || A.dots.length)) {
+      c.lineCap = 'round';
+      for (const [lw, col] of [[5, h.hexA(h.colors.purple, 0.35)], [1.6, 'rgba(255,255,255,0.9)']]) {
+        c.strokeStyle = col; c.lineWidth = lw; c.beginPath();
+        for (const [[ax, ay], [bx, by]] of A.segs) { c.moveTo(ax, ay); c.lineTo(bx, by); }
+        c.stroke();
+      }
+      for (const d of A.dots) {
+        const [x, y] = d.p;
+        c.globalAlpha = 0.6; c.drawImage(h.glow, x - d.r * 5, y - d.r * 5, d.r * 10, d.r * 10);
+        c.globalAlpha = 1; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, d.r, 0, 6.2832); c.fill();
+      }
+    }
   }
   // noms de mes trois plus hauts sommets (quartiers), posés au-dessus de leur pic
   c.font = `800 18px ${TITLE}`; c.textAlign = 'center'; c.textBaseline = 'bottom'; c.fillStyle = '#FFFFFF';
   c.shadowColor = 'rgba(0,0,0,0.9)'; c.shadowBlur = 8;
   for (const dd of M.peaks.slice(0, 3)) {
-    const dx = dd.x - cx, dy = dd.y - cy, u = dx * ct + dy * st, v = -dx * st + dy * ct;
+    const [u, v] = toUV(dd.x, dd.y);
     const [x, y] = proj(u, v, sampleField(F, dd.x, dd.y));
-    c.fillText(dd.name.toUpperCase(), x, y - 10);
+    c.fillText(dd.name.toUpperCase(), x, y - (P.kind === 'D' ? 22 : 10));
   }
   c.shadowBlur = 0;
-  legend('TON RELIEF', persoTitle('C', M).replace('Mes montagnes : ', 'tes sommets : '));
+  if (P.kind === 'D') legend('TA CONSTELLATION EN RELIEF', `${M.idxs.length} artistes · ${M.peaks.slice(0, 3).map((q) => q.name).join(' · ')}`);
+  else legend('TON RELIEF', persoTitle('C', M).replace('Mes montagnes : ', 'tes sommets : '));
   return !P.still;
 }

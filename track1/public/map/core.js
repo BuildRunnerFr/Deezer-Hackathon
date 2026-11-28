@@ -567,3 +567,11 @@ export function wrapText(measure, text, maxW, maxLines = 2) {
   kept[maxLines - 1] = `${last.trimEnd()}…`;
   return kept;
 }
+
+/** Format vidéo enregistrable par ce navigateur : MP4 si possible (Instagram), sinon WebM. */
+export function loopFormat(isSupported = (t) => globalThis.MediaRecorder?.isTypeSupported?.(t)) {
+  for (const [mime, ext] of [['video/mp4;codecs=avc1', 'mp4'], ['video/mp4', 'mp4'], ['video/webm;codecs=vp9', 'webm'], ['video/webm', 'webm']]) {
+    if (isSupported(mime)) return { mime, ext };
+  }
+  return null;
+}
