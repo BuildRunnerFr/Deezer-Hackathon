@@ -14,7 +14,7 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {join} from 'node:path';
 import {decodeWav} from './wav.ts';
 import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
-import {refine, parseHints, FOUND_THRESHOLD, type RefineDeps} from './refine.ts';
+import {refine, parseHints, modelsFromEnv, FOUND_THRESHOLD, type RefineDeps, type RefineResult} from './refine.ts';
 import * as contracts from './contracts.ts';
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
 
@@ -206,7 +206,15 @@ function parseCandidates(raw: unknown): Candidate[] {
 
 const header = (req: IncomingMessage, name: string) => {const v = req.headers[name]; return Array.isArray(v) ? v[0] : v;};
 
-const refineDepsOf = (deps: HumDeps): RefineDeps => ({deezer: deps.deezer, apiKey: deps.env.ANTHROPIC_API_KEY || undefined, fetch: deps.fetch, now: deps.now});
+// Gemini (GEMINI_API_KEY, GEMINI_MODELS) pour la précision ; jamais la clé dans un journal ou une réponse.
+const refineDepsOf = (deps: HumDeps): RefineDeps => ({
+  deezer: deps.deezer, geminiKey: (deps.env.GEMINI_API_KEY || '').trim() || undefined, models: modelsFromEnv(deps.env.GEMINI_MODELS), fetch: deps.fetch, now: deps.now,
+});
+// Après la précision aussi : version de référence plutôt qu'une reprise, et seulement des identifiants Deezer.
+async function referenced(result: RefineResult, deezer: Deezer): Promise<RefineResult> {
+  const candidates = (await preferReference(result.candidates, deezer)) as RefineResult['candidates'];
+  return {...result, candidates: candidates.filter(c => Number.isInteger(c.trackId) && c.trackId > 0)};
+}
 
 export function createHumServe(overrides: Partial<HumDeps> = {}) {
   const deps: HumDeps = {...defaults, ...overrides};
@@ -246,7 +254,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         if (found) reply = {kind: 'hum', candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
         else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', transcript, candidates: [], found: false};
         else if (lyrics) {
-          const r = await refine('', top, refineDepsOf(deps), lyrics).catch(() => null);
+          const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
           reply = r?.candidates.length ? {kind: 'hum', candidates: r.candidates, found: r.found, why: r.why, lyrics} : {kind: 'hum', candidates: top, found: false, lyrics};
         } else reply = {kind: 'hum', candidates: top, found: false};
         writeCache(dir, key, withoutPreviews(reply as Reply));
@@ -276,7 +284,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
       if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
       if (!text && !lyrics) throw new BadRequest('empty_transcript');
-      const result = await refine(text, candidates, refineDepsOf(deps), lyrics);
+      const result = await referenced(await refine(text, candidates, refineDepsOf(deps), lyrics), deps.deezer);
       const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(lyrics ? {lyrics} : {})};
       writeCache(dir, key, withoutPreviews(reply as Reply));
       const out = await withPreviews(reply as Reply, deps.deezer);
