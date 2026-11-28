@@ -1,8 +1,8 @@
-// Page d'essai de la galaxie personnelle : #/galaxie?perso=A (ou B, C). Sélecteur discret par-dessus la vraie carte :
+// Page d'essai de la galaxie personnelle : #/galaxie?perso=A (ou B, C, D). Sélecteur discret par-dessus la vraie carte :
 // les trois propositions, « Trajet » et « Étoile » pour voir le brouillard de B se dissiper, et la story.
 // Styles : classes du kit (dz-) et CSSOM, rien en ligne (CSP). Le gagnant entrera dans la démo, cette page partira.
 
-const NAMES = { A: 'A · Ma constellation', B: 'B · Territoires', C: 'C · Relief' };
+const NAMES = { A: 'A · Ma constellation', B: 'B · Territoires', C: 'C · Relief', D: 'D · Constellation en relief' };
 
 /**
  * @param {any} map l'API de createMap
@@ -36,7 +36,7 @@ export async function mountEssaiPerso(map, o) {
     const u = new URL(location.href), q = new URLSearchParams(u.hash.split('?')[1] || '');
     q.set('perso', k); history.replaceState(null, '', `${u.pathname}${u.search}#/galaxie?${q}`);
   };
-  for (const k of ['A', 'B', 'C']) add(NAMES[k], `Proposition ${k}`, () => pick(k), k);
+  for (const k of ['A', 'B', 'C', 'D']) add(NAMES[k], `Proposition ${k}`, () => pick(k), k);
   add('Trajet', 'Dessine le voyage du fil rouge (dissipe le brouillard de B)', () => map.showRoute(trip.artistIds, { camera: 'A', ghost: false, title: 'Mon voyage : Paris → São Paulo' }));
   add('Étoile', 'Fait naître l’étoile du son (dissipe le brouillard de B)', () => map.flyTo(trip.artistIds[trip.artistIds.length - 1], { duration: 1200 }));
   add('Story', 'Aperçu de la story de cette proposition', () => map.story());
