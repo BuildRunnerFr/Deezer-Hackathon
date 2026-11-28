@@ -267,7 +267,7 @@ test('un trajet de la grammaire dont une étape est absente de la carte passe au
   };
   const r = await understand('Je pars de chez moi et je finis à Londres', {}, { demo: false, fetch, voice: null });
   assert.equal(r.source, 'claude');
-  assert.equal(r.intent.from, 'Rap français');
+  assert.equal(r.intent.from, null); // « chez moi » n'est pas du rap français : l'agent demandera d'où on part
   assert.ok(calls[0].includes('q=chez%20moi'), calls[0]);
   const silent = await understand('Je pars de Paris et je finis à Londres', {}, { demo: false, fetch: () => new Promise(() => {}), knownTimeoutMs: 30, voice: null, claude: false });
   assert.equal(silent.source, 'local');

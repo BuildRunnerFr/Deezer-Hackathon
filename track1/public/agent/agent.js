@@ -225,7 +225,7 @@ export function parse(text) {
   }
 
   // Repli « un voyage de Paris à la samba », « emmène-moi du jazz à la techno », seulement si aucun marqueur n'a servi.
-  if (!out.from && !out.to && !out.via.length && TRAVEL_RE.test(norm)) {
+  if (!out.from && !out.to && !out.via.length && (TRAVEL_RE.test(norm) || /^\s*(?:de|du|depuis)\s/.test(norm))) {
     const m = norm.match(/\b(?:(?:de|du|des|depuis)\s+|d'\s*)([^\s,;][^,;]*?)\s+(?:a|au|aux|jusqu'a|jusqu'au|jusqu'en|vers|en)\s+(\S.*?)(?:[.!?]|$)/);
     if (m) {
       const s1 = m.index + m[0].indexOf(m[1]);
@@ -356,30 +356,53 @@ async function fetchOk(fetchFn, url, ms) {
   return within(asked, ms);
 }
 
-// Remplace dans l'intention un départ ou une arrivée qui sont des titres : { startTrack } et { endTrack }.
+// Résout un départ ou une arrivée : titre en cours, titre nommé, puis, pour un mot que la carte ne connaît pas, un
+// nom rapproché (ce qui joue, le parcours de démo, la galaxie) et enfin un titre Deezer. Remplit { startTrack },
+// { endTrack }, ou corrige le nom ; { confirm } quand la correspondance est douteuse ; { unknownFrom } sinon.
 async function withTitles(intent, context, env) {
   if (intent.intent !== 'plan') return intent;
   const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
   const out = { ...intent };
+  const now = playing(context);
   for (const [side, key] of [['from', 'startTrack'], ['to', 'endTrack']]) {
     const query = out[side];
     if (!query || out[key]) continue;
     if (isNowPlaying(query)) {
-      const track = playing(context);
-      if (track) out[key] = track;
+      if (now) out[key] = now;
       continue;
     }
+    if (!fetchFn) continue;
     const explicit = NAMED_RE.test(query);
     const wanted = query.replace(NAMED_RE, '');
-    if (!fetchFn || (!explicit && (PLACES.has(fold(wanted)) || NOT_A_TITLE.test(fold(wanted)) || !/\s/.test(wanted)))) continue;
-    if (!explicit) {
-      const body = await fetchOk(fetchFn, `/plan/api/known?q=${encodeURIComponent(wanted)}`, env.knownTimeoutMs ?? KNOWN_TIMEOUT_MS);
-      if (body?.known?.[0] !== false) continue; // sur la carte, ou carte muette : c'est un genre ou un artiste
+    const search = async () => (await fetchOk(fetchFn, `/plan/api/track?q=${encodeURIComponent(wanted)}${explicit ? '&explicit=1' : ''}`, env.trackTimeoutMs ?? TRACK_TIMEOUT_MS))?.track;
+    if (explicit) {
+      const track = await search();
+      if (track?.id) out[key] = track;
+      continue;
     }
-    const body = await fetchOk(fetchFn, `/plan/api/track?q=${encodeURIComponent(wanted)}${explicit ? '&explicit=1' : ''}`, env.trackTimeoutMs ?? TRACK_TIMEOUT_MS);
-    if (body?.track?.id) out[key] = body.track;
+    if (PLACES.has(fold(wanted)) || NOT_A_TITLE.test(fold(wanted))) continue;
+    const known = await fetchOk(fetchFn, `/plan/api/known?q=${encodeURIComponent(wanted)}`, env.knownTimeoutMs ?? KNOWN_TIMEOUT_MS);
+    if (known?.known?.[0] !== false) continue; // sur la carte, ou carte muette : c'est un genre ou un artiste
+    const heard = now ? `&artist=${encodeURIComponent(now.artist)}&title=${encodeURIComponent(now.title)}` : '';
+    const match = (await fetchOk(fetchFn, `/plan/api/match?q=${encodeURIComponent(wanted)}${heard}`, env.matchTimeoutMs ?? TRACK_TIMEOUT_MS))?.match;
+    // Ce qui joue et le parcours de démo arrivent avec leur titre : le voyage marche même hors de la carte.
+    const found = match && { side, name: match.name, track: match.source === 'playing' ? now : match.track };
+    if (match?.sure) {
+      applyName(out, found);
+      continue;
+    }
+    const track = /\s/.test(wanted) ? await search() : null;
+    if (track?.id) out[key] = track;
+    else if (found) out.confirm ??= found;
+    else if (side === 'from' && match === null) out.unknownFrom = query;
   }
   return out;
+}
+function applyName(intent, { side, name, track }) {
+  const key = side === 'from' ? 'startTrack' : 'endTrack';
+  intent.articles = { ...intent.articles, [name]: '' };
+  intent[side] = name;
+  if (track) intent[key] = track;
 }
 // Une phrase d'humeur part au lot humeur (socle.js), sauf si elle désigne le titre en cours ou s'arrête avant la
 // destination : le voyage garde alors le titre, ou demande « jusqu'où ? ».
@@ -389,20 +412,48 @@ export function staysOnVoyage(text) {
 }
 const hasTitle = (i) => Boolean(i.startTrack || i.endTrack || isNowPlaying(i.from) || isNowPlaying(i.to));
 
+// Un modèle remplit toujours un départ, quitte à l'inventer (« jazz ») : on ne le garde que s'il vient de la phrase,
+// ou s'il traduit un lieu dit comme départ (« de Lagos » → afrobeats). Les phrases d'humeur gardent leur table.
+function saidDeparture(from, text, local) {
+  const said = ` ${fold(text).replace(/[^a-z0-9&]+/g, ' ')} `;
+  if (local.from && PLACES.has(fold(local.from))) return true;
+  if (fold(from).split(/[^a-z0-9&]+/).some((w) => w.length >= 3 && said.includes(` ${w} `))) return true;
+  return [...PLACES].some((place) => new RegExp(` (?:de|depuis|d) ${place} `).test(said));
+}
+function grounded(intent, text, local) {
+  if (intent.intent !== 'plan' || intent.mood || !intent.from || isNowPlaying(intent.from) || saidDeparture(intent.from, text, local)) return intent;
+  return { ...intent, from: null, ...(local.from ? { unknownFrom: local.from } : {}) };
+}
+
 // La réponse à « jusqu'où ? » : « de la samba », « jusqu'à Londres » ; le départ déjà dit est gardé.
 const PENDING_MAX_AGE_MS = 2 * 60 * 1000;
+const YES_RE = /^(?:(?:oui|ouais|ouaip|yes|exactement|exact|c'est (?:ca|bien ca|lui|elle)|tout a fait|voila|carrement|vas y)[\s,.!]*)+$/;
+const NO_RE = /^(?:non|nan|pas du tout|pas (?:lui|elle|ca))\b/;
 export function answerTo(pending, text, now = Date.now()) {
   if (!pending || now - pending.at > PENDING_MAX_AGE_MS) return null;
   const said = parse(text);
-  if (said.intent === 'fiche' || said.intent === 'why' || said.from || /\b(?:annule|laisse tomber|rien|stop|non)\b/.test(fold(text))) return null;
-  let to = said.to ?? said.via?.[0];
-  let article = said.articles?.[to];
-  if (!to && said.intent === 'inconnu' && String(text).trim().split(/\s+/).length <= 8) {
-    ({ query: to, article } = clean(String(text).replace(/^\s*(?:jusqu['’]\s*(?:à|a|au|aux|en)|vers|à|au|aux|en)\s+/iu, '')));
+  const folded = fold(text).trim();
+  if (said.intent === 'fiche' || said.intent === 'why' || /\b(?:annule|laisse tomber|rien|stop)\b/.test(folded)) return null;
+  const { asksTo, asksFrom, confirm, unknownFrom, ...before } = pending.intent;
+  if (confirm && YES_RE.test(folded)) {
+    const next = { ...before };
+    applyName(next, confirm);
+    return next;
   }
-  if (!to || LEADING.has(fold(to))) return null;
-  const { asksTo, ...before } = pending.intent;
-  return { ...before, to, via: [...(before.via ?? []), ...(said.via ?? []).filter((v) => v !== to)], articles: { ...before.articles, ...said.articles, ...(article ? { [to]: article } : {}) } };
+  if (confirm && NO_RE.test(folded)) return { ...before, [confirm.side]: null, ...(confirm.side === 'to' ? { asksTo: true } : { asksFrom: true }) };
+  if (NO_RE.test(folded)) return null;
+  const side = confirm?.side ?? (asksFrom ? 'from' : 'to');
+  // Une phrase complète est une nouvelle demande, pas une réponse.
+  if (said.from && (side === 'to' || said.to)) return null;
+  let value = said[side] ?? (side === 'to' ? said.via?.[0] : null);
+  let article = said.articles?.[value];
+  if (!value && said.intent === 'inconnu' && String(text).trim().split(/\s+/).length <= 8) {
+    ({ query: value, article } = clean(String(text).replace(/^\s*(?:jusqu['’]\s*(?:à|a|au|aux|en)|vers|à|au|aux|en|de|depuis|on part (?:de|du))\s+/iu, '')));
+  }
+  if (!value || LEADING.has(fold(value))) return null;
+  const next = { ...before, [side]: value, via: [...(before.via ?? []), ...(said.via ?? []).filter((v) => v !== value)], articles: { ...before.articles, ...said.articles, ...(article ? { [value]: article } : {}) } };
+  delete next[side === 'from' ? 'startTrack' : 'endTrack'];
+  return next;
 }
 
 const SELECT_MAX_AGE_MS = 5 * 60 * 1000;
@@ -469,7 +520,7 @@ export async function understand(text, context = {}, env = {}) {
   const answer = answerTo(context.pending, text);
   const local = await withTitles(answer ?? parse(text), context, env);
   // Un titre compris, ou une destination à demander : aucun modèle ne réécrit la phrase ni ne devine la destination.
-  if (local.intent === 'plan' && (hasTitle(local) || local.asksTo || answer)) return { intent: local, source: 'local' };
+  if (local.intent === 'plan' && (hasTitle(local) || local.asksTo || local.asksFrom || local.confirm || answer)) return { intent: local, source: 'local' };
   const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
   if (demo || (complete(local) && (await onMap(local, env)))) return { intent: local, source: 'local' };
   const voice = env.voice ?? win()?.voice;
@@ -478,7 +529,11 @@ export async function understand(text, context = {}, env = {}) {
       const c = context.current;
       const options = c ? { context: { current: { title: c.title, artist: c.artist, artistId: c.artistId } } } : {};
       const understood = await within(voice.understand(text, options), env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS);
-      if (understood?.intent?.intent) return { intent: { via: [], avoid: [], ...understood.intent }, say: understood.say, source: 'model' };
+      if (understood?.intent?.intent) {
+        const intent = grounded({ via: [], avoid: [], ...understood.intent }, text, local);
+        // Départ écarté : la phrase du modèle annoncerait le départ inventé.
+        return { intent, say: intent.from === understood.intent.from ? understood.say : undefined, source: 'model' };
+      }
     } catch (err) {
       console.warn('[agent] modèle du lot voix indisponible', err);
     }
@@ -486,9 +541,10 @@ export async function understand(text, context = {}, env = {}) {
   if (env.claude !== false) {
     env.onThinking?.();
     const intent = await within(askClaude(text, env), env.claudeTimeoutMs ?? CLAUDE_TIMEOUT_MS);
-    if (intent?.intent) return { intent: { via: [], avoid: [], ...intent }, source: 'claude' };
+    if (intent?.intent) return { intent: grounded({ via: [], avoid: [], ...intent }, text, local), source: 'claude' };
   }
-  return { intent: local, source: 'local' };
+  // Aucun modèle : un départ que rien ne reconnaît n'est pas envoyé au planificateur.
+  return { intent: local.unknownFrom && !PLACES.has(fold(local.from)) ? { ...local, from: null } : local, source: 'local' };
 }
 
 export function handle(input, context = {}) {
@@ -525,6 +581,9 @@ export function handle(input, context = {}) {
   if (intent.intent === 'plan') {
     const via = [...intent.via];
     let { from, to, startTrack, endTrack } = intent;
+    if (intent.confirm) {
+      return { intent, say: `Tu veux dire ${intent.confirm.name} ?`, calls: [], pending: intent };
+    }
     if (isNowPlaying(from)) startTrack ??= playing(context) ?? undefined;
     if (isNowPlaying(to)) endTrack ??= playing(context) ?? undefined;
     if ((isNowPlaying(from) && !startTrack) || (isNowPlaying(to) && !endTrack)) {
@@ -534,11 +593,19 @@ export function handle(input, context = {}) {
     const articles = { ...intent.articles };
     if (startTrack) from = startTrack.artist;
     if (endTrack) { to = endTrack.title; delete articles[to]; }
-    if (!from && context.current?.artist) from = context.current.artist;
     if (!to && via.length) to = via.pop();
+    // Aucun départ par défaut : le titre qui joue, sinon la question.
+    if (!from && context.current?.artist) {
+      startTrack = playing({ current: context.current }) ?? undefined;
+      from = context.current.artist;
+    }
     if (!to && (from || intent.asksTo)) {
       const start = startTrack ? ` On part de ${startTrack.title} de ${startTrack.artist}.` : '';
       return { intent, say: `Jusqu’où ?${start} Dis-moi un style, un artiste ou un titre.`, calls: [], pending: { ...intent, startTrack, asksTo: true } };
+    }
+    if (!from && to) {
+      const unknown = intent.unknownFrom ? `Je n’ai pas reconnu « ${intent.unknownFrom} ». ` : '';
+      return { intent, say: `${unknown}D’où on part ? Dis-moi un style, un artiste ou un titre.`, calls: [], pending: { ...intent, from: null, to, via, endTrack, asksFrom: true } };
     }
     if (!from || !to) {
       return {
@@ -654,7 +721,11 @@ export async function run(result, env = {}) {
         reply = { ok: false, body: null };
       }
       if (!reply.ok || !Array.isArray(reply.body?.tracks)) {
-        const msg = reply.body?.error === 'zone_inconnue'
+        const departure = reply.body?.error === 'zone_inconnue' && reply.body.query === String(args.from);
+        if (departure && state) state.pending = { intent: { intent: 'plan', from: null, to: args.to, via: args.via ?? [], avoid: args.avoid ?? [], ...(args.minutes ? { minutes: args.minutes } : {}), asksFrom: true }, at: now() };
+        const msg = departure
+          ? `Je n’ai pas reconnu « ${reply.body.query} ». D’où on part ?`
+          : reply.body?.error === 'zone_inconnue'
           ? `Je ne trouve pas « ${reply.body.query} » sur la carte. Essaie un genre, une ville ou un artiste.`
           : 'Le planificateur ne répond pas, réessaie dans un instant.';
         ui.error?.(msg, animEnv);
