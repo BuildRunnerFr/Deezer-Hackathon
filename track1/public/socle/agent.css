@@ -33,30 +33,31 @@
 .ag-memo ellipse:nth-child(5) { animation-delay: -1.12s; } .ag-memo ellipse:nth-child(6) { animation-delay: -1.4s; } .ag-memo ellipse:nth-child(7) { animation-delay: -1.68s; }
 @keyframes ag-breathe { 0%, 100% { transform: scaleY(.55); } 50% { transform: scaleY(1); } }
 
-/* Le rideau : monte du bas sur toute la largeur du contenu, hauteur fixe (rien ne saute d'un état à l'autre) */
-.ag-curtain { position: fixed; z-index: 61; left: var(--sidebar-w); right: 0; bottom: var(--player-h); height: clamp(420px, calc(100vh - var(--player-h) - 150px), 560px); display: flex; flex-direction: column; padding: 22px 40px 26px; border-radius: 28px 28px 0 0; background: linear-gradient(to top, #000 72%, rgba(0,0,0,.94)); box-shadow: 0 -30px 80px rgba(0,0,0,.6); color: #fff; overflow: hidden; }
+/* Le rideau : une barre basse posée sur le lecteur, qui laisse la page visible pendant qu'on parle.
+   Elle ne grandit que vers le haut, quand la phrase passe sur plusieurs lignes. */
+.ag-curtain { position: fixed; z-index: 61; left: var(--sidebar-w); right: 0; bottom: var(--player-h); min-height: 118px; max-height: 240px; display: flex; flex-direction: column; gap: 10px; padding: 14px 28px 18px; border-radius: 22px 22px 0 0; border-top: 1px solid rgba(162,56,255,.45); background: rgba(8,6,12,.94); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 -18px 50px rgba(0,0,0,.55); color: #fff; overflow: hidden; }
 .ag-curtain[hidden], .ag-curtain [hidden] { display: none !important; }
 .ag-wave { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .ag-head { position: relative; display: flex; align-items: center; gap: 10px; flex: none; }
-.ag-heart--head { width: 26px; height: 26px; color: var(--purple, #A238FF); }
-.ag-who { font: 800 24px/1 var(--font-head); }
-.ag-state { color: #D09AFF; font-size: 14px; display: inline-block; }
-.ag-x { margin-left: auto; width: 34px; height: 34px; border-radius: 50%; border: 0; color: #fff; font-size: 22px; background: rgba(255,255,255,.08); cursor: pointer; transition: background-color .15s; }
+.ag-heart--head { width: 20px; height: 20px; color: var(--purple, #A238FF); }
+.ag-who { font: 800 18px/1 var(--font-head); }
+.ag-state { color: #D09AFF; font-size: 13px; display: inline-block; }
+.ag-x { margin-left: auto; width: 28px; height: 28px; border-radius: 50%; border: 0; color: #fff; font-size: 18px; line-height: 1; background: rgba(255,255,255,.08); cursor: pointer; transition: background-color .15s; }
 .ag-x:hover { background: rgba(255,255,255,.16); }
 
-.ag-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+.ag-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; gap: 26px; }
 /* La boîte de la vague : la vague s'y dessine (canvas plein rideau) et suit sa taille en douceur */
-.ag-wavebox { flex: none; height: 230px; margin-bottom: 18px; transition: height .5s cubic-bezier(.2,.9,.3,1), margin .5s cubic-bezier(.2,.9,.3,1); }
-[data-agent="candidats"] .ag-wavebox { height: 96px; margin-bottom: 10px; }
-[data-agent="trouve"] .ag-wavebox { height: 60px; }
-.ag-say { position: relative; margin: 0; font: 800 52px/1.05 var(--font-head); text-align: center; text-wrap: balance; min-height: 1.05em; transform-origin: 50% 100%; }
-.ag-done { align-self: center; margin-top: 22px; padding: 12px 26px; border: 0; border-radius: 99px; background: #fff; color: #0f0d13; font: 700 16px/1 var(--font-body, Inter, system-ui, sans-serif); cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .25s cubic-bezier(.2,.9,.3,1), visibility 0s .2s, background-color .15s; }
+.ag-wavebox { flex: none; width: 250px; height: 54px; transition: height .5s cubic-bezier(.2,.9,.3,1), width .5s cubic-bezier(.2,.9,.3,1); }
+[data-agent="candidats"] .ag-wavebox { height: 44px; }
+[data-agent="trouve"] .ag-wavebox { height: 44px; }
+.ag-say { position: relative; flex: 1; min-width: 0; margin: 0; font: 800 30px/1.1 var(--font-head); text-wrap: pretty; min-height: 1.1em; max-height: 3.3em; overflow: hidden; transform-origin: 0 100%; }
+.ag-done { flex: none; padding: 10px 20px; border: 0; border-radius: 99px; background: #fff; color: #0f0d13; font: 700 14px/1 var(--font-body, Inter, system-ui, sans-serif); cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .25s cubic-bezier(.2,.9,.3,1), visibility 0s .2s, background-color .15s; }
 [data-agent="ecoute"] .ag-done { opacity: 1; visibility: visible; transform: none; transition-delay: .9s, .9s, .9s, 0s; }
 .ag-done:hover { background: #D09AFF; }
 .ag-done:active { transform: scale(.96); }
 .ag-say .ag-line, .ag-say .ag-word { display: inline-block; transform-origin: 50% 100%; white-space: pre-wrap; }
 
-@media (max-width: 700px) { .ag-curtain { left: 0; padding: 18px 16px 22px; } .ag-say { font-size: 32px; } .ag-wavebox { height: 150px; } }
+@media (max-width: 900px) { .ag-curtain { left: 0; padding: 12px 16px 16px; } .ag-stage { gap: 14px; } .ag-say { font-size: 22px; } .ag-wavebox { width: 110px; height: 44px; } }
 @media (prefers-reduced-motion: reduce) {
   .ag-heart ellipse, .ag-memo ellipse, .ag-button::after { animation: none !important; }
   .ag-wavebox, .ag-button { transition: none; }
