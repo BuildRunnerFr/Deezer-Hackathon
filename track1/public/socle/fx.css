@@ -1,0 +1,90 @@
+/* Petites animations de résultat (dz.fx, js/fx.js). Couleurs de la marque : violet #A238FF, violet clair #D09AFF,
+   noir, blanc ; acide #FCFF60 et turquoise #96F9F3 en petits accents. Aucune règle en ligne : CSP du kit. */
+
+.fx-layer { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
+.fx-flyer { position: fixed; z-index: 91; object-fit: cover; transform-origin: center; will-change: transform; box-shadow: 0 10px 30px rgba(0,0,0,.5); pointer-events: none; }
+div.fx-flyer, span.fx-flyer { overflow: hidden; }
+
+/* Gerbe d'ovales et anneau */
+.fx-burst { position: fixed; width: 0; height: 0; pointer-events: none; }
+.fx-burst__ring { position: absolute; left: 0; top: 0; width: 64px; height: 64px; border-radius: 50%; border: 3px solid #A238FF; }
+.fx-burst__oval { position: absolute; left: 0; top: 0; width: 7px; height: 18px; border-radius: 50%; background: #A238FF; }
+.fx-burst--light .fx-burst__ring { border-color: #D09AFF; } .fx-burst--light .fx-burst__oval { background: #D09AFF; }
+.fx-burst__oval:nth-child(4n) { background: #FCFF60; }
+
+/* Icône de la file qui reçoit des titres, et son « +N » */
+#pl-queue.fx-hit { color: #D09AFF; }
+.fx-badge { position: fixed; z-index: 92; padding: 3px 10px; border-radius: 999px; background: #A238FF; color: #fff; font: 800 15px/20px var(--font); white-space: nowrap; box-shadow: 0 4px 14px rgba(162,56,255,.5); }
+
+/* Bandeau de confirmation, façon notification de deezer.com */
+.fx-banner { position: fixed; z-index: 121; left: calc(var(--sidebar-w) + (100vw - var(--sidebar-w)) / 2); bottom: calc(var(--player-h) + 20px); transform: translateX(-50%); display: flex; align-items: center; gap: 12px; min-width: 300px; max-width: min(560px, calc(100vw - var(--sidebar-w) - 32px)); padding: 10px 12px 10px 10px; border-radius: 14px; background: #fff; color: #000; box-shadow: 0 16px 40px rgba(0,0,0,.45); transform-origin: 50% 100%; }
+.fx-banner__cover { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; flex: none; }
+.fx-banner__check { width: 36px; height: 36px; border-radius: 50%; background: #A238FF; color: #fff; display: grid; place-items: center; flex: none; }
+.fx-banner__check svg { width: 22px; height: 22px; }
+.fx-banner__text { display: grid; min-width: 0; flex: 1; line-height: 1.25; }
+.fx-banner__text strong { font-size: 15px; font-weight: 700; }
+.fx-banner__text span { font-size: 13.5px; color: #4e4c51; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-banner__action { flex: none; padding: 8px 14px; border-radius: 999px; background: #A238FF; color: #fff; font-weight: 700; font-size: 14px; }
+.fx-banner__action:hover { background: #8a1ff0; }
+
+/* Son trouvé ailleurs : la petite carte qui jaillit */
+.fx-found { position: fixed; z-index: 93; display: flex; align-items: center; gap: 12px; padding: 8px 18px 8px 8px; border-radius: 999px; background: #000; color: #fff; box-shadow: 0 0 0 2px #A238FF, 0 14px 40px rgba(162,56,255,.45); max-width: 360px; }
+.fx-found img { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; flex: none; }
+.fx-found__text { display: grid; min-width: 0; line-height: 1.2; }
+.fx-found__text em { font-style: normal; font: 800 13px/1.1 var(--font-head); letter-spacing: .04em; text-transform: uppercase; color: #FCFF60; }
+.fx-found__text strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-found__text span { font-size: 13px; color: #a19fa4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Playlist créée : la mosaïque qui se forme au centre */
+.fx-plc { position: fixed; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+.fx-plc__veil { position: absolute; inset: 0; background: radial-gradient(circle at 50% 46%, rgba(162,56,255,.32), rgba(0,0,0,.88) 58%); }
+.fx-plc .fx-mosaic { position: relative; width: 248px; height: 248px; border-radius: 16px; background: transparent; overflow: visible; }
+.fx-plc .fx-mosaic img { border-radius: 4px; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
+.fx-plc .fx-mosaic.is-full { overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,.6), 0 0 0 3px #A238FF; transition: box-shadow .25s; }
+.fx-plc .fx-mosaic.is-full img { border-radius: 0; box-shadow: none; }
+.fx-plc__title { position: relative; margin-top: 14px; font: 800 44px/1 var(--font-head); color: #fff; text-align: center; max-width: 80%; }
+.fx-plc__sub { position: relative; font-size: 16px; color: #a19fa4; }
+.fx-mosaic { display: grid; overflow: hidden; background: #2e2c30; }
+.fx-mosaic--4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.fx-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fx-mosaic__empty { background: #A238FF; }
+span.side-pl__cover.fx-mosaic { border-radius: 6px; }
+.fx-slot { overflow: hidden; }
+.fx-new .side-pl__item { animation: fx-flash 1.6s ease-out; }
+@keyframes fx-flash { 0%, 30% { background: rgba(162,56,255,.35); } 100% { background: transparent; } }
+
+/* ===================== Son trouvé : le grand moment (fx.reveal) =====================
+   Tout le visuel est ici, pour le refaire d'après une capture sans toucher au JS.
+   Structure : .fx-reveal > .fx-reveal__veil + .fx-reveal__box > kicker, stage (canvas du beat + pochette), texte, ligne « en lecture ».
+   La pochette reçoit --lvl (0 à 1, niveau des graves de l'extrait) à chaque image. */
+.fx-reveal { position: fixed; z-index: 80; display: grid; place-items: center; cursor: pointer; --cover: min(340px, 38vh); }
+.fx-reveal__veil { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 55% at 50% 47%, rgba(162,56,255,.30), rgba(0,0,0,.94) 70%), #000; }
+.fx-reveal__box { position: relative; display: flex; flex-direction: column; align-items: center; width: min(1040px, 94%); }
+.fx-reveal__kicker, .fx-reveal__text, .fx-reveal__live { position: relative; } /* peints au-dessus du halo de la pochette */
+.fx-reveal__kicker { font: 800 clamp(40px, 5.6vh, 60px)/1.05 var(--font-head); color: #fff; text-align: center; margin-bottom: 26px; transform-origin: 50% 100%; }
+.fx-reveal__stage { position: relative; width: 100%; height: var(--cover); display: grid; place-items: center; }
+.fx-reveal__beat { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fx-reveal__cover { position: relative; width: var(--cover); height: var(--cover); --lvl: 0; transform: scale(calc(1 + var(--lvl) * .035)); }
+.fx-reveal__cover img { width: 100%; height: 100%; border-radius: 18px; object-fit: cover; box-shadow: 0 0 0 4px #A238FF, 0 30px 90px rgba(162,56,255,calc(.35 + var(--lvl) * .4)); }
+.fx-reveal__cover.is-landed::after { content: ""; position: absolute; inset: -4px; border-radius: 22px; border: 3px solid #D09AFF; animation: fx-ring 900ms cubic-bezier(.2,.9,.3,1) forwards; pointer-events: none; }
+@keyframes fx-ring { from { transform: scale(1); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
+.fx-reveal__text { display: grid; justify-items: center; margin-top: 26px; text-align: center; }
+.fx-reveal__text strong { font: 800 clamp(34px, 4.6vh, 48px)/1.05 var(--font-head); color: #fff; max-width: 900px; transform-origin: 50% 100%; }
+.fx-reveal__text span { margin-top: 6px; font-size: 20px; font-weight: 550; color: #D09AFF; }
+.fx-reveal__live { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 8px 16px; border-radius: 999px; background: rgba(255,255,255,.08); color: #fff; font-size: 14px; font-weight: 600; }
+.fx-eq { display: inline-flex; align-items: center; gap: 3px; height: 18px; }
+.fx-eq i { width: 4px; height: 18px; border-radius: 4px; background: #A238FF; transform: scaleY(.3); transform-origin: center; }
+.fx-reveal__bar { width: 120px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.18); overflow: hidden; }
+.fx-reveal__bar i { display: block; height: 100%; background: #fff; transform: scaleX(0); transform-origin: left; }
+
+/* L'étoile qui reste un instant là où la pochette s'est posée (la carte dessine la sienne) */
+.fx-star { position: fixed; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 7px rgba(208,154,255,.55), 0 0 36px 16px rgba(162,56,255,.9), 0 0 120px 50px rgba(162,56,255,.45); }
+
+@media (max-width: 700px) {
+  .fx-banner { left: 50%; min-width: 0; width: calc(100vw - 32px); }
+  .fx-reveal { --cover: min(240px, 60vw); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fx-reveal__cover { transform: none; }
+  .fx-reveal__cover.is-landed::after, .fx-new .side-pl__item { animation: none; }
+}

@@ -52,7 +52,9 @@ dz.agent.found(track);               // révélation directe
 dz.agent.on('choose', (track) => {}); dz.agent.close();
 ```
 
-Quand un titre est choisi : sa pochette apparaît en grand au centre (« Ah oui, c'est ce son ! »), il joue, puis la pochette rétrécit et part vers la galaxie (`#/galaxie`). Le socle envoie `dz:agent-found` (`detail.track`) sur `window` et appelle `map.flyTo(artistId)` : au lot carte de faire naître l'étoile.
+Le rideau a une hauteur fixe : d'un état à l'autre, seuls la vague et la phrase bougent. La phrase entre par le bas avec une légère déformation (motion de la marque) ; si elle prolonge la précédente (transcription mot à mot), seuls les mots ajoutés entrent. `cherche` a sa propre animation (une bande claire balaie la vague, la lueur du cœur de l'en-tête accélère). En mode `candidats`, la vague devient le « beat » (un ovale par colonne, comme un égaliseur).
+
+Quand un titre est choisi : les deux autres cartes s'effacent, l'élue grandit, sa pochette vole au centre de l'écran et devient la révélation « Ah oui, c'est ce son ! » (le composant `dz.fx.reveal`, ci-dessous) pendant que le titre joue. Le rideau descend sous le voile. Puis la pochette rétrécit, s'arrondit et se pose au centre de `#/galaxie`, où elle devient une étoile qui brille. Juste avant ce vol, le socle envoie `dz:agent-found` (`detail.track`) sur `window` et ouvre `#/galaxie` ; à l'atterrissage, il appelle `map.flyTo(artistId)` (réessayé 6 s, rien ne casse si `window.map` manque) : au lot carte de faire naître son étoile au même endroit. Un titre sans `artist.id` se pose sur la pochette du lecteur.
 
 Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredonnement, recherche, trois titres du chart).
 
@@ -71,7 +73,10 @@ dz.menu.add({ id, label, icon, onClick(track) })   // entrée en tête du menu �
 dz.data   // getHome(), getPlaylist(id), getArtist(id), search(q), api(chemin), img(url)
 dz.audio  // l'élément <audio> (extraits de 30 s)
 dz.agent  // le bouton agent (ci-dessus)
+dz.fx     // les petites animations (ci-dessous)
 ```
+
+`dz.queue`, `dz.addToQueue` et `dz.playNext` acceptent en plus `{ fx: element | true }` : les pochettes volent vers l'icône de la file (`dz.fx.queued`). Sans cette option, rien ne change pour les lots existants. Les entrées « Écouter juste après » et « Ajouter à la file d'attente » du menu « … » le font déjà.
 
 Un titre a la forme `{ id, title, artist: { id, name }, preview, album: { id, title, md5 }, duration }`. `dz.data.getArtist(id)` ou `dz.data.api('track/<id>')` le fabriquent depuis un identifiant Deezer.
 
@@ -89,6 +94,49 @@ dz.menu.add({ id: 'cest-qui', label: "C'est qui ?", icon: 'mix', onClick: (t) =>
 // baisser la musique pendant que la voix parle
 dz.audio.volume = 0.25; /* … */ dz.audio.volume = 1;
 ```
+
+## Petites animations : `dz.fx`
+
+Pour que chaque résultat se ressente. Module `js/fx.js`, styles `fx.css` (aucun style en ligne), Web Animations API, `prefers-reduced-motion` respecté (les vols deviennent des fondus courts). Toutes les fonctions renvoient une promesse résolue quand l'animation est finie. Les titres ont la forme habituelle (`{ id, title, artist, album: { md5 } | coverUrl }`).
+
+```js
+// Son trouvé : pochette au centre de l'écran, titre, artiste, « En lecture » et le beat qui suit l'extrait.
+// C'est le moment de l'étape 1, utilisé par l'agent. Un clic ou Échap l'abrège.
+await dz.fx.reveal(track, {
+  from: imgElement,          // facultatif : la pochette part de là (une carte candidate), sinon elle éclot au centre
+  phrase: 'Ah oui, c’est ce son !',
+  play: true,                // dz.play(track) ; false si tu joues toi-même
+  hold: 3200,                // ms à l'écran
+  land: 'player',            // 'player' (pochette du lecteur), 'star' (étoile au centre de #lot-root), un élément, ou false
+  beforeLand: async () => {} // juste avant le vol : naviguer, prévenir un lot
+});
+
+// Playlist créée : les pochettes tombent en cascade et se rangent en mosaïque, le bandeau « Playlist créée » monte,
+// puis la mosaïque rejoint la liste « Playlists » de la barre latérale (nouvelle entrée ; un clic la joue).
+dz.fx.playlistCreated({ title: 'Paris → Rio', tracks: voyage.tracks });            // trajet, étape 2
+dz.fx.playlistCreated({ title: 'Soirée creuset', tracks: commune, from: bouton });  // soirée, étape 4 ; cover: url facultatif
+
+// Titres dans la file : les pochettes volent vers l'icône file d'attente du lecteur, qui réagit avec un « +N ».
+dz.fx.queued(tracks, carteOuLigne);    // ou dz.addToQueue(tracks, { fx: carteOuLigne })
+
+// Un son trouvé ailleurs que par l'agent (jeu, carte) : une carte « Son trouvé » jaillit près de l'élément,
+// puis rejoint la pochette du lecteur si ce son est celui qui joue.
+dz.fx.found(track, etoileOuCarte);
+
+// Briques : bandeau de confirmation façon deezer.com, gerbe d'ovales, secousse, vol d'un élément à un autre.
+dz.fx.banner('Souvenir ajouté', { sub: 'Playlist de la soirée', cover: url, action: { label: 'Écouter', onClick } });
+dz.fx.burst(element);                  // gerbe d'ovales de la marque (points gagnés au jeu, étape 5)
+dz.fx.pulse(element);
+dz.fx.fly(depart, arrivee, { src: urlPochette, size: 48 });
+
+// Le niveau de la musique, pour faire danser un visuel de lot sur l'extrait (réel une fois l'analyse branchée).
+dz.fx.level();      // 0 à 1
+dz.fx.bands(16);    // 16 bandes, des graves aux aigus
+```
+
+Le beat suit vraiment l'extrait : au premier appui sur le bouton agent (ou au premier `reveal`), `dz.audio` passe par un `AnalyserNode` (Web Audio). Le volume de `dz.audio` continue de s'appliquer (baisse de la musique pendant la voix). Sans contexte audio autorisé par le navigateur, rien n'est branché et le beat est simulé.
+
+Le visuel de « Son trouvé » vit en entier dans le bloc « Son trouvé » de `fx.css` (classes `.fx-reveal*`, variable `--cover` pour la taille, `--lvl` reçu par la pochette à chaque image) : on peut le refaire d'après une capture sans toucher au JS.
 
 ## Côté serveur (`track1/src/socle/routes.ts`)
 

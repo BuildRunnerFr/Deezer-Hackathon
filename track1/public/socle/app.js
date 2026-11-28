@@ -5,6 +5,8 @@ import * as V from './js/views.js';
 import { esc, icon, mmss, hydrateIcons, toast } from './js/util.js';
 import { initMenu, openMenu, menuApi, close as closeMenu } from './js/menu.js';
 import { agentApi, initAgent } from './js/agent.js';
+import { fxApi, initFx, queued as fxQueued } from './js/fx.js';
+import { initMeter } from './js/meter.js';
 import { initFullPlayer, openQueue, closeQueue, toggleQueue, queueOpen } from './js/fullplayer.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -343,13 +345,15 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------------- API pour nos fonctions ----------------
+const withFx = (tracks, fx, result) => { if (fx && tracks) fxQueued(tracks, fx === true ? null : fx); return result; };
 window.dz = Object.freeze({
   /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file. */
   play: (track, list, index) => P.play(track, list, index),
-  /** Remplace la file d'attente ; sans argument, renvoie la file. Options : { play: true, startIndex }. */
-  queue: (tracks, opts) => P.queue(tracks, opts),
-  addToQueue: (tracks) => P.addToQueue(tracks),
-  playNext: (tracks) => P.playNext(tracks),
+  /** Remplace la file d'attente ; sans argument, renvoie la file. Options : { play: true, startIndex, fx }.
+   *  fx (facultatif) : true ou un élément de départ, les pochettes volent vers l'icône de la file (dz.fx.queued). */
+  queue: (tracks, opts) => withFx(tracks, opts?.fx, P.queue(tracks, opts)),
+  addToQueue: (tracks, opts) => withFx(tracks, opts?.fx, P.addToQueue(tracks)),
+  playNext: (tracks, opts) => withFx(tracks, opts?.fx, P.playNext(tracks)),
   /** Événements : track, play, pause, time, ended, queue, like, mode, error. Renvoie une fonction de désabonnement. */
   on: (event, fn) => P.on(event, fn),
   pause: () => P.pause(),
@@ -366,12 +370,15 @@ window.dz = Object.freeze({
   navigate: (hash) => { location.hash = hash.startsWith('#') ? hash : `#${hash}`; },
   menu: menuApi,
   agent: agentApi,
+  fx: fxApi,
   data: D,
   audio: P.player.audio,
 });
 
 // ---------------- Démarrage ----------------
 hydrateIcons(document);
+initMeter(P.player.audio);
+initFx(window.dz);
 initMenu();
 initFullPlayer();
 (async () => {
