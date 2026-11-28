@@ -37,6 +37,12 @@ export async function mountEssaiPerso(map, o) {
     q.set('perso', k); history.replaceState(null, '', `${u.pathname}${u.search}#/galaxie?${q}`);
   };
   for (const k of ['A', 'B', 'C', 'D']) add(NAMES[k], `Proposition ${k}`, () => pick(k), k);
+  // propositions en module : un bouton par fichier perso-<lettre>.js présent (voir EXTRA_KINDS dans perso.js)
+  const { EXTRA_KINDS } = await import('./perso.js');
+  for (const k of EXTRA_KINDS) {
+    const mod = await import(`./perso-${k.toLowerCase()}.js`).catch(() => null);
+    if (mod) add(`${k} · ${mod.name || k}`, `Proposition ${k}`, () => pick(k), k);
+  }
   add('Trajet', 'Dessine le voyage du fil rouge (dissipe le brouillard de B)', () => map.showRoute(trip.artistIds, { camera: 'A', ghost: false, title: 'Mon voyage : Paris → São Paulo' }));
   add('Étoile', 'Fait naître l’étoile du son (dissipe le brouillard de B)', () => map.flyTo(trip.artistIds[trip.artistIds.length - 1], { duration: 1200 }));
   add('Story', 'Aperçu de la story de cette proposition', () => map.story());
