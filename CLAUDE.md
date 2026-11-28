@@ -14,10 +14,11 @@ Faits et décisions propres à ce dépôt. À mettre à jour dans la minute qui 
 - Le code doit être écrit pendant le hackathon. Bibliothèques, API et modèles open source autorisés.
 
 ## L'équipe
-- Adem (adembnn), Titouan (LaRacine23), Ethan Blomboud, Nicolas (NgrimaldiN). Dépôt : `BuildRunnerFr/Deezer-Hackathon`.
+- Adem (adembnn), Titouan (LaRacine23), Ethan Blomboud, Nicolas (NgrimaldiN).
+- Titouan est le responsable des accès : il a lancé `/acces creer` et détient le code d'équipe et le mot de passe des ressources. Chacun ouvre « Mes accès équipe » lui-même avec ces deux valeurs, reçues en privé. Dépôt : `BuildRunnerFr/Deezer-Hackathon`.
 
 ## Le dépôt
-- Un seul tronc. `app/` : le produit du track 1 (web). `ml/` : le modèle du track 2 (Python, géré par uv). `data/` : données locales, jamais commitées. `brand/` : kit de marque Deezer relevé par Nicolas (couleurs, typographie, logos), à suivre pour toute interface. `kickoff/` : cadrage, terrain, concept, démo, pitch. `demo/SCRIPT.md` : le script de démo. `reports/` : rapports d'agents. `docs/` : décisions, notes, ADR.
+- Un seul tronc. `app/` : le produit du track 1 (web), parti du kit officiel TypeScript (`PaulCailly/unaite-deezer-sample-typescript`, version 1.1.1, licence MIT) : connexion Deezer, recherche, lecteur, bac à sable GraphQL. Il se lance par `npm start` dans `app/` et s'ouvre sur `http://localhost:3000`, jamais une autre adresse. Son `.env` (téléchargé depuis « Mes accès équipe ») va dans `app/.env`. Le lecteur demande en plus `npm run sdk:install` avec `JFROG_TOKEN` défini dans le terminal. `ml/` : le modèle du track 2 (Python, géré par uv). `data/` : données locales, jamais commitées. `brand/` : kit de marque Deezer relevé par Nicolas (couleurs, typographie, logos), à suivre pour toute interface. `kickoff/` : cadrage, terrain, concept, démo, pitch. `demo/SCRIPT.md` : le script de démo. `reports/` : rapports d'agents. `docs/` : décisions, notes, ADR.
 - Une maquette devient le produit ou s'arrête : jamais deux versions en parallèle.
 
 ## Règles de construction (non négociables, appliquées par les hooks)
