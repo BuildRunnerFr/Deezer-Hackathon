@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>La salle · Deezer</title>
+<link rel="stylesheet" href="/room/brand/kit/deezer.css">
+<link rel="stylesheet" href="/room/room.css">
+<script type="module" src="/room/room.js"></script>
+</head>
+<body class="dz-app">
+<div class="room">
+  <header class="room__head">
+    <img class="room__logo" src="/room/brand/logo-horizontal-violet-blanc.png" alt="Deezer">
+    <div class="room__title">
+      <p class="dz-eyebrow">La salle · tour par tour</p>
+      <h1 class="dz-h2">Une playlist pour tout le monde</h1>
+    </div>
+    <button id="reset" class="dz-btn dz-btn--ghost reset-btn" type="button">Nouvelle salle</button>
+  </header>
+
+  <main class="room__body">
+    <!-- Les membres et leurs sons -->
+    <section class="panel members-panel" aria-labelledby="members-title">
+      <div class="panel__head">
+        <h2 id="members-title" class="dz-h2">La salle</h2>
+        <span id="members-count" class="dz-caption"></span>
+      </div>
+      <p id="members-empty" class="panel__empty">Personne pour l’instant. Le premier prénom ouvre la salle.</p>
+      <ul id="members" class="members"></ul>
+    </section>
+
+    <!-- Le tour : qui ajoute, et la recherche -->
+    <section class="panel turn-panel" aria-labelledby="turn-title">
+      <div id="turn-ask">
+        <h2 id="turn-title" class="dz-h1 turn-title">À qui le tour ?</h2>
+        <form id="name-form" class="name-form" autocomplete="off">
+          <label class="field-label" for="name">Ton prénom</label>
+          <div class="input-row">
+            <input id="name" class="input" maxlength="24" placeholder="Inès, Sam, Léo…" required>
+            <button class="dz-btn" type="submit">C’est moi</button>
+          </div>
+          <p id="name-error" class="form-error" role="alert"></p>
+        </form>
+        <div id="again" class="again" hidden>
+          <p class="field-label">Ou rends la main à</p>
+          <div id="again-list" class="again__list"></div>
+        </div>
+      </div>
+
+      <div id="turn-search" hidden>
+        <div class="turn-who">
+          <span id="turn-dot" class="member-dot member-dot--lg"></span>
+          <h2 class="dz-h1 turn-title">À toi, <span id="turn-name"></span></h2>
+        </div>
+        <p id="turn-quota" class="dz-caption turn-quota"></p>
+        <form id="search-form" class="search-form" role="search" autocomplete="off">
+          <label class="field-label" for="query">Un titre, un artiste</label>
+          <input id="query" class="input input--search" maxlength="80" placeholder="Daft Punk, Fela Kuti…">
+        </form>
+        <p id="search-state" class="search-state" role="status"></p>
+        <ul id="results" class="results"></ul>
+        <button id="next-turn" class="dz-btn dz-btn--white next-turn" type="button">Au suivant</button>
+      </div>
+    </section>
+
+    <!-- La playlist mixée et le lecteur -->
+    <section class="panel mix-panel" aria-labelledby="summary">
+      <div class="mix-head">
+        <p class="dz-eyebrow">La playlist de la salle</p>
+        <h2 id="summary" class="summary">Ajoutez un son chacun : la playlist se compose ici.</h2>
+        <div class="mix-meta">
+          <span id="source" class="dz-caption source"></span>
+          <span id="mixing" class="mixing" role="status"><span id="mixing-beat"></span>le mix se recompose…</span>
+          <span id="mix-error" class="mix-error" role="alert"></span>
+        </div>
+      </div>
+
+      <div class="player" id="player">
+        <button id="play" class="dz-play play-main" type="button" aria-label="Lecture" disabled>
+          <svg class="icon-play" viewBox="0 0 22 24" aria-hidden="true"><path d="M3 2 L20 12 L3 22 Z" fill="currentColor"/></svg>
+          <svg class="icon-pause" viewBox="0 0 22 24" aria-hidden="true"><rect x="3" y="2" width="5.5" height="20" rx="1.5" fill="currentColor"/><rect x="13.5" y="2" width="5.5" height="20" rx="1.5" fill="currentColor"/></svg>
+        </button>
+        <button id="next" class="next-btn" type="button" aria-label="Titre suivant" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3 L15 12 L3 21 Z" fill="currentColor"/><rect x="17" y="3" width="4" height="18" rx="1.5" fill="currentColor"/></svg>
+        </button>
+        <span id="beat" class="player-beat"></span>
+        <div class="player__now">
+          <span id="now-title" class="dz-module__title">Rien ne joue</span>
+          <span id="player-mode" class="dz-caption"></span>
+        </div>
+        <form id="login-form" class="login-form" method="post" action="/login" hidden>
+          <input id="csrf" type="hidden" name="csrf">
+          <button class="dz-btn dz-btn--ghost login-btn" type="submit">Se connecter à Deezer</button>
+          <span class="dz-caption login-hint">Deezer te ramène à l’accueil : rouvre ensuite localhost:3000/room/</span>
+        </form>
+      </div>
+      <audio id="audio" preload="none"></audio>
+
+      <ol id="playlist" class="playlist"></ol>
+    </section>
+  </main>
+</div>
+</body>
+</html>
