@@ -94,7 +94,30 @@ async function recognise(heard, dz) {
   const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
   if (!response.ok) throw new Error('hum_failed');
   const { candidates } = normalizeResponse(await response.json());
-  return Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence })));
+  return toTracks(candidates, socleTrack, dz);
+}
+
+// Candidats du lot fredonnement → titres du socle. `_hum` garde le candidat d'origine (même convention que /hum/hum.js).
+const toTracks = (candidates, socleTrack, dz) => Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
+
+/**
+ * « Préciser » sur la fiche « son trouvé » : on dit ce qui cloche (« non, plutôt funk », « c'était plus ancien »),
+ * le lot fredonnement resserre la recherche (POST /api/hum/refine) et la fiche se met à jour.
+ */
+async function refineByVoice(candidates, dz) {
+  const heard = await voice.listen({ autoStop: true, maxMs: 9000, onLevel: (v) => dz.agent.level(Math.min(1, v * 4)) });
+  if (!heard.text) return void voice.say('Je n’ai rien entendu. Rappuie sur Préciser et dis-moi le style ou l’époque.').catch(() => {});
+  const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
+  const before = candidates.map((t) => t._hum || { trackId: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: t.artist?.id != null ? String(t.artist.id) : undefined, confidence: Number(t.confidence) || 0, source: 'acr' });
+  const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
+  const response = await fetch('/api/hum/refine', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, body: JSON.stringify({ text: heard.text, candidates: before }) });
+  if (!response.ok) throw new Error('refine_failed');
+  const data = await response.json();
+  const tracks = await toTracks(normalizeResponse(data).candidates, socleTrack, dz);
+  if (!tracks.length) return void voice.say('Même avec ça, je ne trouve pas. Refredonne-le-moi ?').catch(() => {});
+  dz.agent.found(tracks.length > 1 ? tracks : tracks[0]);
+  const first = tracks[0];
+  voice.say(typeof data.why === 'string' && data.why ? data.why : `Alors c’est peut-être ${first.title}, de ${first.artist?.name}.`).catch(() => {});
 }
 
 /**
@@ -124,6 +147,7 @@ function wireAgent(dz) {
     } catch { if (mine === run) dz.agent.state('parle', 'La recherche par fredonnement ne répond pas.'); }
   };
   dz.agent.on('close', () => { run++; voice.stop(); });
+  dz.agent.on('refine', (track, candidates) => refineByVoice(candidates?.length ? candidates : [track], dz).catch(() => voice.say('La recherche ne répond pas. Réessaie.').catch(() => {})));
   dz.agent.on('open', async () => {
     const mine = ++run;
     const still = () => mine === run;
