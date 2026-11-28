@@ -1,9 +1,9 @@
 import {fetchMedia, validMedia} from './media.ts';
 import {randomBytes, createHash, timingSafeEqual} from 'node:crypto';
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {readFileSync, existsSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import {join} from 'node:path';
+import {readFileSync, existsSync, readdirSync, statSync, realpathSync} from 'node:fs';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {join, extname, sep} from 'node:path';
 
 const ORIGIN = 'http://localhost:3000';
 const TOKEN_URL = 'https://oauth.deezer.com/token';
@@ -19,7 +19,49 @@ type Session = {
   tokens?: {access: string; refresh?: string; expires: number};
   refreshing?: Promise<void>;
 };
-type Options = {clientId: string; appId?: string; root?: string; now?: () => number; transport?: Transport; mediaTransport?: typeof fetchMedia};
+type Options = {clientId: string; appId?: string; root?: string; now?: () => number; transport?: Transport; mediaTransport?: typeof fetchMedia; hosts?: string[]};
+
+// Routes d'un lot : track1/src/<lot>/routes.ts exporte `async function serve({path, url, req, res, root})`,
+// qui renvoie true quand elle a répondu (false pour laisser la main). path = chemin de l'URL, url = l'URL complète (URL),
+// root = dossier track1/. Chargé une fois au démarrage, sans toucher à ce fichier ; les serve sont attendus l'un après l'autre.
+export type LotRequest = {path: string; url: URL; req: IncomingMessage; res: ServerResponse; root: string};
+export type LotServe = (request: LotRequest) => boolean | Promise<boolean>;
+export async function loadLotRoutes(root: string): Promise<{name: string; serve: LotServe}[]> {
+  const src = join(root, 'src');
+  const names = existsSync(src) ? readdirSync(src, {withFileTypes: true}).filter(d => d.isDirectory() && existsSync(join(src, d.name, 'routes.ts'))).map(d => d.name).sort() : [];
+  const loaded: {name: string; serve: LotServe}[] = [];
+  for (const name of names) {
+    try {
+      const mod = await import(pathToFileURL(join(src, name, 'routes.ts')).href);
+      if (typeof mod.serve === 'function') loaded.push({name, serve: mod.serve});
+      else console.error(`src/${name}/routes.ts n'exporte pas serve({path, url, req, res, root}) : ignoré.`);
+    } catch (error) {console.error(`src/${name}/routes.ts ne se charge pas, ses routes sont ignorées :`, error);} // un lot cassé ne fait pas tomber le serveur
+  }
+  return loaded;
+}
+
+// Fichiers statiques servis sans liste blanche : seulement ces extensions, jamais de fichier caché ni de « .. ».
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf',
+  '.otf': 'font/otf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.mp4': 'video/mp4', '.webm': 'video/webm',
+};
+// Sert `rel` (chemin encodé, relatif à `dir`) ; renvoie false si le fichier n'existe pas ou n'est pas servable.
+export function serveStatic(dir: string, rel: string, res: ServerResponse): boolean {
+  let parts: string[];
+  try {parts = decodeURIComponent(rel).split('/').filter(Boolean);} catch {return false;}
+  if (parts.some(p => p.startsWith('.') || p.includes('\\') || p.includes('\0'))) return false;
+  try {
+    const base = realpathSync(dir);
+    let file = realpathSync(join(base, ...parts));
+    if (file !== base && !file.startsWith(base + sep)) return false; // lien qui sort du dossier
+    if (statSync(file).isDirectory()) file = join(file, 'index.html');
+    const type = TYPES[extname(file).toLowerCase()];
+    if (!type || !statSync(file).isFile()) return false;
+    res.setHeader('Content-Type', type); res.end(readFileSync(file)); return true;
+  } catch {return false;}
+}
 const random = () => randomBytes(32).toString('base64url');
 const equal = (a: string, b: string) => {
   const x = Buffer.from(a), y = Buffer.from(b);
@@ -54,6 +96,9 @@ export function createApp(options: Options) {
   const root = options.root || fileURLToPath(new URL('../', import.meta.url));
   const sdk = join(root, 'node_modules/@deezer/sdk-player/build/umd/index.js');
   const configured = Boolean(options.clientId && !options.clientId.startsWith('YOUR_'));
+  const hosts = options.hosts || ['localhost:3000'];
+  const lotRoutes = loadLotRoutes(root);
+  const builtin = new Set(['/api/session', '/callback', '/login', '/logout', '/api/token', '/api/refresh', '/api/pipe', '/api/media']);
   const assets: Record<string, [string, string]> = {
     '/': ['public/index.html', 'text/html; charset=utf-8'],
     '/playground': ['public/playground.html', 'text/html; charset=utf-8'],
@@ -94,13 +139,27 @@ export function createApp(options: Options) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.deezer.com https://*.dzcdn.net wss://live.deezer.com; media-src blob: https://*.deezer.com https://*.dzcdn.net; worker-src blob:; form-action 'self' https://oauth.deezer.com https://account.deezer.com; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.deezer.com https://*.dzcdn.net wss://live.deezer.com; media-src blob: https://*.deezer.com https://*.dzcdn.net; worker-src blob:; form-action 'self' https://oauth.deezer.com https://account.deezer.com; frame-ancestors 'none'; base-uri 'none'");
     const send = (status: number, data: unknown) => {res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data));};
     const redirect = (location: string) => {res.statusCode = 303; res.setHeader('Location', location); res.end();};
     const setCookie = (id: string, age = 43200) => res.setHeader('Set-Cookie', `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}`);
     try {
-      if (req.headers.host !== 'localhost:3000') throw new HttpError(403, 'forbidden');
+      if (!hosts.includes(req.headers.host || '')) throw new HttpError(403, 'forbidden');
       const url = new URL(req.url || '/', ORIGIN), path = url.pathname;
+      if (!builtin.has(path) && !assets[path]) {
+        // routes des lots (src/<lot>/routes.ts), puis fichiers de public/<lot>/ et de brand/
+        const write = req.method !== 'GET' && req.method !== 'HEAD';
+        if (write && req.headers.origin !== ORIGIN) throw new HttpError(403, 'forbidden');
+        for (const lot of await lotRoutes) if (await lot.serve({path, url, req, res, root})) return;
+        const m = /^\/([a-z0-9][a-z0-9-]*)(\/.*)?$/.exec(path);
+        if (m && req.method === 'GET') {
+          const dir = m[1] === 'brand' ? join(root, '..', 'brand') : join(root, 'public', m[1]);
+          if (m[1] !== 'brand' && existsSync(dir) && statSync(dir).isDirectory()) {
+            if (!m[2]) return redirect(`/${m[1]}/`);
+            if (serveStatic(dir, m[2], res)) return;
+          } else if (m[1] === 'brand' && m[2] && serveStatic(dir, m[2], res)) return;
+        }
+      }
       for (const [id, s] of sessions) if (s.deadline < now()) {s.valid = false; sessions.delete(id);}
       const cookies = (req.headers.cookie || '').split(';').map(x => x.trim()).filter(x => x.startsWith(COOKIE + '='));
       let id = cookies.length === 1 ? cookies[0].slice(COOKIE.length + 1) : '';
