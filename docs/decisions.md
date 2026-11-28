@@ -35,3 +35,4 @@ Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la quest
 ## 28 nov., fin d'après-midi : le bouton agent et le creuset
 - Le bouton agent Deezer est la pastille violette en bas à droite, avec le cœur du logo en « lueur ». Le mémo vocal reste l'icône de rechange (`?agent-icon=memo`). C'est l'entrée unique des tâches vocales, le fredonnement en premier.
 - Le fond de la soirée (#7) est le creuset de l'alchimie (maquette 6), pas la carte.
+- 28 nov., 18h (Nicolas, lot carte) : parmi les cinq pistes visuelles (toile de design), on garde le « ciel en profondeur » : trois couches d'étoiles de fond en parallaxe et un vignettage. Nébuleuses, scintillement et titres en capitales ne sont pas retenus.
