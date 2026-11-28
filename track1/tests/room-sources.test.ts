@@ -76,16 +76,3 @@ test('mapGraphSource : prête seulement si le fichier se lit, et mixe par la car
   assert.match(bridge!.reason, /Entre Inès et Sam/);
   assert.deepEqual(r.route, r.playlist.map((p) => p.track.artist.id));
 });
-
-test('trackMix : un candidat proposé par Deezer et situé sur la carte entre au vivier avec le titre choisi par Deezer', async () => {
-  // 9 = un artiste à mi-chemin, relié à Justice (2) et à Tony Allen (6) : hors des plus courts chemins, seul trackMix le propose.
-  const json = {nodes: [...graphJson.nodes, {id: 9, n: 'Pont Deezer'}], links: [...graphJson.links, [at(2), IDS.length], [at(6), IDS.length]]};
-  const src = mapGraphSource({file: 'x', load: async () => JSON.stringify(json)});
-  const chosen: Track = {...track(9), id: 999001, title: 'Le titre du mix', artist: {id: 9, name: 'Pont Deezer'}};
-  const offMap: Track = {...track(9), id: 999002, artist: {id: 77, name: 'Hors carte'}};
-  const r = await src.mix([{track: track(1), memberId: 'a'}, {track: track(5), memberId: 'b'}], members, catalog(), {tracks: [chosen, offMap]});
-  const item = r.playlist.find((p) => p.track.artist.id === 9);
-  assert.ok(item, r.playlist.map((p) => p.track.artist.name).join(', '));
-  assert.equal(item!.track.id, 999001, 'le titre est celui de trackMix, pas le titre phare');
-  assert.ok(!r.playlist.some((p) => p.track.artist.id === 77), 'un artiste que la carte ne relie à personne reste dehors');
-});

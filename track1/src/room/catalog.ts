@@ -1,7 +1,9 @@
 // Catalogue Deezer de la salle : l'API publique https://api.deezer.com (sans authentification).
 // Une seule file d'attente espace les appels (Deezer coupe au-delà d'environ 50 appels en 5 s),
 // les requêtes identiques simultanées sont fusionnées, et les réponses stables sont gardées en mémoire.
+// Avec un magasin (`store`), chaque réponse est aussi gardée sur disque et resservie quand Deezer ne répond plus.
 import type {ArtistRef, Catalog, Track} from './types.ts';
+import type {JsonStore} from './store.ts';
 
 const API = 'https://api.deezer.com';
 const TRACK_TTL_MS = 10 * 60 * 1000; // les URL d'extrait expirent vers 15 min
@@ -12,6 +14,7 @@ export type CatalogOptions = {
   now?: () => number; // horloge du cache (les tests la remplacent)
   timeoutMs?: number; // délai maximal d'un appel, 8 s par défaut
   quotaRetryMs?: number; // attente avant la relance après l'erreur de quota (code 4), 5 s par défaut
+  store?: JsonStore; // réponses figées pour la démo : écrites à chaque succès, relues quand Deezer ne répond pas
 };
 
 type Cached = {value: unknown; expires: number};
@@ -74,6 +77,14 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
     const running = inflight.get(path);
     if (running) return running as Promise<T>;
     const p = call(path)
+      .then(body => {
+        opts.store?.set(path, body);
+        return body;
+      }, error => {
+        const saved = opts.store?.get(path);
+        if (saved === undefined) throw error;
+        return saved; // réponse figée : la démo continue sans réseau
+      })
       .then(body => {
         const value = convert(body);
         if (ttl > 0) cache.set(path, {value, expires: now() + ttl});

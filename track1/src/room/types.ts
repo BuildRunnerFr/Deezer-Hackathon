@@ -28,6 +28,7 @@ export type PlaylistItem = {
 // ---- Routes HTTP de la salle (src/room/room.ts) ----
 // GET  /room/                  la page (tour par tour, playlist, lecteur)
 // GET  /room/api/search?q=...  → SearchResponse
+// POST /room/api/pairs         {members, seeds} → PairsResponse : les paires dont le navigateur doit demander trackMix
 // POST /room/api/mix           MixRequest → MixResponse (Content-Type: application/json obligatoire)
 // GET  /room/brand/...         kit de marque en lecture seule
 
@@ -36,17 +37,22 @@ export type SearchResponse = {tracks: Track[]};
 /** Un son ajouté : seulement son identifiant, le serveur relit le titre dans le catalogue. */
 export type SeedRef = {trackId: number; memberId: string};
 
+/** Une paire de membres voisins dans la boucle de la soirée, la clé de son trackMix, et s'il est déjà en cache. */
+export type PairInfo = {key: string; seedIds: number[]; cached: boolean};
+export type PairsResponse = {pairs: PairInfo[]};
+
+/** Le trackMix d'une paire, demandé par le navigateur (lui seul a la session Deezer) : titres dans l'ordre de Deezer. */
+export type PairMix = {key: string; trackIds: number[]};
+
+export type MixRequest = {members: Member[]; seeds: SeedRef[]; deezerMix?: PairMix[]};
+
 /**
- * `deezerMix` : les titres de `trackMix` (GraphQL), calculés par Deezer à partir des sons de la salle. La page les
- * demande avec la session Deezer du navigateur (le serveur de la salle n'a pas de jeton) et les passe en candidats :
- * Deezer propose, la carte ou les similaires expliquent. Absent sans connexion.
+ * Ce qui a fait les ponts : trackMix par paire (source principale), sinon le graphe de la carte (lot #6),
+ * sinon les artistes similaires Deezer (les trois blocs, en secours sans réseau ni session).
  */
-export type MixRequest = {members: Member[]; seeds: SeedRef[]; deezerMix?: number[]};
+export type ProximitySource = 'deezer-mix' | 'map-graph' | 'deezer-related';
 
-/** La source de proximité qui a servi : le graphe des similaires Deezer, le graphe de la carte (lot #6), les embeddings (lot #14). */
-export type ProximitySource = 'deezer-related' | 'map-graph' | 'embeddings';
-
-export type MixResponse = MixResult & {source: ProximitySource; deezerMix: number}; // deezerMix : titres de trackMix gardés dans la playlist
+export type MixResponse = MixResult & {source: ProximitySource};
 
 export type ErrorResponse = {error: string}; // message court en français, affichable
 
@@ -72,7 +78,4 @@ export type MixResult = {
   route: number[]; // les artistIds dans l'ordre, pour map.showRoute()
 };
 
-/** Des candidats en plus du vivier, avec le titre à jouer pour leur artiste (ceux de trackMix). */
-export type MixExtra = {tracks?: Track[]};
-
-export type MixFn = (seeds: Seed[], members: Member[], catalog: Catalog, extra?: MixExtra) => Promise<MixResult>;
+export type MixFn = (seeds: Seed[], members: Member[], catalog: Catalog) => Promise<MixResult>;
