@@ -193,6 +193,43 @@ export async function preferReference(list: Candidate[], deezer: Deezer): Promis
   return out;
 }
 
+// Popularité : on fredonne surtout des titres connus. ACRCloud classe parfois un titre obscur devant le bon (« Любимка » 0,50
+// devant « RR 9.1 » 0,30). On reclasse les candidats ACRCloud par confiance + POP_WEIGHT × popularité, la popularité allant
+// de 0 (rank Deezer ≤ 10 000) à 1 (rank ≥ 1 000 000) en échelle logarithmique. La confiance affichée ne change pas :
+// « trouvé » reste décidé sur la confiance du 1er, et exige en plus un rank d'au moins FOUND_MIN_RANK (faux positifs obscurs).
+// Réglages mesurés par le banc d'essai (scripts/hum/banc.ts, data/hum/banc/RESUME.md).
+export const POP_WEIGHT = 0.8;
+export const FOUND_MIN_RANK = 0;
+export function popularity(rank: number | undefined): number {
+  if (!rank || rank <= 0) return 0;
+  return Math.max(0, Math.min(1, (Math.log10(rank) - 4) / 2));
+}
+export async function preferPopular(list: Candidate[], deezer: Deezer, opts: RankOptions = {}): Promise<Candidate[]> {
+  const weight = opts.popWeight ?? POP_WEIGHT;
+  if (!weight || list.length < 2) return list;
+  const scored = await Promise.all(list.map(async (c, i) => {
+    const rank = c.source === 'acr' ? (await deezer.track(c.trackId).catch(() => null))?.rank : undefined;
+    return {c, i, score: c.confidence + (c.source === 'acr' ? weight * popularity(rank) : 0)};
+  }));
+  return scored.sort((a, b) => b.score - a.score || a.i - b.i).map(s => s.c);
+}
+async function popularEnough(c: Candidate | undefined, deezer: Deezer, minRank: number): Promise<boolean> {
+  if (!c || !minRank || c.source !== 'acr') return true;
+  return ((await deezer.track(c.trackId).catch(() => null))?.rank ?? 0) >= minRank;
+}
+
+// Fusion complète après la reconnaissance : moteur choisi, fiches Deezer complétées, version de référence, original de chaque
+// œuvre, décision « trouvé » et liste renvoyée. Exportée pour le banc d'essai (scripts/hum/banc.ts), qui mesure cette même chaîne.
+export type RankOptions = {popWeight?: number; foundMinRank?: number};
+export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo: boolean, deezer: Deezer, opts: RankOptions = {}): Promise<{engine: 'acr' | 'local'; top: Candidate[]; found: boolean; useLocal: boolean}> {
+  const decision = decide(acr, local, demo);
+  const merged = await complete(decision.list.slice(0, MAX_CANDIDATES * 2), deezer);
+  const candidates = await preferPopular(await keepOriginals(await preferReference(merged, deezer), deezer), deezer, opts);
+  const found = isFound(candidates) && await popularEnough(candidates[0], deezer, opts.foundMinRank ?? FOUND_MIN_RANK);
+  const top = firstOnlyStart(candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX));
+  return {engine: decision.engine, top, found, useLocal: decision.useLocal};
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   if (Number(req.headers['content-length']) > MAX_BODY) throw new BadRequest('body_too_large', 413);
   const chunks: Buffer[] = []; let size = 0;
@@ -273,12 +310,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
           deps.transcribe(audio, demoTranscript).catch(() => ''),
         ]);
-        const decision = decide(acr, local, demo);
-        const engine = decision.engine;
-        const merged = await complete(decision.list.slice(0, MAX_CANDIDATES * 2), deps.deezer);
-        const candidates = await keepOriginals(await preferReference(merged, deps.deezer), deps.deezer);
-        const found = isFound(candidates);
-        const top = firstOnlyStart(candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX));
+        const {engine, top, found} = await rankHum(acr, local, demo, deps.deezer);
         const lyrics = isSpeech(transcript) ? transcript : '';
         let reply: Record<string, unknown>;
         if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
