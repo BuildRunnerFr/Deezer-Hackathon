@@ -12,13 +12,17 @@
    `titres/types.py`). Une playlist à 2 albums n'est plus complétée par les compilations.
 
     OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 uv run --no-sync python -X utf8 \
-        -m banc.titres.fautes_albums
+        -m banc.titres.fautes_albums                    # l'essai (T-etiquettes § 19)
+    ... -m banc.titres.fautes_albums ecrire V V2 B test  # la source `titre_fautes`
+
+Retenu : la piste 1 seule, en « titre seul » (source `titre_fautes`) ; la piste 2 est arrêtée.
 
 Le modèle est « léger » : les comptages ne sont faits que pour les familles et les voisines
 dont les playlists mesurées ont besoin (moins de 1,5 Go). Avec beta = 0 et sans
 rattachement, il refait exactement la source `titre` sur ces playlists (contrôle imprimé).
 """
 
+import sys
 import time
 from dataclasses import dataclass, field
 
@@ -177,6 +181,12 @@ def noms_du_catalogue(socle, vue):
     return artistes, albums
 
 
+def taille_famille(grille, canon: str) -> int:
+    """Nombre de playlists non vides de la famille de l'étiquette (0 si inconnue)."""
+    e = grille.index.get(canon, -1)
+    return 0 if e < 0 else int(grille.nb_familles[grille.famille[e]])
+
+
 def rattacher(canons, g0, artistes, albums, seuil: float = SEUIL_FLOU, scorer=None):
     """Pour chaque titre rare : {"etiquette", "artiste", "album"} trouvés (absent = rien)."""
     from rapidfuzz import fuzz, process
@@ -291,11 +301,7 @@ def main() -> None:
               f"pic {journal.memoire_max_mo():.0f} Mo", flush=True)  # fmt: skip
 
         # Titres rares et rattachement approché.
-        def taille(c):
-            x = g0.index.get(c, -1)
-            return 0 if x < 0 else int(g0.nb_familles[g0.famille[x]])
-
-        rares = sorted({c for c in canons if c and taille(c) < SEUIL_RARE})
+        rares = sorted({c for c in canons if c and taille_famille(g0, c) < SEUIL_RARE})
         artistes, albums = noms_du_catalogue(socle, vue)
         trouves = rattacher(rares, g0, artistes, albums)
         nb = {k: sum(k in v for v in trouves.values()) for k in ("etiquette", "artiste", "album")}
@@ -372,5 +378,70 @@ def main() -> None:
         print(f"durée {time.perf_counter() - debut:.0f} s, pic {journal.memoire_max_mo():.0f} Mo")
 
 
+def produire_fautes(decoupes) -> None:
+    """Écrit la source `titre_fautes` : « titre seul » uniquement, playlists dont le titre rare
+    est rattaché à un artiste (plus de `SEUIL_FLOU`). Liste = catalogue de l'artiste devant,
+    puis la liste de `titre` (variante « artiste tete + titre », +0,0017 sur V). Les autres
+    playlists sont absentes du fichier (leur liste serait celle de `titre`)."""
+    for d in decoupes:
+        debut = time.perf_counter()
+        with ressources.reserver("lourd", memoire_go=1.5, travail=f"titre_fautes ({d})",
+                                 session=SESSION, attendre_s=3600, marge_go=0.5):  # fmt: skip
+            socle = cache.charger()
+            e = candidats.entree(d)
+            vue = candidats.vue(d)
+            compte = vue.comptes()
+            g0 = grille_nue(vue, mesurer.fusions_retenues(d))
+            choisies = np.flatnonzero(e.scenario == "titre_seul")
+            canons = {int(i): normaliser.canonique(e.titres[i]) if e.titres[i] else ""
+                      for i in choisies}  # fmt: skip
+
+            rares = sorted({c for c in canons.values()
+                            if c and taille_famille(g0, c) < SEUIL_RARE})  # fmt: skip
+            artistes, _ = entites.dictionnaire_artistes(socle, vue)
+            trouves = rattacher(rares, g0, artistes, {})
+            artiste_de = pl.read_parquet(socle.dossier / "morceaux.parquet",
+                                         columns=["artiste"])["artiste"].to_numpy()  # fmt: skip
+            base = candidats.lire("titre", d)
+            servies = [i for i, c in canons.items() if "artiste" in trouves.get(c, {})]
+            lignes = dict(base.filter(pl.col("playlist_idx").is_in(servies))
+                          .group_by("playlist_idx").agg(pl.col("track_idx").sort_by("rang"))
+                          .iter_rows())  # fmt: skip
+            p, t, s = [], [], []
+            for i in servies:
+                ident = artistes[trouves[canons[i]]["artiste"][0]]
+                vus = e.visibles_indices[e.visibles_indptr[i] : e.visibles_indptr[i + 1]]
+                titre = np.asarray(lignes.get(i, []), dtype=np.int32)
+                liste = melanger(titre, catalogue(artiste_de, compte, ident), vus, "tete")
+                p.append(np.full(len(liste), i, dtype=np.int32))
+                t.append(liste)
+                s.append((len(liste) - np.arange(len(liste))).astype(np.float32))
+            parametres = {"modele": "titre_fautes", "scenario": "titre_seul",
+                          "seuil_rare": SEUIL_RARE, "seuil_flou": SEUIL_FLOU}  # fmt: skip
+            chemin = candidats.ecrire("titre_fautes", d, np.concatenate(p), np.concatenate(t),
+                                      np.concatenate(s), e.visibles, parametres=parametres,
+                                      compte_vue=compte)  # fmt: skip
+            table = candidats.lire("titre_fautes", d)
+            print(f"{d} : {len(choisies)} playlists « titre seul », {len(rares)} titres rares, "
+                  f"{len(servies)} servies ; {len(table)} lignes, hors vue "
+                  f"{candidats.hors_vue(table, compte)} ; {time.perf_counter() - debut:.0f} s, "
+                  f"pic {journal.memoire_max_mo():.0f} Mo -> {chemin}", flush=True)  # fmt: skip
+            if d != "test":
+                reste = base.filter(~pl.col("playlist_idx").is_in(servies))
+                avec = pl.concat([reste, table]).sort(["playlist_idx", "rang"])
+                repli = vue.populaires()
+                a, b = noter(base, e, repli), noter(avec, e, repli)
+                c = e.scenario == "titre_seul"
+                r = comparer.comparer(comparer.Notes(a["notes"].ndcg[c], a["notes"].recall[c]),
+                                      comparer.Notes(b["notes"].ndcg[c], b["notes"].recall[c]))
+                x, bas, haut = r["ecart"]["score"]
+                print(f"  {d} titre seul : titre {a['titre_seul'][0]:.4f} -> à la place de titre "
+                      f"{b['titre_seul'][0]:.4f} ({x:+.4f} [{bas:+.4f} ; {haut:+.4f}])", flush=True)
+            del vue, base, g0
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["ecrire"]:
+        produire_fautes(sys.argv[2:] or ["V", "V2", "B", "test"])
+    else:
+        main()
