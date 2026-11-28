@@ -1,10 +1,10 @@
-// La fiche « son trouvé » (proposition E, choisie par Nicolas le 28 nov.) : carte de 860 px au centre de la page,
-// titre à gauche (progression, ressemblance), pochette entre deux beats qui suivent la musique, couleur de la pochette
-// en flou sur le bord droit, colonne d'actions, « Ou peut-être » avec les autres candidats, « Pas ça ».
-// Référence : sorties/replique/design/socle/trouve.js et la partie E de trouve.css (styles repris dans found.css).
+// La fiche « son trouvé », variante 1 « la fiche calme » (choisie par Nicolas le 29 nov.) : carte de 820 px au centre,
+// surface de l'appli, en-tête « Trouvé en fredonnant » (avec une onde discrète pendant que l'extrait joue), titre,
+// artiste, confiance en pastille, une rangée d'actions (« Voir sur la galaxie » en seul bouton plein, cœur, file,
+// re-fredonner), pochette à droite avec une lueur douce tirée d'elle, puis « Ou peut-être » (candidats 2 et 3) et « Pas ça ».
 //
 // Point d'entrée des lots : dz.agent.found(tracks) (ou dz.fx.reveal). La musique part à l'apparition de la fiche.
-// « Placer sur la galaxie » ne fait PAS le vol : la fiche se replie, la pochette reste posée en clone fixe, l'écran passe
+// « Voir sur la galaxie » ne fait PAS le vol : la fiche se replie, la pochette reste posée en clone fixe, l'écran passe
 // au noir, #/galaxie s'ouvre, puis l'événement dz:agent-found passe la main à la carte (contrat dans le README).
 
 import * as P from './player.js';
@@ -25,7 +25,6 @@ const I = {
   check: '<svg class="trc-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   galaxy: '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="9.5" ry="4" fill="none" stroke="currentColor" stroke-width="1.6" transform="rotate(-25 12 12)"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/><circle cx="19" cy="6" r="1.2" fill="currentColor"/></svg>',
   mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
-  retry: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
 };
 
@@ -74,45 +73,47 @@ function build(initial, opts) {
   const tint = el('div', 'trc-tint');
   const head = el('header', 'trc-head');
   const kicker = el('span', 'trc-kicker');
-  const logo = el('img'); logo.src = '/brand/logo-coeur-violet.png'; logo.alt = '';
   const kickerText = el('span', '', options.kicker);
-  kicker.append(logo, kickerText);
+  // L'onde : quelques barres grises, visibles seulement pendant que l'extrait joue.
+  const wave = el('span', 'trc-wave'); wave.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 7; i++) wave.append(el('i'));
+  kicker.append(svg(I.mic), kickerText, wave);
   const x = el('button', 'trc-close'); x.type = 'button'; x.setAttribute('aria-label', 'Fermer'); x.append(svg(I.close));
   head.append(kicker, x);
 
   const mainRow = el('div', 'trc-main');
   const info = el('div', 'trc-info');
+  const text = el('div', 'trc-text');
   const h2 = el('h2'); const artist = el('p', 'tr-artist');
-  const progress = el('div', 'trc-progress'); const fill = el('div'); progress.append(fill);
-  // Sous le titre : l'onde du son (les barres suivent la musique) et la confiance dite en mots, pas en pourcentage.
-  const waveRow = el('div', 'trc-wave');
-  const scoreP = el('p', 'trc-score'); const scoreB = el('b'); scoreP.append(scoreB);
-  info.append(h2, artist, waveRow, progress);
-  const stage = el('div', 'trc-stage');
-  const beatL = el('div', 'tr-beat trc-beat'), beatR = el('div', 'tr-beat trc-beat');
-  for (const b of [beatL, beatR]) for (let i = 0; i < 8; i++) b.append(el('i'));
+  // La confiance dite en mots (« Pile dessus »), pas en pourcentage.
+  const scoreP = el('span', 'trc-score');
+  text.append(h2, artist, scoreP);
   const coverImg = el('img', 'trc-cover'); coverImg.alt = '';
   coverImg.addEventListener('error', () => { coverImg.removeAttribute('src'); coverImg.classList.add('is-empty'); });
-  stage.append(coverImg);
-  waveRow.append(beatL, beatR, scoreP);
 
+  // La rangée d'actions : un seul bouton plein, puis les icônes.
   const tools = el('nav', 'trc-tools'); tools.setAttribute('aria-label', 'Actions');
-  const tool = (act, label, done, icons, main = false) => {
-    const b = el('button', main ? 'is-main' : ''); b.type = 'button';
+  const tool = (act, label, done, icons) => {
+    const b = el('button', 'trc-ib'); b.type = 'button';
     b.dataset.act = act; b.dataset.label = label; if (done) b.dataset.done = done; b.setAttribute('aria-label', label);
     icons.forEach((m) => b.append(svg(m)));
     if (act === 'mic') b.append(el('span', 'trc-ring'), el('span', 'trc-ring'));
     tools.append(b); return b;
   };
+  const galaxyB = el('button', 'pill-btn pill-btn--accent trc-go'); galaxyB.type = 'button';
+  galaxyB.dataset.act = 'galaxy'; galaxyB.dataset.label = 'Voir sur la galaxie'; galaxyB.title = 'Voir sur la galaxie';
+  galaxyB.setAttribute('aria-label', 'Voir sur la galaxie');
+  galaxyB.append(svg(I.galaxy), el('span', '', 'Voir sur la galaxie'));
+  tools.append(galaxyB);
   const likeB = tool('like', 'Ajouter à mes coups de cœur', 'Dans tes coups de cœur', [I.heart]);
   const queueB = tool('queue', 'Ajouter à la file d’attente', 'Ajouté à la file', [I.queue, I.check]);
-  const galaxyB = tool('galaxy', 'Placer sur la galaxie', '', [I.galaxy]);
-  const micB = tool('mic', 'Préciser à voix haute', 'Je t’écoute…', [I.mic], true);
-  mainRow.append(info, stage, tools);
+  const micB = tool('mic', 'Re-fredonner', 'Je t’écoute…', [I.mic]);
+  info.append(text, tools);
+  mainRow.append(info, coverImg);
 
   const foot = el('footer', 'trc-foot');
   const alts = el('div', 'trc-alts');
-  const next = el('button', 'trc-next', 'Pas ça '); next.type = 'button'; next.append(svg(I.retry));
+  const next = el('button', 'pill-btn trc-next', 'Pas ça'); next.type = 'button';
   foot.append(alts, next);
   box.append(tint, head, mainRow, foot);
   ov.append(backdrop, box);
@@ -126,8 +127,7 @@ function build(initial, opts) {
     coverImg.classList.toggle('is-empty', !src); if (src) coverImg.src = src; else coverImg.removeAttribute('src');
     tint.style.backgroundImage = src ? `url("${src}")` : 'none';
     const s = score(main);
-    scoreP.hidden = s == null; if (s != null) { scoreB.textContent = scoreWords(s); scoreP.title = `${s} % de ressemblance avec ton air`; }
-    fill.style.width = '0%'; dur = 0;
+    scoreP.hidden = s == null; if (s != null) { scoreP.textContent = scoreWords(s); scoreP.title = `${s} % de ressemblance avec ton air`; }
     likeB.classList.toggle('is-on', !!dzRef?.isLiked?.(main));
     queueB.classList.remove('is-on');
     galaxyB.disabled = false;
@@ -180,14 +180,14 @@ function build(initial, opts) {
     main = t;
     if (!reduced()) {
       const out = [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px)' }];
-      await Promise.all([info.animate(out, { duration: 140, easing: 'ease-in', fill: 'forwards' }).finished, coverImg.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.94)' }], { duration: 140, easing: 'ease-in', fill: 'forwards' }).finished]).catch(() => {});
+      await Promise.all([text.animate(out, { duration: 140, easing: 'ease-in', fill: 'forwards' }).finished, coverImg.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.94)' }], { duration: 140, easing: 'ease-in', fill: 'forwards' }).finished]).catch(() => {});
     }
     paint();
     startMusic();
     options.onChoose?.(main);
     if (!reduced()) {
-      info.getAnimations().forEach((a) => a.cancel()); coverImg.getAnimations().forEach((a) => a.cancel());
-      info.animate([{ opacity: 0, transform: 'translateY(.4em) scaleY(1.12)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1)' });
+      text.getAnimations().forEach((a) => a.cancel()); coverImg.getAnimations().forEach((a) => a.cancel());
+      text.animate([{ opacity: 0, transform: 'translateY(.4em) scaleY(1.12)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1)' });
       coverImg.animate([{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'scale(1.03)', offset: 0.7 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1)' });
     }
   }
@@ -233,7 +233,7 @@ function build(initial, opts) {
       micB.classList.remove('is-listening');
     } else {
       // Sans lot branché : la précision de la démo (« plutôt funk »).
-      setTimeout(() => { if (micB.classList.contains('is-listening')) { micB.classList.remove('is-listening'); flash(micB, '« plutôt funk » : je cherche'); } }, 3200);
+      setTimeout(() => { if (micB.classList.contains('is-listening')) { micB.classList.remove('is-listening'); flash(micB, 'Je cherche encore'); } }, 3200);
     }
   });
   galaxyB.addEventListener('click', () => { if (!busy) { press(galaxyB); galaxyB.classList.add('is-on'); toGalaxy(); } });
@@ -252,24 +252,21 @@ function build(initial, opts) {
   const onKey = (e) => { if (e.key === 'Escape' && !busy) hide('close'); };
   document.addEventListener('keydown', onKey);
 
-  // ---------------- la musique : progression (position du socle, SDK ou extrait) et beat (meter.js)
-  // La durée vient de l'événement time du lecteur (30 s pour un extrait, le morceau entier par le SDK).
-  let dur = 0;
-  const offTime = dzRef?.on ? dzRef.on('time', ({ duration, track }) => { if (sameId(track, main) && duration > 0 && isFinite(duration)) dur = duration; }) : null;
-  const bars = [...beatL.children].reverse().concat([...beatR.children]); // graves contre la pochette, des deux côtés
+  // ---------------- la musique : l'onde de l'en-tête suit le son réel (meter.js) tant que le titre de la fiche joue
+  const bars = [...wave.children];
+  let waveOn = false;
   const loop = (now) => {
     if (closed) return;
     const playing = sameId(dzRef?.current?.(), main) && dzRef?.isPlaying?.();
-    const b = bands(8, now);
-    if (sameId(dzRef?.current?.(), main) && dur && dzRef.position) fill.style.width = `${Math.min(100, dzRef.position() / 10 / dur).toFixed(1)}%`;
-    bars.forEach((it, k) => { const v = playing ? b[k % 8] : 0.12 + 0.06 * Math.sin(now / 400 + k); it.style.setProperty('--h', v.toFixed(3)); });
+    if (playing !== waveOn) { waveOn = playing; wave.classList.toggle('is-on', playing); }
+    if (playing) { const b = bands(8, now); bars.forEach((it, k) => it.style.setProperty('--h', b[(k + 1) % 8].toFixed(3))); }
     raf = requestAnimationFrame(loop);
   };
 
   // ---------------- apparition, fermeture
   function finish(reason) {
     if (closed) return; closed = true;
-    cancelAnimationFrame(raf); offTime?.(); document.removeEventListener('keydown', onKey);
+    cancelAnimationFrame(raf); document.removeEventListener('keydown', onKey);
     if (card === api) card = null;
     options.onClose?.(reason);
     resolveDone(reason);
@@ -282,7 +279,7 @@ function build(initial, opts) {
     setTimeout(() => ov.remove(), reduced() ? 0 : 500);
   }
 
-  // « Placer sur la galaxie » : passation à la carte (lot carte-arrivee), sans animation de vol ici.
+  // « Voir sur la galaxie » : passation à la carte (lot carte-arrivee), sans animation de vol ici.
   async function toGalaxy() {
     busy = true;
     const track = main, cover = coverImg.currentSrc || coverImg.src;
@@ -360,17 +357,13 @@ function build(initial, opts) {
     // La carte se déplie depuis le rectangle de la pochette jusqu'à sa taille (ombre comprise, d'où l'encart négatif).
     const r = { t: a.top - bx.top, l: a.left - bx.left, b: bx.bottom - a.bottom, rt: bx.right - a.right };
     box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1, delay: S - 60, fill: 'backwards' }); // rien avant que la pochette se révèle
-    box.animate([{ clipPath: `inset(${r.t}px ${r.rt}px ${r.b}px ${r.l}px round 8px)` }, { clipPath: 'inset(-120px round 22px)' }], { duration: 520, delay: U, easing: EASE, fill: 'backwards' });
+    box.animate([{ clipPath: `inset(${r.t}px ${r.rt}px ${r.b}px ${r.l}px round 8px)` }, { clipPath: 'inset(-120px round 24px)' }], { duration: 520, delay: U, easing: EASE, fill: 'backwards' });
     const enter = (node, from, delay, dur = 420) => node.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], { duration: dur, delay, easing: EASE, fill: 'backwards' });
-    enter(info, 'translateX(-56px)', U + 100, 480);
-    [...tools.children].forEach((b, i) => enter(b, 'translateX(32px) scale(.8)', U + 140 + i * 60, 380));
-    [beatL, beatR].forEach((side) => [...side.children].forEach((bar, i) => {
-      const k = side === beatL ? side.children.length - 1 - i : i; // les barres naissent contre la pochette puis vers l'extérieur
-      bar.animate([{ opacity: 0, transform: 'scaleY(0)' }, { opacity: 1, transform: 'none' }], { duration: 300, delay: U + 120 + k * 50, easing: EASE, fill: 'backwards' });
-    }));
+    enter(text, 'translateX(-40px)', U + 100, 480);
+    [...tools.children].forEach((b, i) => enter(b, 'translateY(10px) scale(.9)', U + 160 + i * 50, 360));
     enter(head, 'translateY(-10px)', U + 220, 360);
     enter(foot, 'translateY(12px)', U + 280, 380);
-    tint.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 0.75, transform: 'none' }], { duration: 560, delay: U + 340, easing: 'ease-out', fill: 'backwards' });
+    tint.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 0.26, transform: 'none' }], { duration: 560, delay: U + 340, easing: 'ease-out', fill: 'backwards' });
     setTimeout(() => { busy = false; }, U + 400); // les actions répondent dès que la carte est lisible
     setTimeout(() => { ov.classList.remove('is-intro'); }, U + 900);
   }
