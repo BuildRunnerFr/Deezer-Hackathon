@@ -240,3 +240,31 @@ test('creuset : un mot qui ne fait rien bouger, la phrase le dit au lieu de pré
   const strong = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space(V, words)}).run(input({words: [free]}));
   assert.match(strong.summary, /Bia a demandé « orchestre de rue » : la playlist penche de ce côté\.$/);
 });
+
+test('creuset sur une playlist de base (« Inviter des amis ») : ses titres ne reviennent pas, chaque ajout se place après son plus proche', async () => {
+  // La base : un titre funk (101) et un titre jazz (201) du voyage.
+  def(901, 90, [0.95, 0, 0.1, 0]); def(902, 91, [0, 0.95, 0, 0.1]);
+  const alchemy = createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space(), log: () => {}});
+  const base = [T[901], T[101], T[902]];
+  const r = await alchemy.run({members, seeds: [{track: T[1], memberId: 'moi'}, {track: T[2], memberId: 'bia'}], minus: [], words: [], size: 4, base});
+  assert.equal(r.items.length, 4);
+  assert.ok(r.items.every((it) => !base.some((b) => b.id === it.track.id)), 'un titre de la base est revenu');
+  for (const it of r.items) {
+    assert.equal(typeof it.after, 'number');
+    const funky = (V[it.track.id][0] ?? 0) > (V[it.track.id][1] ?? 0);
+    assert.ok(funky ? it.after !== 2 : it.after === 2, `${it.track.id} placé après ${it.after}`);
+  }
+  // Sans base : pas de place imposée.
+  const plain = await alchemy.run({members, seeds: [{track: T[1], memberId: 'moi'}, {track: T[2], memberId: 'bia'}], minus: [], words: [], size: 4});
+  assert.ok(plain.items.every((it) => it.after === undefined));
+});
+
+test('parseAlchemyRequest : la base est bornée et réduite aux champs utiles', () => {
+  const m = [{id: 'moi', name: 'Moi'}];
+  const ok = parseAlchemyRequest({members: m, seeds: [{trackId: 1, memberId: 'moi'}], base: [{id: 5, title: 'X', artist: {id: 2, name: 'A'}, preview: 'https://cdnt-preview.dzcdn.net/a.mp3', extra: 'ignoré'}, {id: 5}]});
+  assert.equal(typeof ok, 'object');
+  assert.deepEqual((ok as any).base.map((t: Track) => t.id), [5]);
+  assert.equal('extra' in (ok as any).base[0], false);
+  assert.equal(typeof parseAlchemyRequest({members: m, seeds: [{trackId: 1, memberId: 'moi'}], base: [{id: 'x'}]}), 'string');
+  assert.equal(typeof parseAlchemyRequest({members: m, seeds: [{trackId: 1, memberId: 'moi'}], base: Array.from({length: 61}, (_, i) => ({id: i + 1}))}), 'string');
+});
