@@ -17,14 +17,17 @@ import {decodeWav} from './wav.ts';
 
 // startMs : où démarrer le morceau complet pour tomber sur le passage fredonné (début du passage reconnu moins 2 s).
 export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; startMs?: number; confidence: number; source: 'acr' | 'local'};
-export type Fingerprints = {sampleHum?: Buffer; sample?: Buffer};
-type Options = {transport?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number; fingerprint?: (wav: Buffer, env: NodeJS.ProcessEnv) => Promise<Fingerprints | null>};
+// Une empreinte par fenêtre : la prise entière, puis jusqu'à deux extraits plus courts (offsetMs, durationMs dans la prise nettoyée).
+export type Fingerprints = {sampleHum?: Buffer; sample?: Buffer; label?: string; offsetMs?: number; durationMs?: number};
+type Options = {transport?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number; fingerprint?: (wav: Buffer, env: NodeJS.ProcessEnv) => Promise<Fingerprints[] | Fingerprints | null>; qpsDelayMs?: number};
 type Raw = {title: string; artist: string; confidence: number; deezerId?: number; startMs?: number};
 
 const PATH = '/v1/identify';
 const DEEZER = 'https://api.deezer.com';
 const MAX = 5;
 const NO_RESULT = 1001;
+const QPS = 2; // limite de l'essai ACRCloud : 2 requêtes par seconde
+const SEEN_AGAIN = 0.8; // un titre revu dans une autre fenêtre : la part de doute restante est multipliée par 0,8
 const TRACK1 = fileURLToPath(new URL('../../', import.meta.url));
 const SCRIPT = join(TRACK1, 'scripts', 'hum', 'acr_empreinte.py');
 
@@ -92,22 +95,26 @@ export function parseAcrResponse(body: any, sampleMs?: number): Raw[] {
 // Le premier lancement installe pyacrcloud dans le cache d'uv. Renvoie null si aucun uv ne marche.
 function runUv(uv: string, wav: Buffer): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile(uv, ['run', '-q', '-p', '3.12', '--no-project', '--with', 'pyacrcloud', 'python', SCRIPT],
+    const child = execFile(uv, ['run', '-q', '-p', '3.12', '--no-project', '--with', 'pyacrcloud', '--with', 'numpy', 'python', SCRIPT],
       {cwd: TRACK1, timeout: 90_000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'},
       (error, stdout) => error ? reject(error) : resolve(stdout));
     child.stdin?.end(wav);
   });
 }
 let warned = false;
-export async function fingerprintWithSdk(wav: Buffer, env: NodeJS.ProcessEnv): Promise<Fingerprints | null> {
+export async function fingerprintWithSdk(wav: Buffer, env: NodeJS.ProcessEnv): Promise<Fingerprints[] | null> {
   const home = homedir();
   const uvs = [env.ACRCLOUD_UV, 'uv', join(home, 'bin', 'uv'), join(home, '.local', 'bin', 'uv'), '/opt/homebrew/bin/uv'].filter((u): u is string => !!u);
   for (const uv of uvs) {
     try {
       const out = JSON.parse((await runUv(uv, wav)).trim().split('\n').pop() ?? '{}');
       const decode = (v: unknown) => typeof v === 'string' && v ? Buffer.from(v, 'base64') : undefined;
-      const prints = {sampleHum: decode(out.sample_hum), sample: decode(out.sample)};
-      return prints.sampleHum || prints.sample ? prints : null;
+      const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+      const prints: Fingerprints[] = (Array.isArray(out.windows) ? out.windows : []).map((w: any) => ({
+        sampleHum: decode(w?.sample_hum), sample: decode(w?.sample), label: typeof w?.label === 'string' ? w.label : undefined,
+        offsetMs: num(w?.offset_ms), durationMs: num(w?.duration_ms),
+      })).filter((p: Fingerprints) => p.sampleHum || p.sample);
+      return prints.length ? prints : null;
     } catch (error: any) {
       if (error?.code === 'ENOENT') continue; // cet uv n'existe pas, on essaie le suivant
       break;
@@ -150,30 +157,42 @@ async function searchDeezer(transport: typeof fetch, title: string, artist: stri
   return toId(hit?.id);
 }
 
-export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<Candidate[]> {
-  const transport = opts.transport ?? fetch;
-  const env = opts.env ?? process.env;
-  const {host, key, secret} = config(env);
-  if (!wav.length) throw new Error('Enregistrement vide : rien à envoyer à ACRCloud.');
-  const prints = await (opts.fingerprint ?? fingerprintWithSdk)(wav, env).catch(() => null);
+// Fusion des fenêtres : un titre (sans accents ni parenthèses, premier artiste) garde sa meilleure confiance,
+// et chaque fenêtre supplémentaire qui le revoit réduit le doute restant (1 − c) d'un facteur SEEN_AGAIN.
+const titleKey = (r: Raw) => [r.title, r.artist.split(',')[0] ?? ''].map(v => v.replace(/\s*[([][^)\]]*[)\]]/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()).join('|');
+export function mergeWindows(windows: Raw[][]): Raw[] {
+  const best = new Map<string, {raw: Raw; seen: number}>();
+  for (const raws of windows) {
+    const once = new Map<string, Raw>();
+    for (const raw of raws) {const k = titleKey(raw); if (!once.has(k) || once.get(k)!.confidence < raw.confidence) once.set(k, raw);}
+    for (const [k, raw] of once) {
+      const prev = best.get(k);
+      best.set(k, {raw: !prev || prev.raw.confidence < raw.confidence ? {...raw, deezerId: raw.deezerId ?? prev?.raw.deezerId} : {...prev.raw, deezerId: prev.raw.deezerId ?? raw.deezerId}, seen: (prev?.seen ?? 0) + 1});
+    }
+  }
+  return [...best.values()].map(({raw, seen}) => ({...raw, confidence: clamp(1 - (1 - raw.confidence) * SEEN_AGAIN ** (seen - 1))}))
+    .sort((a, b) => b.confidence - a.confidence);
+}
+
+// Une requête signée : empreinte(s) en data_type=fingerprint, ou WAV brut en data_type=audio si aucune empreinte.
+async function askAcr(transport: typeof fetch, host: string, accessKey: string, secret: string, now: (() => number) | undefined, prints: Fingerprints | null, wav?: Buffer): Promise<any> {
   const dataType = prints ? 'fingerprint' : 'audio';
-  const timestamp = String(Math.floor((opts.now ?? Date.now)() / 1000));
+  const timestamp = String(Math.floor((now ?? Date.now)() / 1000));
   const form = new FormData();
   const file = (name: string, bytes: Buffer, type: string) => {
     form.append(name, new Blob([new Uint8Array(bytes)], {type}), name);
     form.append(`${name}_bytes`, String(bytes.length));
   };
-  if (!prints) file('sample', wav, 'audio/wav');
+  if (!prints) file('sample', wav!, 'audio/wav');
   else {
     if (prints.sample) file('sample', prints.sample, 'application/octet-stream');
     if (prints.sampleHum) file('sample_hum', prints.sampleHum, 'application/octet-stream');
   }
-  form.append('access_key', key);
+  form.append('access_key', accessKey);
   form.append('data_type', dataType);
   form.append('signature_version', '1');
-  form.append('signature', signAcr(secret, key, timestamp, dataType));
+  form.append('signature', signAcr(secret, accessKey, timestamp, dataType));
   form.append('timestamp', timestamp);
-
   let body: any;
   try {
     const res = await transport(`https://${host}${PATH}`, {method: 'POST', body: form});
@@ -183,13 +202,33 @@ export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<
     throw new Error(`ACRCloud ne répond pas correctement (${error instanceof Error ? error.message : 'erreur réseau'}).`);
   }
   const code = Number(body?.status?.code);
-  if (code === NO_RESULT) return [];
+  if (code === NO_RESULT) return {};
   if (code !== 0) throw new Error(`ACRCloud refuse la requête (code ${Number.isFinite(code) ? code : 'inconnu'} : ${typeof body?.status?.msg === 'string' ? body.status.msg.slice(0, 120) : 'sans message'}).`);
+  return body;
+}
 
-  // Identifiant Deezer : donné par ACRCloud, sinon recherche ; les candidats sans identifiant sont écartés.
+export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<Candidate[]> {
+  const transport = opts.transport ?? fetch;
+  const env = opts.env ?? process.env;
+  const {host, key, secret} = config(env);
+  if (!wav.length) throw new Error('Enregistrement vide : rien à envoyer à ACRCloud.');
+  const got = await (opts.fingerprint ?? fingerprintWithSdk)(wav, env).catch(() => null);
+  const prints = got === null ? [] : Array.isArray(got) ? got : [got];
   let sampleMs: number | undefined;
   try {const pcm = decodeWav(wav); sampleMs = (pcm.samples.length / pcm.sampleRate) * 1000;} catch {}
-  const raws = parseAcrResponse(body, sampleMs).slice(0, MAX * 2);
+
+  // Une requête par fenêtre, au plus QPS à la fois, une seconde entre deux vagues.
+  const jobs: (() => Promise<Raw[]>)[] = prints.length
+    ? prints.map(p => () => askAcr(transport, host, key, secret, opts.now, p).then(body => parseAcrResponse(body, p.durationMs ?? sampleMs)))
+    : [() => askAcr(transport, host, key, secret, opts.now, null, wav).then(body => parseAcrResponse(body, sampleMs))];
+  const results: PromiseSettledResult<Raw[]>[] = [];
+  for (let i = 0; i < jobs.length; i += QPS) {
+    if (i) await new Promise(resolve => setTimeout(resolve, opts.qpsDelayMs ?? 1000));
+    results.push(...await Promise.allSettled(jobs.slice(i, i + QPS).map(job => job())));
+  }
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (failed && results.every(r => r.status === 'rejected')) throw failed.reason;
+  const raws = mergeWindows(results.flatMap(r => r.status === 'fulfilled' ? [r.value] : [])).slice(0, MAX * 2);
   const byId = new Map<number, Raw & {deezerId: number}>();
   for (const raw of raws) {
     const id = raw.deezerId ?? await searchDeezer(transport, raw.title, raw.artist);
