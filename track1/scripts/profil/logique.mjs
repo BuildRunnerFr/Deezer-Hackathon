@@ -97,7 +97,9 @@ export function requetes(artist, title) {
   const propre = titrePropre(title);
   const liste = [`artist:"${a}" track:"${t}"`];
   if (propre && propre !== t) liste.push(`artist:"${a}" track:"${propre}"`);
-  liste.push(`${a} ${propre || t}`);
+  liste.push(`${a} ${t}`); // libre avec le titre entier : « F**kin' Problems » ne sort qu'ainsi
+  if (propre && propre !== t) liste.push(`${a} ${propre}`);
+  liste.push(`track:"${t}"`); // titre seul, en dernier : morceau publié sous un autre artiste (« Tubarão Te Amo »)
   return [...new Set(liste)];
 }
 
@@ -118,7 +120,8 @@ export function noter(candidat, voulu) {
   const bc = base(candidat?.title_short || candidat?.title), bv = base(voulu.title);
   const titre = exact ? 3 : bc && bc === bv ? 2 : bc.length >= 3 && bv.length >= 3 && (contient(bc, bv) || contient(bv, bc)) ? 1 : 0;
 
-  const complet = normaliser(`${candidat?.title || ''} ${candidat?.title_version || ''} ${candidat?.album?.title || ''}`);
+  // Titre et version seulement : l'album « LONG.LIVE.A$AP » ne fait pas d'un titre studio un live.
+  const complet = normaliser(`${candidat?.title || ''} ${candidat?.title_version || ''}`);
   const version = VERSIONS.some((m) => contient(complet, m) && !contient(tv, m)) ? 1 : 0;
   return { artiste, titre, version };
 }
@@ -136,7 +139,8 @@ export function choisir(resultats, voulu) {
   for (const [i, c] of (resultats || []).entries()) {
     if (!c || c.type && c.type !== 'track' || !c.id) continue;
     const note = noter(c, voulu);
-    const score = note.artiste * 10 + note.titre * 3 - note.version * 5;
+    // Le statut passe avant tout : un bon titre chez un autre artiste (douteux) bat un autre titre du bon artiste (introuvable).
+    const score = { trouve: 200, douteux: 100, introuvable: 0 }[statut(note)] + note.artiste * 10 + note.titre * 3 - note.version * 5;
     const rang = Number(c.rank) || 0;
     if (!meilleur || score > meilleur.score || (score === meilleur.score && rang > meilleur.rang)) meilleur = { c, note, score, rang, i };
   }
@@ -148,7 +152,21 @@ export function choisir(resultats, voulu) {
   };
 }
 
-const accepte = (r, avecDouteux) => r && r.id && (r.statut === 'trouve' || (avecDouteux && r.statut === 'douteux'));
+// Un douteux n'est retenu (option --avec-douteux) que si le titre correspond en entier dans sa version d'origine : c'est
+// le cas d'un morceau publié sous l'artiste invité (« Ric Flair Drip » chez Offset), pas d'un titre voisin (« Same Problems? »).
+/**
+ * Un titre publié sous un autre artiste principal (« After The Storm » chez Kali Uchis) est confirmé quand l'artiste voulu
+ * figure parmi ses contributeurs (GET /track/{id}) : il passe alors en « trouve », et c'est cet artiste-là qu'on suivra.
+ */
+export function confirmerParContributeurs(resultat, contributeurs, voulu) {
+  if (!resultat || resultat.note.artiste > 0) return resultat;
+  const c = (contributeurs || []).find((x) => normaliser(x?.name) === normaliser(voulu.artist));
+  if (!c) return resultat;
+  const note = { ...resultat.note, artiste: 1 };
+  return { ...resultat, note, statut: statut(note), artisteId: c.id || null, parContributeur: c.name };
+}
+
+const accepte = (r, avecDouteux) => r && r.id && (r.statut === 'trouve' || (avecDouteux && r.statut === 'douteux' && r.note?.titre >= 2 && !r.note?.version));
 
 /**
  * Identifiants des titres à liker : positifs retrouvés, sans doublon, et jamais un titre qui sort aussi d'un signal négatif.

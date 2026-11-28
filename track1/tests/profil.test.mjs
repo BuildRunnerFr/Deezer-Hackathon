@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   normaliser, cle, titrePropre, lireProfil, requetes, urlRecherche, noter, statut, choisir, delai, finDeLot,
-  aLiker, aSuivre, titresNegatifs, choisirPlaylist,
+  aLiker, aSuivre, titresNegatifs, choisirPlaylist, confirmerParContributeurs,
 } from '../scripts/profil/logique.mjs';
 
 const fichier = JSON.parse(readFileSync(new URL('../scripts/profil/deezer_seed_dataset.json', import.meta.url), 'utf8'));
@@ -60,9 +60,10 @@ test('normalisation et titre nettoyé', () => {
 });
 
 test('requêtes : stricte, stricte nettoyée, puis libre ; guillemets retirés ; URL encodée', () => {
-  assert.deepEqual(requetes('Booba', 'DKR'), ['artist:"Booba" track:"DKR"', 'Booba DKR']);
+  assert.deepEqual(requetes('Booba', 'DKR'), ['artist:"Booba" track:"DKR"', 'Booba DKR', 'track:"DKR"']);
   assert.deepEqual(requetes('Metro Boomin', 'Superhero (Heroes & Villains)'), [
-    'artist:"Metro Boomin" track:"Superhero (Heroes & Villains)"', 'artist:"Metro Boomin" track:"Superhero"', 'Metro Boomin Superhero',
+    'artist:"Metro Boomin" track:"Superhero (Heroes & Villains)"', 'artist:"Metro Boomin" track:"Superhero"',
+    'Metro Boomin Superhero (Heroes & Villains)', 'Metro Boomin Superhero', 'track:"Superhero (Heroes & Villains)"',
   ]);
   assert.equal(requetes('A "B"', 'x')[0], 'artist:"A  B" track:"x"');
   const u = new URL(urlRecherche('artist:"Ninho" track:"Jefe"'));
@@ -96,6 +97,8 @@ test('les signaux négatifs ne sont jamais likés, même quand un positif tombe 
   };
   assert.deepEqual(aLiker(p, resolus), [1]);
   assert.deepEqual(aLiker(p, resolus, true), [1, 2]);
+  const titreVoisin = { ...resolus, 'booba|dkr': res(2, 'douteux', 20, { artiste: 2, titre: 1, version: 0 }) };
+  assert.deepEqual(aLiker(p, titreVoisin, true), [1], 'un titre seulement voisin n’est jamais liké');
   assert.deepEqual(titresNegatifs(p, resolus), [66, 77]);
   assert.deepEqual(aSuivre(p, resolus), [10, 660]);
   const mauvaisArtiste = { ...resolus, 'damso|macarena': res(1, 'trouve', 10, { artiste: 0, titre: 3, version: 0 }) };
@@ -116,4 +119,26 @@ test('rythme : délai entre 1,5 et 3 s, grande pause toutes les 60 écritures', 
   assert.equal(finDeLot(59, r), false);
   assert.equal(finDeLot(60, r), true);
   assert.equal(finDeLot(0, r), false);
+});
+
+test('featuring : confirmé par les contributeurs, l\'artiste suivi est l\'invité ; un homonyme reste douteux', () => {
+  const voulu = { artist: 'Tyler, The Creator', title: 'After The Storm' };
+  const r = choisir([{ id: 7, type: 'track', title: 'After The Storm', artist: { id: 1, name: 'Kali Uchis' } }], voulu);
+  assert.equal(r.statut, 'douteux');
+  const ok = confirmerParContributeurs(r, [{ id: 1, name: 'Kali Uchis' }, { id: 2, name: 'Tyler, The Creator' }], voulu);
+  assert.equal(ok.statut, 'trouve');
+  assert.equal(ok.artisteId, 2);
+  assert.equal(confirmerParContributeurs(r, [{ id: 3, name: 'Code Red' }], voulu).statut, 'douteux');
+  const album = { id: 8, type: 'track', title: "F**kin' Problems (feat. Drake)", title_short: "F**kin' Problems", artist: { name: 'A$AP Rocky' }, album: { title: 'LONG.LIVE.A$AP' } };
+  assert.equal(choisir([album], { artist: 'A$AP Rocky', title: "F**kin' Problems" }).statut, 'trouve', 'le nom de l\'album ne fait pas un live');
+});
+
+test('choix : un bon titre chez un autre artiste passe avant un autre titre du bon artiste', () => {
+  const voulu = { artist: 'MC Ryan SP', title: 'Tubarão Te Amo' };
+  const r = choisir([
+    { id: 1, type: 'track', title: 'Revoada do Tubarão 3', artist: { name: 'MC Ryan SP' } },
+    { id: 2, type: 'track', title: 'Tubarão Te Amo', artist: { name: 'Dj LK da Escócia' } },
+  ], voulu);
+  assert.equal(r.id, 2);
+  assert.equal(r.statut, 'douteux');
 });

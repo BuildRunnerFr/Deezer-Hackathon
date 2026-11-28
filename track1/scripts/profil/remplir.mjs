@@ -1,6 +1,7 @@
 // Remplit le compte Deezer Premium de l'équipe avec le profil de démo de Titouan (ticket #25).
 //
 //   node scripts/profil/remplir.mjs --dry-run            recherches seulement (API publique, sans jeton), puis rapport
+//   node scripts/profil/remplir.mjs --dry-run --rechercher-douteux   refait les recherches non abouties
 //   node --env-file=<.env du kit> scripts/profil/remplir.mjs [--avec-douteux]
 //                                                        recherches manquantes, puis likes, suivis et playlists
 //
@@ -12,7 +13,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from '
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import {
-  lireProfil, requetes, urlRecherche, choisir, delai, finDeLot, aLiker, aSuivre, titresNegatifs, choisirPlaylist, normaliser,
+  lireProfil, requetes, confirmerParContributeurs, urlRecherche, choisir, delai, finDeLot, aLiker, aSuivre, titresNegatifs, choisirPlaylist, normaliser,
 } from './logique.mjs';
 
 const ici = fileURLToPath(new URL('.', import.meta.url));
@@ -54,7 +55,12 @@ async function rechercher(q) {
 async function resoudre(t) {
   let meilleur = null;
   for (const q of requetes(t.artist, t.title)) {
-    const r = choisir(await rechercher(q), t);
+    let r = choisir(await rechercher(q), t);
+    if (r?.statut === 'douteux' && r.note.artiste === 0 && r.note.titre >= 2) {
+      await attendreTour();
+      const detail = await fetch(`https://api.deezer.com/track/${r.id}`, { signal: AbortSignal.timeout(15_000) }).then((x) => x.json()).catch(() => null);
+      r = confirmerParContributeurs(r, detail?.contributors, t);
+    }
     const rangs = { trouve: 2, douteux: 1, introuvable: 0 };
     if (r && (!meilleur || rangs[r.statut] > rangs[meilleur.statut])) meilleur = { ...r, requete: q };
     if (meilleur?.statut === 'trouve') break;
@@ -64,7 +70,8 @@ async function resoudre(t) {
 
 async function toutRechercher() {
   const tous = [...profil.positifs.map((p) => ({ ...p, sens: 'positif' })), ...profil.negatifs.map((n) => ({ ...n, sens: 'negatif' }))];
-  const manquants = tous.filter((t) => !etat.recherches[t.cle]);
+  // --rechercher-douteux : refait les recherches qui n'ont pas abouti à « trouve » (après une amélioration des requêtes).
+  const manquants = tous.filter((t) => !etat.recherches[t.cle] || (args.has('--rechercher-douteux') && etat.recherches[t.cle].statut !== 'trouve'));
   console.log(`Recherches : ${tous.length - manquants.length} déjà faites, ${manquants.length} à faire.`);
   for (const [i, t] of manquants.entries()) {
     const r = await resoudre(t);
