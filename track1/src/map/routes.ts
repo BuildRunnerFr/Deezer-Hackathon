@@ -2,6 +2,7 @@
 // - GET /map/data/map.json et /map/data/covers/<albumId>.jpg : lus dans data/map/ à la racine du dépôt.
 // - GET /map/data/covers-atlas.jpg et covers-atlas.json : planche de vignettes de la vue de loin (build-atlas.mjs).
 // - GET /map/data/perso.json : goûts de démo de la galaxie personnelle (build-perso.mjs, essai ?perso=).
+// - GET /map/data/recap.mp4 : la vidéo du récap (scripts/map/recap-video.mjs), déposée à la main, jamais dans git.
 //   Rien d'autre de data/map/ n'est servi (surtout pas cache/, qui garde les réponses brutes de l'API).
 // - GET /map/api/preview/<trackId> : relais vers l'API publique Deezer (pas de CORS côté navigateur),
 //   qui renvoie { preview, title, artist, cover }. L'URL d'extrait est signée et expire au bout d'environ
@@ -119,6 +120,7 @@ export function createMapRoutes(options: MapRoutesOptions = {}) {
     else if (path === '/map/data/covers-atlas.json') {parts = ['covers-atlas.json']; type = 'application/json; charset=utf-8';}
     else if (path === '/map/data/perso.json') {parts = ['perso.json']; type = 'application/json; charset=utf-8';}
     else if (path === '/map/data/covers-atlas.jpg') {parts = ['covers-atlas.jpg']; type = 'image/jpeg';}
+    else if (path === '/map/data/recap.mp4') {parts = ['recap.mp4']; type = 'video/mp4';}
     else {
       const m = /^\/map\/data\/covers\/([1-9]\d{0,15})\.jpg$/.exec(path);
       if (m) {parts = ['covers', `${m[1]}.jpg`]; type = 'image/jpeg';}
@@ -129,7 +131,7 @@ export function createMapRoutes(options: MapRoutesOptions = {}) {
     res.setHeader('Content-Type', type);
     // Une pochette ne change pas pour un id d'album donné ; map.json et la planche, eux, peuvent être régénérés
     // (la planche, lourde, est gardée 5 minutes).
-    res.setHeader('Cache-Control', parts![0] === 'covers' ? 'public, max-age=86400' : parts![0] === 'covers-atlas.jpg' ? 'public, max-age=300' : 'no-store');
+    res.setHeader('Cache-Control', parts![0] === 'covers' ? 'public, max-age=86400' : ['covers-atlas.jpg', 'recap.mp4'].includes(parts![0]) ? 'public, max-age=300' : 'no-store');
     res.setHeader('Content-Length', body.length);
     res.end(req.method === 'HEAD' ? undefined : body);
     return true;
