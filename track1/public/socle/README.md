@@ -16,7 +16,7 @@ Références visuelles : les 13 captures du vrai Deezer connecté dans `brand/de
 
 | Page | Adresse | Entrée dans l'appli | Module chargé | Lot |
 |---|---|---|---|---|
-| Galaxie | `#/galaxie` | « Ma galaxie » dans la navigation de gauche, tuile violette « Galaxie » d'Explorer, bouton « Voir sur la galaxie » d'une playlist créée | `/map/socle.js` | carte #6 |
+| Galaxie | `#/galaxie` | « Ma galaxie » dans la navigation de gauche (ouvre `#/galaxie?moi=1`, la galaxie personnelle du lot carte), tuile violette « Galaxie » d'Explorer, bouton « Voir sur la galaxie » d'une playlist créée | `/map/socle.js` | carte #6 |
 | Voyage | `#/voyage` | « Créer une playlist » > « Nouvelle playlist » (Bibliothèque > Playlists, ou le « + » de la section Playlists de la barre latérale) | `/agent/socle.js` | trajet #11 |
 | Soirée | `#/soiree` | « Créer une playlist » > « Playlist collaborative » | `/room/socle.js` | collectif #7 |
 | Pourquoi ce son ? | `#/jeu` | tuile de la page Blind Test | `/game/socle.js` | jeu #8 |
