@@ -1,4 +1,6 @@
-// L'agent Deezer : la pastille ronde en bas à droite, le rideau d'ellipses qui monte, et la révélation du son trouvé.
+// L'agent Deezer : la pastille ronde en bas à droite, la carte d'écoute (variante 1 « la carte sobre », décision de
+// Nicolas du 29 nov. : cadre gris, point violet + « À l'écoute », transcription en direct, « Terminer »), et la
+// révélation du son trouvé.
 // Décision de Nicolas (28 nov.) : pastille violette, cœur du logo en « lueur » (les barres s'allument une à une,
 // aucune ne bouge ni ne se déforme). Icône de rechange : le mémo vocal (?agent-icon=memo ou dz.agent.icon('memo')).
 //
@@ -16,7 +18,9 @@ const NS = 'http://www.w3.org/2000/svg';
 // Le cœur Deezer en 9 ovales, relevé sur brand/logo-coeur-blanc.png (écart 1,5 % des pixels).
 const HEART = [[8.5, 96, 9.5, 37], [38.5, 104, 15.9, 83], [72, 117.5, 26.2, 117.5], [113, 148, 23.4, 128], [158.5, 191, 32.2, 127], [204, 148, 23.4, 128], [245, 117.5, 26.2, 117.5], [278.5, 104, 15.9, 83], [309.5, 96, 9.5, 37]];
 const MEMO = [[4.5, 2.6], [8.7, 6], [12.9, 10.5], [17.1, 7.5], [21.3, 11.5], [25.5, 5.5], [29.5, 2.4]];
-const STATES = { repos: '', ecoute: 'je t’écoute', parle: 'je t’écoute', fredonne: 'fredonne…', cherche: 'je cherche', candidats: 'c’est lequel ?', trouve: 'trouvé' };
+const STATES = { repos: '', ecoute: 'À l’écoute', parle: 'À l’écoute', fredonne: 'Fredonne…', cherche: 'Je cherche', candidats: 'C’est lequel ?', trouve: 'Trouvé' };
+// États où la phrase est une transcription en direct : le dernier mot arrivé reste gris le temps d'être confirmé.
+const LIVE = new Set(['ecoute', 'parle', 'fredonne']);
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 function svg(viewBox, cls, shapes) {
@@ -48,7 +52,8 @@ function simLevel(state, t) {
 // Tous les réglages glissent d'un état à l'autre (wave.* suit target.* à chaque image).
 const wave = { amp: 0.1, cut: 0, scan: 0, alpha: 1, y: 0, h: 0, intro: 0, squeeze: 0, size: 0 };
 const target = { cut: 0, scan: 0, alpha: 1 };
-const VIOLET = [162, 56, 255], LIGHT = [208, 154, 255];
+// Barres blanches dans la carte sobre ; la bande de « je cherche » les éclaire d'un gris plus clair au plus blanc.
+const VIOLET = [161, 159, 164], LIGHT = [255, 255, 255];
 const mix = (a, b, k) => `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.round(a[1] + (b[1] - a[1]) * k)},${Math.round(a[2] + (b[2] - a[2]) * k)})`;
 
 function drawWave(ctx, w, now) {
@@ -56,9 +61,9 @@ function drawWave(ctx, w, now) {
   if (h < 6) return;
   // Dans la carte (boîte basse), le motif en X à trois ovales n'a pas la place : une seule rangée de barres fines, qui suit le niveau.
   const compact = h < 90;
-  const cols = Math.max(12, Math.round(w / (compact ? 11 : 22))), cw = w / cols, rx0 = cw * 0.38, c = top + h / 2, pad = 3;
+  const cols = Math.max(12, Math.round(w / (compact ? 8 : 22))), cw = w / cols, rx0 = cw * (compact ? 0.25 : 0.38), c = top + h / 2, pad = 3;
   // squeeze (0 à 1) : les colonnes se resserrent vers le centre et s'égalisent en un carré plein de côté `size`.
-  const e = squeeze * squeeze * (3 - 2 * squeeze), rxS = (size / cols) * 0.62, rx = rx0 + (rxS - rx0) * e;
+  const e = squeeze * squeeze * (3 - 2 * squeeze), rxS = (size / cols) * (compact ? 1 : 0.62), rx = rx0 + (rxS - rx0) * e;
   const scanPos = 0.5 + 0.5 * Math.sin(now / 520); // aller-retour de la bande claire
   for (let i = 0; i < cols; i++) {
     const u = (i + 0.5) / cols, x0 = i * cw + cw / 2, x = x0 + (w / 2 + (u - 0.5) * (size - rxS * 2) - x0) * e;
@@ -75,7 +80,7 @@ function drawWave(ctx, w, now) {
     const a0 = Math.min(h / 2 - pad, (compact ? aC : aX * (1 - cut) + aB * cut) * (1 + lit * 0.5)) * grow + (1 - grow) * 2;
     const a = a0 + (size / 2 + 3 - a0) * e;
     ctx.globalAlpha = alpha * (0.4 + 0.6 * grow);
-    ctx.fillStyle = mix(VIOLET, LIGHT, Math.min(1, lit * 1.4 * (1 - e) + e * 0.35));
+    ctx.fillStyle = mix(VIOLET, LIGHT, Math.min(1, 0.75 + lit * 1.4) * (1 - e)); // le carré condensé finit gris, comme le carré de la fiche
     const gap = compact ? 3 * e : 3;
     const segs = [[c - a + gap, c + a - gap, 1]];
     if (!compact && cut < 0.99) segs.push([top + pad, c - a - 3, 1 - cut], [c + a + 3, top + h - pad, 1 - cut]);
@@ -99,13 +104,14 @@ function setState(name, text) {
   state = name in STATES ? name : 'ecoute'; since = performance.now();
   document.body.dataset.agent = state;
   if (prev !== state) swapLabel(STATES[state]);
+  if (!LIVE.has(state)) confirmWords();
   if (text != null) say(text);
   target.cut = state === 'candidats' || state === 'trouve' ? 1 : 0;
   target.scan = state === 'cherche' ? 1 : 0;
   target.alpha = state === 'candidats' ? 0.75 : 1;
 }
 
-// Le petit libellé d'état, à côté de « Deezer » : il glisse vers le haut et le suivant monte.
+// Le petit libellé d'état, à côté du point : il glisse vers le haut et le suivant monte.
 function swapLabel(text) {
   const s = ui.state;
   if (reduced() || !s.textContent) { s.textContent = text; return; }
@@ -116,17 +122,23 @@ function swapLabel(text) {
 
 // La phrase : le texte entre par le bas et se pose avec une légère déformation (motion de la marque).
 // Si la nouvelle phrase prolonge l'ancienne (transcription mot à mot), seuls les mots ajoutés entrent.
-let sayText = '', sayAnim = null;
+let sayText = '', sayAnim = null, liveTimer = 0;
+function confirmWords() { clearTimeout(liveTimer); ui?.say.querySelectorAll('.ag-word--live').forEach((w) => w.classList.remove('ag-word--live')); }
 function say(text) {
   if (!ui) return;
   text = String(text ?? '');
   const p = ui.say, old = sayText;
   if (text === old) return;
   sayText = text;
-  if (reduced()) { p.textContent = text; return; }
-  if (old && text.startsWith(old) && p.lastChild) {
-    const add = el('span', 'ag-word', text.slice(old.length));
+  const extends_ = old && text.startsWith(old) && p.lastChild;
+  if (reduced() && !extends_) { p.textContent = text; return; }
+  if (extends_) {
+    // Transcription mot à mot : les mots d'avant passent en blanc, le dernier arrivé reste gris un instant.
+    confirmWords();
+    const add = el('span', LIVE.has(state) ? 'ag-word ag-word--live' : 'ag-word', text.slice(old.length));
     p.append(add);
+    if (LIVE.has(state)) liveTimer = setTimeout(confirmWords, 900);
+    if (reduced()) return;
     add.animate(ENTER, { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1)' });
     return;
   }
@@ -139,7 +151,7 @@ function say(text) {
   sayAnim = p.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-.35em)' }], { duration: 150, easing: 'ease-in' });
   sayAnim.finished.then(put, () => {});
 }
-// Fin de l'écoute à la demande (bouton « J'ai fini », Entrée) : les lots abonnés à 'done' coupent leur micro ; sans
+// Fin de l'écoute à la demande (bouton « Terminer », Entrée) : les lots abonnés à 'done' coupent leur micro ; sans
 // abonné, on coupe l'écoute du lot voix s'il est là (window.voice.stop), qui rend alors ce qu'il a entendu.
 function finishListening() {
   if (!ui || ui.panel.hidden || state !== 'ecoute') return;
@@ -261,12 +273,13 @@ function build() {
   const head = el('header', 'ag-head');
   const x = el('button', 'ag-x'); x.type = 'button'; x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'; x.setAttribute('aria-label', 'Fermer');
   const stateEl = el('span', 'ag-state');
-  head.append(heart('ag-heart--head'), el('span', 'ag-who', 'Deezer'), stateEl, x);
+  const dot = el('span', 'ag-dot'); dot.setAttribute('aria-hidden', 'true');
+  head.append(dot, stateEl, x);
   const stage = el('div', 'ag-stage');
   const waveBox = el('div', 'ag-wavebox');
   const sayEl = el('p', 'ag-say');
-  // « J'ai fini » : visible pendant l'écoute, pour ne pas attendre que le silence soit détecté.
-  const doneB = el('button', 'ag-done', 'J’ai fini'); doneB.type = 'button';
+  // « Terminer » : visible pendant l'écoute, pour ne pas attendre que le silence soit détecté.
+  const doneB = el('button', 'ag-done', 'Terminer'); doneB.type = 'button';
   doneB.addEventListener('click', finishListening);
   stage.append(waveBox, sayEl, doneB);
   panel.append(canvas, head, stage);
@@ -327,7 +340,7 @@ export const agentApi = Object.freeze({
   /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre joué dans la fiche),
    *  'refine' (micro « Préciser » : fn(track, candidates), peut renvoyer une promesse ; rappelle found() avec la
    *  nouvelle liste), 'reject' (« Pas ça » : fn(track, { left }), left = candidats restants ; à 0 l'agent rouvre),
-   *  'done' (« J'ai fini » ou Entrée pendant l'écoute : coupe ton micro et cherche). Renvoie le désabonnement. */
+   *  'done' (« Terminer » ou Entrée pendant l'écoute : coupe ton micro et cherche). Renvoie le désabonnement. */
   on: (event, fn) => { listeners[event]?.add(fn); return () => listeners[event]?.delete(fn); },
   icon: (name) => setIcon(name),
 });

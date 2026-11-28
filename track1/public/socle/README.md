@@ -39,7 +39,7 @@ Un lot présent sur toutes les pages (micro, fredonnement) exporte en plus `setu
 
 ## L'agent Deezer : le bouton en bas à droite
 
-Une pastille violette avec le cœur du logo, dont les barres s'allument une à une (« lueur », aucune ne bouge). À l'appui, un rideau d'ellipses monte du bas et suit la voix. C'est l'entrée unique des tâches vocales : le fredonnement d'abord (étape 1), puis le voyage et « C'est qui ? ».
+Une pastille violette avec le cœur du logo, dont les barres s'allument une à une (« lueur », aucune ne bouge). À l'appui, la carte d'écoute s'ouvre dans le coin bas droit (variante 1, « la carte sobre ») : cadre gris, point violet et « À l'écoute », l'onde en barres blanches, la transcription en direct (mots confirmés en blanc, mot en cours en gris) et le bouton « Terminer ». C'est l'entrée unique des tâches vocales : le fredonnement d'abord (étape 1), puis le voyage et « C'est qui ? ».
 
 Icône de rechange, le **mémo vocal** (une onde d'ovales qui respire) : `http://localhost:3000/socle/?agent-icon=memo`, ou `dz.agent.icon('memo')`.
 
