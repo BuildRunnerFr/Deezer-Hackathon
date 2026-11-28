@@ -4,7 +4,8 @@
 // `name` est le nom affiché par Deezer ; la bio commence par ce nom, écrit comme il se prononce.
 // Identité vérifiée le 28 nov. : identifiant Deezer égal à la propriété P2722 de Wikidata, sauf mention contraire.
 // Pas de fiche, faute de source qui confirme l'identité : MC Menor JP (286253401), Saint DX (13641021), Goh Dedi (247285902),
-// Arruda (6131336, nom trop courant pour être sûr), Grupo Entre Elas (13306287, Wikidata trop maigre et sans lien Deezer).
+// Arruda (6131336, nom trop courant pour être sûr), Grupo Entre Elas (13306287, Wikidata trop maigre et sans lien Deezer),
+// DDJ" (220098665, aucune source).
 import type {Fiche} from './fiche.ts';
 
 export const PREPARED: Record<string, Fiche> = {
@@ -103,5 +104,34 @@ export const PREPARED: Record<string, Fiche> = {
     bio20s: 'Leandro Sapucahy, né à Rio de Janeiro en 1970, est un producteur, chanteur, percussionniste et compositeur brésilien. Il a marqué de nombreux disques de samba.',
     human: true,
     sources: ['https://www.wikidata.org/wiki/Q20048141', 'https://pt.wikipedia.org/wiki/Leandro_Sapucahy'],
+  },
+  // L'underground du trajet Paris → drill UK → samba (étape 3), entre Headie One et Central Cee.
+  // Wikidata n'a pas d'identifiant Deezer pour lui. Identité certaine : ses trois titres Deezer (Gentleman, Tropical, Oh My)
+  // sont les trois succès que cite Wikipédia EN.
+  '573116': {
+    artistId: '573116',
+    name: 'SL',
+    country: 'Royaume-Uni',
+    bio20s: 'SL est un rappeur britannique masqué de Thornton Heath, dans le sud de Londres. Son premier single, Gentleman, sorti quand il avait quinze ans, est devenu un hymne de la rue.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q65029166', 'https://en.wikipedia.org/wiki/SL_(rapper)'],
+  },
+  '77112962': {
+    artistId: '77112962',
+    name: 'French The Kid',
+    country: 'Royaume-Uni',
+    bio20s: 'French The Kid est un rappeur et chanteur britannique né en 1999. Enfant, il a vécu en Australie puis dans le sud-ouest de la France, où il a découvert PNL et Jul.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q111589180', 'https://en.wikipedia.org/wiki/French_the_Kid'],
+  },
+  // Wikidata n'a pas d'identifiant Deezer pour lui. Identité certaine : la discographie Deezer de 255342802 contient
+  // English Dubbed, City of God, ReBourne, Gilberto's Son et Jason Bourne, tous cités par Wikipédia EN.
+  '255342802': {
+    artistId: '255342802',
+    name: 'Blanco',
+    country: 'Royaume-Uni',
+    bio20s: "Blanco est un rappeur et chanteur anglais d'origine angolaise, ancien membre du groupe de drill Harlem Spartans. Sa première mixtape, City of God, est sortie en 2021.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q111947937', 'https://en.wikipedia.org/wiki/Blanco_(British_rapper)', 'https://api.deezer.com/artist/255342802/albums'],
   },
 };
