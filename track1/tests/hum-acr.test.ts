@@ -4,6 +4,7 @@ import {identifyWithAcr, signAcr, parseAcrResponse} from '../src/hum/acr.ts';
 
 const env = {ACRCLOUD_HOST: 'identify-eu-west-1.acrcloud.com', ACRCLOUD_ACCESS_KEY: 'cle-test', ACRCLOUD_ACCESS_SECRET: 'secret-test'};
 const wav = Buffer.from('RIFF....WAVEfmt fausse-donnee-audio');
+const noPrint = async () => null; // pas d'empreinte locale : envoi audio brut
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {status, headers: {'Content-Type': 'application/json'}});
 
 // Réponse humming calquée sur l'exemple de la doc ACRCloud (scores en texte, identifiants Deezer en texte).
@@ -41,7 +42,7 @@ test('signature HMAC-SHA1 sur un vecteur calculé avec openssl', () => {
 
 test('requête multipart signée, champs attendus par ACRCloud', async () => {
   const log: {url: string; init?: RequestInit}[] = [];
-  await identifyWithAcr(wav, {transport: fakeTransport(log), env, now: () => 1_700_000_000_500});
+  await identifyWithAcr(wav, {transport: fakeTransport(log), env, now: () => 1_700_000_000_500, fingerprint: noPrint});
   const call = log[0]!;
   assert.equal(call.init?.method, 'POST');
   const form = call.init?.body as FormData;
@@ -56,7 +57,7 @@ test('requête multipart signée, champs attendus par ACRCloud', async () => {
 });
 
 test('réponse humming : seulement les candidats Deezer, dédoublonnés, triés, enrichis', async () => {
-  const candidates = await identifyWithAcr(wav, {transport: fakeTransport([]), env});
+  const candidates = await identifyWithAcr(wav, {transport: fakeTransport([]), env, fingerprint: noPrint});
   assert.deepEqual(candidates, [
     {trackId: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 42, cover: 'https://cdn-images.dzcdn.net/images/cover/x/250x250.jpg', confidence: 0.91, source: 'acr'},
     {trackId: 777, title: 'Retrouvé par recherche', artist: 'Artiste B, Feat', confidence: 0.64, source: 'acr'},
@@ -72,9 +73,9 @@ test('music : score 70..100 ramené à 0..1, tri décroissant', () => {
 
 test('aucun résultat (code 1001) → liste vide ; autre code → erreur sans secret', async () => {
   const none = (async () => json({status: {code: 1001, msg: 'No result'}})) as typeof fetch;
-  assert.deepEqual(await identifyWithAcr(wav, {transport: none, env}), []);
+  assert.deepEqual(await identifyWithAcr(wav, {transport: none, env, fingerprint: noPrint}), []);
   const bad = (async () => json({status: {code: 3014, msg: 'invalid signature'}})) as typeof fetch;
-  await assert.rejects(identifyWithAcr(wav, {transport: bad, env}), (e: Error) => /3014/.test(e.message) && !e.message.includes('secret-test') && !e.message.includes('cle-test'));
+  await assert.rejects(identifyWithAcr(wav, {transport: bad, env, fingerprint: noPrint}), (e: Error) => /3014/.test(e.message) && !e.message.includes('secret-test') && !e.message.includes('cle-test'));
 });
 
 test('variables absentes → erreur française qui les nomme, sans appel réseau', async () => {
@@ -82,4 +83,49 @@ test('variables absentes → erreur française qui les nomme, sans appel réseau
   const transport = (async () => {called = true; return json({});}) as typeof fetch;
   await assert.rejects(identifyWithAcr(wav, {transport, env: {ACRCLOUD_HOST: 'h.acrcloud.com'}}), /il manque ACRCLOUD_ACCESS_KEY, ACRCLOUD_ACCESS_SECRET dans track1\/\.env/);
   assert.equal(called, false);
+});
+
+test('empreinte de fredonnement : sample_hum en data_type=fingerprint, signature adaptée, WAV non envoyé', async () => {
+  const log: {url: string; init?: RequestInit}[] = [];
+  const hum = Buffer.from('empreinte-fredonnement'), audio = Buffer.from('empreinte-audio');
+  const candidates = await identifyWithAcr(wav, {transport: fakeTransport(log), env, now: () => 1_700_000_000_000, fingerprint: async () => ({sampleHum: hum, sample: audio})});
+  const form = log[0]!.init?.body as FormData;
+  assert.equal(form.get('data_type'), 'fingerprint');
+  assert.equal(form.get('sample_hum_bytes'), String(hum.length));
+  assert.equal((form.get('sample_hum') as Blob).size, hum.length);
+  assert.equal(form.get('sample_bytes'), String(audio.length));
+  assert.equal(form.get('signature'), signAcr('secret-test', 'cle-test', '1700000000', 'fingerprint'));
+  assert.notEqual(form.get('signature'), signAcr('secret-test', 'cle-test', '1700000000', 'audio'));
+  assert.equal(candidates[0]!.trackId, 3045191821);
+});
+
+test('recherche Deezer : nouvel essai sans les parenthèses du titre', async () => {
+  const queries: string[] = [];
+  const transport = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith('/v1/identify')) return json({status: {code: 0}, metadata: {humming: [{title: 'Volta La Carta (Live Tour)', artists: [{name: 'Fabrizio De André'}], score: '0.43'}]}});
+    if (url.includes('/search')) {const q = new URL(url).searchParams.get('q')!; queries.push(q); return json({data: q.includes('(') ? [] : [{id: 55}]});}
+
+    return json({id: 55, title: 'Volta la carta', artist: {id: 9, name: 'Fabrizio De André'}});
+  }) as typeof fetch;
+  const [c] = await identifyWithAcr(wav, {transport, env, fingerprint: noPrint});
+  assert.equal(c!.trackId, 55);
+  assert.deepEqual(queries, ['artist:"Fabrizio De André" track:"Volta La Carta (Live Tour)"', 'artist:"Fabrizio De André" track:"Volta La Carta"']);
+});
+
+test('recherche libre gardée seulement si le titre concorde ; quota Deezer réessayé', async () => {
+  let quota = 0;
+  const transport = (title: string) => (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith('/v1/identify')) return json({status: {code: 0}, metadata: {humming: [{title, artists: [{name: 'Fabrizio De Andre'}], score: '0.5'}]}});
+    if (url.includes('/search')) {
+      const q = new URL(url).searchParams.get('q')!;
+      if (!quota++) return json({error: {type: 'Exception', message: 'Quota limit exceeded', code: 4}});
+      return json({data: q.includes('artist:') ? [] : [{id: 66, title: 'Autre chose', artist: {name: 'Fabrizio De André'}}, {id: 77, title: 'Volta La Carta (Live)', artist: {name: 'Fabrizio De André'}}]});
+    }
+    return json({});
+  }) as typeof fetch;
+  assert.equal((await identifyWithAcr(wav, {transport: transport('Volta la carta'), env, fingerprint: noPrint}))[0]!.trackId, 77);
+  assert.equal(quota > 1, true);
+  assert.deepEqual(await identifyWithAcr(wav, {transport: transport('Rien à voir'), env, fingerprint: noPrint}), []);
 });
