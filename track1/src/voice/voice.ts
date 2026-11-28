@@ -3,6 +3,8 @@
 //
 //   POST /api/voice/say      {text, voice?}  → audio/wav   (chaque phrase est gardée sur disque : rejouable sans réseau)
 //   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
+//   POST /api/voice/live → {id} ; POST /api/voice/live/:id (PCM 16 bits mono 24 kHz) → {text, quiet} ; POST /api/voice/live/:id/end → {text, words}
+//        (transcription en direct : le texte est prêt 0,3 s après la fin de la phrase, au lieu de 2,5 à 4,5 s)
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
 //   GET  /api/voice/status                   → {configured, brain, voice, voices}
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
@@ -12,11 +14,11 @@
 //   POST /api/fiche/:artistId/bio {name, bio, facts?} → fiche bâtie sur la biographie écrite par Deezer (lue par le navigateur connecté), réduite pour la voix
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {forSpeech, tightenPauses, createTightener, type Gradium} from './gradium.ts';
+import {forSpeech, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 
@@ -30,6 +32,8 @@ export const VOICES: Record<string, string> = {
   apolline: '6oIkS98REoVZ1dEw',
 };
 export const DEFAULT_VOICE = 'clemence';
+/** Écoute en direct : 3 sessions au plus (limite de l'offre gratuite de Gradium), 3 s pour ouvrir, 45 s de vie, 512 Ko par envoi (10 s de son). */
+export const LIVE = {sessions: 3, openMs: 3000, lifeMs: 45_000, chunkBytes: 512 * 1024};
 export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes: 16 * 1024};
 
 export type VoiceOptions = {
@@ -83,6 +87,8 @@ async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
 export function createVoice(options: VoiceOptions = {}): Voice {
   const root = options.root || fileURLToPath(new URL('../../', import.meta.url));
   const log = options.log || (() => {});
+  // Écoutes en direct ouvertes : identifiant tiré au hasard → session Gradium et son minuteur d'abandon.
+  const live = new Map<string, {session: LiveAsr; timer: ReturnType<typeof setTimeout>}>();
   const pending = new Map<string, Promise<Buffer>>(); // une même phrase demandée deux fois ne coûte qu'un appel
   // Un identifiant de voix Gradium fait 16 caractères alphanumériques ; autre chose est ignoré.
   const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
@@ -261,6 +267,31 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           return send(200, understood);
         }
         catch (error) { log('cerveau : aucun modèle ne répond', error); throw new HttpError(503, 'brain_unavailable'); } // l'appelant garde son analyse locale
+      }
+      // Transcription en direct, en trois temps : ouvrir, envoyer le son par petits morceaux pendant qu'on parle, conclure.
+      if (path === '/api/voice/live') {
+        if (!options.gradium?.asrLive) throw new HttpError(503, 'live_unavailable');
+        if (live.size >= LIVE.sessions) throw new HttpError(429, 'too_many_live');
+        const session = options.gradium.asrLive('fr');
+        const opened = await Promise.race([session.ready.then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), LIVE.openMs))]);
+        if (!opened) { session.close(); throw new HttpError(502, 'live_failed'); }
+        const id = randomBytes(12).toString('hex');
+        // Une écoute abandonnée (page fermée) se referme seule : Gradium limite le nombre d'écoutes ouvertes en même temps.
+        const timer = setTimeout(() => { session.close(); live.delete(id); }, LIVE.lifeMs);
+        live.set(id, {session, timer});
+        return send(200, {id});
+      }
+      const liveMatch = /^\/api\/voice\/live\/([a-f0-9]{24})(\/end)?$/.exec(path);
+      if (liveMatch) {
+        const entry = live.get(liveMatch[1]);
+        if (!entry) throw new HttpError(404, 'live_unknown');
+        if (liveMatch[2]) {
+          clearTimeout(entry.timer); live.delete(liveMatch[1]);
+          return send(200, await entry.session.finish());
+        }
+        if (!type.startsWith('application/octet-stream')) throw new HttpError(415, 'unsupported_content_type');
+        entry.session.send(await readBody(req, LIVE.chunkBytes)); // PCM 16 bits mono à 24 kHz
+        return send(200, entry.session.state());
       }
       if (path === '/api/voice/listen') {
         if (!type.startsWith('audio/wav')) throw new HttpError(415, 'unsupported_content_type');
