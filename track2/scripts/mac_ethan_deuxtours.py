@@ -194,6 +194,25 @@ def paires(vue: str, decoupe: str, noms: list[str]) -> None:
         dire(f"deuxtours_cos ajouté à {decoupe}/{nom} ({ch.duree_s:.0f} s)")
 
 
+def stats(decoupes: list[str]) -> None:
+    """Ajoute au .json de `deuxtours` la moyenne et l'écart-type du score aux rangs 1, 50, 300."""
+    import json
+
+    import polars as pl
+
+    for d in decoupes:
+        t = candidats.lire(SOURCE, d)
+        res = {}
+        for r in (1, 50, 300):
+            x = t.filter(pl.col("rang") == r)["score"]
+            res[str(r)] = {"moyenne": round(float(x.mean()), 4), "ecart_type": round(float(x.std()), 4)}
+        chemin = candidats.chemin(SOURCE, d).with_suffix(".json")
+        infos = json.loads(chemin.read_text(encoding="utf-8"))
+        infos["score_par_rang"] = res
+        chemin.write_text(json.dumps(infos, indent=1, ensure_ascii=False), encoding="utf-8")
+        dire(f"{d} : {res}")
+
+
 if __name__ == "__main__":
     etape, *reste = sys.argv[1:] or ["porte"]
     if etape == "porte":
@@ -207,6 +226,8 @@ if __name__ == "__main__":
             mesurer_v(*resultat)
     elif etape == "produire":
         produire(reste[0], float(reste[1]), reste[2:])
+    elif etape == "stats":
+        stats(reste)
     elif etape == "paires":
         paires(reste[0], reste[1], reste[2:])
     else:
