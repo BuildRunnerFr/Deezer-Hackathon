@@ -1,6 +1,8 @@
-// Lecteur : file d'attente, extraits de 30 s en <audio>, cœurs, événements.
+// Lecteur : file d'attente, cœurs, événements. Deux moteurs : le SDK Deezer (morceaux complets, compte connecté)
+// et, sinon ou en secours, les extraits de 30 s dans un <audio> (dz.audio).
 // API publique exposée sur window.dz (voir app.js).
 import { freshPreview, cover, img } from '../data.js';
+import * as Sdk from './sdk.js';
 
 const listeners = new Map();
 export function on(event, fn) {
@@ -51,22 +53,143 @@ const state = {
 };
 export const player = { audio, state };
 
+// Moteur du titre en cours : 'preview' (<audio>, extraits de 30 s) ou 'sdk' (morceau complet).
+const sdk = { inst: null, loadedId: null, playing: false, switching: false, position: 0, duration: 0 };
+let engine = 'preview';
+let loading = false;
+
 const LS_KEY = 'replique-deezer:likes';
 try { (JSON.parse(localStorage.getItem(LS_KEY) || '[]') || []).forEach((id) => state.liked.add(String(id))); } catch { /* stockage indisponible */ }
 function saveLikes() { try { localStorage.setItem(LS_KEY, JSON.stringify([...state.liked])); } catch { /* ignoré */ } }
 
 export const current = () => state.queue[state.index] || null;
-export const isPlaying = () => !audio.paused && !audio.ended;
+export const isPlaying = () => (engine === 'sdk' ? sdk.playing : !audio.paused && !audio.ended);
 export const getQueue = () => state.queue.slice();
+/** Position et durée du titre en cours, en secondes, quel que soit le moteur. */
+export const position = () => (engine === 'sdk' ? sdk.position : audio.currentTime || 0);
+export const duration = () => (engine === 'sdk' ? sdk.duration : (isFinite(audio.duration) ? audio.duration : 0));
+
+// ---------- Source : morceau complet ou extrait ----------
+/** { full, connected, canLogin, reason } : `full` vrai quand le titre en cours (ou le prochain) joue en entier. */
+export function source() {
+  const st = Sdk.getStatus();
+  const t = current();
+  const full = engine === 'sdk' || (!previewForced && st.full && (!t || sdkPlayable(t)));
+  return { full, connected: st.connected, canLogin: st.canLogin, reason: st.reason };
+}
+let previewForced = false; // le titre en cours a été refusé par le SDK : il joue en extrait
+const emitSource = () => emit('source', source());
+export const loginCsrf = () => Sdk.csrf();
+Sdk.boot().then(emitSource);
+// Le SDK se prépare au premier geste sur la page (pas avant : rien ne se connecte au compte sans raison).
+addEventListener('pointerdown', () => {
+  Sdk.boot().then((st) => { if (st.full) ensureSdk().catch(() => { Sdk.disable(); emitSource(); }); });
+}, { once: true, capture: true });
+
+const sdkPlayable = (t) => /^\d+$/.test(String(t.id));
+
+function sdkDur(d) { const n = Number(d) || 0; return n > 36000 ? n / 1000 : n; } // secondes (millisecondes par sécurité)
+function emitTime() { emit('time', { currentTime: position(), duration: duration(), track: current() }); }
+
+function ensureSdk() {
+  return Sdk.ensure({
+    onState(st) {
+      if (engine !== 'sdk') return;
+      if (st === 'Playing') {
+        sdk.switching = false;
+        if (!sdk.playing) { sdk.playing = true; emit('play', current()); }
+      } else if (st === 'Paused' || st === 'Idle' || st === 'Ended') {
+        if (sdk.switching) return; // l'ancien titre s'arrête pendant qu'on charge le suivant
+        if (sdk.playing) { sdk.playing = false; emit('pause', current()); }
+        if (st === 'Ended') onEnded();
+      }
+    },
+    onProgress({ position: p, duration: d }) {
+      if (engine !== 'sdk') return;
+      sdk.position = sdkDur(p);
+      sdk.duration = sdkDur(d) || sdk.duration;
+      emitTime();
+    },
+    onError() {
+      // Titre refusé (droits, Premium, réseau) : il continue en extrait de 30 s, au même endroit de la file.
+      if (engine !== 'sdk') return;
+      const t = current();
+      try { sdk.inst?.pause(); } catch { /* déjà arrêté */ }
+      engine = 'preview'; sdk.playing = false; sdk.loadedId = null; previewForced = true;
+      emit('error', { track: t, message: 'Morceau complet indisponible : extrait de 30 s' });
+      emitSource();
+      if (t) playPreview(t, ++state.pendingPlay);
+    },
+  }).then((inst) => { sdk.inst = inst; applyVolume(); return inst; });
+}
+
+// Le volume de dz.audio (et sa coupure) s'applique aussi au SDK : les lots qui baissent dz.audio.volume
+// pendant la voix n'ont rien à changer.
+function applyVolume() { try { sdk.inst?.setVolume(audio.muted ? 0 : audio.volume); } catch { /* lecteur pas prêt */ } }
+audio.addEventListener('volumechange', applyVolume);
+
+let duckPrev = null;
+/** Baisse la musique (vrai) ou la remet (faux), quel que soit le moteur. `level` : volume pendant la baisse. */
+export function duck(on = true, level = 0.25) {
+  if (on && duckPrev === null) { duckPrev = audio.volume; audio.volume = Math.min(duckPrev, level); }
+  else if (!on && duckPrev !== null) { audio.volume = duckPrev; duckPrev = null; }
+}
 
 // ---------- Lecture ----------
-async function loadAndPlay(autoplay = true) {
+function stopAll() {
+  try { sdk.inst?.pause(); } catch { /* déjà arrêté */ }
+  sdk.playing = false; sdk.loadedId = null;
+  audio.pause(); audio.removeAttribute('src'); audio.load();
+  engine = 'preview';
+}
+
+async function loadAndPlay(autoplay = true, startMs = 0) {
   const t = current();
   emit('track', t);
   emit('queue', getQueue());
-  if (!t) { audio.removeAttribute('src'); audio.load(); return; }
+  if (!t) { stopAll(); emitSource(); return; }
   if (!autoplay) return;
   const ticket = ++state.pendingPlay;
+  loading = true;
+  try {
+    previewForced = false;
+    const st = await Sdk.boot();
+    if (ticket !== state.pendingPlay) return;
+    if (st.full && sdkPlayable(t)) {
+      try {
+        await playSdk(t, ticket, startMs);
+        return;
+      } catch (e) {
+        if (ticket !== state.pendingPlay) return;
+        console.warn('[dz] lecture complète impossible, extrait de 30 s', e.message);
+        Sdk.disable();
+      }
+    }
+    await playPreview(t, ticket);
+  } finally {
+    if (ticket === state.pendingPlay) loading = false;
+    emitSource();
+  }
+}
+
+async function playSdk(t, ticket, startMs) {
+  const inst = await ensureSdk();
+  if (ticket !== state.pendingPlay) return;
+  if (engine === 'preview' && !audio.paused) { engine = 'sdk'; audio.pause(); }
+  engine = 'sdk';
+  sdk.switching = true; sdk.loadedId = String(t.id);
+  sdk.position = Math.max(0, (Number(startMs) || 0) / 1000); sdk.duration = Number(t.duration) || 0;
+  inst.queueList.setQueue([Sdk.playable(t.id)]);
+  inst.goto(0, sdk.position);
+  inst.play();
+  emitTime();
+}
+
+async function playPreview(t, ticket) {
+  if (engine === 'sdk') { try { sdk.inst?.pause(); } catch { /* déjà arrêté */ } }
+  if (sdk.playing) { sdk.playing = false; }
+  sdk.loadedId = null;
+  engine = 'preview';
   let url = t.preview;
   if (typeof t.id === 'number' || /^\d+$/.test(String(t.id))) url = await freshPreview(t);
   if (ticket !== state.pendingPlay) return; // un autre titre a été demandé entre-temps
@@ -90,8 +213,11 @@ async function loadAndPlay(autoplay = true) {
   }
 }
 
-/** Joue un titre. `list` (facultatif) devient la file d'attente, en démarrant à `index`. */
-export function play(track, list, index) {
+/**
+ * Joue un titre. `list` (facultatif) devient la file d'attente, en démarrant à `index`.
+ * `opts.startMs` : démarre à cette position (morceau complet seulement ; un extrait part du début).
+ */
+export function play(track, list, index, opts = {}) {
   if (Array.isArray(track)) { list = track; index = index ?? 0; track = list[index]; }
   if (list) {
     state.queue = list.map(normalizeTrack).filter(Boolean);
@@ -103,7 +229,7 @@ export function play(track, list, index) {
     if (at >= 0) state.index = at;
     else { state.queue.splice(state.index + 1, 0, t); state.index += 1; }
   }
-  return loadAndPlay(true);
+  return loadAndPlay(true, opts?.startMs || 0);
 }
 
 /** Remplace la file d'attente (sans argument : renvoie la file). Le titre en cours est gardé s'il y figure. */
@@ -146,7 +272,8 @@ export function removeAt(i) {
   if (wasCurrent) {
     if (state.index >= state.queue.length) state.index = state.queue.length - 1;
     const playing = isPlaying();
-    audio.pause();
+    pause();
+    sdk.loadedId = null;
     loadAndPlay(playing);
   } else emit('queue', getQueue());
 }
@@ -158,14 +285,32 @@ export function playAt(i) {
 }
 
 export function toggle() {
-  if (!current()) return;
-  if (audio.paused) {
-    if (!audio.src) return loadAndPlay(true);
-    audio.play().catch(() => loadAndPlay(true));
-  } else audio.pause();
+  const t = current();
+  if (!t) return;
+  if (engine === 'sdk' && sdk.inst && sdk.loadedId === String(t.id)) {
+    if (sdk.playing) sdk.inst.pause(); else sdk.inst.play();
+    return;
+  }
+  if (engine === 'sdk' || !audio.src) return loadAndPlay(true);
+  if (audio.paused) audio.play().catch(() => loadAndPlay(true));
+  else audio.pause();
 }
-export const pause = () => audio.pause();
-export const resume = () => { if (audio.paused) toggle(); };
+export function pause() {
+  if (loading) { state.pendingPlay += 1; loading = false; } // un titre en cours de chargement ne démarrera pas
+  if (engine === 'sdk') { try { sdk.inst?.pause(); } catch { /* déjà arrêté */ } } else audio.pause();
+}
+export const resume = () => { if (!isPlaying()) toggle(); };
+
+function restart() {
+  if (engine === 'sdk' && sdk.inst) { sdk.inst.seek(0); sdk.inst.play(); }
+  else { audio.currentTime = 0; audio.play().catch(() => {}); }
+}
+
+function onEnded() {
+  emit('ended', current());
+  // dz.audio.loop (jeu) ou « répéter » sur un seul titre : on rejoue le même
+  if (audio.loop || (state.repeat && state.queue.length === 1)) restart(); else next();
+}
 
 export function next() {
   if (!state.queue.length) return;
@@ -175,17 +320,31 @@ export function next() {
     state.index = r;
   } else if (state.index < state.queue.length - 1) state.index += 1;
   else if (state.repeat) state.index = 0;
-  else { audio.pause(); audio.currentTime = 0; return; }
+  else { pause(); seek(0); return; }
   return loadAndPlay(true);
 }
 export function prev() {
-  if (audio.currentTime > 3 || state.index <= 0) { audio.currentTime = 0; return; }
+  if (position() > 3 || state.index <= 0) { seek(0); return; }
   state.index -= 1;
   return loadAndPlay(true);
 }
-export function seek(ratio) {
-  if (audio.duration && isFinite(audio.duration)) audio.currentTime = Math.max(0, Math.min(1, ratio)) * audio.duration;
+/** Va à `ms` millisecondes dans le titre en cours (morceau complet ou extrait). */
+export function seek(ms) {
+  const s = Math.max(0, (Number(ms) || 0) / 1000);
+  if (engine === 'sdk' && sdk.inst) {
+    const d = sdk.duration;
+    sdk.position = d ? Math.min(s, Math.max(0, d - 0.5)) : s;
+    try { sdk.inst.seek(sdk.position); } catch (e) { console.warn('[dz] seek', e.message); }
+    emitTime();
+  } else if (audio.duration && isFinite(audio.duration)) audio.currentTime = Math.min(s, audio.duration);
 }
+/** Va à une fraction (0 à 1) du titre en cours : la barre de progression. */
+export function seekRatio(ratio) {
+  const d = duration();
+  if (d) seek(Math.max(0, Math.min(1, ratio)) * d * 1000);
+}
+/** Avance ou recule de `seconds`. */
+export const seekBy = (seconds) => seek((position() + seconds) * 1000);
 export function setShuffle(v = !state.shuffle) { state.shuffle = v; emit('mode', { shuffle: state.shuffle, repeat: state.repeat }); }
 export function setRepeat(v = !state.repeat) { state.repeat = v; emit('mode', { shuffle: state.shuffle, repeat: state.repeat }); }
 
@@ -205,16 +364,18 @@ export function seedLikes(tracks) {
   tracks.forEach((t) => state.liked.add(String(t.id)));
 }
 
-// ---------- Événements audio ----------
-audio.addEventListener('play', () => emit('play', current()));
-audio.addEventListener('pause', () => emit('pause', current()));
-audio.addEventListener('timeupdate', () => emit('time', { currentTime: audio.currentTime, duration: audio.duration, track: current() }));
-audio.addEventListener('loadedmetadata', () => emit('time', { currentTime: audio.currentTime, duration: audio.duration, track: current() }));
-audio.addEventListener('ended', () => { emit('ended', current()); if (state.repeat && state.queue.length === 1) { audio.currentTime = 0; audio.play(); } else next(); });
+// ---------- Événements audio (extraits) ----------
+// Quand le SDK joue, l'<audio> est en pause : ses événements ne parlent plus pour le titre en cours.
+const previewOn = () => engine === 'preview';
+audio.addEventListener('play', () => { if (previewOn()) emit('play', current()); });
+audio.addEventListener('pause', () => { if (previewOn()) emit('pause', current()); });
+audio.addEventListener('timeupdate', () => { if (previewOn()) emitTime(); });
+audio.addEventListener('loadedmetadata', () => { if (previewOn()) emitTime(); });
+audio.addEventListener('ended', () => { if (previewOn()) onEnded(); });
 audio.addEventListener('error', () => {
   const t = current();
-  if (t && audio.src && typeof t.id === 'number') {
+  if (previewOn() && t && audio.src && typeof t.id === 'number') {
     // extrait expiré pendant la lecture : on renouvelle et on reprend
-    freshPreview(t, true).then((u) => { if (u && u !== audio.src && current() === t) { audio.src = u; audio.play().catch(() => {}); } });
+    freshPreview(t, true).then((u) => { if (u && u !== audio.src && current() === t && previewOn()) { audio.src = u; audio.play().catch(() => {}); } });
   }
 });

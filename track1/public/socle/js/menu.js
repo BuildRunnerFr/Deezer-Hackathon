@@ -2,14 +2,15 @@
 // Nos fonctions ajoutent leurs entrées par window.dz.menu.add({ id, label, icon, onClick(track) }) :
 // elles s'affichent en tête de liste, sous un séparateur.
 import { esc, icon, toast } from './util.js';
+import { queued } from './fx.js';
 import * as P from './player.js';
 
 const custom = [];
 let openState = null; // { button, track, row }
 
 const builtins = [
-  { id: 'play-next', label: 'Écouter juste après', icon: 'playNext', run: (t) => { P.playNext(t); toast('Le titre sera joué juste après'); } },
-  { id: 'add-queue', label: "Ajouter à la file d'attente", icon: 'addQueue', run: (t) => { P.addToQueue(t); toast("Ajouté à la file d'attente"); } },
+  { id: 'play-next', label: 'Écouter juste après', icon: 'playNext', run: (t, from) => { P.playNext(t); queued(t, from); toast('Le titre sera joué juste après'); } },
+  { id: 'add-queue', label: "Ajouter à la file d'attente", icon: 'addQueue', run: (t, from) => { P.addToQueue(t); queued(t, from); toast("Ajouté à la file d'attente"); } },
   { id: 'mix', label: 'Mix inspiré par ce titre', icon: 'mix' },
   { id: 'like', label: (t) => (P.isLiked(t) ? 'Retirer de mes favoris' : 'Ajouter à mes favoris'), icon: 'heart', run: (t) => { const v = P.like(t); toast(v ? 'Ajouté à tes coups de cœur' : 'Retiré de tes coups de cœur'); } },
   { id: 'dislike', label: 'Ne pas me recommander ce titre', icon: 'block' },
@@ -98,8 +99,9 @@ export function initMenu() {
       return;
     }
     const it = builtins[Number(b.dataset.menuBuiltin)];
+    const from = openState.row?.querySelector('img') || openState.row || openState.button; // d'où partent les animations
     close();
-    if (it.run) it.run(t); else toast(`${typeof it.label === 'function' ? it.label(t) : it.label.replace('...', '')} : pas disponible dans la réplique`);
+    if (it.run) it.run(t, from); else toast(`${typeof it.label === 'function' ? it.label(t) : it.label.replace('...', '')} : pas disponible dans la réplique`);
   });
   document.addEventListener('pointerdown', (e) => {
     if (!openState) return;
