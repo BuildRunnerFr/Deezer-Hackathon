@@ -1,0 +1,190 @@
+/* « Que t'évoque ce son ? », un mode du Blind test de Deezer. Polices, couleurs et composants viennent du kit
+   (brand/kit/deezer.css). Toutes les règles restent sous .game (ou body.dz-app pour la page seule) : la même feuille
+   est chargée dans la réplique Deezer (#/jeu) sans rien changer au socle. Les trois aplats propres au Blind test sont relevés sur les captures de deezer.com
+   (notes/deezer-web/vues/11a et 11b) : bleu des tuiles, rose de la bannière Multijoueur, violet du bandeau Scores.
+   Le jaune et le cyan des tuiles sont l'acide et le turquoise du kit. */
+:root {
+  --bt-blue: #334AFA;   /* tuiles bleues du Blind test */
+  --bt-pink: #F473FE;   /* bannière « Multijoueur » */
+  --bt-violet: #6600C7; /* bandeau « Scores & classements » */
+  --bt-yellow: var(--dz-acid, #FCFF60);
+  --bt-cyan: var(--dz-teal, #96F9F3);
+  --bt-ink: var(--dz-black, #000);
+}
+body.dz-app { margin: 0; min-height: 100vh; background: var(--dz-black, #000); color: var(--dz-text, #fff); font-family: var(--dz-font-ui, system-ui, sans-serif); }
+.game .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.game {
+  box-sizing: border-box; min-height: 100vh; padding: 28px 40px; gap: 20px 28px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto 1fr auto;
+  grid-template-areas: "top top" "host host" "stage group" "band group";
+}
+.game * { box-sizing: border-box; }
+:where(.game) button { font: inherit; color: inherit; } /* :where garde la couleur des tuiles prioritaire */
+
+/* En-tête : le titre du mode, comme « Blind tests » sur deezer.com, et le son qui joue */
+.top { grid-area: top; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.kicker { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; }
+.bt-title { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(3rem, 6vw, 5.25rem); line-height: 0.92; letter-spacing: -0.02em; margin: 0; transition: font-size var(--dz-dur, 320ms) var(--dz-ease-out, ease-out); }
+/* Une fois la partie lancée, la question prend la place : le titre du mode se fait discret. */
+.game:not([data-phase="lobby"]) .bt-title { font-size: clamp(2.4rem, 3.6vw, 3.2rem); }
+.pill { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 6px; font-weight: 700; font-size: 1rem; }
+.pill--black { background: var(--bt-ink); color: var(--dz-white, #fff); }
+.top .pill--black { background: var(--dz-white, #fff); color: var(--bt-ink); }
+.now { flex-shrink: 0; max-width: 420px; }
+.now[hidden] { display: none; }
+.now .dz-beat { height: 26px; margin-left: 4px; }
+
+/* Animateur */
+.host { grid-area: host; display: flex; align-items: center; gap: 18px; padding: 12px 24px; border-radius: 999px; max-width: none; }
+.host[data-speaking="true"] { box-shadow: 0 0 0 2px var(--dz-purple, #A238FF), 0 0 40px rgba(162, 56, 255, 0.35); }
+.host__label { width: 100px; flex-shrink: 0; }
+.host__line { flex: 1; margin: 0; font-weight: 700; font-size: 1.3rem; line-height: 1.2; min-height: 1.2em; }
+.host__line span { opacity: 0.25; transition: opacity var(--dz-dur-fast, 180ms); }
+.host__line span.on { opacity: 1; }
+.host__src { white-space: nowrap; }
+
+/* Scène : une seule chose à regarder */
+.stage { grid-area: stage; display: flex; flex-direction: column; align-items: flex-start; gap: 18px; min-width: 0; }
+.question { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(2rem, 3vw, 3rem); line-height: 0.98; margin: -8px 0 4px; max-width: 28ch; }
+/* Le son qui joue, au-dessus des tuiles */
+.song { display: flex; align-items: center; gap: 16px; }
+.song .song__cover { width: 64px; height: 64px; border-radius: 6px; flex-shrink: 0; }
+.song > span { display: flex; flex-direction: column; font-size: clamp(1.6rem, 2.4vw, 2.2rem); line-height: 1; }
+.song__artist { font-family: var(--dz-font-ui, system-ui); font-weight: 500; font-size: 1rem; color: var(--dz-mute, rgba(255,255,255,.6)); margin-top: 6px; }
+.status { font-weight: 700; font-size: 1.15rem; color: var(--dz-mute, rgba(255,255,255,.6)); margin: 0; display: flex; align-items: center; gap: 10px; }
+.status.quote { color: var(--dz-text, #fff); font-size: 1.35rem; max-width: 46ch; }
+
+/* Tuiles carrées aux aplats vifs, titre condensé, autocollants « ? » inclinés */
+.game .tiles { margin: 0; } /* le socle a aussi une classe .tiles (accueil) */
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, min(250px, 27vh))); gap: 20px; width: 100%; }
+.tile { position: relative; aspect-ratio: 1; border: 0; border-radius: 10px; padding: 28px 18px; display: grid; place-items: center; text-align: center; cursor: pointer; overflow: visible; transition: transform var(--dz-dur-fast, 180ms) var(--dz-ease, ease), opacity var(--dz-dur, 320ms); }
+.tile:not(:disabled):hover { transform: translateY(-4px) rotate(-1deg); }
+.tile:disabled { cursor: default; }
+.tile--blue { background: var(--bt-blue); color: var(--dz-white, #fff); }
+.tile--acid { background: var(--bt-yellow); color: var(--bt-ink); }
+.tile--teal { background: var(--bt-cyan); color: var(--bt-ink); }
+.tile__label { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(1.5rem, 2.3vw, 2.1rem); line-height: 0.95; letter-spacing: -0.01em; }
+.tile__label--long { font-size: clamp(1.1rem, 1.6vw, 1.45rem); line-height: 1.05; overflow-wrap: anywhere; }
+.tile__by { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }
+.tile.is-mine { box-shadow: 0 0 0 4px var(--dz-white, #fff); }
+.tile.is-out { opacity: 0.28; }
+.tile.is-answer { box-shadow: 0 0 0 4px var(--dz-white, #fff); transform: scale(1.04) rotate(-1.5deg); }
+.tile__badge { position: absolute; left: 50%; bottom: -14px; transform: translateX(-50%) rotate(-3deg); background: var(--bt-ink); color: var(--dz-white, #fff); font-weight: 700; font-size: 0.95rem; padding: 6px 12px; border-radius: 6px; white-space: nowrap; }
+.st { position: absolute; width: 34px; height: 30px; border-radius: 8px; border: 2px solid var(--bt-ink); display: grid; place-items: center; font: 800 1.05rem/1 var(--dz-font-title, sans-serif); color: var(--bt-ink); }
+.st--tl { top: 10px; left: 10px; transform: rotate(-14deg); }
+.st--tr { top: 12px; right: 10px; transform: rotate(12deg); width: 30px; height: 26px; }
+.st--bl { bottom: 14px; left: 12px; transform: rotate(10deg); width: 26px; height: 22px; font-size: 0.85rem; }
+.st--br { bottom: 10px; right: 8px; transform: rotate(-18deg); width: 40px; height: 34px; }
+.st--pink { background: var(--bt-pink); }
+.st--purple { background: var(--dz-purple, #A238FF); }
+.st--orange { background: var(--dz-orange, #FF673D); }
+.st--teal { background: var(--dz-teal, #96F9F3); }
+.st--acid { background: var(--dz-acid, #FCFF60); }
+.st--blue { background: var(--bt-blue); color: var(--dz-white, #fff); }
+
+/* Accueil : la bannière rose « Multijoueur » */
+.banner { width: 100%; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px; align-items: center; background: var(--bt-pink); color: var(--bt-ink); border-radius: 28px; padding: 36px 40px; min-height: 380px; }
+.banner__text { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.banner__title { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(2.6rem, 4.6vw, 4.2rem); line-height: 0.92; margin: 0; max-width: 11ch; }
+.banner__lead { margin: 0; font-size: 1.1rem; font-weight: 500; max-width: 42ch; }
+.banner__row { display: flex; gap: 10px; }
+.banner__go { background: var(--bt-ink); }
+.banner__go:hover { background: var(--dz-surface-2, #1C1922); }
+.banner__note { margin: 0; font-family: var(--dz-font-small, sans-serif); font-size: 0.9rem; }
+.banner__deco { position: relative; height: 300px; }
+.mini { position: absolute; width: 150px; aspect-ratio: 1; border-radius: 10px; display: grid; place-items: center; font: 800 4rem/1 var(--dz-font-title, sans-serif); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.25); }
+.mini:nth-child(1) { left: 4%; top: 18%; transform: rotate(-8deg); }
+.mini:nth-child(2) { left: 36%; top: 0; transform: rotate(5deg); }
+.mini:nth-child(3) { left: 58%; top: 42%; transform: rotate(-4deg); }
+.field { font: 500 1.05rem var(--dz-font-ui, system-ui); color: var(--dz-text, #fff); background: var(--dz-surface-2, #1C1922); border: 0; border-radius: 999px; padding: 13px 18px; min-width: 0; outline: none; box-shadow: inset 0 0 0 1.5px var(--dz-line, rgba(255,255,255,.1)); }
+.field:focus { box-shadow: inset 0 0 0 1.5px var(--dz-purple, #A238FF); }
+.field--light { background: var(--dz-white, #fff); color: var(--bt-ink); box-shadow: none; width: 200px; }
+
+/* Choix du son : pochettes carrées */
+.picks { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, min(138px, 15vh))); gap: 14px 20px; margin-top: -10px; }
+.pick { width: 100%; border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.pick .dz-cover { width: 100%; border-radius: 10px; transition: transform var(--dz-dur-fast, 180ms) var(--dz-ease, ease); }
+.pick:hover .dz-cover, .pick:focus-visible .dz-cover { transform: translateY(-4px) rotate(-1deg); }
+.pick:focus-visible { outline: none; }
+.pick__title { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: 1.35rem; line-height: 1; }
+.pick__artist { color: var(--dz-mute, rgba(255,255,255,.6)); font-size: 0.95rem; }
+.waiting { width: 240px; cursor: default; }
+.avatar { width: 38px; height: 38px; border-radius: 50%; background: var(--c); color: var(--bt-ink); display: inline-grid; place-items: center; font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: 1.2rem; flex-shrink: 0; border: 2px solid var(--bt-ink); }
+.avatar.sm { width: 28px; height: 28px; font-size: 0.9rem; }
+.avatar.xl { width: 120px; height: 120px; font-size: 3.4rem; border-width: 3px; }
+.avatar.pulse { animation: dz-pulse 1.1s var(--dz-ease, ease) infinite; }
+
+/* Réponse du présentateur */
+.answer { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 999px; background: var(--dz-surface, #141218); width: min(720px, 100%); margin: 8px 0 0; }
+.answer__field { flex: 1; min-width: 0; font-size: 1.1rem; }
+.reveal-row { display: flex; align-items: center; gap: 24px; margin-top: 18px; }
+.result { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: 2.2rem; margin: 0; }
+.end { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+
+/* Bandeau violet des scores, comme « Scores & classements » */
+.band { grid-area: band; display: flex; align-items: center; gap: 22px; background: var(--bt-violet); border-radius: 4px; padding: 18px 26px; }
+.trophy { width: 52px; height: 52px; color: var(--dz-white, #fff); flex-shrink: 0; }
+.band__title { display: flex; flex-direction: column; line-height: 1.2; white-space: nowrap; }
+.band__title b { font-size: 1.35rem; font-weight: 500; }
+.band__title span { font-size: 1rem; color: var(--dz-purple-100, #EAD1FF); }
+.scores { list-style: none; margin: 0 0 0 auto; padding: 0; display: flex; gap: 8px; }
+.scores li { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; white-space: nowrap; border-radius: 999px; background: rgba(0, 0, 0, 0.28); font-weight: 700; }
+.scores li.is-turn { box-shadow: 0 0 0 2px var(--dz-white, #fff); background: rgba(0, 0, 0, 0.5); }
+.scores li b { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: 1.25rem; }
+.scores li.is-top { background: var(--dz-white, #fff); color: var(--bt-ink); }
+
+/* Playlist de la soirée */
+.group { grid-area: group; display: flex; flex-direction: column; gap: 10px; padding: 22px 18px; border-radius: 22px; background: var(--dz-surface, #141218); min-width: 0; }
+.group > .dz-eyebrow { margin: 0 0 4px 8px; }
+.group-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.group-list .dz-play { margin-left: auto; width: 40px; height: 40px; }
+.group-list .fresh { animation: arrive var(--dz-dur-slow, 700ms) var(--dz-ease-out, ease-out); }
+.tag { font-family: var(--dz-font-small, sans-serif); font-size: 0.8rem; color: var(--c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.empty { padding: 12px 8px; }
+.warn { color: var(--dz-orange, #FF673D); margin: 0 8px; }
+@keyframes arrive { from { background: var(--dz-purple-700, #6E14BD); transform: translateY(-8px); opacity: 0; } to { background: transparent; transform: none; opacity: 1; } }
+
+/* Dans la réplique Deezer (#/jeu, socle #10) : sous la barre du haut, au-dessus du lecteur du bas, qui montre déjà
+   le son en cours. Aplats repris de la page Blind tests du socle, pour que le mode en ait l'air. */
+.game--socle {
+  --bt-blue: #3a48f0; --bt-pink: #ee86f3; --bt-violet: #6d0ad1; --bt-yellow: #fafd7c; --bt-cyan: #a8f6f1;
+  min-height: 0; padding: 0 var(--page-x, 40px) 32px; gap: 16px 24px;
+  grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: auto auto auto 1fr;
+  grid-template-areas: "top top" "host host" "stage band" "stage group";
+  color: var(--dz-text, #fff); font-family: var(--dz-font-ui, system-ui, sans-serif); overflow-x: clip;
+}
+.game--socle .now { display: none; }
+.game--socle:not([data-phase="lobby"]) .kicker { display: none; } /* en partie, on garde la place pour les tuiles */
+.game--socle .band { flex-wrap: wrap; gap: 12px; padding: 16px; border-radius: 4px; align-self: start; }
+.game--socle .band .scores { margin: 0; gap: 6px; flex-wrap: wrap; }
+.game--socle .band__title span, .game--socle .scores .me-tag { display: none; }
+.game--socle .trophy { width: 36px; height: 36px; }
+.game--socle .group { align-self: start; padding: 18px 14px; }
+.game--socle .tiles { grid-template-columns: repeat(3, minmax(0, min(220px, 26vh))); gap: 16px; }
+.game--socle .banner { min-height: 0; padding: 30px 32px; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.game--socle .banner__title { font-size: clamp(2.2rem, 3.4vw, 3rem); max-width: 14ch; }
+.game--socle .banner__deco { height: 240px; }
+.game--socle .mini { width: 120px; font-size: 3.2rem; }
+
+/* Portable de démo en 1280 × 800 : colonne de playlist plus étroite, scores compacts. */
+@media (max-width: 1366px) {
+  .game:not(.game--socle) { grid-template-columns: minmax(0, 1fr) 290px; padding: 22px 28px; gap: 16px 22px; }
+  .game:not(.game--socle) .band { padding: 14px 18px; gap: 14px; }
+  .band__title span, .scores .me-tag { display: none; }
+  .trophy { width: 40px; height: 40px; }
+}
+@media (max-height: 820px) {
+  .bt-title { font-size: clamp(2.6rem, 5vw, 4rem); }
+  .host { padding: 8px 20px; }
+  .host__line { font-size: 1.1rem; }
+}
+
+@media (max-width: 1100px) {
+  .game { grid-template-columns: 1fr; grid-template-areas: "top" "host" "stage" "band" "group"; padding: 20px 16px; }
+  .top { flex-direction: column; align-items: flex-start; }
+  .banner { grid-template-columns: 1fr; }
+  .banner__deco { display: none; }
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .band { flex-wrap: wrap; }
+  .scores { margin-left: 0; }
+}

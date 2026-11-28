@@ -4,23 +4,29 @@
 // - « map-graph » : le graphe de la carte du lot carte (#6), 3 900 artistes reliés. Il trouve des ponts entre des goûts
 //   éloignés, là où les similaires Deezer s'arrêtent à deux sauts : on prend les artistes situés sur les plus courts
 //   chemins entre les sons de membres différents (les « étapes intermédiaires » de la fiche du lot).
-// - « embeddings » : les embeddings du dataset (lot #14). Pas encore branchés : la couture demandée est sur le ticket #14.
+// - « deezer-mix » (trackMix par paire) passe avant les deux : voir pairs.ts et room.ts.
+// - Les embeddings du dataset (lot #14) se brancheront ici ; la couture demandée est sur le ticket #14.
 import {readFile} from 'node:fs/promises';
 import type {ArtistRef, Catalog, Member, MixResult, ProximitySource, Seed} from './types.ts';
 import {composeMix, mix as deezerRelatedMix, type Link, type Proximity} from './mix.ts';
+
+/** Un mix et la source qui l'a vraiment fait (une source peut repasser aux similaires). */
+export type SourcedMix = MixResult & {source: ProximitySource};
 
 export type MixSource = {
   name: ProximitySource;
   /** true si la source peut servir maintenant (données chargées). Ne doit jamais lever. */
   ready(): Promise<boolean>;
-  mix(seeds: Seed[], members: Member[], catalog: Catalog): Promise<MixResult>;
+  mix(seeds: Seed[], members: Member[], catalog: Catalog): Promise<SourcedMix>;
+  /** La proximité de la source, si elle en a une hors mix (la carte : pour ranger les ponts de trackMix). */
+  proximity?(): Promise<Proximity | null>;
 };
 
 /** La source par défaut : les artistes similaires de Deezer, toujours prête. */
 export const deezerRelatedSource: MixSource = {
   name: 'deezer-related',
   ready: async () => true,
-  mix: deezerRelatedMix,
+  mix: async (seeds, members, catalog) => ({...(await deezerRelatedMix(seeds, members, catalog)), source: 'deezer-related'}),
 };
 
 /** Choisit la première source prête dans l'ordre donné ; les similaires Deezer en dernier recours. */
@@ -96,7 +102,7 @@ export function mapProximity(graph: MapGraph): Proximity {
   };
   return {
     near: HOP_SCORE[3],
-    nearWords: 'à trois sauts au plus sur la carte',
+    nearWords: 'à trois sauts au plus', // pas « sur la carte » : attachSeeds ajoute des liens similaires Deezer
     link(c, s): Link | null {
       if (c.id === s.id) return {score: 1, kind: 'same'};
       const {dist, parent} = from(s.id);
@@ -163,26 +169,38 @@ export async function attachSeeds(graph: MapGraph, seeds: Seed[], catalog: Catal
 export type MapSourceOptions = {
   file: string; // chemin de data/map/map.json (lot carte, #6)
   load?: (file: string) => Promise<string>;
+  log?: (message: string, error?: unknown) => void;
 };
 
 /** La source « graphe de la carte » : prête dès que le fichier du lot carte existe et se lit. */
 export function mapGraphSource(opts: MapSourceOptions): MixSource {
   const load = opts.load ?? ((f: string) => readFile(f, 'utf8'));
   let graph: Promise<MapGraph | null> | null = null;
-  const get = () => (graph ??= load(opts.file).then(text => parseMapGraph(JSON.parse(text))).catch(() => {
-    graph = null; // on réessaiera : le fichier peut apparaître pendant que le serveur tourne
-    return null;
-  }));
+  let retryAt = 0;
+  const get = () => {
+    if (!graph && Date.now() < retryAt) return Promise.resolve(null);
+    return (graph ??= load(opts.file).then(text => parseMapGraph(JSON.parse(text))).catch(error => {
+      // On réessaiera dans 30 s : le fichier peut apparaître pendant que le serveur tourne. Absent : normal, pas de bruit.
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') opts.log?.(`graphe de la carte illisible : ${opts.file}`, error);
+      graph = null;
+      retryAt = Date.now() + 30_000;
+      return null;
+    }));
+  };
   return {
     name: 'map-graph',
     ready: async () => (await get()) !== null,
+    proximity: async () => {
+      const base = await get();
+      return base ? mapProximity(base) : null;
+    },
     async mix(seeds, members, catalog) {
       const base = await get();
-      if (!base) return deezerRelatedMix(seeds, members, catalog);
+      if (!base) return deezerRelatedSource.mix(seeds, members, catalog);
       const full = await attachSeeds(base, seeds, catalog);
       // Un membre dont aucun son ne se raccroche à la carte : la carte ne peut pas le servir, on repasse aux similaires.
-      if (seeds.some(s => !full.adj.has(s.track.artist.id))) return deezerRelatedMix(seeds, members, catalog);
-      return composeMix(seeds, members, mapPool(full, seeds), mapProximity(full), catalog);
+      if (seeds.some(s => !full.adj.has(s.track.artist.id))) return deezerRelatedSource.mix(seeds, members, catalog);
+      return {...(await composeMix(seeds, members, mapPool(full, seeds), mapProximity(full), catalog)), source: 'map-graph'};
     },
   };
 }

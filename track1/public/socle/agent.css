@@ -1,0 +1,59 @@
+/* L'agent Deezer : pastille et rideau. La fiche du son trouvé est dans found.css (js/found.js).
+   Couleurs de la marque uniquement. */
+.ag-button { position: fixed; z-index: 60; right: 24px; bottom: calc(var(--player-h) + 20px); width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--purple, #A238FF); color: #fff; display: grid; place-items: center; cursor: pointer; box-shadow: 0 8px 30px rgba(162,56,255,.5); transition: transform .3s cubic-bezier(.2,.9,.3,1.3), opacity .2s; }
+.ag-button:hover { transform: scale(1.06); }
+.ag-button:active { transform: scale(.94); }
+.ag-button:focus-visible { outline: 3px solid #D09AFF; outline-offset: 3px; }
+.ag-button::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid rgba(162,56,255,.5); animation: ag-ring 2.4s ease-out infinite; pointer-events: none; }
+@keyframes ag-ring { 0% { transform: scale(.9); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }
+.agent-open .ag-button { opacity: 0; transform: scale(.6); pointer-events: none; transition-duration: .18s; }
+
+/* Cœur « lueur » : les barres s'allument une à une, aucune ne bouge ni ne se déforme (seule l'opacité varie) */
+.ag-heart { overflow: visible; }
+.ag-heart--glow { width: 34px; height: 34px; color: #fff; }
+.ag-heart--glow ellipse, .ag-heart--head ellipse { animation: ag-lueur 1.8s ease-in-out infinite; }
+.ag-heart ellipse:nth-child(2) { animation-delay: .1s; } .ag-heart ellipse:nth-child(3) { animation-delay: .2s; }
+.ag-heart ellipse:nth-child(4) { animation-delay: .3s; } .ag-heart ellipse:nth-child(5) { animation-delay: .4s; }
+.ag-heart ellipse:nth-child(6) { animation-delay: .5s; } .ag-heart ellipse:nth-child(7) { animation-delay: .6s; }
+.ag-heart ellipse:nth-child(8) { animation-delay: .7s; } .ag-heart ellipse:nth-child(9) { animation-delay: .8s; }
+@keyframes ag-lueur { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+.ag-button:hover .ag-heart--glow ellipse { animation-duration: .9s; }
+/* « je cherche » : la lueur du cœur de l'en-tête court plus vite, comme un indicateur d'activité */
+[data-agent="cherche"] .ag-heart--head ellipse { animation: ag-lueur-vive .9s ease-in-out infinite; }
+[data-agent="cherche"] .ag-heart--head ellipse:nth-child(2) { animation-delay: .05s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(3) { animation-delay: .1s; }
+[data-agent="cherche"] .ag-heart--head ellipse:nth-child(4) { animation-delay: .15s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(5) { animation-delay: .2s; }
+[data-agent="cherche"] .ag-heart--head ellipse:nth-child(6) { animation-delay: .25s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(7) { animation-delay: .3s; }
+[data-agent="cherche"] .ag-heart--head ellipse:nth-child(8) { animation-delay: .35s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(9) { animation-delay: .4s; }
+@keyframes ag-lueur-vive { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+
+/* Icône de rechange : le mémo vocal */
+.ag-memo { width: 38px; height: 38px; color: #fff; }
+.ag-memo ellipse { transform-box: fill-box; transform-origin: center; animation: ag-breathe 1.6s ease-in-out infinite; }
+.ag-memo ellipse:nth-child(2) { animation-delay: -.28s; } .ag-memo ellipse:nth-child(3) { animation-delay: -.56s; } .ag-memo ellipse:nth-child(4) { animation-delay: -.84s; }
+.ag-memo ellipse:nth-child(5) { animation-delay: -1.12s; } .ag-memo ellipse:nth-child(6) { animation-delay: -1.4s; } .ag-memo ellipse:nth-child(7) { animation-delay: -1.68s; }
+@keyframes ag-breathe { 0%, 100% { transform: scaleY(.55); } 50% { transform: scaleY(1); } }
+
+/* Le rideau : monte du bas sur toute la largeur du contenu, hauteur fixe (rien ne saute d'un état à l'autre) */
+.ag-curtain { position: fixed; z-index: 61; left: var(--sidebar-w); right: 0; bottom: var(--player-h); height: clamp(420px, calc(100vh - var(--player-h) - 150px), 560px); display: flex; flex-direction: column; padding: 22px 40px 26px; border-radius: 28px 28px 0 0; background: linear-gradient(to top, #000 72%, rgba(0,0,0,.94)); box-shadow: 0 -30px 80px rgba(0,0,0,.6); color: #fff; overflow: hidden; }
+.ag-curtain[hidden], .ag-curtain [hidden] { display: none !important; }
+.ag-wave { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ag-head { position: relative; display: flex; align-items: center; gap: 10px; flex: none; }
+.ag-heart--head { width: 26px; height: 26px; color: var(--purple, #A238FF); }
+.ag-who { font: 800 24px/1 var(--font-head); }
+.ag-state { color: #D09AFF; font-size: 14px; display: inline-block; }
+.ag-x { margin-left: auto; width: 34px; height: 34px; border-radius: 50%; border: 0; color: #fff; font-size: 22px; background: rgba(255,255,255,.08); cursor: pointer; transition: background-color .15s; }
+.ag-x:hover { background: rgba(255,255,255,.16); }
+
+.ag-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+/* La boîte de la vague : la vague s'y dessine (canvas plein rideau) et suit sa taille en douceur */
+.ag-wavebox { flex: none; height: 230px; margin-bottom: 18px; transition: height .5s cubic-bezier(.2,.9,.3,1), margin .5s cubic-bezier(.2,.9,.3,1); }
+[data-agent="candidats"] .ag-wavebox { height: 96px; margin-bottom: 10px; }
+[data-agent="trouve"] .ag-wavebox { height: 60px; }
+.ag-say { position: relative; margin: 0; font: 800 52px/1.05 var(--font-head); text-align: center; text-wrap: balance; min-height: 1.05em; transform-origin: 50% 100%; }
+.ag-say .ag-line, .ag-say .ag-word { display: inline-block; transform-origin: 50% 100%; white-space: pre-wrap; }
+
+@media (max-width: 700px) { .ag-curtain { left: 0; padding: 18px 16px 22px; } .ag-say { font-size: 32px; } .ag-wavebox { height: 150px; } }
+@media (prefers-reduced-motion: reduce) {
+  .ag-heart ellipse, .ag-memo ellipse, .ag-button::after { animation: none !important; }
+  .ag-wavebox, .ag-button { transition: none; }
+}

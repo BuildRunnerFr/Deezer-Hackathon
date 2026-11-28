@@ -5,19 +5,22 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join as joinPath, extname} from 'node:path';
-import type {Catalog, Member, MixRequest, MixResponse, Seed} from './types.ts';
+import type {Catalog, Member, MixRequest, MixResponse, PairMix, PairsResponse, Seed} from './types.ts';
 import {pickSource, type MixSource} from './sources.ts';
+import {composePairMix, roomPairs} from './pairs.ts';
+import {memoryStore, type JsonStore} from './store.ts';
 
 export type RoomOptions = {
   catalog: Catalog;
-  sources?: MixSource[]; // dans l'ordre de préférence ; les similaires Deezer servent toujours de repli
+  sources?: MixSource[]; // repli quand trackMix manque, dans l'ordre de préférence ; les similaires Deezer en dernier
+  pairMixes?: JsonStore; // trackMix par paire, gardés pour rejouer la démo sans réseau ni session (data/room/)
   root?: string; // racine de track1/ (par défaut, déduite de ce fichier)
   log?: (message: string, error?: unknown) => void;
 };
 
 export type Room = {handleRequest(req: IncomingMessage, res: ServerResponse): boolean};
 
-export const LIMITS = {members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 16 * 1024};
+export const LIMITS = {members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 64 * 1024, pairMixes: 12, pairMixTracks: 60};
 
 // La page joue la playlist avec le SDK Deezer (servi par app.ts sur la même origine), d'où connect-src et worker-src.
 const CSP = [
@@ -90,12 +93,25 @@ export function parseMixRequest(body: unknown): MixRequest | string {
     seeds.push({trackId, memberId: s.memberId as string});
   }
   for (const m of members) if (seeds.filter((s) => s.memberId === m.id).length > LIMITS.tracksPerMember) return `Chacun ajoute ${LIMITS.tracksPerMember} sons au plus.`;
-  return {members, seeds};
+  // Les trackMix par paire, facultatifs : une clé de paire (identifiants triés) et des identifiants valides, sans doublon.
+  const raw = Array.isArray((b as {deezerMix?: unknown}).deezerMix) ? ((b as {deezerMix: unknown[]}).deezerMix) : [];
+  const deezerMix: PairMix[] = [];
+  for (const p of raw.slice(0, LIMITS.pairMixes) as {key?: unknown; trackIds?: unknown}[]) {
+    if (typeof p?.key !== 'string' || !/^\d+(,\d+)*$/.test(p.key) || !Array.isArray(p.trackIds)) continue;
+    const trackIds = [...new Set(p.trackIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, LIMITS.pairMixTracks);
+    if (trackIds.length) deezerMix.push({key: p.key, trackIds});
+  }
+  return deezerMix.length ? {members, seeds, deezerMix} : {members, seeds};
 }
 
 export function createRoom(options: RoomOptions): Room {
   const {catalog} = options;
   const sources = options.sources ?? [];
+  const pairMixes = options.pairMixes ?? memoryStore();
+  const cachedMix = (key: string): number[] | undefined => {
+    const v = pairMixes.get(key);
+    return Array.isArray(v) && v.length ? (v as number[]) : undefined;
+  };
   const root = options.root || fileURLToPath(new URL('../../', import.meta.url));
   const brandRoot = joinPath(root, '..', 'brand');
   const log = options.log || ((message, error) => console.error(`[salle] ${message}`, error ?? ''));
@@ -147,25 +163,53 @@ export function createRoom(options: RoomOptions): Room {
     });
   }
 
-  async function mixRoute(req: IncomingMessage, res: ServerResponse) {
+  /** Lit et valide le corps JSON d'un POST de la salle ; répond lui-même en cas d'erreur et renvoie null. */
+  async function readMixRequest(req: IncomingMessage, res: ServerResponse): Promise<MixRequest | null> {
     // JSON obligatoire : une page d'un autre site ne peut pas l'envoyer sans requête préalable (CORS).
-    if (!(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, {error: 'JSON attendu.'});
+    if (!(req.headers['content-type'] || '').startsWith('application/json')) { json(res, 415, {error: 'JSON attendu.'}); return null; }
     const text = await readBody(req);
-    if (text === null) return json(res, 413, {error: 'Requête trop grosse.'});
+    if (text === null) { json(res, 413, {error: 'Requête trop grosse.'}); return null; }
     let body: unknown;
-    try { body = JSON.parse(text); } catch { return json(res, 400, {error: 'Requête de mix illisible.'}); }
+    try { body = JSON.parse(text); } catch { json(res, 400, {error: 'Requête de mix illisible.'}); return null; }
     const request = parseMixRequest(body);
-    if (typeof request === 'string') return json(res, 400, {error: request});
+    if (typeof request === 'string') { json(res, 400, {error: request}); return null; }
+    return request;
+  }
+
+  // Les paires dont la page doit demander trackMix, et celles déjà en cache (inutile de redemander).
+  async function pairsRoute(req: IncomingMessage, res: ServerResponse) {
+    const request = await readMixRequest(req, res);
+    if (!request) return;
+    const response: PairsResponse = {pairs: roomPairs(request.members, request.seeds).map((p) => ({key: p.key, seedIds: p.seedIds, cached: Boolean(cachedMix(p.key))}))};
+    json(res, 200, response);
+  }
+
+  async function mixRoute(req: IncomingMessage, res: ServerResponse) {
+    const request = await readMixRequest(req, res);
+    if (!request) return;
     try {
       const tracks = await Promise.all([...new Set(request.seeds.map((s) => s.trackId))].map(async (id) => [id, await catalog.track(id)] as const));
       const byId = new Map(tracks);
-      const seeds: Seed[] = request.seeds.flatMap((s) => {
-        const track = byId.get(s.trackId);
-        return track ? [{track, memberId: s.memberId}] : [];
-      });
+      const missing = request.seeds.filter((s) => !byId.get(s.trackId));
+      // Un son illisible fausserait la phrase « pour plaire à tout le monde » : on le dit plutôt que de l'oublier.
+      if (missing.length) return json(res, 422, {error: `Deezer ne trouve plus ${missing.length > 1 ? 'des sons' : 'un son'} de la salle : retire-le et ajoute-en un autre.`});
+      const seeds: Seed[] = request.seeds.map((s) => ({track: byId.get(s.trackId)!, memberId: s.memberId}));
+
+      // 1. trackMix par paire : ce que la page vient d'envoyer (gardé pour la démo), sinon ce qui est en cache.
+      for (const p of request.deezerMix ?? []) pairMixes.set(p.key, p.trackIds);
+      const mixes = new Map<string, number[]>();
+      for (const p of roomPairs(request.members, request.seeds)) {
+        const ids = request.deezerMix?.find((x) => x.key === p.key)?.trackIds ?? cachedMix(p.key);
+        if (ids) mixes.set(p.key, ids);
+      }
+      const ready = (await Promise.all(sources.map(async (s) => ((await s.ready().catch(() => false)) ? s : null)))).filter((s) => s !== null);
+      const prox = (await ready.find((s) => s.proximity)?.proximity?.()) ?? undefined;
+      const byPairs = await composePairMix(seeds, request.members, mixes, catalog, prox);
+      if (byPairs) return json(res, 200, {...byPairs, source: 'deezer-mix'} satisfies MixResponse);
+
+      // 2. Repli sans trackMix : la carte si elle est là, sinon les similaires Deezer (les trois blocs).
       const source = await pickSource(sources);
-      const result = await source.mix(seeds, request.members, catalog);
-      const response: MixResponse = {...result, source: source.name};
+      const response: MixResponse = await source.mix(seeds, request.members, catalog);
       json(res, 200, response);
     } catch (error) {
       log('le mix a échoué', error);
@@ -178,9 +222,9 @@ export function createRoom(options: RoomOptions): Room {
     if (raw !== '/room' && !raw.startsWith('/room/') && !raw.startsWith('/room?')) return false;
     const method = req.method || 'GET';
     const path = raw.split('?')[0];
-    if (path === '/room/api/mix') {
+    if (path === '/room/api/mix' || path === '/room/api/pairs') {
       if (method !== 'POST') reply(res, 405, 'Méthode refusée', 'text/plain; charset=utf-8');
-      else void mixRoute(req, res);
+      else void (path === '/room/api/mix' ? mixRoute(req, res) : pairsRoute(req, res));
       return true;
     }
     if (method !== 'GET' && method !== 'HEAD') {

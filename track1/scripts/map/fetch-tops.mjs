@@ -13,6 +13,15 @@ const tops = await pool(L.nodes, 4, async (n) => {
   }));
 });
 L.nodes.forEach((n, i) => { n.tracks = tops[i]; });
+// Un artiste de la démo garde comme titre phare le titre que joue la démo (seeds.mjs, DEMO_TRACKS).
+const demo = readJson('cache/demo.json', {});
+for (const n of L.nodes) {
+  const tid = demo[n.id]?.[0];
+  if (!tid || n.tracks[0]?.id === tid) continue;
+  const t = await dz(`/track/${tid}`);
+  if (t?.id) n.tracks = [{ id: t.id, title: t.title_short, rank: t.rank, album: t.album.id, cover: t.album.cover_medium },
+    ...n.tracks.filter((x) => x.id !== t.id)];
+}
 writeJson('cache/layout-tops.json', L);
 
 const albums = new Map();

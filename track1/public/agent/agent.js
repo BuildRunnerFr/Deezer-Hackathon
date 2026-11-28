@@ -1,0 +1,582 @@
+// Agent du voyage (lot trajet). Trois étages séparés :
+//   parse(text)            phrase dictée -> intention (simulation sans modèle de langage)
+//   handle({ text }, ctx)  intention -> { say, calls } (appels d'outils)
+//   run(result, env)       exécute les appels sur les coutures (carte, lecteur, voix, fiche)
+// Un vrai modèle de langage remplacera parse sans toucher à handle ni à run.
+// Aucun accès au DOM à l'import : le module se teste sous Node.
+
+import { animate as voyageAnimate, showError as voyageShowError } from './voyage.js';
+
+// ---------------------------------------------------------------------------
+// Normalisation : minuscules, sans accents, apostrophes unifiées, tirets en espaces.
+// On garde la correspondance avec le texte d'origine pour rendre les requêtes
+// avec leur casse et leurs accents (« Paris », « drill UK »).
+
+export function normalize(text) {
+  const src = String(text ?? '');
+  let norm = '';
+  const map = [];
+  for (let i = 0; i < src.length; i++) {
+    let c = src[i];
+    if (c === '’' || c === '‘' || c === '`' || c === '´') c = "'";
+    else if (c === '-' || c === '‐' || c === '‑' || c === ' ') c = ' ';
+    else if (c === 'œ') c = 'oe';
+    else if (c === 'æ') c = 'ae';
+    const n = c.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    for (const ch of n) {
+      norm += ch;
+      map.push(i);
+    }
+  }
+  map.push(src.length);
+  return { norm, map, src };
+}
+
+const fold = (s) => normalize(s).norm;
+
+// Prépositions qui suivent un marqueur ; « d' » et « l' » collent au mot suivant.
+const prep = (words) => `(?:${words})(?:\\s+|(?<=')|$)`;
+
+const MARKERS = [
+  {
+    role: 'from',
+    re: new RegExp(
+      [
+        `\\b(?:(?:je|on|tu|nous|vous|j')\\s*(?:pars|part|par|pare|parts|partons|partez|partirai|partira|vais partir|veux partir)|pars|partons|partant|partir)\\s+${prep("de la|de l'|de|du|des|d'|depuis")}`,
+        `\\b(?:ca|sa|on|je|j')?\\s*(?:demarre|demarrer|demarrons|commence|commencer|commencons|debute|debuter)\\s+${prep("a|au|aux|par|avec|en|sur|de|du|des|d'|depuis")}`,
+        `\\b(?:point de )?depart\\s*:?\\s*(?:${prep("de|du|des|d'|a|au|aux|depuis|en|sur")})?`,
+      ].join('|'),
+      'g',
+    ),
+  },
+  {
+    role: 'via',
+    re: new RegExp(
+      [
+        `\\b(?:en\\s+)?(?:passant|passent|passan|passe|passes|passer|passez|passons|repasse|repasser)\\s+${prep('par|via|dans|chez')}`,
+        `\\bvia\\s+`,
+        `\\b(?:avec\\s+)?(?:une|un|des|deux|trois)?\\s*(?:escale|escales|detour|stop)\\s+${prep("par|a|au|aux|en|dans|sur|chez|de|du|d'")}`,
+      ].join('|'),
+      'g',
+    ),
+  },
+  {
+    role: 'to',
+    re: new RegExp(
+      [
+        `\\b(?:(?:je|on|tu|nous|vous|j'|ca|sa|et)\\s+)?(?:finis|finit|fini|finie|finir|finirai|finira|finissons|finissez|termine|terminer|termines|terminons|terminera|termin)\\s+${prep("en|par|sur|avec|dans|a|au|aux|de|du|des|d'|chez")}`,
+        `\\b(?:(?:j'|on|nous|et)\\s*)?(?:arrive|arrivee|arriver|arrivons|atterri|atterris|atterrit|atterrir|atterrissage)\\s*:?\\s*${prep("en|a|au|aux|sur|dans|par|chez")}`,
+        `\\bjusqu'\\s*(?:a la|a l'|a|au|aux|en|dans)(?:\\s+|(?<=')|$)`,
+        `\\bdestination\\s*:?\\s*`,
+        `\\b(?:(?:je|on|nous|j')\\s+)?(?:rejoins|rejoint|rejoindre|rejoignons|retrouve|retrouver|retrouvons)\\s+(?:(?:mes|des|les|nos|ma|mon)\\s+(?:potes|pote|amis|ami|copains|copines|famille|cousins)\\s+)?${prep("a|au|aux|en|dans|chez")}`,
+        `\\b(?:je|on|nous|j')\\s+(?:vais|va|allons|file)\\s+${prep("a|au|aux|en")}`,
+      ].join('|'),
+      'g',
+    ),
+  },
+  {
+    role: 'avoid',
+    re: new RegExp(
+      `\\b(?:sans|surtout pas|pas trop|pas|jamais|zero|aucun|aucune|evite|evites|eviter|evitez|evitons)(?:\\s+${prep("de la|de l'|de|du|des|d'")}|\\s+(?=\\S))`,
+      'g',
+    ),
+    // « pas » seul ne compte que suivi de « de / d' » (sinon « je ne sais pas »).
+    accept: (m) => /^(?:sans|zero|aucun|evit)/.test(m) || /(?:\bde|\bdu|\bdes|d')(?:\s+la|\s+l')?\s*$/.test(m),
+  },
+];
+
+const NUMBERS = {
+  un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, dix: 10, quinze: 15,
+  vingt: 20, trente: 30, quarante: 40, 'quarante cinq': 45, cinquante: 50, soixante: 60,
+  'quatre vingt': 80, 'quatre vingt dix': 90,
+};
+const NUMBER_WORDS = Object.keys(NUMBERS).sort((a, b) => b.length - a.length).join('|');
+
+const DURATIONS = [
+  { re: /\b(\d+)\s*(?:h|heures?)\s*(?:et\s+)?(\d+)?\s*(?:min(?:ute)?s?|mn)?(?!\w)/g, value: (m) => +m[1] * 60 + (m[2] ? +m[2] : 0) },
+  { re: /\b(\d+)\s*(?:min(?:ute)?s?|mn)\b/g, value: (m) => +m[1] },
+  { re: new RegExp(`\\b(${NUMBER_WORDS}|\\d+)\\s+heures?(?:\\s+et\\s+(demie|demi|quart))?\\b`, 'g'), value: (m) => (NUMBERS[m[1]] ?? +m[1]) * 60 + (m[2] === 'quart' ? 15 : m[2] ? 30 : 0) },
+  { re: /\b(?:une\s+)?demi\s+heure\b/g, value: () => 30 },
+  { re: /\b(?:un\s+)?quart\s+d'\s*heure\b/g, value: () => 15 },
+  { re: new RegExp(`\\b(${NUMBER_WORDS})\\s+min(?:ute)?s?\\b`, 'g'), value: (m) => NUMBERS[m[1]] },
+];
+
+const FICHE_RE = /\b(?:c'?\s*est\s+qui|c\s+qui|cest\s+qui|ses\s+qui|qui\s+c'?\s*est|qui\s+est\s+ce|qui\s+est\s+cet?\s+(?:artiste|mec|gars|chanteur|chanteuse|rappeur|rappeuse|groupe)|qui\s+chante|c'?\s*est\s+quoi\s+cet?\s+artiste)\b/;
+const WHY_RE = /\bpourquoi\b/;
+
+// Mots qu'on retire en bout de requête (liaisons entre deux marqueurs).
+const TRAILING = new Set([
+  'et', 'puis', 'ensuite', 'apres', 'enfin', 'mais', 'avec', 'on', 'je', "j'", 'tu', 'nous', 'ca', 'sa',
+  'pour', 'pendant', 'durant', 'environ', "d'environ", 'de', "d'", 'en', 'sur', 'un', 'une', 'le', 'la', 'les',
+  'stp', 'svp', 'merci', 'plait', "s'il", 'te', 'vous', 'voyage', 'playlist', 'le tout', 'tout',
+]);
+const LEADING = new Set(['de', 'du', 'des', "d'", 'la', 'le', 'les', "l'", 'un', 'une', 'par', 'via', 'en', 'dans', 'a', 'au', 'aux', 'et', 'puis']);
+const ARTICLES = new Set(['la', 'le', 'les', "l'"]);
+
+// Nettoie un morceau de phrase d'origine et rend { query, article }.
+function clean(raw) {
+  let s = String(raw).replace(/[\s.,;:!?…«»"()]+$/u, '').replace(/^[\s.,;:!?…«»"()]+/u, '');
+  s = s.replace(/\s+s'?il\s+(?:te|vous)\s+pla[iî]t\b.*$/iu, '');
+  let article = '';
+  for (let guard = 0; guard < 6; guard++) {
+    const before = s;
+    const words = s.split(/\s+/);
+    const last = fold(words.at(-1) ?? '');
+    if (words.length > 1 && TRAILING.has(last)) s = words.slice(0, -1).join(' ');
+    s = s.replace(/[\s.,;:!?…«»"()]+$/u, '');
+    const lead = s.match(/^([^\s']+'|[^\s']+)\s*/u);
+    if (lead) {
+      const w = fold(lead[1]);
+      const rest = s.slice(lead[0].length);
+      if (LEADING.has(w) && rest) {
+        if (ARTICLES.has(w)) article = w;
+        s = rest;
+      }
+    }
+    if (s === before) break;
+  }
+  return { query: s.trim(), article };
+}
+
+function splitList(raw) {
+  return String(raw)
+    .split(/\s*(?:[,;]|\s(?:et|puis|ensuite|ni|ou)\s)\s*/iu)
+    .map(clean)
+    .filter((p) => p.query && !TRAILING.has(fold(p.query)) && !LEADING.has(fold(p.query)));
+}
+
+// ---------------------------------------------------------------------------
+
+export function parse(text) {
+  const { norm, map, src } = normalize(text);
+  if (FICHE_RE.test(norm)) return { intent: 'fiche' };
+  if (WHY_RE.test(norm)) return { intent: 'why' };
+
+  const hits = [];
+  let minutes;
+  for (const d of DURATIONS) {
+    for (const m of norm.matchAll(d.re)) {
+      hits.push({ role: 'minutes', start: m.index, end: m.index + m[0].length });
+      if (minutes === undefined) minutes = d.value(m);
+    }
+  }
+  for (const { role, re, accept } of MARKERS) {
+    for (const m of norm.matchAll(re)) {
+      if (accept && !accept(m[0])) continue;
+      const lead = m[0].length - m[0].trimStart().length;
+      hits.push({ role, start: m.index + lead, end: m.index + m[0].length });
+    }
+  }
+  hits.sort((a, b) => a.start - b.start || b.end - a.end);
+  const kept = [];
+  for (const h of hits) if (!kept.length || h.start >= kept.at(-1).end) kept.push(h);
+
+  const out = { intent: 'plan', from: null, via: [], to: null, avoid: [] };
+  const articles = {};
+  kept.forEach((h, i) => {
+    if (h.role === 'minutes') return;
+    const end = i + 1 < kept.length ? kept[i + 1].start : norm.length;
+    // Un segment s'arrête à la fin de la phrase (« … à São Paulo. Fais-moi une playlist »).
+    const raw = src.slice(map[h.end], map[end]).split(/[.!?…](?:\s|$)/u)[0];
+    if (h.role === 'via' || h.role === 'avoid') {
+      for (const p of splitList(raw)) {
+        out[h.role].push(p.query);
+        if (p.article) articles[p.query] = p.article;
+      }
+    } else if (!out[h.role]) {
+      const p = clean(raw);
+      if (p.query) {
+        out[h.role] = p.query;
+        if (p.article) articles[p.query] = p.article;
+      }
+    }
+  });
+
+  // Repli « un voyage de Paris à la samba », seulement si aucun marqueur n'a servi.
+  if (!out.from && !out.to && !out.via.length && /\b(?:voyage|trajet|route|chemin|parcours)\b/.test(norm)) {
+    const m = norm.match(/\b(?:de|depuis)\s+(\S.*?)\s+(?:a|au|aux|jusqu'a|jusqu'au|vers)\s+(\S.*)$/);
+    if (m) {
+      const s1 = m.index + m[0].indexOf(m[1]);
+      const s2 = m.index + m[0].lastIndexOf(m[2]);
+      const a = clean(src.slice(map[s1], map[s1 + m[1].length]));
+      const b = clean(src.slice(map[s2], map[s2 + m[2].length]));
+      if (a.query && b.query) {
+        out.from = a.query;
+        out.to = b.query;
+        if (a.article) articles[a.query] = a.article;
+        if (b.article) articles[b.query] = b.article;
+      }
+    }
+  }
+
+  if (minutes !== undefined) out.minutes = minutes;
+  if (!out.from && !out.to && !out.via.length) return { intent: 'inconnu' };
+  out.articles = articles;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Reformulation : « de Paris », « à la samba », « par la drill UK ».
+
+const MASCULINE = new Set([
+  'rap', 'jazz', 'reggae', 'rock', 'blues', 'metal', 'reggaeton', 'zouk', 'hip hop', 'r&b', 'rnb', 'disco',
+  'grime', 'dancehall', 'funk', 'raï', 'rai', 'kompa', 'mbalax', 'coupe decale', 'trap', 'punk', 'folk',
+  'gospel', 'tango', 'flamenco', 'baile funk', 'boom bap', 'shatta', 'son', 'piano',
+]);
+
+// Villes et pays qu'on dicte souvent en minuscules : pas d'article, majuscule rendue.
+const PLACES = new Set([
+  'paris', 'londres', 'london', 'rio', 'rio de janeiro', 'sao paulo', 'lagos', 'dakar', 'abidjan', 'kinshasa',
+  'berlin', 'new york', 'kingston', 'marseille', 'lyon', 'bordeaux', 'lille', 'toulouse', 'bruxelles', 'tokyo',
+  'seoul', 'los angeles', 'atlanta', 'chicago', 'detroit', 'la havane', 'havane', 'alger', 'casablanca',
+  'tunis', 'beyrouth', 'istanbul', 'lisbonne', 'madrid', 'barcelone', 'naples', 'rome', 'montreal', 'bamako',
+]);
+const titleCase = (s) => s.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+
+function display(query) {
+  return PLACES.has(fold(query)) && query === query.toLowerCase() ? titleCase(query) : query;
+}
+
+function article(query, given) {
+  if (given) return given;
+  const q = fold(query);
+  if (PLACES.has(q)) return '';
+  if (/^[A-ZÀ-Ý]/u.test(query) && !/^[A-Z]{2,}\b/.test(query)) return ''; // nom propre : Paris, Rio, Burna Boy
+  if (/^[aeiouy]/.test(q)) return "l'";
+  const head = q.split(/\s+/)[0];
+  return MASCULINE.has(q) || MASCULINE.has(head) ? 'le' : 'la';
+}
+
+function phrase(prepWord, rawQuery, given) {
+  const art = article(rawQuery, given);
+  const query = display(rawQuery);
+  const vowel = /^[aeiouy]/i.test(fold(query));
+  if (prepWord === 'de') {
+    if (art === 'le') return `du ${query}`;
+    if (art === 'les') return `des ${query}`;
+    if (art === 'la') return `de la ${query}`;
+    if (art === "l'") return `de l'${query}`;
+    return vowel ? `d'${query}` : `de ${query}`;
+  }
+  if (prepWord === 'à') {
+    if (art === 'le') return `au ${query}`;
+    if (art === 'les') return `aux ${query}`;
+    if (art === 'la') return `à la ${query}`;
+    if (art === "l'") return `à l'${query}`;
+    return `à ${query}`;
+  }
+  if (art === "l'") return `${prepWord} l'${query}`;
+  return art ? `${prepWord} ${art} ${query}` : `${prepWord} ${query}`;
+}
+
+const joinList = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} et ${items.at(-1)}`);
+
+export function sayPlan(args, articles = {}) {
+  let s = `Je trace ton voyage ${phrase('de', args.from, articles[args.from])} ${phrase('à', args.to, articles[args.to])}`;
+  if (args.via?.length) {
+    const stops = args.via.map((v) => phrase('par', v, articles[v]).replace(/^par /, ''));
+    s += args.via.length === 1 ? `, avec une escale par ${stops[0]}` : `, avec des escales par ${joinList(stops)}`;
+  }
+  s += '.';
+  if (args.minutes) s += ` Environ ${args.minutes} minutes de musique.`;
+  if (args.avoid?.length) s += ` Et pas de ${joinList(args.avoid)}.`;
+  return s;
+}
+
+export const EXAMPLE = 'Je pars de Paris, je finis en samba, en passant par la drill UK.';
+
+// Le fil rouge du pitch (kickoff/pitch-fil-rouge.md) : Paris → São Paulo, en finissant sur le son fredonné à l'étape 1.
+// Tant qu'il n'y a pas de modèle de langage, c'est ici que l'agent « choisit » les univers traversés (réponse préparée).
+export const ARRIVAL = { id: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP' };
+const BRAZIL = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro', 'samba', 'la samba', 'funk bresilien', 'baile funk']);
+const DETOURS = ['drill UK', 'samba'];
+
+// Le son d'arrivée : celui qui joue (retrouvé par le fredonnement), sinon celui du fil rouge.
+function arrival(context) {
+  const c = context.current;
+  return c?.id != null && /^\d+$/.test(String(c.id)) ? { id: Number(c.id), title: c.title || ARRIVAL.title, artist: c.artist || '' } : ARRIVAL;
+}
+
+// ---------------------------------------------------------------------------
+
+const SELECT_MAX_AGE_MS = 5 * 60 * 1000;
+
+function fresh(select, context) {
+  if (!select || select.artistId == null) return false;
+  const now = context.now ?? Date.now();
+  const planAt = context.lastPlan?.at ?? -Infinity;
+  const at = select.at ?? now;
+  return at >= planAt && now - at <= SELECT_MAX_AGE_MS;
+}
+
+function undergroundTarget(context) {
+  const tracks = context.lastPlan?.plan?.tracks ?? [];
+  const current = context.current?.id;
+  return tracks.find((t) => t.underground && t.id === current) ?? tracks.find((t) => t.underground) ?? null;
+}
+
+// Le cerveau : le modèle de langage du lot voix (voice.understand, #15) quand il répond, sinon la grammaire locale.
+// Le trajet du pitch reste déterministe : si la grammaire comprend un trajet complet, on garde les mots dits
+// (« São Paulo » plutôt que le style « samba » que le modèle en déduit). En mode démo (?demo=1), pas de modèle.
+const UNDERSTAND_TIMEOUT_MS = 2500;
+export async function understand(text, context = {}, env = {}) {
+  const local = parse(text);
+  const voice = env.voice ?? win()?.voice;
+  const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
+  if (demo || typeof voice?.understand !== 'function') return { intent: local, source: 'local' };
+  let understood = null;
+  try {
+    const c = context.current;
+    const options = c ? { context: { current: { title: c.title, artist: c.artist, artistId: c.artistId } } } : {};
+    const timeout = new Promise((resolveT) => setTimeout(() => resolveT(null), env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS));
+    understood = await Promise.race([voice.understand(text, options), timeout]);
+  } catch (err) {
+    console.warn('[agent] modèle de langage indisponible, grammaire locale', err);
+  }
+  const intent = understood?.intent;
+  if (!intent?.intent) return { intent: local, source: 'local' };
+  if (intent.intent === 'plan' && local.intent === 'plan' && local.from && local.to) return { intent: local, source: 'local' };
+  return { intent: { via: [], avoid: [], ...intent }, say: understood.say, source: 'model' };
+}
+
+export function handle(input, context = {}) {
+  const intent = input?.intent ?? parse(input?.text ?? '');
+
+  if (intent.intent === 'hum') {
+    return { intent, say: input?.say || 'Vas-y, fredonne-moi ce son.', calls: [{ tool: 'hum', args: {} }] };
+  }
+
+  if (intent.intent === 'question') {
+    const say = intent.answer || input?.say || "Je n'ai pas la réponse.";
+    return { intent, say, calls: intent.artistId != null ? [{ tool: 'flyTo', args: { artistId: intent.artistId } }] : [] };
+  }
+
+  if (intent.intent === 'fiche') {
+    const select = fresh(context.lastSelect, context) ? context.lastSelect : null;
+    const artistId = select?.artistId ?? undergroundTarget(context)?.artistId;
+    if (artistId == null) {
+      return { intent, say: "Clique sur un artiste de la carte, puis redemande-moi qui c'est.", calls: [] };
+    }
+    const tracks = context.lastPlan?.plan?.tracks ?? [];
+    const track = tracks.find((t) => select?.trackId != null && t.id === select.trackId) ?? tracks.find((t) => t.artistId === artistId);
+    const fiche = track?.why ? { artistId, why: track.why } : { artistId };
+    return { intent, say: '', calls: [{ tool: 'flyTo', args: { artistId } }, { tool: 'fiche', args: fiche }] };
+  }
+
+  if (intent.intent === 'why') {
+    const select = fresh(context.lastSelect, context) ? context.lastSelect : null;
+    const trackId = context.current?.id ?? select?.trackId ?? context.lastPlan?.plan?.tracks?.[0]?.id;
+    if (trackId == null) return { intent, say: "Lance un voyage d'abord, je t'expliquerai chaque titre.", calls: [] };
+    return { intent, say: '', calls: [{ tool: 'why', args: { trackId } }] };
+  }
+
+  if (intent.intent === 'plan') {
+    const via = [...intent.via];
+    let { from, to } = intent;
+    if (!from && context.current?.artist) from = context.current.artist;
+    if (!to && via.length) to = via.pop();
+    if (!from || !to) {
+      return {
+        intent,
+        say: `Dis-moi d'où tu pars et où tu finis. Par exemple : « ${EXAMPLE} »`,
+        calls: [],
+      };
+    }
+    let end = null;
+    const dest = fold(to);
+    if (BRAZIL.has(dest)) {
+      // Vers le Brésil : un détour par la drill UK puis la samba si la phrase n'en donne pas, et l'arrivée sur le son retrouvé.
+      if (!via.length) via.push(...DETOURS.filter((d) => fold(d) !== dest));
+      else if (!dest.endsWith('samba') && !via.some((v) => fold(v).endsWith('samba'))) via.push('samba');
+      end = arrival(context);
+    }
+    const args = { from, via, to };
+    if (intent.minutes) args.minutes = intent.minutes;
+    if (intent.avoid.length) args.avoid = intent.avoid;
+    if (end) args.end = end.id;
+    const say = sayPlan(args, intent.articles) + (end ? ` On arrive sur ${end.title}.` : '');
+    return { intent, say, calls: [{ tool: 'plan', args }] };
+  }
+
+  return { intent, say: input?.say || `Je n'ai pas compris. Essaie : « ${EXAMPLE} »`, calls: [] };
+}
+
+// ---------------------------------------------------------------------------
+
+export function planUrl(args) {
+  const q = new URLSearchParams();
+  q.set('from', String(args.from));
+  for (const v of args.via ?? []) q.append('via', v);
+  q.set('to', String(args.to));
+  if (args.minutes) q.set('minutes', String(args.minutes));
+  for (const a of args.avoid ?? []) q.append('avoid', a);
+  if (args.end) q.set('end', String(args.end));
+  return `/plan/api/plan?${q}`;
+}
+
+const win = () => (typeof window !== 'undefined' ? window : undefined);
+
+// La fiche se lit par voice.openFiche(artistId, { why }) (lot voix), sinon window.openFiche.
+export function openFiche(env, artistId, why) {
+  const voice = env.voice ?? win()?.voice;
+  const opts = why ? { why } : {};
+  if (typeof voice?.openFiche === 'function') return voice.openFiche(artistId, opts);
+  return (env.openFiche ?? win()?.openFiche)?.(artistId, opts);
+}
+
+// Pendant une fiche (fiche:open -> fiche:close), l'agent ne parle pas par-dessus.
+// Garde-fou : une fiche ouverte depuis plus d'une minute est considérée fermée.
+function ficheOpen(state, now) {
+  return Boolean(state?.ficheAt && now - state.ficheAt < 60000);
+}
+
+// Les coutures se résolvent à chaque appel : les vrais modules peuvent arriver après.
+function resolve(env, key) {
+  return env[key] ?? win()?.[key];
+}
+
+async function quietly(p) {
+  try {
+    return await p;
+  } catch (err) {
+    console.warn('[agent]', err);
+    return undefined;
+  }
+}
+
+async function getJson(fetchFn, url) {
+  const res = await fetchFn(url, { headers: { accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {}
+  return { ok: res.ok, status: res.status, body };
+}
+
+export async function run(result, env = {}) {
+  const state = env.state;
+  const now = env.now ?? (() => Date.now());
+  const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
+  const animate = env.animate ?? voyageAnimate;
+  const ui = env.ui ?? { error: voyageShowError };
+  // Une demande plus récente rend celle-ci périmée : on ne parle et n'agit plus.
+  const stale = env.stale ?? (() => false);
+  const say = (text) => (stale() || ficheOpen(state, now()) ? Promise.resolve() : quietly(resolve(env, 'voice')?.say?.(text)));
+  const select = env.select ?? ((sel) => state && (state.lastSelect = { ...sel, at: now() }));
+  const animEnv = {
+    ...env,
+    select,
+    get map() { return resolve(env, 'map'); },
+    get player() { return resolve(env, 'player'); },
+    get openFiche() { return resolve(env, 'openFiche'); },
+    get voice() { return resolve(env, 'voice'); },
+  };
+
+  const spoken = result.say ? say(result.say) : Promise.resolve();
+  const outputs = [];
+  for (const call of result.calls ?? []) {
+    if (stale()) break;
+    const { tool, args } = call;
+    if (tool === 'plan') {
+      let reply;
+      try {
+        reply = await getJson(fetchFn, planUrl(args));
+      } catch {
+        reply = { ok: false, body: null };
+      }
+      if (!reply.ok || !Array.isArray(reply.body?.tracks)) {
+        const msg = reply.body?.error === 'zone_inconnue'
+          ? `Je ne trouve pas « ${reply.body.query} » sur la carte. Essaie un genre, une ville ou un artiste.`
+          : 'Le planificateur ne répond pas, réessaie dans un instant.';
+        ui.error?.(msg, animEnv);
+        await spoken;
+        await say(msg);
+        outputs.push({ tool, ok: false, error: reply.body?.error ?? 'reseau' });
+        continue;
+      }
+      if (stale()) break;
+      const plan = reply.body;
+      if (state) state.lastPlan = { plan, args, at: now() };
+      await quietly(animate(plan, animEnv));
+      outputs.push({ tool, ok: true, plan });
+    } else if (tool === 'flyTo') {
+      await quietly(resolve(env, 'map')?.flyTo?.(args.artistId));
+      outputs.push({ tool, ok: true });
+    } else if (tool === 'fiche') {
+      await spoken;
+      if (stale()) break;
+      await quietly(openFiche(env, args.artistId, args.why));
+      outputs.push({ tool, ok: true });
+    } else if (tool === 'why') {
+      let why = '';
+      try {
+        const reply = await getJson(fetchFn, `/plan/api/why?id=${encodeURIComponent(args.trackId)}`);
+        why = reply.ok ? reply.body?.why ?? '' : '';
+      } catch {}
+      await spoken;
+      await say(why || "Je n'ai pas encore d'explication pour ce titre.");
+      outputs.push({ tool, ok: Boolean(why), why });
+    } else if (tool === 'hum') {
+      // Le fredonnement (lot #13) écoute cet événement pour ouvrir son micro.
+      win()?.dispatchEvent?.(new CustomEvent('agent:hum'));
+      outputs.push({ tool, ok: true });
+    } else {
+      outputs.push({ tool, ok: false, error: 'outil_inconnu' });
+    }
+  }
+  await spoken;
+  return outputs;
+}
+
+// ---------------------------------------------------------------------------
+// Branchement navigateur : contexte (dernière sélection, titre en cours, dernier plan).
+
+export const state = { lastSelect: null, lastPlan: null, current: null, ficheAt: 0 };
+
+let generation = 0;
+
+export function ask(text, env = {}) {
+  const mine = ++generation;
+  const stale = () => mine !== generation;
+  return understand(text, state, env).then(({ intent, say, source }) => {
+    const result = { ...handle({ text, intent, say }, state), source };
+    if (stale()) return { ...result, outputs: [] };
+    return run(result, { state, stale, ...env }).then((outputs) => ({ ...result, outputs }));
+  });
+}
+
+// Barre de voix du lot voix : voice.mount(zone, { onHeard }) avec heard = { text, words }.
+let voiceMounted = false;
+export function mountVoice(zone) {
+  const w = win();
+  const voice = w?.voice;
+  const target = zone ?? w?.document?.getElementById('voice');
+  if (voiceMounted || typeof voice?.mount !== 'function' || !target) return false;
+  voiceMounted = true;
+  voice.mount(target, { onHeard: (heard) => ask(heard?.text ?? '') });
+  return true;
+}
+
+// Écoute une phrase (voice.listen -> { text, words }) puis la traite.
+export async function listen(env = {}) {
+  const voice = env.voice ?? win()?.voice;
+  const heard = await voice?.listen?.();
+  const text = typeof heard === 'string' ? heard : heard?.text ?? '';
+  return text ? ask(text, env) : null;
+}
+
+const w = win();
+if (w && typeof w.addEventListener === 'function') {
+  w.addEventListener('fiche:open', () => { state.ficheAt = Date.now(); });
+  w.addEventListener('fiche:close', () => { state.ficheAt = 0; });
+  mountVoice();
+  w.document?.addEventListener?.('DOMContentLoaded', () => mountVoice());
+  w.addEventListener('voice:ready', () => mountVoice());
+  w.addEventListener('map:select', (ev) => {
+    if (ev?.detail) state.lastSelect = { ...ev.detail, at: Date.now() };
+  });
+  w.addEventListener('track:change', (ev) => {
+    if (ev?.detail) state.current = ev.detail;
+  });
+  w.agent = { handle, run, ask, parse, understand, state, mountVoice, listen };
+}

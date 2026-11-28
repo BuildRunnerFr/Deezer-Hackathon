@@ -1,0 +1,347 @@
+// Tests du lot « voix » (ticket #15) : aucun appel réseau réel, Gradium et Wikidata sont simulés.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer, request} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {mkdtemp, readdir, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createVoice, cacheKey, normalizeText, VOICES, LIMITS} from '../src/voice/voice.ts';
+import {createGradium, parseTranscript, fixHeard, tightenPauses, type Gradium} from '../src/voice/gradium.ts';
+import {createFiches, spokenBio, BIO_MAX, type Fiche} from '../src/fiche/fiche.ts';
+
+const WAV = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVEfmt '), Buffer.alloc(40)]);
+const ORIGIN = 'http://localhost:3000';
+
+type Reply = {status: number; headers: Record<string, any>; body: Buffer};
+async function serve(voice: ReturnType<typeof createVoice>, t: {after(fn: () => unknown): void}) {
+  const fallthrough: string[] = [];
+  const server = createServer((req, res) => {if (!voice.handleRequest(req, res)) {fallthrough.push(req.url || ''); res.statusCode = 418; res.end();}});
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = (server.address() as AddressInfo).port;
+  const call = (method: string, path: string, {body, headers = {}}: {body?: Buffer | string; headers?: Record<string, string>} = {}) =>
+    new Promise<Reply>((resolve, reject) => {
+      const req = request({host: '127.0.0.1', port, method, path, headers: {host: 'localhost:3000', ...headers}}, res => {
+        const chunks: Buffer[] = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve({status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks)}));
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+  const json = (path: string, data: unknown, headers: Record<string, string> = {}) =>
+    call('POST', path, {body: JSON.stringify(data), headers: {origin: ORIGIN, 'content-type': 'application/json', ...headers}});
+  return {call, json, fallthrough};
+}
+
+function fakeGradium() {
+  const calls = {tts: [] as [string, string][], asr: 0};
+  const gradium: Gradium = {
+    async tts(text, voiceId) {calls.tts.push([text, voiceId]); return WAV;},
+    async asr() {calls.asr++; return {text: 'bonjour Paris', words: [{text: 'bonjour', start: 0, stop: 0.4}, {text: 'Paris', start: 0.4, stop: 0.9}]};},
+  };
+  return {gradium, calls};
+}
+
+test('parseTranscript assemble les mots et leurs temps, et ignore le reste du flux', () => {
+  const body = [
+    '{"type":"ready","sample_rate":24000}',
+    '{"type":"step","vad":[]}',
+    '{"type":"text","text":"On","start_s":0.0}', '{"type":"end_text","stop_s":0.16}',
+    'pas du json',
+    '{"type":"text","text":"t\'a mis","start_s":0.16}', '{"type":"end_text","stop_s":0.48}',
+    '{"type":"end_of_stream"}',
+  ].join('\n');
+  assert.deepEqual(parseTranscript(body), {text: "On t'a mis", words: [{text: 'On', start: 0, stop: 0.16}, {text: "t'a mis", start: 0.16, stop: 0.48}]});
+  assert.deepEqual(parseTranscript(''), {text: '', words: []});
+});
+
+test('createGradium envoie la clé en en-tête, vers des adresses fixes, et refuse une réponse qui n\'est pas du son', async () => {
+  const seen: {url: string; init: any}[] = [];
+  const fetcher = (async (url: any, init: any) => {seen.push({url: String(url), init}); return String(url).includes('/tts') ? new Response(new Uint8Array(WAV)) : new Response('{"type":"text","text":"oui","start_s":0}\n{"type":"end_text","stop_s":0.2}\n');}) as typeof fetch;
+  const gradium = createGradium('cle-secrete', fetcher);
+  assert.equal((await gradium.tts('Salut', 'voix-1')).length, WAV.length);
+  assert.equal(seen[0].url, 'https://api.gradium.ai/api/speech/tts');
+  assert.equal(seen[0].init.headers['x-api-key'], 'cle-secrete');
+  assert.equal(seen[0].init.redirect, 'error');
+  assert.deepEqual(JSON.parse(seen[0].init.body), {text: 'Salut', voice_id: 'voix-1', output_format: 'wav', only_audio: true});
+  assert.equal((await gradium.asr(WAV)).text, 'oui');
+  assert.match(seen[1].url, /^https:\/\/api\.gradium\.ai\/api\/speech\/asr\?json_config=/);
+  assert.equal(JSON.parse(new URL(seen[1].url).searchParams.get('json_config')!).language, 'fr');
+  await assert.rejects(createGradium('k', (async () => new Response('<html>')) as typeof fetch).tts('a', 'v'), /tts_invalid_audio/);
+  await assert.rejects(createGradium('k', (async () => new Response('', {status: 401})) as typeof fetch).tts('a', 'v'), /tts_failed/);
+});
+
+test('say : une phrase déjà dite rejoue depuis le disque, sans rappeler Gradium ni exiger de clé', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const {gradium, calls} = fakeGradium();
+  const {json} = await serve(createVoice({gradium, cacheDir}), t);
+
+  const first = await json('/api/voice/say', {text: '  Quatorze titres,\n de Paris à Rio. '});
+  assert.equal(first.status, 200);
+  assert.equal(first.headers['content-type'], 'audio/wav');
+  assert.equal(first.headers['x-voice-cache'], 'miss');
+  assert.deepEqual(calls.tts, [['Quatorze titres, de Paris à Rio.', VOICES.clemence]]);
+  assert.deepEqual(await readdir(cacheDir), [cacheKey(VOICES.clemence, 'Quatorze titres, de Paris à Rio.') + '.wav']);
+
+  const second = await json('/api/voice/say', {text: 'Quatorze titres, de Paris à Rio.'});
+  assert.equal(second.headers['x-voice-cache'], 'hit');
+  assert.equal(calls.tts.length, 1);
+  assert.deepEqual(second.body, first.body);
+
+  // Une autre voix est une autre phrase en cache.
+  assert.equal((await json('/api/voice/say', {text: 'Quatorze titres, de Paris à Rio.', voice: 'baptiste'})).headers['x-voice-cache'], 'miss');
+  assert.equal(calls.tts[1][1], VOICES.baptiste);
+
+  // Sans clé (portable de démo hors ligne) : le cache répond, le reste dit clairement pourquoi il ne peut pas.
+  const offline = await serve(createVoice({cacheDir}), t);
+  assert.equal((await offline.json('/api/voice/say', {text: 'Quatorze titres, de Paris à Rio.'})).headers['x-voice-cache'], 'hit');
+  const miss = await offline.json('/api/voice/say', {text: 'Jamais dite.'});
+  assert.equal(miss.status, 503);
+  assert.deepEqual(JSON.parse(miss.body.toString()), {error: 'voice_not_configured'});
+});
+
+test('say et listen refusent les demandes mal formées ou venues d\'ailleurs', async t => {
+  const {gradium, calls} = fakeGradium();
+  const {call, json, fallthrough} = await serve(createVoice({gradium}), t);
+  const error = (r: Reply) => [r.status, JSON.parse(r.body.toString()).error];
+
+  assert.deepEqual(error(await json('/api/voice/say', {text: ''})), [400, 'invalid_text']);
+  assert.deepEqual(error(await json('/api/voice/say', {text: 'a'.repeat(LIMITS.textLength + 1)})), [400, 'invalid_text']);
+  assert.deepEqual(error(await json('/api/voice/say', {text: 'ok', voice: 'inconnue'})), [400, 'invalid_voice']);
+  assert.deepEqual(error(await json('/api/voice/say', {text: 'ok', voice: 'constructor'})), [400, 'invalid_voice']);
+  assert.deepEqual(error(await call('POST', '/api/voice/say', {body: '{', headers: {origin: ORIGIN, 'content-type': 'application/json'}})), [400, 'invalid_json']);
+  assert.deepEqual(error(await json('/api/voice/say', {text: 'ok'}, {origin: 'https://ailleurs.example'})), [403, 'forbidden']);
+  assert.deepEqual(error(await call('POST', '/api/voice/say', {body: '{"text":"ok"}', headers: {'content-type': 'application/json'}})), [403, 'forbidden']);
+  assert.deepEqual(error(await json('/api/voice/say', {text: 'ok'}, {host: '192.168.1.10:3000'})), [403, 'forbidden']);
+  assert.deepEqual(error(await call('POST', '/api/voice/say', {body: 'text=ok', headers: {origin: ORIGIN, 'content-type': 'text/plain'}})), [415, 'unsupported_content_type']);
+  assert.equal(calls.tts.length, 0);
+
+  const heard = await call('POST', '/api/voice/listen', {body: WAV, headers: {origin: ORIGIN, 'content-type': 'audio/wav'}});
+  assert.equal(heard.status, 200);
+  assert.equal(JSON.parse(heard.body.toString()).text, 'bonjour Paris');
+  assert.deepEqual(error(await call('POST', '/api/voice/listen', {body: Buffer.from('pas un wav, vraiment pas du tout, quarante-quatre octets'), headers: {origin: ORIGIN, 'content-type': 'audio/wav'}})), [400, 'invalid_audio']);
+  assert.deepEqual(error(await call('POST', '/api/voice/listen', {body: WAV, headers: {origin: ORIGIN, 'content-type': 'audio/webm'}})), [415, 'unsupported_content_type']);
+  assert.deepEqual(error(await call('POST', '/api/voice/listen', {body: WAV, headers: {'content-type': 'audio/wav'}})), [403, 'forbidden']);
+  assert.equal(calls.asr, 1);
+  assert.deepEqual(error(await call('PUT', '/api/voice/say')), [405, 'method_not_allowed']);
+
+  // Ce qui n'est pas au lot voix repart vers l'application.
+  assert.equal((await call('GET', '/api/session')).status, 418);
+  assert.equal((await call('GET', '/voicemail')).status, 418);
+  assert.deepEqual(fallthrough, ['/api/session', '/voicemail']);
+});
+
+test('une erreur de Gradium ne fuit pas dans la réponse', async t => {
+  const logs: string[] = [];
+  const gradium: Gradium = {async tts() {throw new Error('clé gsk_secret refusée');}, async asr() {throw new Error('boum');}};
+  const {json} = await serve(createVoice({gradium, log: m => logs.push(m)}), t);
+  const reply = await json('/api/voice/say', {text: 'ok'});
+  assert.equal(reply.status, 502);
+  assert.equal(reply.body.toString(), '{"error":"upstream_failed"}');
+  assert.equal(logs.length, 1);
+});
+
+test('status, pages et fiche par la route', async t => {
+  const fiche: Fiche = {artistId: '27', name: 'Daft Punk', country: 'France', bio20s: 'Daft Punk est un groupe français.', human: true, sources: ['https://www.wikidata.org/wiki/Q185828']};
+  const asked: string[] = [];
+  const {call} = await serve(createVoice({fiches: {async fiche(id) {asked.push(id); return id === '27' ? fiche : null;}}}), t);
+  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: false, brain: false, voice: 'clemence', voices: Object.keys(VOICES)});
+  assert.deepEqual(JSON.parse((await call('GET', '/api/fiche/27')).body.toString()), fiche);
+  const unknown = await call('GET', '/api/fiche/999');
+  assert.deepEqual([unknown.status, JSON.parse(unknown.body.toString())], [404, {error: 'not_verified'}]);
+  assert.equal((await call('GET', '/api/fiche/27%2F..%2Fsecret')).status, 404);
+  assert.equal((await call('GET', '/api/fiche/abc')).status, 404);
+  assert.deepEqual(asked, ['27', '999']);
+  const busy = await serve(createVoice({fiches: {async fiche() {throw new Error('upstream_busy');}}}), t);
+  const saturated = await busy.call('GET', '/api/fiche/27');
+  assert.deepEqual([saturated.status, JSON.parse(saturated.body.toString())], [503, {error: 'upstream_busy'}]);
+
+  const page = await call('GET', '/voice/');
+  assert.equal(page.status, 200);
+  assert.match(String(page.headers['content-type']), /text\/html/);
+  assert.match(String(page.headers['content-security-policy']), /script-src 'self'/);
+  assert.equal(page.headers['permissions-policy'], 'microphone=(self)');
+  assert.match((await call('GET', '/voice/voice.js')).body.toString(), /window\.voice = voice/);
+  assert.equal((await call('GET', '/voice/../src/app.ts')).status, 418); // normalisé hors de /voice/ : pas pour nous
+  assert.equal((await call('GET', '/voice/secret.txt')).status, 404);
+  assert.equal((await call('GET', '/voice')).status, 308);
+});
+
+test('spokenBio coupe à la phrase entière, sans parenthèses, sous la limite', () => {
+  assert.equal(spokenBio('Seu Jorge (prononcé [sew ˈʒɔʁʒi]), né le 8 juin 1970 [réf. nécessaire] , est un chanteur brésilien.'), 'Seu Jorge, né le 8 juin 1970, est un chanteur brésilien.');
+  const long = 'Première phrase assez longue pour compter. ' + 'Deuxième phrase qui remplit encore un peu la fiche. '.repeat(8);
+  const bio = spokenBio(long);
+  assert.ok(bio.length <= BIO_MAX && bio.length > 100, String(bio.length));
+  assert.ok(bio.endsWith('.'));
+  assert.ok(long.startsWith(bio));
+  const one = spokenBio('mot '.repeat(200));
+  assert.ok(one.length <= BIO_MAX && one.endsWith('…'));
+  assert.equal(spokenBio('  Court.  '), 'Court.');
+});
+
+test('createFiches : fiche préparée, puis Wikidata + Wikipédia FR, puis MusicBrainz, sinon refus', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'fiches-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const calls: string[] = [];
+  const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), {status, headers: {'Content-Type': 'application/json'}});
+  const fetcher = (async (input: any, init: any) => {
+    const url = new URL(String(input)); calls.push(url.host + url.pathname + url.search);
+    assert.ok(init.headers['User-Agent']);
+    const search = url.searchParams.get('srsearch') || '', ids = url.searchParams.get('ids');
+    if (url.host === 'www.wikidata.org' && search) return reply({query: {search: search.endsWith('=27') ? [{title: 'Q185828'}] : search.endsWith('=31') ? [{title: 'Q31'}] : []}});
+    if (ids === 'Q185828') return reply({entities: {Q185828: {labels: {fr: {value: 'Daft Punk'}}, sitelinks: {frwiki: {title: 'Daft Punk'}}, claims: {P495: [{mainsnak: {datavalue: {value: {id: 'Q142'}}}}]}}}});
+    if (ids === 'Q31') return reply({entities: {Q31: {labels: {fr: {value: 'Sans page'}}, sitelinks: {}, claims: {}}}});
+    if (ids === 'Q142') return reply({entities: {Q142: {labels: {fr: {value: 'France'}}}}});
+    if (url.host === 'fr.wikipedia.org') return reply({type: 'standard', extract: 'Daft Punk est un groupe français de musique électronique (French touch), originaire de Paris. Le duo est actif entre 1993 et 2021.'});
+    if (url.host === 'musicbrainz.org' && url.pathname === '/ws/2/url') return (url.searchParams.get('resource') || '').endsWith('/31') ? reply({relations: [{artist: {id: 'mb-31', name: 'Les Inconnus du Coin'}}]}) : reply({error: 'Not Found'}, 404);
+    if (url.host === 'musicbrainz.org') return reply({type: 'Group', area: {name: 'France'}, 'life-span': {begin: '2019-03'}, disambiguation: ''});
+    if (url.host === 'api.deezer.com') {
+      if (!url.pathname.startsWith('/artist/27') && !url.pathname.startsWith('/album/')) return reply({error: {type: 'DataException', code: 800}});
+      if (url.pathname === '/artist/27') return reply({id: 27, name: 'Daft Punk', nb_fan: 5246087});
+      if (url.pathname === '/artist/27/top') return reply({data: [{id: 3135553, title: 'One More Time'}, {id: 67238735, title: 'Get Lucky'}]});
+      if (url.pathname === '/artist/27/related') return reply({data: [{id: 1513, name: 'Justice'}]});
+      if (url.pathname === '/artist/27/albums') return reply({data: [{id: 1, record_type: 'album', fans: 9, release_date: '2001-03-07'}, {id: 2, record_type: 'album', fans: 5, release_date: '1997-01-20'}, {id: 3, record_type: 'single', fans: 99, release_date: '2013-04-19'}]});
+      if (url.pathname === '/album/1') return reply({genres: {data: [{name: 'Electro'}, {name: 'Dance'}]}});
+      if (url.pathname === '/album/2') return reply({genres: {data: [{name: 'Electro'}]}});
+    }
+    throw new Error('appel imprévu ' + url);
+  }) as typeof fetch;
+  const prepared: Record<string, Fiche> = {'7': {artistId: '7', name: 'Préparé', country: null, bio20s: 'Fiche relue.', human: true, sources: []}};
+  const {fiche} = createFiches({cacheDir, fetcher, prepared});
+
+  // Fiche préparée : aucune vérification en ligne (ni Wikidata ni MusicBrainz), seuls les faits Deezer sont tentés.
+  assert.equal((await fiche('7'))!.name, 'Préparé');
+  assert.ok(calls.length > 0 && calls.every(c => c.startsWith('api.deezer.com')), calls.join(' '));
+  assert.equal((await fiche('7'))!.facts, undefined, 'artiste inconnu du catalogue simulé : pas de faits');
+
+  assert.deepEqual(await fiche('27'), {
+    artistId: '27', name: 'Daft Punk', country: 'France', human: true,
+    bio20s: 'Daft Punk est un groupe français de musique électronique, originaire de Paris. Le duo est actif entre 1993 et 2021.',
+    sources: ['https://www.wikidata.org/wiki/Q185828', 'https://fr.wikipedia.org/wiki/Daft_Punk'],
+    facts: {fans: 5246087, genres: ['Electro', 'Dance'], topTracks: [{id: 3135553, title: 'One More Time'}, {id: 67238735, title: 'Get Lucky'}], related: [{id: 1513, name: 'Justice'}], firstRelease: '1997', lastRelease: '2013'},
+  });
+  const afterFirst = calls.length;
+  await fiche('27');
+  assert.equal(calls.length, afterFirst, 'déjà en mémoire');
+  assert.equal((await createFiches({cacheDir, fetcher: (async () => {throw new Error('hors ligne');}) as typeof fetch, prepared: {}}).fiche('27'))!.name, 'Daft Punk', 'relu depuis le disque, sans réseau');
+
+  // Sur Wikidata mais sans page Wikipédia FR : MusicBrainz confirme l'identité et fournit des faits.
+  const mb = await fiche('31');
+  assert.deepEqual([mb!.name, mb!.bio20s, mb!.sources], ['Les Inconnus du Coin', 'Les Inconnus du Coin est un groupe référencé en France, actif depuis 2019.', ['https://musicbrainz.org/artist/mb-31']]);
+
+  // Ni l'un ni l'autre : pas de fiche, et on s'en souvient.
+  assert.equal(await fiche('999'), null);
+  await assert.rejects(fiche('../etc'), /invalid_artist/);
+  // Source saturée : une erreur à réessayer, jamais un « non vérifiable » mis en cache.
+  let attempts = 0;
+  const busy = createFiches({cacheDir, retryMs: 5, fetcher: (async () => {attempts++; return new Response('trop de requêtes', {status: 429, headers: {'Retry-After': '7'}});}) as typeof fetch, prepared: {}});
+  await assert.rejects(busy.fiche('555'), /upstream_busy/);
+  assert.equal(attempts, 2, 'un seul nouvel essai après l\'attente');
+  // Saturée une fois puis disponible : la fiche sort au second essai.
+  let first = true;
+  const flaky = createFiches({retryMs: 5, prepared: {}, fetcher: (async (input: any, init: any) => {if (first) {first = false; return new Response('', {status: 429});} return fetcher(input, init);}) as typeof fetch});
+  assert.equal((await flaky.fiche('27'))!.name, 'Daft Punk');
+  assert.deepEqual((await readdir(cacheDir)).sort(), ['27.json', '31.json', '999.json']);
+});
+
+test('normalizeText rend la clé de cache stable', () => {
+  assert.equal(normalizeText(' a \n b\t c '), 'a b c');
+  assert.equal(cacheKey('v', 'a  b'), cacheKey('v', ' a b '));
+  assert.notEqual(cacheKey('v', 'a b'), cacheKey('w', 'a b'));
+});
+
+test('le chargeur de lots de l\'application monte la voix (src/voice/routes.ts)', async t => {
+  const {createApp} = await import('../src/app.ts');
+  const server = createServer(createApp({clientId: 'client'}));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = (server.address() as AddressInfo).port;
+  const get = (path: string, method = 'GET', headers: Record<string, string> = {}) => new Promise<Reply>((resolve, reject) => {
+    const req = request({host: '127.0.0.1', port, method, path, headers: {host: 'localhost:3000', ...headers}}, res => {
+      const chunks: Buffer[] = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve({status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks)}));
+    });
+    req.on('error', reject); req.end();
+  });
+  const status = await get('/api/voice/status');
+  assert.equal(status.status, 200);
+  assert.deepEqual(Object.keys(JSON.parse(status.body.toString())), ['configured', 'brain', 'voice', 'voices']);
+  assert.equal((await get('/voice/')).headers['permissions-policy'], 'microphone=(self)');
+  assert.equal((await get('/api/voice/say', 'POST', {'content-type': 'application/json'})).status, 403, 'sans origine : refusé');
+  assert.equal((await get('/api/session')).status, 200, 'les routes de base restent à l\'application');
+});
+
+test('les fichiers de la voix pour la réplique Deezer sont servis, et le module exporte setup et mount', async t => {
+  const {call} = await serve(createVoice({}), t);
+  const js = await call('GET', '/voice/socle.js');
+  assert.equal(js.status, 200);
+  assert.match(String(js.headers['content-type']), /javascript/);
+  assert.match(js.body.toString(), /export function setup\(/);
+  assert.match(js.body.toString(), /export function mount\(root, dz\)/);
+  assert.match(String((await call('GET', '/voice/socle.css')).headers['content-type']), /text\/css/);
+});
+
+test('les noms propres écorchés par la transcription sont remis d\'aplomb', () => {
+  assert.equal(fixHeard('je rejoins mes potes à San Paolo.'), 'je rejoins mes potes à São Paulo.');
+  assert.equal(fixHeard('direction sao paulo ou São Paulo'), 'direction São Paulo ou São Paulo');
+  assert.equal(fixHeard('je pars de Paris'), 'je pars de Paris');
+  assert.equal(parseTranscript('{"type":"text","text":"San","start_s":0}\n{"type":"end_text","stop_s":0.2}\n{"type":"text","text":"Paolo.","start_s":0.2}\n{"type":"end_text","stop_s":0.5}').text, 'São Paulo.');
+});
+
+test('une voix personnalisée du compte devient la voix par défaut, sous le nom « maison »', async t => {
+  const {gradium, calls} = fakeGradium();
+  const {call, json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
+  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: true, brain: false, voice: 'maison', voices: ['maison', ...Object.keys(VOICES)]});
+  await json('/api/voice/say', {text: 'Bonjour.'});
+  await json('/api/voice/say', {text: 'Bonjour.', voice: 'clemence'});
+  assert.deepEqual(calls.tts.map(c => c[1]), ['n6qqLsKXtw4XbktZ', VOICES.clemence]);
+  // Un identifiant farfelu est ignoré : on retombe sur la voix du catalogue.
+  const plain = await serve(createVoice({gradium, customVoiceId: '../etc/passwd'}), t);
+  assert.equal(JSON.parse((await plain.call('GET', '/api/voice/status')).body.toString()).voice, 'clemence');
+});
+
+function tone(rate: number, segments: [number, boolean][]): Buffer {
+  const total = segments.reduce((n, [seconds]) => n + Math.round(seconds * rate), 0);
+  const wav = Buffer.alloc(44 + total * 2);
+  wav.write('RIFF', 0, 'latin1'); wav.writeUInt32LE(0xffffffff, 4); wav.write('WAVEfmt ', 8, 'latin1');
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36, 'latin1'); wav.writeUInt32LE(0xffffffff, 40);
+  let i = 0;
+  for (const [seconds, loud] of segments) for (let k = 0; k < Math.round(seconds * rate); k++, i++) wav.writeInt16LE(loud ? Math.round(12000 * Math.sin(i / 8)) : 0, 44 + i * 2);
+  return wav;
+}
+const seconds = (wav: Buffer) => (wav.length - 44) / 2 / wav.readUInt32LE(24);
+
+test('tightenPauses ramène les longs silences entre phrases à la durée permise, sans toucher au reste', () => {
+  const rate = 8000;
+  const wav = tone(rate, [[0.5, false], [1, true], [0.9, false], [1, true], [0.2, false], [1, true], [0.6, false]]);
+  const out = tightenPauses(wav, 0.28);
+  // 0,9 s → 0,28 s ; le blanc de 0,2 s, le début et la fin ne bougent pas.
+  assert.ok(Math.abs(seconds(out) - (seconds(wav) - 0.62)) < 0.03, `${seconds(out)} s`);
+  assert.equal(out.readUInt32LE(40), out.length - 44, 'en-tête propre');
+  assert.equal(out.readUInt32LE(4), out.length - 8);
+  assert.equal(tightenPauses(out, 0.28).length, out.length, 'rien de plus à couper');
+  assert.equal(tightenPauses(Buffer.from('pas un wav'), 0.28).toString(), 'pas un wav');
+  assert.equal(tightenPauses(wav, 0), wav);
+});
+
+test('le rythme part vers Gradium, raccourcit les pauses et change la clé de cache', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-rythme-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const long = tone(8000, [[1, true], [1.2, false], [1, true]]);
+  const seen: unknown[][] = [];
+  const gradium: Gradium = {async tts(...args) {seen.push(args); return long;}, async asr() {return {text: '', words: []};}};
+  const paced = await serve(createVoice({gradium, cacheDir, pace: {paddingBonus: -1, maxPause: 0.28}}), t);
+  const reply = await paced.json('/api/voice/say', {text: 'Une phrase. Une autre.'});
+  assert.deepEqual(seen, [['Une phrase. Une autre.', VOICES.clemence, -1]]);
+  assert.ok(seconds(reply.body) < 2.4, `${seconds(reply.body)} s`);
+  // Sans rythme : autre fichier en cache, son d'origine, pas de troisième argument.
+  const plain = await serve(createVoice({gradium, cacheDir}), t);
+  const raw = await plain.json('/api/voice/say', {text: 'Une phrase. Une autre.'});
+  assert.equal(raw.headers['x-voice-cache'], 'miss');
+  assert.equal(raw.body.length, long.length);
+  assert.deepEqual(seen[1], ['Une phrase. Une autre.', VOICES.clemence]);
+  assert.equal((await readdir(cacheDir)).length, 2);
+});

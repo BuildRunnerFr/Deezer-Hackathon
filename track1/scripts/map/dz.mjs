@@ -76,5 +76,9 @@ export async function pool(items, n, fn) {
   return out;
 }
 
-export const readJson = (name) => JSON.parse(fs.readFileSync(path.join(DATA, name), 'utf8'));
+export const readJson = (name, fallback) => {
+  const file = path.join(DATA, name);
+  if (fallback !== undefined && !fs.existsSync(file)) return fallback;
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+};
 export const writeJson = (name, value) => fs.writeFileSync(path.join(DATA, name), JSON.stringify(value));

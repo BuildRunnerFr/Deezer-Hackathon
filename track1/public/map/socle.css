@@ -1,0 +1,10 @@
+/* La galaxie dans la réplique Deezer (#/galaxie) : toute la place entre la barre du haut et le lecteur du bas.
+   #lot-root est dans .view (marges 0 38px 48px var(--page-x)) et .lot-page (24px en haut) : on les annule. */
+#lot-root.map-socle {
+  position: relative;
+  height: calc(100vh - var(--topbar-h, 80px) - var(--player-h, 81px));
+  min-height: 320px;
+  margin: -24px -38px -48px calc(-1 * var(--page-x, 40px));
+  overflow: hidden;
+}
+.map-socle__box { position: absolute; inset: 0; }

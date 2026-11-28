@@ -1,0 +1,212 @@
+// Le « cerveau » : un modèle de langage (Gemini) lit la phrase dictée et choisit l'outil (lot « voix », ticket #15).
+// Il rend une intention au format de l'agent du lot trajet (public/agent/agent.js : parse → handle → run),
+// pour remplacer son `parse` simulé sans toucher au reste :
+//   { intent: 'plan', from, via, to, avoid, minutes? } | { intent: 'fiche' } | { intent: 'why' }
+//   | { intent: 'hum' } | { intent: 'question', artistId, artist, answer } | { intent: 'ouvrir', page } | { intent: 'inconnu' }
+// Une question libre sur un artiste est traitée ici de bout en bout : le modèle demande la fiche,
+// le serveur la lui donne (faits vérifiés), et il répond à partir de ces faits seulement.
+// La clé reste sur le serveur. Sans clé, ou si aucun modèle ne répond, l'appelant garde son `parse` local.
+import type {Fiche} from '../fiche/fiche.ts';
+
+const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
+/** Du plus rapide au plus capable : la voix ne doit pas attendre, et un modèle saturé (503) passe la main au suivant. */
+export const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+export const LIMITS = {textLength: 600, tastes: 40, tasteLength: 80, rounds: 3, sayLength: 700};
+
+export type Tastes = {artists?: string[]; genres?: string[]};
+export type Context = {current?: {title?: string; artist?: string; artistId?: number | string}};
+export type Intent =
+  | {intent: 'plan'; from: string | null; via: string[]; to: string | null; avoid: string[]; minutes?: number}
+  | {intent: 'fiche'}
+  | {intent: 'why'}
+  | {intent: 'hum'}
+  | {intent: 'ouvrir'; page: Page}
+  | {intent: 'question'; artistId: string | null; artist: string | null; answer: string}
+  | {intent: 'inconnu'};
+export const PAGES = ['galaxie', 'voyage', 'soiree', 'jeu', 'accueil'] as const;
+export type Page = (typeof PAGES)[number];
+export type Understanding = {intent: Intent; say: string; model: string};
+
+export type BrainOptions = {
+  apiKey: string;
+  models?: string[];
+  fetcher?: typeof fetch;
+  timeoutMs?: number;
+  /** Cherche un artiste par son nom et rend sa fiche (faits vérifiés), ou `null`. */
+  lookupArtist?: (name: string) => Promise<Fiche | null>;
+  /** Fiche d'un artiste par identifiant Deezer (l'artiste en cours d'écoute). */
+  ficheById?: (artistId: string) => Promise<Fiche | null>;
+  /** Table lieu → styles emblématiques (data/styles/styles-par-pays.json), ajoutée à la consigne quand elle existe. */
+  places?: Place[];
+  log?: (message: string, error?: unknown) => void;
+};
+
+export type Place = {city?: string; country?: string; styles?: {name?: string; confirmedBy?: string[]}[]};
+
+/** Une ligne par lieu, styles confirmés d'abord, quatre au plus : assez pour guider le modèle sans noyer la consigne. */
+export function placesGuide(places: Place[] = []): string {
+  const lines: string[] = [];
+  for (const place of places.slice(0, 80)) {
+    const label = [clean(place.city, 40), clean(place.country, 40)].filter(Boolean).join(', ');
+    const styles = (Array.isArray(place.styles) ? place.styles : [])
+      .filter(s => clean(s?.name, 40))
+      .sort((a, b) => Number((b.confirmedBy || []).some(c => c !== 'hypothèse')) - Number((a.confirmedBy || []).some(c => c !== 'hypothèse')))
+      .slice(0, 4).map(s => clean(s.name, 40));
+    if (label && styles.length) lines.push(`${label} : ${styles.join(', ')}`);
+  }
+  return lines.length ? `\n\nStyles emblématiques par lieu (table de l'équipe, à préférer à tes propres idées) :\n${lines.join('\n')}` : '';
+}
+
+const SYSTEM = `Tu es la voix d'une application d'écoute musicale Deezer : une galaxie d'artistes sur laquelle on voyage.
+L'utilisateur parle en français, sa phrase vient d'une transcription vocale (elle peut contenir des fautes).
+Choisis UN outil quand la demande s'y prête. Sinon réponds en une phrase.
+
+Règles :
+- "trajet" : dès qu'il veut une playlist, un voyage, aller d'un endroit ou d'un style à un autre. Traduis chaque LIEU en STYLE MUSICAL emblématique de ce lieu, en t'appuyant sur ses goûts quand ils sont donnés (ex. Paris + goûts rap → "rap parisien" ; Londres → "drill UK" ; Rio, São Paulo ou Brésil → "samba" ; Lagos → "afrobeats" ; Kingston → "reggae"). Garde un style ou un artiste tel quel s'il en nomme un. Vocabulaire que la carte connaît bien : rap parisien, rap français, drill UK, grime, samba, bossa nova, années 80, deep house. Ne mets jamais un nom de ville dans from, via ou to.
+- "fiche_courante" : il demande qui est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ("c'est qui ?").
+- "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question précise sur l'artiste en cours (son style, son pays, ses titres, à qui il ressemble). Tu recevras ses faits, puis tu répondras.
+- "pourquoi_ce_titre" : il demande pourquoi ce titre ou cet artiste est dans sa playlist (« pourquoi tu m'as mis ça ? »).
+- "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
+- "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
+- Ne confonds pas : "pourquoi_ce_titre" répond à POURQUOI un titre est là ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre"
+
+Quand tu réponds après "question_artiste" : deux phrases au plus, à dire à voix haute, uniquement à partir des faits reçus. Si les faits ne répondent pas à la question, dis-le simplement. N'invente jamais un fait, un chiffre ou une date.
+Ton : direct, chaleureux, tutoiement, sans emoji ni liste.`;
+
+const TOOLS = [{
+  functionDeclarations: [
+    {
+      name: 'trajet',
+      description: "Construit une playlist qui voyage d'un style musical à un autre en traversant la galaxie d'artistes.",
+      parameters: {
+        type: 'object',
+        properties: {
+          from: {type: 'string', description: 'Style musical ou artiste de départ (jamais une ville)'},
+          via: {type: 'array', items: {type: 'string'}, description: "Styles ou artistes d'escale, dans l'ordre"},
+          to: {type: 'string', description: "Style musical ou artiste d'arrivée (jamais une ville)"},
+          avoid: {type: 'array', items: {type: 'string'}, description: 'Styles ou artistes à éviter'},
+          minutes: {type: 'integer', description: 'Durée voulue en minutes, si elle est dite'},
+        },
+        required: ['from', 'to'],
+      },
+    },
+    {name: 'fiche_courante', description: "Lit la fiche de l'artiste en cours d'écoute ou sélectionné sur la carte.", parameters: {type: 'object', properties: {}}},
+    {
+      name: 'question_artiste',
+      description: "Récupère les faits vérifiés sur un artiste (bio, pays, genres, fans, titres phares, artistes proches) pour répondre à une question.",
+      parameters: {type: 'object', properties: {artiste: {type: 'string', description: "Nom de l'artiste, ou vide pour l'artiste en cours"}}},
+    },
+    {name: 'pourquoi_ce_titre', description: 'Explique pourquoi le titre en cours est dans la playlist.', parameters: {type: 'object', properties: {}}},
+    {name: 'ouvrir', description: "Ouvre une page de l'application, sans rien calculer.", parameters: {type: 'object', properties: {page: {type: 'string', enum: ['galaxie', 'voyage', 'soiree', 'jeu', 'accueil']}}, required: ['page']}},
+    {name: 'fredonner', description: "Lance la recherche d'un son en le fredonnant.", parameters: {type: 'object', properties: {}}},
+  ],
+}];
+
+const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const list = (value: unknown, max = 6) => (Array.isArray(value) ? value.map(v => clean(v, 80)).filter(Boolean).slice(0, max) : []);
+
+/** Ce qu'on dit au modèle des goûts et du contexte : court, borné, sans rien d'identifiant. */
+export function describe(text: string, tastes?: Tastes, context?: Context): string {
+  const lines = [`Phrase de l'utilisateur : « ${clean(text, LIMITS.textLength)} »`];
+  const artists = list(tastes?.artists, LIMITS.tastes), genres = list(tastes?.genres, 12);
+  if (artists.length) lines.push(`Ses artistes préférés : ${artists.join(', ')}.`);
+  if (genres.length) lines.push(`Ses styles préférés : ${genres.join(', ')}.`);
+  if (!artists.length && !genres.length) lines.push('Ses goûts ne sont pas connus : choisis les styles les plus emblématiques.');
+  const artist = clean(context?.current?.artist, 80), title = clean(context?.current?.title, 120);
+  if (artist) lines.push(`En cours d'écoute : ${title ? `« ${title} » de ` : ''}${artist}.`);
+  return lines.join('\n');
+}
+
+/** Les faits d'une fiche, tels qu'on les donne au modèle. */
+export function factsOf(fiche: Fiche): Record<string, unknown> {
+  return {
+    nom: fiche.name, pays: fiche.country, bio: fiche.bio20s,
+    fans: fiche.facts?.fans ?? null, genres: fiche.facts?.genres ?? [],
+    titres_phares: (fiche.facts?.topTracks ?? []).map(t => t.title),
+    artistes_proches: (fiche.facts?.related ?? []).map(a => a.name),
+    premiere_sortie: fiche.facts?.firstRelease ?? null, derniere_sortie: fiche.facts?.lastRelease ?? null,
+  };
+}
+
+export function createBrain(options: BrainOptions) {
+  const fetcher = options.fetcher || fetch;
+  const models = options.models?.length ? options.models : DEFAULT_MODELS;
+  const log = options.log || (() => {});
+  const system = SYSTEM + placesGuide(options.places);
+
+  /** Un tour de conversation avec le premier modèle qui répond. */
+  async function generate(contents: unknown[], from = 0): Promise<{content: any; model: string; index: number}> {
+    let last: unknown = new Error('no_model');
+    for (let i = from; i < models.length; i++) {
+      const model = models[i];
+      if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
+      try {
+        const response = await fetcher(`${API}${model}:generateContent`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
+          headers: {'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            systemInstruction: {parts: [{text: system}]}, contents, tools: TOOLS,
+            generationConfig: {temperature: 0.3, maxOutputTokens: 400},
+          }),
+        });
+        if (!response.ok) { last = new Error(`model_${response.status}`); continue; } // saturé, quota, modèle retiré : au suivant
+        const data: any = await response.json();
+        const content = data?.candidates?.[0]?.content;
+        if (!content || !Array.isArray(content.parts) || !content.parts.length) { last = new Error('model_empty'); continue; }
+        return {content, model, index: i};
+      } catch (error) { last = error; }
+    }
+    throw last;
+  }
+
+  async function understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
+    const text = clean(input.text, LIMITS.textLength);
+    if (!text) return {intent: {intent: 'inconnu'}, say: '', model: ''};
+    const contents: any[] = [{role: 'user', parts: [{text: describe(text, input.tastes, input.context)}]}];
+    let asked: {artistId: string | null; artist: string | null} | null = null;
+    let index = 0, model = '';
+
+    for (let round = 0; round < LIMITS.rounds; round++) {
+      const reply = await generate(contents, index);
+      index = reply.index; model = reply.model;
+      const call = reply.content.parts.find((p: any) => p?.functionCall)?.functionCall;
+      const said = clean(reply.content.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join(' '), LIMITS.sayLength);
+
+      if (!call) {
+        if (asked) return {intent: {intent: 'question', ...asked, answer: said}, say: said, model};
+        return {intent: {intent: 'inconnu'}, say: said, model};
+      }
+      const args = call.args && typeof call.args === 'object' ? call.args : {};
+      if (call.name === 'trajet') {
+        const minutes = Number(args.minutes);
+        return {
+          intent: {intent: 'plan', from: clean(args.from, 80) || null, via: list(args.via), to: clean(args.to, 80) || null, avoid: list(args.avoid), ...(Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? {minutes} : {})},
+          say: '', model,
+        };
+      }
+      if (call.name === 'fiche_courante') return {intent: {intent: 'fiche'}, say: '', model};
+      if (call.name === 'pourquoi_ce_titre') return {intent: {intent: 'why'}, say: '', model};
+      if (call.name === 'fredonner') return {intent: {intent: 'hum'}, say: '', model};
+      if (call.name === 'ouvrir') {
+        const page = (PAGES as readonly string[]).includes(args.page) ? (args.page as Page) : null;
+        return page ? {intent: {intent: 'ouvrir', page}, say: '', model} : {intent: {intent: 'inconnu'}, say: '', model};
+      }
+      if (call.name !== 'question_artiste' || asked) break; // outil inconnu, ou seconde demande de faits : on s'arrête là
+
+      // Le modèle demande des faits : on les lui donne, il rédige la réponse au tour suivant.
+      const name = clean(args.artiste, 80);
+      const currentId = input.context?.current?.artistId;
+      let fiche: Fiche | null = null;
+      try {
+        if (name && options.lookupArtist) fiche = await options.lookupArtist(name);
+        else if (currentId != null && options.ficheById) fiche = await options.ficheById(String(currentId));
+      } catch (error) { log('cerveau : fiche indisponible', error); }
+      asked = {artistId: fiche?.artistId ?? null, artist: fiche?.name ?? (name || null)};
+      contents.push(reply.content); // renvoyé tel quel : il porte la signature de réflexion du modèle
+      contents.push({role: 'user', parts: [{functionResponse: {name: 'question_artiste', response: fiche ? {trouve: true, faits: factsOf(fiche)} : {trouve: false, raison: "Aucune fiche vérifiable pour cet artiste : dis que tu ne peux pas le présenter, sans rien inventer."}}}]});
+    }
+    return {intent: {intent: 'inconnu'}, say: '', model};
+  }
+
+  return {understand};
+}
