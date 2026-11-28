@@ -412,3 +412,10 @@ test('biographie Deezer : réduite par le modèle, gardée comme fiche, refus si
   assert.equal((await plain.json('/api/fiche/abc/bio', {name: 'x', bio})).status, 404);
   assert.equal(kept.length, 2);
 });
+
+test('transcription : « cet article » redevient « cet artiste »', async () => {
+  const {fixHeard} = await import('../src/voice/gradium.ts');
+  assert.equal(fixHeard("C'est quoi cet article"), "c'est qui cet artiste");
+  assert.equal(fixHeard('Parle-moi de cet article'), 'Parle-moi de cet artiste');
+  assert.equal(fixHeard('Je pars de Paris'), 'Je pars de Paris');
+});

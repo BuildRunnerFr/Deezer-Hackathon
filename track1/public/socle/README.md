@@ -16,9 +16,9 @@ Références visuelles : les 13 captures du vrai Deezer connecté dans `brand/de
 
 | Page | Adresse | Entrée dans l'appli | Module chargé | Lot |
 |---|---|---|---|---|
-| Galaxie | `#/galaxie` | tuile violette « Galaxie » d'Explorer | `/map/socle.js` | carte #6 |
-| Voyage | `#/voyage` | (au choix du lot) | `/agent/socle.js` | trajet #11 |
-| Soirée | `#/soiree` | (au choix du lot) | `/room/socle.js` | collectif #7 |
+| Galaxie | `#/galaxie` | « Ma galaxie » dans la navigation de gauche (ouvre `#/galaxie?moi=1`, la galaxie personnelle du lot carte), tuile violette « Galaxie » d'Explorer, bouton « Voir sur la galaxie » d'une playlist créée | `/map/socle.js` | carte #6 |
+| Voyage | `#/voyage` | « Créer une playlist » > « Nouvelle playlist » (Bibliothèque > Playlists, ou le « + » de la section Playlists de la barre latérale) | `/agent/socle.js` | trajet #11 |
+| Soirée | `#/soiree` | « Créer une playlist » > « Playlist collaborative » | `/room/socle.js` | collectif #7 |
 | Pourquoi ce son ? | `#/jeu` | tuile de la page Blind Test | `/game/socle.js` | jeu #8 |
 | Tout autre lot | `#/lot/<dossier>` | lien ou entrée de menu | `/<dossier>/socle.js` | — |
 
@@ -114,6 +114,7 @@ dz.data   // getHome(), getPlaylist(id), getArtist(id), search(q), api(chemin), 
 dz.audio  // l'élément <audio> des extraits de 30 s ; son volume, sa coupure et `loop` valent aussi pour le SDK
 dz.agent  // le bouton agent (ci-dessus)
 dz.fx     // les petites animations (ci-dessous)
+dz.playlists  // les playlists créées dans la réplique (ci-dessous)
 ```
 
 `dz.queue`, `dz.addToQueue` et `dz.playNext` acceptent en plus `{ fx: element | true }` : les pochettes volent vers l'icône de la file (`dz.fx.queued`). Sans cette option, rien ne change pour les lots existants. Les entrées « Écouter juste après » et « Ajouter à la file d'attente » du menu « … » le font déjà.
@@ -148,6 +149,43 @@ dz.duck(true); /* … */ dz.duck(false);
 dz.play(track, null, null, { startMs: 61500 });
 ```
 
+## Les playlists créées : `dz.playlists`
+
+Le voyage (trajet) et la soirée (collectif) rendent une **vraie page playlist** de la réplique, rangée dans la barre latérale et dans Bibliothèque > Playlists (en tête de la grille). Module `js/playlists.js`, logique pure dans `js/playlist-store.js` (testée dans `tests/socle.test.ts`).
+
+```js
+const { id } = dz.playlists.create({
+  title: 'Paris → Rio',            // obligatoire en pratique (sinon « Nouvelle playlist »)
+  tracks: voyage.tracks,           // titres de la forme habituelle ; omis lors d'une mise à jour, les anciens restent
+  sub: 'De la Seine à Copacabana', // facultatif : ligne sous le titre de la page
+  cover: url,                      // facultatif : pochette imposée (sinon mosaïque des 4 premières pochettes)
+  kind: 'voyage',                  // 'voyage' | 'soiree' | autre chaîne ; défaut 'playlist'
+  collaborative: true,             // facultatif : pastille « Collaborative » et « avec Thiago, Inès et Sam »
+  members: ['Thiago', 'Inès', 'Sam'], // facultatif (ce trio par défaut si collaborative)
+});                                // → { id: 'local-1' }
+dz.playlists.open(id);             // va sur #/playlist/local-1
+dz.playlists.list();               // [{ id, title, sub, cover, kind, collaborative, members, tracks, created, updated }], la plus récente d'abord
+dz.playlists.get(id);              // une playlist ou null
+dz.playlists.remove(id);           // true si elle existait
+dz.playlists.on('create', (p) => {});   // aussi 'update' et 'remove' ; renvoie le désabonnement
+```
+
+- **Pas de doublon** : un `create` avec le même `kind` et le même titre (casse et espaces ignorés) met la playlist à jour, garde son id et émet `update`. Sans `kind`, la playlist rejoint celle du même titre, quel que soit son kind.
+- La playlist est gardée en mémoire et dans `localStorage` (clé `dz.playlists.v1`) : elle survit au rechargement. Si le stockage est interdit, elle vit jusqu'au rechargement.
+- La page `#/playlist/local-<n>` a le gabarit des playlists Deezer de la réplique : mosaïque, titre, « par toi » (ou les membres), nombre de titres et durée, Écouter, liste des titres avec le menu « … ». En plus, un lien « ‹ Playlists » vers `#/bibliotheque/playlists` et un bouton « Voir sur la galaxie ».
+- Les pages qui affichent une playlist locale (la page elle-même, Bibliothèque > Playlists) se redessinent à chaque `create`, `update` ou `remove`.
+
+### Couture avec le lot carte : `dz:playlist-on-map`
+
+« Voir sur la galaxie » ouvre `#/galaxie`, attend que `mount()` de `/map/socle.js` soit résolu, puis envoie sur `window` :
+
+```js
+new CustomEvent('dz:playlist-on-map', { detail: { id, title, tracks } })
+// id : 'local-<n>' ; tracks : les titres de la playlist ({ id, title, artist: { id, name }, album: { id, title, md5 }, duration, preview })
+```
+
+Si la galaxie est déjà ouverte, l'événement part tout de suite. Une carte qui s'abonne plus tard (données encore en chargement) relit le dernier envoi avec `dz.playlists.lastOnMap()` (le `detail`, ou `null`).
+
 ## Petites animations : `dz.fx`
 
 Pour que chaque résultat se ressente. Module `js/fx.js`, styles `fx.css` (aucun style en ligne), Web Animations API, `prefers-reduced-motion` respecté (les vols deviennent des fondus courts). Toutes les fonctions renvoient une promesse résolue quand l'animation est finie. Les titres ont la forme habituelle (`{ id, title, artist, album: { md5 } | coverUrl }`).
@@ -162,9 +200,12 @@ await dz.fx.reveal([t1, t2, t3], {
 });
 
 // Playlist créée : les pochettes tombent en cascade et se rangent en mosaïque, le bandeau « Playlist créée » monte,
-// puis la mosaïque rejoint la liste « Playlists » de la barre latérale (nouvelle entrée ; un clic la joue).
-dz.fx.playlistCreated({ title: 'Paris → Rio', tracks: voyage.tracks });            // trajet, étape 2
-dz.fx.playlistCreated({ title: 'Soirée creuset', tracks: commune, from: bouton });  // soirée, étape 4 ; cover: url facultatif
+// puis la mosaïque rejoint son entrée dans la liste « Playlists » de la barre latérale. Cette entrée est celle de
+// dz.playlists : la playlist `id`, sinon celle du même titre, sinon une nouvelle (créée comme par dz.playlists.create,
+// mêmes options kind, collaborative, members). Un clic sur l'entrée ouvre la page playlist.
+const { id } = dz.playlists.create({ title: 'Paris → Rio', tracks: voyage.tracks, kind: 'voyage' });
+dz.fx.playlistCreated({ id, title: 'Paris → Rio', tracks: voyage.tracks });       // trajet, étape 2
+dz.fx.playlistCreated({ title: 'Soirée creuset', tracks: commune, from: bouton, kind: 'soiree', collaborative: true }); // soirée, étape 4
 
 // Titres dans la file : les pochettes volent vers l'icône file d'attente du lecteur, qui réagit avec un « +N ».
 dz.fx.queued(tracks, carteOuLigne);    // ou dz.addToQueue(tracks, { fx: carteOuLigne })

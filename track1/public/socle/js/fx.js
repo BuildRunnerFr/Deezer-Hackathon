@@ -7,6 +7,7 @@
 import * as P from './player.js';
 import { bands, wire, level as meterLevel, live as meterLive } from './meter.js';
 import { showFound } from './found.js';
+import { linkForFx, ensureSidebarEntry, coversOf as playlistCovers } from './playlists.js';
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -216,17 +217,18 @@ export async function found(track, fromElement) {
 }
 
 // ---------------------------------------------------------------- Playlist créée
-let createdSeq = 0;
 /**
  * La playlist se forme : les pochettes tombent en cascade et se rangent en mosaïque au centre, le titre se pose,
- * le bandeau « Playlist créée » monte, puis la mosaïque rejoint la liste « Playlists » de la barre latérale,
- * où une nouvelle entrée s'ouvre. Un clic sur l'entrée joue la playlist (ou suit opts.href).
- * opts : { title, tracks, cover?, href?, sub?, from? }. Renvoie l'élément <li> ajouté.
+ * le bandeau « Playlist créée » monte, puis la mosaïque rejoint la liste « Playlists » de la barre latérale.
+ * L'entrée est celle de dz.playlists (js/playlists.js) : la playlist d'id `opts.id`, sinon celle du même titre,
+ * sinon une nouvelle (dz.playlists.create). Un clic sur l'entrée ouvre la page playlist.
+ * opts : { title, tracks, cover?, sub?, from?, id?, kind?, collaborative?, members?, action? }. Renvoie l'élément <li>.
+ * action : { label, onClick } remplace le bouton « Écouter » du bandeau (par exemple « Ouvrir » la page playlist).
  */
-export async function playlistCreated({ title = 'Nouvelle playlist', tracks = [], cover = '', href = '', sub = '', from = null } = {}) {
+export async function playlistCreated({ title = 'Nouvelle playlist', tracks = [], cover = '', sub = '', from = null, id: givenId, kind, collaborative, members, action } = {}) {
   const ts = list(tracks);
-  const covers = cover ? [cover] : [...new Set(ts.map((t) => coverOf(t, 250)).filter(Boolean))].slice(0, 4);
-  const id = `fx-${++createdSeq}`;
+  const id = linkForFx({ id: givenId, title, tracks: ts, cover, kind, collaborative, members });
+  const covers = playlistCovers({ cover, tracks: ts });
   const c = contentRect();
   const stage = el('div', 'fx-plc');
   const veil = el('div', 'fx-plc__veil');
@@ -264,8 +266,8 @@ export async function playlistCreated({ title = 'Nouvelle playlist', tracks = []
   burst(mosaic, { size: 1.3 });
 
   // 2. Le bandeau, et l'entrée qui s'ouvre dans la barre latérale.
-  const li = addSidebarEntry({ id, title, covers, href, tracks: ts });
-  banner('Playlist créée', { sub: `${title} · ${ts.length} titre${ts.length > 1 ? 's' : ''}`, cover: covers[0] || '', action: ts.length ? { label: 'Écouter', onClick: () => dzRef?.queue(ts, { play: true }) } : null });
+  const li = ensureSidebarEntry(id, { animate: true });
+  banner('Playlist créée', { sub: `${title} · ${ts.length} titre${ts.length > 1 ? 's' : ''}`, cover: covers[0] || '', action: action?.label && typeof action.onClick === 'function' ? { label: String(action.label), onClick: action.onClick } : ts.length ? { label: 'Écouter', onClick: () => dzRef?.queue(ts, { play: true }) } : null });
   await wait(R ? 600 : 1300);
 
   // 3. La mosaïque rejoint sa place dans la liste.
@@ -284,27 +286,6 @@ export async function playlistCreated({ title = 'Nouvelle playlist', tracks = []
     await mosaic.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.9)' }], { duration: 250, fill: 'forwards' }).finished.catch(() => {});
   }
   stage.remove();
-  return li;
-}
-
-function addSidebarEntry({ id, title, covers, href, tracks }) {
-  const ul = document.getElementById('side-playlists');
-  if (!ul) return null;
-  const li = el('li', 'fx-slot');
-  const a = el('a', 'side-pl__item'); a.href = href || '#'; a.dataset.pl = id;
-  const cov = el('span', `side-pl__cover fx-mosaic fx-mosaic--${covers.length >= 4 ? 4 : 1}`);
-  (covers.length >= 4 ? covers : covers.slice(0, 1)).forEach((src) => { const im = el('img'); im.src = src; im.alt = ''; cov.append(im); });
-  const text = el('span', 'side-pl__text');
-  text.append(el('span', 'side-pl__title ellipsis', title), el('span', 'side-pl__sub', 'par toi'));
-  a.append(cov, text); li.append(a);
-  if (!href) a.addEventListener('click', (e) => { e.preventDefault(); if (tracks.length && dzRef) { dzRef.queue(tracks, { play: true }); dzRef.openQueue(); } });
-  // L'entrée prend sa place juste sous « Coups de cœur », là où Deezer range les playlists récentes.
-  const first = ul.firstElementChild;
-  if (first) first.after(li); else ul.append(li);
-  if (!reduced()) {
-    const h = li.scrollHeight;
-    li.animate([{ height: '0px', opacity: 0 }, { height: `${h}px`, opacity: 1 }], { duration: 320, easing: EASE_OUT });
-  }
   return li;
 }
 

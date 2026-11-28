@@ -138,3 +138,39 @@ test('spreadWords répartit la durée au prorata des mots', () => {
   assert.equal(w[0].start, 0);
   assert.ok(Math.abs(w[2].stop - 3) < 1e-9);
 });
+
+// --- Trajet d'humeur : phrase réécrite pour l'agent du voyage, et indice d'humeur côté page ---
+test("la phrase réécrite d'un trajet d'humeur est comprise par l'analyse du lot trajet", async () => {
+  const { planSentence, speaksOfMood } = await import('../public/voice/voice.js');
+  const { parse } = await import('../public/agent/agent.js');
+  const sentence = planSentence({ from: 'Soul', to: 'Rap français', via: ['Funk'], avoid: ['Metal'], minutes: 45 });
+  assert.equal(sentence, 'Je pars de Soul, je finis en Rap français, en passant par Funk, sans Metal, pendant 45 minutes.');
+  const plan = parse(sentence);
+  assert.equal(plan.intent, 'plan');
+  assert.equal(plan.from, 'Soul'); assert.equal(plan.to, 'Rap français');
+  assert.deepEqual(plan.via, ['Funk']); assert.deepEqual(plan.avoid, ['Metal']); assert.equal(plan.minutes, 45);
+  for (const zone of ['Blues', 'Pause acoustique', 'Néo-classique', 'Années 80', 'R&B', 'Hip-Hop Old School', 'Funk brésilien', 'Soul & Funk']) {
+    const p = parse(planSentence({ from: zone, to: 'Dance' }));
+    assert.equal(p.from, zone, zone); assert.equal(p.to, 'Dance', zone);
+  }
+  assert.equal(planSentence({ from: null, to: 'Dance' }), '');
+  assert.ok(speaksOfMood("j'ai le moral à zéro, fais-moi une playlist sur ce sentiment"));
+  assert.ok(speaksOfMood('un truc pour courir ce soir'));
+  assert.ok(!speaksOfMood('Je pars de Paris, je finis à São Paulo, en passant par la drill UK'));
+});
+
+test("l'indice d'humeur de la page couvre chaque famille de la table du serveur", async () => {
+  const { speaksOfMood } = await import('../public/voice/voice.js');
+  const { MOODS } = await import('../src/voice/humeur.ts');
+  for (const mood of MOODS) for (const word of mood.words) assert.ok(speaksOfMood(`une playlist ${word}`), `${mood.key} : ${word}`);
+});
+
+test('« Proche de » s’élide devant une voyelle', async () => {
+  const { closeTo } = await import('../public/voice/voice.js');
+  assert.equal(closeTo('Arma Jackson'), 'Proche d’Arma Jackson');
+  assert.equal(closeTo('Élise Mélinand'), 'Proche d’Élise Mélinand');
+  assert.equal(closeTo('Yseult'), 'Proche d’Yseult');
+  assert.equal(closeTo('Damso'), 'Proche de Damso');
+  assert.equal(closeTo('Hamza'), 'Proche de Hamza');
+  assert.equal(closeTo('Youssoupha'), 'Proche de Youssoupha');
+});

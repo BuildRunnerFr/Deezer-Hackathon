@@ -107,6 +107,7 @@ async function shareTeamToken() {
 }
 // Préchauffage : un seul appel à la fois, réponse lue, doublons ignorés. Cinq appels lancés d'un coup et jamais lus
 // occupaient les connexions du navigateur (6 par hôte) : le POST du mélange restait en file (vitrine, 28 nov.).
+
 const warmQueue = [];
 const warmSeen = new Set();
 let warming = false;
@@ -199,7 +200,8 @@ export function mount(root, dz) {
   const rowsBox = h('div', {class: 'al-rows'});
   const summary = h('p', {class: 'al-summary'});
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
-  const panel = h('aside', {class: 'al-panel'}, reset, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), summary);
+  const saveBtn = h('button', {type: 'button', class: 'al-save', hidden: true}, 'Enregistrer la playlist');
+  const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), h('div', {class: 'al-panel__foot'}, saveBtn, reset), summary);
 
   stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
   page.append(panel);
@@ -805,7 +807,9 @@ export function mount(root, dz) {
   }
   function renderPanel(flash = false) {
     const items = state.result?.items || [];
-    panelSub.textContent = `Alchimie · ${items.length || SIZE} titres`;
+    // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
+    panelSub.textContent = items.length ? `Playlist collaborative · ${items.length} titre${items.length > 1 ? 's' : ''}` : 'Playlist collaborative';
+    renderSave(items);
     panelTitle.textContent = items.length ? 'Ton mélange' : panel.classList.contains('is-mixing') ? 'Le mélange se prépare…' : 'Le résultat apparaît ici';
     rowsBox.replaceChildren(...items.map((it, i) => {
       const on = it.track.id === currentId && dz.isPlaying();
@@ -823,6 +827,54 @@ export function mount(root, dz) {
     summary.textContent = items.length ? (state.result?.summary || '') : '';
     summary.dataset.kind = '';
   }
+
+  // ---- Enregistrer le mélange comme vraie playlist de la réplique (dz.playlists, couture du socle #10) ----
+  let saved = null; // {key, id} : le mélange déjà enregistré
+  let saving = false;
+  const mixKeyOf = (items) => items.map((it) => it.track.id).join(',');
+  function renderSave(items) {
+    saveBtn.hidden = !items.length;
+    const done = saved && saved.key === mixKeyOf(items);
+    saveBtn.textContent = saving ? 'Enregistrement…' : done ? (saved.id != null && dz.playlists?.open ? 'Ouvrir la playlist' : 'Playlist enregistrée') : 'Enregistrer la playlist';
+    saveBtn.disabled = saving || Boolean(done && (saved.id == null || !dz.playlists?.open));
+    saveBtn.classList.toggle('is-done', Boolean(done));
+  }
+  async function savePlaylist() {
+    const items = state.result?.items || [];
+    if (!items.length || saving) return;
+    const key = mixKeyOf(items);
+    if (saved?.key === key) { if (saved.id != null) dz.playlists?.open?.(saved.id); return; }
+    // Le socle lit la pochette dans album.md5 ou coverUrl (pas album.cover) : on lui donne les deux.
+    const tracks = items.map(({track: t}) => ({...t, coverUrl: t.album?.cover || '', album: {...t.album, md5: /\/images\/cover\/([0-9a-f]{32})\//.exec(t.album?.cover || '')?.[1] || ''}}));
+    const title = `Soirée : ${state.result.recipe || tracks.slice(0, 3).map((t) => t.artist?.name).join(' + ')}`;
+    // « avec Bia et Caio » : la page playlist dit déjà « par toi », le pote « Moi » n'est pas un membre de plus.
+    const members = state.friends.filter((f) => f.id !== 'moi').map((f) => f.name);
+    const cover = img(tracks[0]?.coverUrl);
+    saving = true; renderSave(items);
+    try {
+      const open = (id) => () => dz.playlists?.open?.(id);
+      if (dz.playlists?.create) {
+        // Une seule entrée et une seule animation : create range la playlist, playlistCreated la fait tomber et voler
+        // vers son entrée de la barre latérale (même id). On reste sur la soirée ; le bandeau propose « Ouvrir ».
+        const created = dz.playlists.create({title, tracks, sub: state.result.summary || '', kind: 'soiree', collaborative: true, members});
+        saved = {key, id: created?.id ?? null};
+        const action = saved.id != null && dz.playlists.open ? {label: 'Ouvrir', onClick: open(saved.id)} : undefined;
+        if (dz.fx?.playlistCreated) dz.fx.playlistCreated({id: saved.id, title, tracks, from: saveBtn, kind: 'soiree', collaborative: true, members, action}).catch?.(() => {});
+        else dz.fx?.banner?.('Playlist créée', {sub: title, cover, action});
+      } else if (dz.fx?.playlistCreated) { // repli sans la couture : l'animation de la réplique seule
+        dz.fx.playlistCreated({title, tracks, from: saveBtn, kind: 'soiree', collaborative: true, members});
+        saved = {key, id: null};
+      } else {
+        saved = {key, id: null};
+      }
+    } catch {
+      summary.textContent = 'La playlist n’a pas pu être enregistrée. Réessaie.';
+      summary.dataset.kind = 'error';
+    }
+    saving = false;
+    renderSave(state.result?.items || []);
+  }
+  saveBtn.addEventListener('click', savePlaylist);
 
   function renderAll(flash = false) {
     renderShelf();
@@ -887,7 +939,22 @@ export function mount(root, dz) {
     cancelAnimationFrame(fadeRaf);
     dz.audio.volume = baseVolume;
   }
-  cleanups.push(() => { if (preview) { preview = null; dz.pause(); } cancelAnimationFrame(fadeRaf); dz.audio.volume = baseVolume; });
+  // En quittant la soirée (« Ouvrir » la playlist, la galaxie…), la musique ne s'arrête jamais (recette du fil, 28 nov. :
+  // la fin de la démo se jouait muette). Ce qui joue continue et le mélange prend la suite ; si rien ne joue et que la
+  // playlist est enregistrée, elle démarre.
+  cleanups.push(() => {
+    cancelAnimationFrame(fadeRaf);
+    dz.audio.volume = baseVolume;
+    preview = null;
+    const tracks = dzTracks();
+    if (!tracks.length) return;
+    const current = dz.current();
+    if (current && dz.isPlaying()) {
+      if (!(queueOwned && tracks.some((t) => t.id === current.id))) dz.queue([current, ...tracks.filter((t) => t.id !== current.id)], {startIndex: 0});
+    } else if (saved) {
+      dz.queue(tracks, {play: true, startIndex: 0});
+    }
+  });
 
   // ---- La file d'attente du socle ----
   // Le mélange prépare la file sans lancer la lecture ; un clic sur une ligne la joue. Une fois un titre du mélange

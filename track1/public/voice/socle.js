@@ -3,8 +3,13 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice, trimWav, shortcut } from '/voice/voice.js';
+import { voice, trimWav, shortcut, planSentence, speaksOfMood, closeTo } from '/voice/voice.js';
 
+const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
+// Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
+// 13 s, trouvé à 0,97). L'arrêt automatique coupe à la première respiration : on redemande alors l'air, 11 s sans arrêt automatique.
+const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000;
+const wavSeconds = (wav) => Math.max(0, ((wav?.size || 0) - 44) / (24000 * 2));
 const DUCKED = 0.25; // volume de la musique pendant que la voix parle ou écoute
 const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste underground du trajet du pitch (étape 3)
 let ready = null;
@@ -30,7 +35,7 @@ function fichePanel() {
     name.textContent = fiche.name; bio.textContent = fiche.bio20s;
     why.textContent = reason || ''; why.hidden = !reason;
     const facts = fiche.facts || {};
-    chips.replaceChildren(...[...(facts.genres || []).slice(0, 2), facts.fans != null ? fans(facts.fans) : null, ...(facts.related || []).slice(0, 2).map((a) => `Proche de ${a.name}`)].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
+    chips.replaceChildren(...[...(facts.genres || []).slice(0, 2), facts.fans != null ? fans(facts.fans) : null, ...(facts.related || []).slice(0, 2).map((a) => closeTo(a.name))].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
     sources.replaceChildren(...fiche.sources.flatMap((url, i) => { const a = el('a', null, new URL(url).host.replace(/^www\./, '')); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; return i ? [' · ', a] : ['Sources : ', a]; }));
     panel.hidden = false; panel.dataset.open = fiche.artistId; panel.dataset.speaking = 'true';
   });
@@ -63,6 +68,24 @@ async function toVoyage(text, dz) {
   toast('La page du voyage ne répond pas. Redis ta phrase une fois dessus.');
 }
 
+/**
+ * Le lot humeur (#28) sait-il faire cette playlist sur ce poste ? Sa route n'existe que s'il est fusionné, et ne répond
+ * que si ses étiquettes ont été calculées (data/mood). On lui pose la vraie question, avec les artistes aimés, et on
+ * n'attend pas plus de 6 s : au-delà, ou s'il n'a pas au moins trois titres, c'est le voyage par zones qui part.
+ */
+export async function moodArcReady(text, tastes, fetcher = fetch, timeoutMs = 6000) {
+  try {
+    const seeds = (tastes?.artists || []).slice(0, 12);
+    const response = await fetcher('/api/mood/plan', {
+      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, ...(seeds.length ? { seeds } : {}) }), signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) return false;
+    const plan = await response.json();
+    return Array.isArray(plan?.tracks) && plan.tracks.length >= 3;
+  } catch { return false; }
+}
+
 // Pour une question libre : on montre la fiche sans la lire, c'est la réponse du modèle qui est dite.
 async function cestQuiPanelOnly(artistId) {
   try { const found = await voice.fiche(artistId); if (found) document.dispatchEvent(new CustomEvent('fiche:open', { detail: { fiche: found, why: null } })), document.dispatchEvent(new CustomEvent('fiche:close', { detail: { artistId: String(artistId) } })); } catch { /* la réponse parlée suffit */ }
@@ -75,7 +98,7 @@ async function cestQuiPanelOnly(artistId) {
 async function recognise(heard, dz) {
   const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
   const form = new FormData();
-  form.append('audio', await trimWav(heard.wav, heard.speechEnd), 'fredonnement.wav');
+  form.append('audio', heard.speechEnd ? await trimWav(heard.wav, heard.speechEnd) : heard.wav, 'fredonnement.wav');
   const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
   const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
   if (!response.ok) throw new Error('hum_failed');
@@ -91,7 +114,7 @@ const toTracks = (candidates, socleTrack, dz) => Promise.all(candidates.map(asyn
  * le lot fredonnement resserre la recherche (POST /api/hum/refine) et la fiche se met à jour.
  */
 async function refineByVoice(candidates, dz) {
-  const heard = await voice.listen({ autoStop: true, maxMs: 9000, onLevel: (v) => dz.agent.level(Math.min(1, v * 4)) });
+  const heard = await voice.listen({ autoStop: true, maxMs: 9000, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
   if (!heard.text) return void voice.say('Je n’ai rien entendu. Rappuie sur Préciser et dis-moi le style ou l’époque.').catch(() => {});
   const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
   const before = candidates.map((t) => t._hum || { trackId: String(t.id), title: t.title, artist: t.artist?.name || '', artistId: t.artist?.id != null ? String(t.artist.id) : undefined, confidence: Number(t.confidence) || 0, source: 'acr' });
@@ -114,13 +137,24 @@ async function refineByVoice(candidates, dz) {
 function wireAgent(dz) {
   let run = 0;
   const hum = async (heard) => {
+    const mine = run;
+    if (wavSeconds(heard.wav) - (heard.speechEnd || 0) < HUM_MIN_SECONDS) {
+      // Pas assez d'air dans la première prise (une phrase seule, ou un air coupé à la première respiration) :
+      // on l'enregistre à part, sans arrêt automatique. « J'ai fini » ou Entrée coupe plus tôt.
+      dz.agent.state('ecoute', 'Vas-y, fredonne une dizaine de secondes.');
+      const take = await voice.listen({ maxMs: HUM_TAKE_MS, transcribe: false, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
+      if (mine !== run) return;
+      heard = { text: heard.text, words: heard.words, wav: take.wav, speechEnd: 0, early: null };
+    }
     dz.agent.state('cherche', heard.text || '♪ …');
     // Le lot fredonnement peut prendre la main : s'il écoute `agent:hum` et appelle preventDefault(), on s'arrête là.
     const event = new CustomEvent('agent:hum', { cancelable: true, detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } });
     if (!window.dispatchEvent(event)) return;
-    const mine = run;
     try {
-      const found = await recognise(heard, dz);
+      // La recherche lancée pendant la transcription n'est gardée que pour un air sans phrase devant : sinon la voix
+      // parlée se mêle à l'air, et on cherche sur l'air seul, coupé à la fin du dernier mot.
+      const early = heard.speechEnd < 1 ? await (heard.early || Promise.resolve([])).catch(() => []) : [];
+      const found = early.length ? early : await recognise(heard, dz);
       if (mine !== run) return;
       if (!found.length) {
         const sorry = 'Je ne trouve pas. Aide-moi : c’était plutôt quel style ?';
@@ -141,27 +175,61 @@ function wireAgent(dz) {
     const still = () => mine === run;
     try {
       dz.agent.state('ecoute');
-      const heard = await voice.listen({ autoStop: true, maxMs: 14000, onLevel: (v) => dz.agent.level(Math.min(1, v * 4)) });
+      // Une prise longue est sans doute un air fredonné : on l'envoie à la reconnaissance pendant la transcription, au lieu
+      // d'attendre l'une puis l'autre (jusqu'à 13 s d'attente mesurées par Nicolas). Une phrase courte ne déclenche rien.
+      let early = null;
+      const onWav = (wav) => { if (wav.size > 44 + PARALLEL_HUM_SECONDS * 24000 * 2) early = recognise({ wav, speechEnd: 0 }, dz).catch(() => []); };
+      const heard = await voice.listen({ autoStop: true, maxMs: 14000, onWav, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
+      heard.early = early;
       if (!still()) return;
       if (!heard.text) return hum(heard); // rien de dit : c'est un air
       dz.agent.state('parle', heard.text);
-      if (location.hash.startsWith('#/voyage') && window.agentVoyage?.send) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
+      // Sur la page du voyage, une phrase sans humeur va droit à son agent : c'est rapide, et c'est le parcours de la démo.
+      // Une phrase d'humeur (« j'ai le moral à zéro ») passe d'abord par le modèle : la carte ne connaît que des styles.
+      const onVoyage = location.hash.startsWith('#/voyage') && Boolean(window.agentVoyage?.send);
+      if (onVoyage && !speaksOfMood(heard.text)) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
       const current = dz.current?.();
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
       // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
       const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
-      const intent = understood?.intent;
+      let intent = understood?.intent;
+      if (onVoyage && !(intent?.intent === 'plan' && intent.mood)) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
       if (!intent) { dz.agent.state('parle', 'Je n’ai pas pu réfléchir à ta phrase. Réessaie.'); return; }
       if (intent.intent === 'hum') return hum(heard);
       if (intent.intent === 'ouvrir') { dz.agent.close(); return dz.navigate(`#/${intent.page}`); }
-      if (intent.intent === 'plan') { dz.agent.close(); return toVoyage(heard.text, dz); }
+      if (intent.intent === 'plan') {
+        if (!intent.mood) { dz.agent.close(); return toVoyage(heard.text, dz); }
+        // Humeur. Trois issues, dans l'ordre : le lot humeur (#28) prend la main en écoutant `agent:mood`
+        // (preventDefault) ; sinon, si sa route répond sur ce poste, on ouvre sa page avec la phrase : il note chaque
+        // titre du triste au joyeux et du calme à l'énergique, c'est plus juste qu'un genre ; sinon le voyage reçoit la
+        // phrase réécrite avec les zones choisies par la table, que son analyse comprend à coup sûr.
+        const tastes = await voice.tastes().catch(() => null);
+        if (!still()) return;
+        const event = new CustomEvent('agent:mood', { cancelable: true, detail: { text: heard.text, plan: intent, tastes } });
+        if (!window.dispatchEvent(event)) { dz.agent.close(); return; }
+        dz.agent.state('cherche', heard.text);
+        const arc = await moodArcReady(heard.text, tastes);
+        if (!still()) return;
+        dz.agent.close();
+        if (arc) return dz.navigate(`#/lot/mood?q=${encodeURIComponent(heard.text)}`);
+        return toVoyage(planSentence(intent) || heard.text, dz);
+      }
       if (intent.intent === 'fiche') {
         dz.agent.close();
         return current?.artist?.id ? cestQui(current.artist.id) : voice.say('Lance un titre, puis redemande-moi qui c’est.');
       }
       if (intent.intent === 'why') { dz.agent.close(); return; } // lot trajet, par voice:intent
+      // Artiste connu du seul catalogue (ni Wikipédia ni MusicBrainz) : si Deezer publie sa biographie, on la récupère
+      // avec le compte connecté, le serveur la garde, et on repose la question pour une vraie réponse.
+      if (intent.intent === 'question' && intent.artistId && intent.verified === false) {
+        const bio = await voice.deezerBio(intent.artistId).catch(() => null);
+        if (!still()) return;
+        const again = bio ? await voice.understand(heard.text, { context }) : null;
+        if (!still()) return;
+        if (again?.intent?.intent === 'question' && again.intent.answer) intent = again.intent;
+      }
       const answer = intent.intent === 'question' ? intent.answer || 'Je ne sais pas.' : understood.say;
       if (intent.intent === 'question' && intent.artistId) cestQuiPanelOnly(intent.artistId);
       if (!answer) { dz.agent.close(); return; }

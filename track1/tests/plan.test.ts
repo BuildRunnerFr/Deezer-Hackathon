@@ -106,7 +106,7 @@ test('la vérification humaine lit Wikidata, se replie sur MusicBrainz et garde 
 });
 
 test('la route /plan/api/plan répond en JSON', async () => {
-  const routes = createPlanRoutes({graph: () => graph, verify: humans([8]), mapZone: null});
+  const routes = createPlanRoutes({graph: () => graph, verify: humans([8]), mapZone: null, own: null});
   const ok = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&via=drill%20UK&to=samba'));
   assert.equal(ok?.status, 200);
   const bad = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&to=polka'));
@@ -193,7 +193,7 @@ test('une zone inconnue est traduite par Claude local, apprise, puis le calcul r
   const cachePath = `${mkdtempSync(`${tmpdir()}/lieux-`)}/lieux.json`;
   const asked: string[] = [];
   const mapZone = createZoneMapper({graph: () => graph, cachePath, run: async (_p, q) => { asked.push(q); return q === 'Zanzibar' ? '« Bossa Nova ».' : 'rien du tout'; }});
-  const routes = createPlanRoutes({graph: () => graph, verify: humans([]), mapZone});
+  const routes = createPlanRoutes({graph: () => graph, verify: humans([]), mapZone, own: null});
   const ok = await routes('/plan/api/plan', new URL('http://x/plan/api/plan?from=Alpha&to=Zanzibar'));
   assert.equal(ok?.status, 200);
   const data = ok?.data as {stops: {label: string; zone?: string}[]};
@@ -209,4 +209,29 @@ test('les zones comprises par Claude se disent en minuscules, sigles gardés', a
   const {speakable} = await import('../src/plan/understand.ts');
   const r = speakable({intent: 'plan', from: 'Bossa Nova', via: ['Rap US'], to: 'Daft Punk', avoid: ['Jazz']}, graph);
   assert.deepEqual(r, {intent: 'plan', from: 'bossa nova', via: ['rap US'], to: 'Daft Punk', avoid: ['jazz']});
+});
+
+test("chaque artiste joue un titre dont il est l'artiste principal", async () => {
+  const {createOwnTrack} = await import('../src/plan/tracks.ts');
+  const {mkdtempSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/titres-`);
+  const urls: string[] = [];
+  // Le titre phare 20 de Bravo (id 2) est en réalité d'un autre artiste (99) ; son top donne un titre à lui, 21.
+  const fetchImpl = (async (url: string) => {
+    urls.push(url);
+    const body = url.endsWith('/track/20') ? {id: 20, title: 'Titre Bravo', artist: {id: 99, name: 'Autre'}}
+      : url.includes('/track/') ? {id: Number(url.split('/').pop()), title: 'x', artist: {id: Number(url.split('/').pop()) / 10, name: 'y'}}
+      : {data: [{id: 77, title: 'Featuring', artist: {id: 99}}, {id: 21, title: 'Vrai titre de Bravo', artist: {id: 2}}]};
+    return {ok: true, json: async () => body} as Response;
+  }) as typeof fetch;
+  const own = createOwnTrack({cachePath: `${dir}/a.json`, fetchImpl, lookup: (await import('../src/plan/tracks.ts')).createTrackLookup({cachePath: `${dir}/t.json`, fetchImpl})});
+  assert.deepEqual(await own(2, 20), {id: 21, title: 'Vrai titre de Bravo'});
+  assert.equal(await own(1, 10), null); // titre déjà bon : on le garde
+  const n = urls.length;
+  assert.deepEqual(await own(2, 20), {id: 21, title: 'Vrai titre de Bravo'});
+  assert.equal(urls.length, n); // gardé en cache
+  const result = await plan({from: 'Alpha', to: 'Charlie'}, {graph, verify: humans([]), own: async (artistId) => (artistId === 2 ? {id: 21, title: 'Vrai titre de Bravo'} : null)});
+  const bravo = result.tracks.find((t) => t.artist === 'Bravo');
+  assert.deepEqual([bravo?.id, bravo?.title], [21, 'Vrai titre de Bravo']);
 });

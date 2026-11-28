@@ -3,6 +3,7 @@
 //   await voice.say(texte, { voice?, onWord? })   la voix lit le texte ; la musique baisse pendant la phrase (player.duck)
 //   await voice.listen({ maxMs?, onLevel?, autoStop? })  écoute le micro jusqu'à voice.stop(), ou jusqu'au silence si autoStop
 //                                                  → { text, words: [{text, start, stop}], wav (Blob), speechEnd (s) }
+//                                                  onWav(wav) est appelé dès que l'enregistrement est prêt, avant la transcription
 //   voice.stop()                                   termine l'écoute en cours (ou coupe la phrase en cours)
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
 //   await voice.openFiche(artistId, { why? })      lit la fiche à voix haute et émet `fiche:open` / `fiche:close`
@@ -137,7 +138,7 @@ async function say(text, { voice, onWord } = {}) {
   return { cancelled };
 }
 
-async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000 } = {}) {
+async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
   stop();
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const recorder = new MediaRecorder(stream);
@@ -147,18 +148,22 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   const context = new AudioContext();
   const analyser = context.createAnalyser(); analyser.fftSize = 256;
   context.createMediaStreamSource(stream).connect(analyser);
-  const levels = new Uint8Array(analyser.frequencyBinCount);
+  const samples = new Float32Array(analyser.fftSize);
   let frame = 0;
   // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
   let peak = 0, heardAt = 0, quietSince = 0;
   const meter = () => {
-    analyser.getByteFrequencyData(levels);
-    const level = levels.reduce((a, b) => a + b, 0) / (levels.length * 255);
-    onLevel?.(level);
+    // Niveau = énergie du signal (RMS). Une moyenne du spectre sous-estime un son tenu : un air fredonné paraissait
+    // « silencieux » à côté de la parole, et l'écoute s'arrêtait avant la fin de l'air.
+    analyser.getFloatTimeDomainData(samples);
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    const level = Math.sqrt(sum / samples.length);
+    onLevel?.(Math.min(1, level * 2));
     if (autoStop && recorder.state === 'recording') {
       const now = performance.now();
       peak = Math.max(peak, level);
-      const loud = level > Math.max(0.02, peak * 0.25);
+      const loud = level > Math.max(0.008, peak * 0.15); // au-dessus du fond sonore, y compris pour un fredonnement doux
       if (loud) { heardAt ||= now; quietSince = 0; } else if (heardAt) quietSince ||= now;
       if (heardAt && quietSince && now - quietSince > silenceMs && now - heardAt > 1200) recorder.stop();
     }
@@ -175,6 +180,10 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     await stopped;
     setState('thinking');
     const wav = await toWav(new Blob(chunks, { type: recorder.mimeType }));
+    // L'enregistrement est prêt avant sa transcription : l'appelant peut lancer autre chose en parallèle (reconnaissance d'un air).
+    try { onWav?.(wav); } catch { /* l'appelant gère ses erreurs */ }
+    // Une prise faite pour un air n'a rien à transcrire : on rend le son seul, deux à trois secondes plus tôt.
+    if (!transcribe) return { text: '', words: [], wav, speechEnd: 0 };
     const heard = await (await post('/api/voice/listen', wav, { 'Content-Type': 'audio/wav' })).json();
     // L'enregistrement lui-même, et la fin du dernier mot : le lot fredonnement s'en sert pour ne garder que l'air.
     heard.wav = wav;
@@ -369,6 +378,30 @@ async function understand(text, { tastes: given, context } = {}) {
   } catch { return null; }
 }
 
+/** « Proche de Damso », « Proche d'Arma Jackson » : élision devant une voyelle (pas devant un h, ni un y suivi d'une voyelle). */
+export function closeTo(name) {
+  const plain = String(name || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const elide = /^[aeiou]/.test(plain) || /^y[^aeiou]/.test(plain);
+  return `Proche ${elide ? 'd’' : 'de '}${String(name || '').trim()}`;
+}
+
+/** La phrase que l'agent du voyage (lot trajet) comprend à coup sûr, pour un trajet déjà traduit en zones de la carte. */
+export function planSentence(intent) {
+  if (!intent?.from || !intent?.to) return '';
+  let sentence = `Je pars de ${intent.from}, je finis en ${intent.to}`;
+  if (intent.via?.length) sentence += `, en passant par ${intent.via.join(' et ')}`;
+  if (intent.avoid?.length) sentence += `, sans ${intent.avoid.join(' ni ')}`;
+  if (intent.minutes) sentence += `, pendant ${intent.minutes} minutes`;
+  return `${sentence}.`;
+}
+
+// Indice rapide, côté page : la phrase parle-t-elle d'une humeur, d'une activité ou d'un moment ? La table complète est
+// sur le serveur (src/voice/humeur.ts) ; ici on décide seulement si la phrase doit passer par le modèle avant le voyage.
+const MOOD_HINT = /\b(?:trist|bad|deprim|moral|cafard|coup de mou|melancol|chagrin|pleur|sombre|spleen|rupture|seul|solitude|calm|tranquil|deten|relax|chill|pose|apais|dou[xc]|zen|repos|souffler|serein|concentr|travail|boss|revis|etudi|focus|lire|lecture|coder|bureau|toni|energ|peche|patate|motiv|boost|dynami|sport|cour|footing|running|muscu|entrainement|seance|reveil|puissant|intense|punchy|peps|nerveu|boug|fete|soiree|teuf|dans|ambian|apero|festi|club|boite|joyeu|joie|heureu|content|humeur|sourire|soleil|feel good|positi|leger|gai|mieux|amour|romant|romance|calin|sensuel|tendre|crush|rencard|colere|enerv|rage|furieu|defoul|venere|nerfs|agressif|hargne|nostalg|souvenir|enfance|jeunesse|vieux sons|ancienne|old school|retro|matin|dejeuner|cafe|lever|soir|fin de journee|coucher de soleil|diner|apres le|nuit|tard|minuit|insomnie|nocturne|dormir|sommeil|dodo|sieste|berceuse|voiture|conduire|road ?trip|rouler|autoroute|coeur brise|ensoleille|endormir|sentiment|emotion|ambiance)/;
+export function speaksOfMood(text) {
+  return MOOD_HINT.test(String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9&]+/g, ' '));
+}
+
 /**
  * Raccourci sans modèle pour les phrases sans ambiguïté : « c'est qui ? » pendant un titre, et la phrase d'ouverture du
  * fredonnement. Tout le reste (nom d'artiste, voyage, question précise) passe par le modèle. Rend null si la phrase ne colle pas.
@@ -435,5 +468,5 @@ function mount(zone, { onHeard, keyboard = true } = {}) {
   return { transcript, bar, showSaid(text) { const words = text.split(/\s+/).filter(Boolean); return (index) => show(words, index); } };
 }
 
-export const voice = { say, listen, stop, fiche, openFiche, prepare, understand, tastes, mount, get state() { return state; } };
+export const voice = { say, listen, stop, fiche, openFiche, prepare, understand, tastes, mount, deezerBio: ficheFromDeezer, get state() { return state; } };
 window.voice = voice;
