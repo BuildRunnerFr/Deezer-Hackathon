@@ -1,63 +1,63 @@
-// Contenu de la partie locale : les joueurs, la banque de consignes et le jeu préparé des potes simulés.
+// Contenu de la partie, aligné sur le fil rouge du pitch (kickoff/pitch-fil-rouge.md) : le soir de l'arrivée à São Paulo,
+// le présentateur et trois potes simulés jouent à « dans quel cadre as-tu découvert ce son ? ». Des souvenirs, pas des statistiques.
 // Les titres sont de vrais titres Deezer (identifiant, pochette et durée lus sur api.deezer.com).
 
 const T = {
-  commeDesEnfants: { id: 65802574, title: 'Comme des enfants', artist: 'Coeur de pirate', cover: 'https://cdn-images.dzcdn.net/images/cover/f67afb057250e7ea046349859c852d8b/250x250-000000-80-0-0.jpg', duration: 171 },
-  laBoheme: { id: 3413187, title: 'La bohème', artist: 'Charles Aznavour', cover: 'https://cdn-images.dzcdn.net/images/cover/4a745ed02e6678ab0e1f85ad45f3d701/250x250-000000-80-0-0.jpg', duration: 243 },
-  barbieGirl: { id: 1115044, title: 'Barbie Girl', artist: 'Aqua', cover: 'https://cdn-images.dzcdn.net/images/cover/89c2dae2b498dc9ca9151324d02eca2d/250x250-000000-80-0-0.jpg', duration: 196 },
-  alorsOnDanse: { id: 6297555, title: 'Alors on danse', artist: 'Stromae', cover: 'https://cdn-images.dzcdn.net/images/cover/43bd78a4753df33da9efc2207c4286ee/250x250-000000-80-0-0.jpg', duration: 208 },
-  oneMoreTime: { id: 3135553, title: 'One More Time', artist: 'Daft Punk', cover: 'https://cdn-images.dzcdn.net/images/cover/5718f7c81c27e0b2417e2a4c45224f8a/250x250-000000-80-0-0.jpg', duration: 320 },
-  toutOublier: { id: 546875592, title: 'Tout oublier', artist: 'Angèle', cover: 'https://cdn-images.dzcdn.net/images/cover/4a2360324af313f73b56fd1f7faaac88/250x250-000000-80-0-0.jpg', duration: 202 },
-  auDD: { id: 653159322, title: 'Au DD', artist: 'PNL', cover: 'https://cdn-images.dzcdn.net/images/cover/ff5caf314549e1cff1960c5b2acfd384/250x250-000000-80-0-0.jpg', duration: 247 },
-  laLune: { id: 1055213072, title: "J'ai demandé à la lune", artist: 'Indochine', cover: 'https://cdn-images.dzcdn.net/images/cover/0698515f48f3f4c93ea4c9dc080b9e17/250x250-000000-80-0-0.jpg', duration: 212 },
-  laTerreEstRonde: { id: 13789085, title: 'La terre est ronde', artist: 'Orelsan', cover: 'https://cdn-images.dzcdn.net/images/cover/df92a3f9eece374346452bea687278f1/250x250-000000-80-0-0.jpg', duration: 217 },
+  menina: { id: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP', cover: 'https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/250x250-000000-80-0-0.jpg', duration: 150 },
+  masQueNada: { id: 4703131, title: 'Mas, Que Nada!', artist: 'Jorge Ben Jor', cover: 'https://cdn-images.dzcdn.net/images/cover/40da228e884a8d716f46225f049da2e1/250x250-000000-80-0-0.jpg', duration: 179 },
   djadja: { id: 576851222, title: 'Djadja', artist: 'Aya Nakamura', cover: 'https://cdn-images.dzcdn.net/images/cover/41fc3e7a3430f3a5e1c1780b57c3147f/250x250-000000-80-0-0.jpg', duration: 171 },
+  doja: { id: 1824910267, title: 'Doja', artist: 'Central Cee', cover: 'https://cdn-images.dzcdn.net/images/cover/1360ff342ec9c0a7b8f66d5d02b3d1ec/250x250-000000-80-0-0.jpg', duration: 97 },
+  alorsOnDanse: { id: 6297555, title: 'Alors on danse', artist: 'Stromae', cover: 'https://cdn-images.dzcdn.net/images/cover/43bd78a4753df33da9efc2207c4286ee/250x250-000000-80-0-0.jpg', duration: 208 },
+  tajMahal: { id: 6951800, title: 'Taj Mahal', artist: 'Jorge Ben Jor', cover: 'https://cdn-images.dzcdn.net/images/cover/1a40b97d9202678dac5439d583f717a2/250x250-000000-80-0-0.jpg', duration: 186 },
+  sprinter: { id: 3553677361, title: 'Sprinter', artist: 'Dave', cover: 'https://cdn-images.dzcdn.net/images/cover/d8cd79f825f1a87ec86443c934556df7/250x250-000000-80-0-0.jpg', duration: 229 },
+  toutVaBien: { id: 414838132, title: 'Tout va bien', artist: 'Orelsan', cover: 'https://cdn-images.dzcdn.net/images/cover/a73297e3ab7ccacfba29d7b958a28fe6/250x250-000000-80-0-0.jpg', duration: 148 },
 };
 
-/** Les titres que le joueur réel peut choisir (filtrés par la recherche de l'écran). */
-export const PICKABLE = [T.alorsOnDanse, T.oneMoreTime, T.toutOublier, T.auDD, T.laLune, T.laTerreEstRonde, T.djadja, T.commeDesEnfants, T.laBoheme, T.barbieGirl];
+/** Les sons que le présentateur peut ajouter : ceux du voyage, « Menina de Vermelho » (le son fredonné à l'étape 1) en tête. */
+export const PICKABLE = [T.menina, T.doja, T.masQueNada, T.djadja, T.sprinter, T.tajMahal, T.alorsOnDanse, T.toutVaBien];
 
-/** L'ordre compte : à temps de parole égal, le premier de la liste prend la main. */
+/** L'ordre compte : à temps de parole égal, le premier de la liste prend la main. Le présentateur ouvre la partie. */
 export const PLAYERS = [
-  { id: 'ines', name: 'Inès', color: 'var(--dz-purple)', bot: true },
   { id: 'me', name: 'Nico', color: 'var(--dz-acid)', bot: false },
-  { id: 'lea', name: 'Léa', color: 'var(--dz-orange)', bot: true },
+  { id: 'thiago', name: 'Thiago', color: 'var(--dz-orange)', bot: true },
+  { id: 'ines', name: 'Inès', color: 'var(--dz-purple)', bot: true },
   { id: 'sam', name: 'Sam', color: 'var(--dz-teal)', bot: true },
 ];
 
 /**
- * La banque de consignes. Pour chacune : trois raisons à deviner, ce que joue un pote simulé s'il a la main
- * (titre, vraie raison, note dite) et ce que devinent les potes simulés.
+ * La banque de consignes, dans l'ordre des tours. Pour chacune : la question, trois cadres à deviner, ce que joue
+ * un pote simulé s'il a la main (son, vrai cadre, souvenir dit) et ce que devinent les potes simulés.
+ * Au premier tour, c'est le présentateur qui répond : `bot` ne sert qu'en secours.
  */
 export const PROMPTS = [
   {
-    text: "Un titre de l'été de tes seize ans",
-    choices: ['Un premier amour', 'Un voyage', 'Une bande de potes'],
-    bot: { track: T.commeDesEnfants, answer: 0, note: "Mon premier slow, au camping, avec un garçon qui s'appelait Hugo." },
-    guesses: { ines: 2, lea: 0, sam: 1 },
+    text: 'Dans quel cadre as-tu découvert ce son ?',
+    choices: ['Une vidéo envoyée par un pote', 'Une soirée à Paris', 'Le générique d’une série'],
+    bot: { track: T.menina, answer: 0, note: 'Thiago me l’a envoyée en vidéo depuis São Paulo. Impossible de la sortir de ma tête.' },
+    guesses: { thiago: 0, ines: 1, sam: 0 },
   },
   {
-    text: "Un titre de l'année de ton bac",
-    choices: ['Les révisions', 'La fête des résultats', 'Un premier amour'],
-    bot: { track: T.alorsOnDanse, answer: 1, note: 'On l\'a mise dix fois de suite le soir des résultats, sur le parking du lycée.' },
-    guesses: { ines: 1, lea: 0, sam: 1 },
+    text: 'Où l’écoutes-tu le plus ?',
+    choices: ['Au bar du coin, le dimanche', 'En voiture, sur la route de la plage', 'Au carnaval'],
+    bot: { track: T.masQueNada, answer: 0, note: 'Au bar en bas de chez moi. Tous les dimanches, quelqu’un finit par la chanter.' },
+    guesses: { me: 2, ines: 2, sam: 0 },
   },
   {
-    text: 'Un titre qui te rappelle une personne',
-    choices: ['Une grand-mère', 'Un ex', 'Un prof de musique'],
-    bot: { track: T.laBoheme, answer: 0, note: 'Ma grand-mère la chantait en faisant la vaisselle. Elle ratait toujours la dernière note.' },
-    guesses: { ines: 1, lea: 2, sam: 0 },
+    text: 'Où étais-tu la première fois que tu l’as entendu ?',
+    choices: ['Au mariage de ma cousine', 'Dans un taxi', 'Au lycée'],
+    bot: { track: T.djadja, answer: 0, note: 'Au mariage de ma cousine. Toute la salle s’est levée d’un coup.' },
+    guesses: { me: 2, thiago: 1, sam: 0 },
   },
   {
-    text: "Un titre que tu n'oses jamais mettre en soirée",
-    choices: ['Un plaisir coupable', "Un souvenir d'enfance", 'Un pari perdu'],
-    bot: { track: T.barbieGirl, answer: 1, note: 'Je la connais par cœur depuis mes neuf ans. Je la chante encore sous la douche.' },
-    guesses: { ines: 0, lea: 1, sam: 0 },
+    text: 'Qui te l’a fait découvrir ?',
+    choices: ['Mon petit frère', 'Un pote de Londres', 'Un DJ en soirée'],
+    bot: { track: T.doja, answer: 0, note: 'Mon petit frère la passait en boucle dans sa chambre. J’ai fini par la connaître par cœur.' },
+    guesses: { me: 1, thiago: 0, ines: 2 },
   },
   {
-    text: 'Un titre pour un long trajet en voiture',
-    choices: ['Les vacances en famille', 'Un road trip entre potes', 'Le permis'],
-    bot: { track: T.oneMoreTime, answer: 1, note: 'Barcelone en voiture à quatre, la clim en panne, et ce titre en boucle.' },
-    guesses: { ines: 1, lea: 1, sam: 0 },
+    text: 'À quel moment de ta vie est-il arrivé ?',
+    choices: ['L’année du bac', 'Mon premier job', 'Un été à l’étranger'],
+    bot: { track: T.alorsOnDanse, answer: 0, note: 'L’année du bac. On la chantait dans le bus du lycée, tous les matins.' },
+    guesses: { me: 0, thiago: 2, ines: 0, sam: 1 },
   },
 ];

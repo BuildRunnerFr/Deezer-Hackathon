@@ -1,4 +1,4 @@
-// Lot jeu (#8) : joue l'étape 5 de bout en bout dans Chromium headless (micro simulé), captures comprises.
+// Lot jeu (#8) : joue l'étape 5 (« Dans quel cadre ? ») de bout en bout dans Chromium headless (micro simulé), captures comprises.
 // Usage (depuis track1/) : node tests/game.e2e.mjs [dossier-des-captures]     (hors de npm test : il faut Chromium)
 //                         node tests/game.e2e.mjs --serve                     (laisse l'aperçu ouvert sur le port 3101)
 // Le serveur est la vraie application (createApp) : /game/ passe par le chargeur des lots, /brand/ par sa route statique.
@@ -36,49 +36,47 @@ try {
   await shot('1-accueil');
   await page.click('#start');
 
-  // Tour 1 : Inès (simulée) choisit, on devine.
-  await page.waitForSelector('.choice:not([disabled])', T);
-  await shot('2-devinette');
-  await page.click('.choice[data-choice="0"]');
-  await page.waitForSelector('[data-testid="result"]', T);
-  assert.match(await page.textContent('[data-testid="result"]'), /Nico/);
-  assert.equal(await page.locator('[data-testid="playlist"] .added').count(), 1);
-  await shot('3-revelation');
-  await page.click('#next');
-
-  // Tour 2 : à nous de choisir, les potes devinent, on répond à la voix.
-  await page.waitForSelector('#search', T);
-  await page.fill('#search', 'stromae');
-  assert.equal(await page.locator('.pick').count(), 1);
-  await shot('4-choix');
-  await page.click('.pick');
+  // Tour 1 : le présentateur ajoute « Menina de Vermelho », le son part, les potes simulés devinent.
+  await page.waitForSelector('.pick', T);
+  await page.waitForFunction(() => [...document.querySelectorAll('.pick img')].every(i => i.complete && i.naturalWidth > 0), null, T);
+  await shot('2-choix');
+  await page.click('.pick[data-track="3045191821"]');
+  await page.waitForSelector('#now:not([hidden])', T);
+  await page.waitForFunction(() => document.querySelectorAll('.dz-beat i').length > 0);
   await page.waitForSelector('.answer', T);
-  await page.click('.choice[data-choice="1"]');
-  const mic = page.locator('#mic');
-  await mic.hover();
+  assert.equal(await page.locator('.warn').count(), 0, 'l’extrait de Menina de Vermelho joue (pas d’avertissement)');
+  await page.click('.tile[data-choice="0"]');
+  await shot('3-reponse');
+  await page.locator('#mic').hover();
   await page.mouse.down();
   await page.waitForSelector('.mic.is-rec', T);
-  await shot('5-note-vocale');
   await page.waitForTimeout(1500);
   await page.mouse.up();
   await page.waitForSelector('[data-testid="result"]', T);
-  const tag = await page.textContent('[data-testid="playlist"] li:nth-child(2) .tag');
-  assert.match(tag, /note 0:0[1-3]/, `la note vocale entre dans la playlist : ${tag}`);
-  await shot('6-playlist');
+  assert.match(await page.textContent('[data-testid="result"]'), /Thiago et Sam/);
+  const tag = await page.textContent('[data-testid="playlist"] li:nth-child(1) .tag');
+  assert.match(tag, /souvenir 0:0[1-3]/, `le souvenir enregistré entre dans la playlist : ${tag}`);
+  await shot('4-revelation');
 
-  // Tours 3 et 4 : Léa puis Sam, jusqu'aux scores.
-  for (let round = 3; round <= 4; round++) {
-    await page.click('#next');
-    await page.waitForSelector('.choice:not([disabled])', T);
-    await page.click('.choice[data-choice="0"]');
+  // Tours 2 à 4 : Thiago, Inès, Sam choisissent, on devine.
+  for (let round = 2; round <= 4; round++) {
+    await page.click('#next', T);
+    await page.waitForSelector('.tile:not([disabled])', T);
+    if (round === 2) await shot('5-devinette');
+    await page.click('.tile[data-choice="0"]');
     await page.waitForSelector('[data-testid="result"]', T);
   }
-  await page.click('#next');
-  await page.waitForSelector('.ranking', T);
-  assert.equal(await page.locator('[data-testid="playlist"] .added').count(), 4);
-  await shot('7-scores');
+  await page.click('#next', T);
+  await page.waitForSelector('.scores.ranking', T);
+  assert.equal(await page.locator('[data-testid="playlist"] li[data-entry]').count(), 4);
+  await shot('6-scores');
+
+  // Mode démo (étape 5, 30 s) : pas d'accueil, le présentateur choisit tout de suite.
+  await page.goto(`http://localhost:${PORT}/game/?demo=1`);
+  await page.waitForSelector('.pick', T);
+  assert.equal(await page.locator('#start').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('✅ étape 5 jouée de bout en bout : 4 tours, 4 titres dans la playlist, une note vocale enregistrée');
+  console.log('✅ étape 5 jouée de bout en bout : son du voyage, 4 tours, 4 sons dans la playlist, un souvenir enregistré ; mode démo direct');
 } catch (e) {
   await shot('echec').catch(() => {});
   console.error(`❌ ${e.message}`);
