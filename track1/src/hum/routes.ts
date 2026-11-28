@@ -101,6 +101,20 @@ export async function keepOriginals(list: Candidate[], deezer: Deezer): Promise<
   return out.sort((a, b) => b.confidence - a.confidence);
 }
 
+// Extraits de 30 s : URL fraîche à chaque réponse (cache mémoire Deezer de 10 min), jamais écrite dans data/hum/cache.
+type Reply = {candidates?: Candidate[]; [k: string]: unknown};
+export function withoutPreviews<T extends Reply>(reply: T): T {
+  return Array.isArray(reply.candidates) ? {...reply, candidates: reply.candidates.map(({preview: _drop, ...c}) => c)} : reply;
+}
+export async function withPreviews<T extends Reply>(reply: T, deezer: Deezer): Promise<T> {
+  if (!Array.isArray(reply.candidates)) return reply;
+  const candidates = await Promise.all(reply.candidates.map(async c => {
+    const preview = (await deezer.track(c.trackId).catch(() => null))?.preview;
+    return preview ? {...c, preview} : (({preview: _drop, ...rest}) => rest)(c);
+  }));
+  return {...reply, candidates};
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   if (Number(req.headers['content-length']) > MAX_BODY) throw new BadRequest('body_too_large', 413);
   const chunks: Buffer[] = []; let size = 0;
@@ -159,7 +173,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         try {pcm = decodeWav(audio);} catch {throw new BadRequest('invalid_wav');}
         const key = cacheKey('hum', audio, demoTranscript || '');
         const cached = demo ? readCache(dir, key) : null;
-        if (cached) return keep(audio, cached), send(200, cached), true;
+        if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
         const [acr, local, transcript] = await Promise.all([
           deps.identifyWithAcr(audio).catch(() => [] as Candidate[]), // ACRCloud en panne : on continue avec la mélodie locale
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
@@ -172,8 +186,9 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
             const top = candidates.slice(0, MAX_CANDIDATES);
             return {kind: 'hum', candidates: top, found: (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD};
           })();
-        writeCache(dir, key, reply); keep(audio, reply);
-        return send(200, reply), true;
+        writeCache(dir, key, withoutPreviews(reply as Reply));
+        const out = await withPreviews(reply as Reply, deps.deezer);
+        return keep(audio, out), send(200, out), true;
       }
 
       // /api/hum/refine
@@ -193,14 +208,15 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       }
       const key = cacheKey('refine', audio || Buffer.alloc(0), text, demoTranscript || '', JSON.stringify(candidates.map(c => c.trackId)));
       const cached = demo ? readCache(dir, key) : null;
-      if (cached) return keep(audio, cached), send(200, cached), true;
+      if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
       if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
       if (!text) throw new BadRequest('empty_transcript');
       const refineDeps: RefineDeps = {deezer: deps.deezer, apiKey: deps.env.ANTHROPIC_API_KEY || undefined, fetch: deps.fetch, now: deps.now};
       const result = await refine(text, candidates, refineDeps);
       const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine};
-      writeCache(dir, key, reply); keep(audio, reply);
-      return send(200, reply), true;
+      writeCache(dir, key, withoutPreviews(reply as Reply));
+      const out = await withPreviews(reply as Reply, deps.deezer);
+      return keep(audio, out), send(200, out), true;
     } catch (error) {
       // Codes d'erreur seulement : ni corps reçu, ni en-têtes, ni clé.
       if (error instanceof BadRequest) return send(error.status, {error: error.message}), true;

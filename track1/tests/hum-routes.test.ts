@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {createHumServe, isSpeech, mergeCandidates, workKey, type HumDeps} from '../src/hum/routes.ts';
 import {parseHints} from '../src/hum/refine.ts';
 import {decodeWav, encodeWav} from '../src/hum/wav.ts';
-import type {Candidate, Deezer, TrackInfo} from '../src/hum/contracts.ts';
+import {createDeezer, DEEZER_MEMO_MS, type Candidate, type Deezer, type TrackInfo} from '../src/hum/contracts.ts';
 
 const MENINA = 3045191821;
 const TRACKS: Record<number, TrackInfo> = {
@@ -230,4 +230,28 @@ test('essais : chaque WAV reçu est gardé avec sa réponse dans data/hum/essais
   const c = await multipart({audio});
   await call(off, root, '/api/hum', c.body, {'content-type': c.type});
   assert.throws(() => readdirSync(dir));
+});
+
+test('preview : URL d’extrait fraîche dans chaque réponse, jamais écrite dans le cache, reprise chez Deezer en mode démo', async t => {
+  const {repo, root} = fakeRoot(t);
+  let n = 0;
+  const deezer: Deezer = {...fakeDeezer(), async track(id) {return TRACKS[id] ? {...TRACKS[id], preview: `https://cdnt-preview.dzcdn.net/extrait-${id}-${++n}.mp3`} : null;}};
+  const acr = async () => [cand(MENINA, 0.9, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 1, cover: 'c1'})];
+  const a = await multipart({audio: wav(21)});
+  const live = await call(createHumServe(deps({deezer, identifyWithAcr: acr, env: {HUM_SAVE: '0'}})), root, '/api/hum', a.body, {'content-type': a.type});
+  const first = live.json.candidates[0].preview;
+  assert.match(first, /^https:\/\/cdnt-preview\.dzcdn\.net\/extrait-3045191821-\d+\.mp3$/);
+  const dir = join(repo, 'data', 'hum', 'cache');
+  const stored = readdirSync(dir).map(f => readFileSync(join(dir, f), 'utf8'));
+  assert.ok(stored.length === 1 && !stored[0].includes('preview'));
+  const demo = await call(createHumServe(deps({deezer, identifyWithAcr: async () => {throw new Error('pas appelé');}, env: {HUM_DEMO: '1', HUM_SAVE: '0'}})), root, '/api/hum', a.body, {'content-type': a.type});
+  assert.ok(demo.json.candidates[0].preview && demo.json.candidates[0].preview !== first); // URL refaite
+  const refined = await call(createHumServe(deps({deezer, env: {HUM_SAVE: '0'}})), root, '/api/hum/refine', Buffer.from(JSON.stringify({text: 'récent', candidates: [cand(MENINA, 0.5, 'acr')]})), {'content-type': 'application/json'});
+  assert.match(refined.json.candidates[0].preview, /dzcdn\.net/);
+  // Mémo du client Deezer : 10 min au plus, avant l'expiration des URL (~15 min).
+  let clock = 0, gets = 0;
+  const client = createDeezer(async () => ({id: 1, title: 't', artist: {id: 2, name: 'a'}, preview: `https://cdnt-preview.dzcdn.net/${++gets}.mp3`}), () => clock);
+  assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/1.mp3');
+  clock = DEEZER_MEMO_MS - 1; assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/1.mp3');
+  clock = DEEZER_MEMO_MS; assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/2.mp3');
 });
