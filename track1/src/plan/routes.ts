@@ -1,5 +1,5 @@
 // Routes du lot trajet, montées par le chargeur générique de src/app.ts (lot carte #6) via serve() en bas du fichier :
-//   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=  → le trajet (voir plan.ts)
+//   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=&end=  → le trajet (voir plan.ts ; end = titre d'arrivée)
 //   GET /plan/api/why?id=<trackId>                         → { id, why }
 // Préfixe /plan/ : convention du chargeur (un préfixe par lot, le dossier du lot étant src/plan/).
 //   Les fichiers de public/agent/ sont servis à /agent/ par la route statique générique de src/app.ts.
@@ -26,7 +26,7 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     const list = (name: string) => q.getAll(name).map((v) => v.trim()).filter(Boolean).slice(0, 6);
     try {
       verify ||= createVerifier();
-      const result = await plan({from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid')}, {graph: g, verify});
+      const result = await plan({from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), end: Number(q.get('end')) || undefined}, {graph: g, verify});
       return {status: 200, data: result};
     } catch (error) {
       if (error instanceof PlanError) return {status: 400, data: {error: error.message, ...(error.query ? {query: error.query} : {})}};
