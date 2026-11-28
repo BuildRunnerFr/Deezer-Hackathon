@@ -17,10 +17,14 @@ const MENINA = [3045191821, 'Menina de Vermelho'] as const;
 const DADDY = [1404533132, 'Daddy chocolat'] as const;
 const ANOTHER = [65723649, 'Another Love'] as const;
 const RR = [667799802, 'RR 9.1'] as const;
+const PAPA = [69879250, 'Papaoutai'] as const;
+const SIRENES = [81263834, 'Le chant des sirènes'] as const;
 // Titre attendu de chaque prise (étiquettes de Titouan ; 172642 : probablement Another Love).
 const LABELS: Record<string, readonly [number, string]> = {
-  '155909': MENINA, '160003': MENINA, '172902': MENINA, '160027': DADDY, '160152': [69879250, 'Papaoutai'],
+  '155909': MENINA, '160003': MENINA, '172902': MENINA, '160027': DADDY, '160152': PAPA,
   '163928': ANOTHER, '172642': ANOTHER, '171226': RR, '170151': RR, '170340': RR,
+  // Soirée du 28 : 212559 et 212803 d'après la prise et la précision suivantes ; 213045 d'après ACRCloud à 0,99.
+  '212559': SIRENES, '212803': SIRENES, '213045': PAPA, '215946': [3484365861, 'PARISIENNE'],
 };
 const isIt = (c: {trackId: number; title: string}, [id, title]: readonly [number, string]) => c.trackId === id || workKey(c.title) === workKey(title);
 const rankOf = (list: {trackId: number; title: string}[], want: readonly [number, string]) => {

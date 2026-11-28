@@ -65,6 +65,12 @@ test('le 1er d’ACRCloud reste dans les trois affichés, sans les dépasser dan
   assert.deepEqual(ids(keepFirst(list, {...first, source: 'local'}, 3)), [7, 8, 9]);
 });
 
+test('des suggestions de hum2song pas sûres ne passent pas devant un ACRCloud moyen (essai PARISIENNE)', () => {
+  const r = blendHum2song([acr(1, 0.59)], false, [h2s(9, 0.5622), h2s(8, 0.5448), h2s(7, 0.5092)]);
+  assert.equal(r.found, false); assert.equal(r.list[0].trackId, 1); assert.ok(sorted(r.list));
+  assert.ok(r.list.slice(1).every(c => c.confidence <= 0.55));
+});
+
 test('secours local « trouvé » : un titre sûr de hum2song passe devant', () => {
   const local: Candidate[] = [{trackId: 3, title: 'T', artist: 'A', confidence: 0.82, source: 'local'}];
   assert.equal(blendHum2song(local, true, [h2s(9, 0.7), h2s(8, 0.4)]).list[0].trackId, 9);

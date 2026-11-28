@@ -240,6 +240,9 @@ export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo:
 export const H2S_SURE = 0.55;
 export const H2S_MARGIN = 0.12;
 export const H2S_FLOOR = 0.3;      // en dessous : bruit, ni suggestion ni accord
+// Seul et pas sûr, un titre de hum2song ne dépasse pas 0,55 : sur un grand catalogue, des titres sans rapport atteignent
+// 0,56 de score à 0,02 les uns des autres, et passaient à 0,70 devant le bon titre d'ACRCloud (PARISIENNE, 0,59).
+export const H2S_WEAK_CAP = 0.55;
 export const H2S_AGREE_TOP = 3;    // accord des deux moteurs : le titre est dans les 3 premiers de hum2song
 export function hum2songConfidence(score: number, sure: boolean): number {
   if (!Number.isFinite(score) || score <= H2S_FLOOR) return 0;
@@ -281,7 +284,10 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
       const [merged] = mergeCandidates([[own], [{...track, trackId: own.trackId, confidence: hum2songConfidence(score, i === 0 && alone), source: 'hum2song'}]]);
       list[at] = {...own, confidence: merged.confidence}; // la fiche d'origine est gardée (isrc, startMs, extrait)
       agreed.push(own.trackId);
-    } else if (at < 0) extras.push({...track, confidence: hum2songConfidence(score, i === 0 && alone), source: 'hum2song'});
+    } else if (at < 0) {
+      const sure = i === 0 && alone, confidence = hum2songConfidence(score, sure);
+      extras.push({...track, confidence: sure ? confidence : Math.min(confidence, H2S_WEAK_CAP), source: 'hum2song'});
+    }
   });
   if (baseFound && base[0]?.source === 'acr') return {list: leading(list[0], [...list.slice(1), ...extras]), found: true, decidedBy: 'base'};
   const all = [...list, ...extras];
