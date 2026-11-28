@@ -65,9 +65,10 @@ export function estimatePitch(frame, rate, { min = 70, max = 1000, gate = 0.01, 
 /**
  * Détecteur de fin de phrase. On lui passe le niveau de chaque trame et sa durée.
  * Le seuil s'adapte au bruit des 300 premières ms (×3, au moins `floor`).
- * Renvoie { voiced, stop } : `stop` passe à true après `silenceMs` de silence une fois la voix détectée.
+ * Renvoie { voiced, stop } : `stop` passe à true après `silenceMs` de silence une fois la voix détectée,
+ * jamais avant `minMs` (une prise trop courte ne se reconnaît pas).
  */
-export function createSilenceDetector({ silenceMs = 1200, floor = 0.015, calibrateMs = 300 } = {}) {
+export function createSilenceDetector({ silenceMs = 1500, minMs = 8000, floor = 0.015, calibrateMs = 300 } = {}) {
   let t = 0, noise = 0, noiseN = 0, voiced = false, quiet = 0;
   return {
     push(level, frameMs) {
@@ -75,7 +76,7 @@ export function createSilenceDetector({ silenceMs = 1200, floor = 0.015, calibra
       if (t <= calibrateMs) { noise += level; noiseN++; }
       const threshold = Math.max(floor, noiseN ? (noise / noiseN) * 3 : floor);
       if (level >= threshold) { voiced = true; quiet = 0; } else if (voiced) quiet += frameMs;
-      return { voiced, stop: voiced && quiet >= silenceMs, threshold };
+      return { voiced, stop: voiced && t >= minMs && quiet >= silenceMs, threshold };
     },
     get voiced() { return voiced; },
   };
@@ -135,6 +136,7 @@ export function normalizeResponse(data) {
       cover: typeof c.cover === 'string' && /^https:\/\//.test(c.cover) ? c.cover : undefined,
       preview: typeof c.preview === 'string' && /^https:\/\/[a-z0-9-]+\.dzcdn\.net\//.test(c.preview) ? c.preview : undefined,
       why: typeof c.why === 'string' ? c.why : undefined,
+      startMs: Number.isFinite(Number(c.startMs)) && Number(c.startMs) > 0 ? Math.round(Number(c.startMs)) : undefined,
       confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: typeof c.source === 'string' ? c.source : '',
     }))
     .sort((a, b) => b.confidence - a.confidence)
@@ -154,4 +156,16 @@ export function verdict(confidence) {
 export function foundPhrase(c) {
   const who = c.artist ? `, de ${c.artist}` : '';
   return `OK, je crois que j'ai trouvé ton son : ${c.title}${who}. Place à la musique !`;
+}
+
+/** 72000 → '1:12' (position dans le morceau complet). */
+export function formatPosition(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Ce qu'affiche la petite barre pendant la prise : part de la durée minimale atteinte, et « encore 3 s… ». */
+export function takeProgress(ms, minMs = 8000) {
+  const left = Math.max(0, Math.ceil((minMs - ms) / 1000));
+  return { ratio: Math.max(0, Math.min(1, ms / minMs)), label: left > 0 ? `encore ${left} s…` : 'tu peux t\'arrêter' };
 }
