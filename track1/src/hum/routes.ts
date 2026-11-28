@@ -34,6 +34,10 @@ export function decide(acr: Candidate[] | null, local: Candidate[], demo: boolea
   const useLocal = acr === null || demo;
   return {list: useLocal ? mergeCandidates([acr || [], local]) : mergeCandidates([acr!]), engine: acr?.length ? 'acr' : useLocal ? 'local' : 'acr', useLocal};
 }
+// startMs (passage fredonné dans le morceau complet) : seulement sur le 1er candidat, entier positif ou rien.
+export function firstOnlyStart(list: Candidate[]): Candidate[] {
+  return list.map(({startMs, ...c}, i) => (i === 0 && Number.isInteger(startMs) && startMs! >= 0 ? {...c, startMs} : c));
+}
 export function isFound(top: Candidate[]): boolean {
   const [first, second] = top;
   if (!first || first.confidence < FOUND_THRESHOLD) return false;
@@ -183,10 +187,47 @@ export async function preferReference(list: Candidate[], deezer: Deezer): Promis
     if (!clear || (isGenericTitle(key) && !huge)) continue;
     out[i] = {
       ...c, trackId: best.trackId, title: best.title, artist: best.artist, artistId: best.artistId, cover: best.cover,
-      preview: best.preview, isrc: best.isrc, originalOf: c.trackId,
+      preview: best.preview, isrc: best.isrc, originalOf: c.trackId, startMs: undefined, // l'offset valait pour la reprise, pas pour cet enregistrement
     };
   }
   return out;
+}
+
+// Popularité : on fredonne surtout des titres connus. ACRCloud classe parfois un titre obscur devant le bon (« Любимка » 0,50
+// devant « RR 9.1 » 0,30). On reclasse les candidats ACRCloud par confiance + POP_WEIGHT × popularité, la popularité allant
+// de 0 (rank Deezer ≤ 10 000) à 1 (rank ≥ 1 000 000) en échelle logarithmique. La confiance affichée ne change pas :
+// « trouvé » reste décidé sur la confiance du 1er, et exige en plus un rank d'au moins FOUND_MIN_RANK (faux positifs obscurs).
+// Réglages mesurés par le banc d'essai (scripts/hum/banc.ts, data/hum/banc/RESUME.md).
+export const POP_WEIGHT = 0.8;
+export const FOUND_MIN_RANK = 0;
+export function popularity(rank: number | undefined): number {
+  if (!rank || rank <= 0) return 0;
+  return Math.max(0, Math.min(1, (Math.log10(rank) - 4) / 2));
+}
+export async function preferPopular(list: Candidate[], deezer: Deezer, opts: RankOptions = {}): Promise<Candidate[]> {
+  const weight = opts.popWeight ?? POP_WEIGHT;
+  if (!weight || list.length < 2) return list;
+  const scored = await Promise.all(list.map(async (c, i) => {
+    const rank = c.source === 'acr' ? (await deezer.track(c.trackId).catch(() => null))?.rank : undefined;
+    return {c, i, score: c.confidence + (c.source === 'acr' ? weight * popularity(rank) : 0)};
+  }));
+  return scored.sort((a, b) => b.score - a.score || a.i - b.i).map(s => s.c);
+}
+async function popularEnough(c: Candidate | undefined, deezer: Deezer, minRank: number): Promise<boolean> {
+  if (!c || !minRank || c.source !== 'acr') return true;
+  return ((await deezer.track(c.trackId).catch(() => null))?.rank ?? 0) >= minRank;
+}
+
+// Fusion complète après la reconnaissance : moteur choisi, fiches Deezer complétées, version de référence, original de chaque
+// œuvre, décision « trouvé » et liste renvoyée. Exportée pour le banc d'essai (scripts/hum/banc.ts), qui mesure cette même chaîne.
+export type RankOptions = {popWeight?: number; foundMinRank?: number};
+export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo: boolean, deezer: Deezer, opts: RankOptions = {}): Promise<{engine: 'acr' | 'local'; top: Candidate[]; found: boolean; useLocal: boolean}> {
+  const decision = decide(acr, local, demo);
+  const merged = await complete(decision.list.slice(0, MAX_CANDIDATES * 2), deezer);
+  const candidates = await preferPopular(await keepOriginals(await preferReference(merged, deezer), deezer), deezer, opts);
+  const found = isFound(candidates) && await popularEnough(candidates[0], deezer, opts.foundMinRank ?? FOUND_MIN_RANK);
+  const top = firstOnlyStart(candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX));
+  return {engine: decision.engine, top, found, useLocal: decision.useLocal};
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
@@ -216,8 +257,10 @@ function parseCandidates(raw: unknown): Candidate[] {
   if (typeof raw === 'string') {try {list = JSON.parse(raw);} catch {throw new BadRequest('invalid_candidates');}}
   if (list === undefined || list === null || list === '') return [];
   if (!Array.isArray(list)) throw new BadRequest('invalid_candidates');
-  return list.slice(0, 20).filter(c => c && Number.isInteger(c.trackId) && c.trackId > 0).map(c => ({
-    trackId: c.trackId, title: String(c.title || ''), artist: String(c.artist || ''), artistId: Number.isInteger(c.artistId) ? c.artistId : undefined,
+  // Le front renvoie les identifiants en texte (« 83101876 ») : on accepte un entier ou un entier écrit en chiffres.
+  const id = (v: unknown) => {const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,15}$/.test(v.trim()) ? Number(v) : NaN; return Number.isSafeInteger(n) && n > 0 ? n : undefined;};
+  return list.slice(0, 20).filter(c => c && id(c.trackId)).map(c => ({
+    trackId: id(c.trackId)!, title: String(c.title || ''), artist: String(c.artist || ''), artistId: id(c.artistId),
     cover: typeof c.cover === 'string' ? c.cover : undefined, confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: c.source === 'local' ? 'local' : 'acr',
   }));
 }
@@ -267,19 +310,14 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
           deps.transcribe(audio, demoTranscript).catch(() => ''),
         ]);
-        const decision = decide(acr, local, demo);
-        const engine = decision.engine;
-        const merged = await complete(decision.list.slice(0, MAX_CANDIDATES * 2), deps.deezer);
-        const candidates = await keepOriginals(await preferReference(merged, deps.deezer), deps.deezer);
-        const found = isFound(candidates);
-        const top = candidates.slice(0, found || decision.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX);
+        const {engine, top, found} = await rankHum(acr, local, demo, deps.deezer);
         const lyrics = isSpeech(transcript) ? transcript : '';
         let reply: Record<string, unknown>;
         if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
         else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: [], found: false};
         else if (lyrics) {
           const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
-          reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
+          reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, ...(r.ask ? {ask: r.ask} : {}), lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
         } else reply = {kind: 'hum', engine, candidates: top, found: false};
         writeCache(dir, key, withoutPreviews(reply as Reply));
         const out = await withPreviews(reply as Reply, deps.deezer);
@@ -309,7 +347,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
       if (!text && !lyrics) throw new BadRequest('empty_transcript');
       const result = await referenced(await refine(text, candidates, refineDepsOf(deps), lyrics), deps.deezer);
-      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(lyrics ? {lyrics} : {})};
+      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(result.ask ? {ask: result.ask} : {}), ...(lyrics ? {lyrics} : {})};
       writeCache(dir, key, withoutPreviews(reply as Reply));
       const out = await withPreviews(reply as Reply, deps.deezer);
       return keep(audio, out), send(200, out), true;
