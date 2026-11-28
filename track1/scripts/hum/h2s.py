@@ -17,14 +17,15 @@ Protocole de l'article (docs/DECISIONS.md D-014 et D-017 du dépôt hum2song) :
 Tout reste hors git dans data/hum/h2s/ (données Deezer et poids). Environnement (depuis la racine du dépôt) :
   ~/.local/bin/uv venv data/hum/py --python 3.12
   ~/.local/bin/uv pip install --python data/hum/py/bin/python --index-url https://download.pytorch.org/whl/cpu \
-      --extra-index-url https://pypi.org/simple torch torchaudio numpy scipy soundfile librosa demucs
+      --extra-index-url https://pypi.org/simple torch torchaudio numpy scipy soundfile soxr librosa demucs pyyaml
+  (sur Mac, sans les deux options d'index : le torch de PyPI est déjà celui du processeur ; ffmpeg est facultatif)
   git clone --depth 1 https://github.com/luiginotmario/hum2song data/hum/h2s/code
   curl -L -o data/hum/h2s/poids/e2b_best.pt https://huggingface.co/luigir5/hum2song/resolve/main/e2b/best.pt
   curl -L -o data/hum/h2s/poids/rmvpe.pt https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/main/rmvpe.pt
 
 Usage (depuis la racine du dépôt) :
   data/hum/py/bin/python track1/scripts/hum/h2s.py liste            → data/hum/h2s/titres.json
-  data/hum/py/bin/python track1/scripts/hum/h2s.py catalogue [--workers 4]
+  nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py catalogue [--workers 1]
         aperçus, voix, RMVPE (cache par titre dans data/hum/h2s/pistes/), puis data/hum/h2s/index.npz
   data/hum/py/bin/python track1/scripts/hum/h2s.py chercher a.wav [b.m4a …] [--top 5]   → JSON
   data/hum/py/bin/python track1/scripts/hum/h2s.py banc fichier=trackId … | --coherence 60
@@ -38,6 +39,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -69,10 +72,10 @@ sys.path.insert(0, str(CODE / "docs" / "paper" / "scripts"))
 
 # Titres de la démo et du rap français (recherche Deezer) ; la liste est complétée par les titres les plus suivis
 # de la galaxie et par le classement Deezer France.
-DEMO = [3045191821, 1404533132]  # Menina de Vermelho (MC Menor JP) ; Daddy chocolat (Koba LaD)
+# Identifiants fixés : Menina de Vermelho, Papaoutai, Daddy chocolat, Another Love, RR 9.1, ONE TRACK MIND.
+DEMO = [3045191821, 69879250, 1404533132, 65723649, 667799802, 3650665212]
 QUERIES = [
-    ("Stromae", "Papaoutai"), ("Passenger", "Let Her Go"), ("Tom Odell", "Another Love"), ("Naïka", "ONE TRACK MIND"),
-    ("Koba LaD", "RR 9.1"), ("Ninho", "Jefe"), ("PNL", "Au DD"), ("Jul", "Tchikita"), ("Orelsan", "La quête"),
+    ("The White Stripes", "Seven Nation Army"), ("Stan Getz", "The Girl from Ipanema"), ("Passenger", "Let Her Go"), ("Ninho", "Jefe"), ("PNL", "Au DD"), ("Jul", "Tchikita"), ("Orelsan", "La quête"),
     ("SDM", "Bolide allemand"), ("Aya Nakamura", "Djadja"), ("Niska", "Réseaux"), ("Damso", "Macarena"),
     ("Booba", "DKR"), ("Nekfeu", "On verra"), ("Lomepal", "Trop beau"), ("Werenoi", "Solitaire"),
     ("Tiakola", "Meuda"), ("Gims", "Sapés comme jamais"), ("Soolking", "Suavemente"),
@@ -87,9 +90,10 @@ QUERIES = [
     ("Joe Dassin", "Les Champs-Élysées"), ("Luis Fonsi", "Despacito"), ("Toto", "Africa"), ("Dua Lipa", "Levitating"),
     ("Harry Styles", "As It Was"), ("Billie Eilish", "bad guy"), ("Imagine Dragons", "Believer"), ("Vianney", "Je m'en vais"),
 ]
-MAP_FILES = [ROOT / "data/map/map.json", ROOT.parent / "carte/data/map/map.json", ROOT.parents[1] / "hackathon/data/map/map.json"]
-GALAXY_TOP = 30
-CHART_TOP = 30
+MAP_FILES = [ROOT / "data/map/map.json", *sorted(ROOT.parent.glob("*/data/map/map.json")), ROOT.parents[1] / "hackathon/data/map/map.json"]
+SOCLE_FILES = ("home.json", "library.json")  # accueil et bibliothèque de la réplique (data/socle/)
+GALAXY_TOP = 80
+TARGET = 320  # le classement Deezer France complète jusque-là
 
 
 # ---------- API Deezer : au plus un appel toutes les 150 ms ----------
@@ -128,13 +132,46 @@ def resolve(artist: str, title: str) -> dict | None:
     return None
 
 
+def socle_tracks() -> list[dict]:
+    """Titres de l'accueil et de la bibliothèque de la réplique (data/socle/), tels que la démo les montre."""
+    found: dict[int, dict] = {}
+
+    def walk(x) -> None:
+        if isinstance(x, dict):
+            if {"id", "title", "artist", "duration", "preview"} <= x.keys():
+                found.setdefault(x["id"], x)
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    for name in SOCLE_FILES:
+        f = ROOT / "data" / "socle" / name
+        if f.exists():
+            walk(json.loads(f.read_text()))
+    return list(found.values())
+
+
+def work_key(title: str, artist: str) -> str:
+    """Même œuvre du même artiste (« (Remastered) », « - Radio Edit ») : un seul exemplaire dans le catalogue."""
+    base = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title).split(" - ")[0]
+    return f"{_norm(base)}|{_norm(artist)}"
+
+
 def cmd_liste(_args) -> None:
     H2S.mkdir(parents=True, exist_ok=True)
     titles: dict[int, dict] = {}
+    works: set[str] = set()
 
-    def add(t: dict, why: str) -> None:
-        if t and t.get("id") and t["id"] not in titles:
-            titles[t["id"]] = {"trackId": t["id"], "title": t.get("title", ""), "artist": t.get("artist", {}).get("name", ""), "source": why}
+    def add(t: dict | None, why: str) -> None:
+        if not t or not t.get("id") or t["id"] in titles:
+            return
+        title, artist = t.get("title", ""), t.get("artist", {}).get("name", "")
+        key = work_key(title, artist)
+        if key not in works:
+            works.add(key)
+            titles[t["id"]] = {"trackId": t["id"], "title": title, "artist": artist, "source": why}
 
     for tid in DEMO:
         add(deezer(f"/track/{tid}"), "demo")
@@ -144,13 +181,17 @@ def cmd_liste(_args) -> None:
             add(t, "demo")
         else:
             print(f"introuvable : {artist} — {title}", file=sys.stderr)
+    for t in socle_tracks():
+        add(t, "socle")
     map_file = next((f for f in MAP_FILES if f.exists()), None)
     if map_file:
         nodes = sorted((n for n in json.loads(map_file.read_text()).get("nodes", []) if n.get("tid")), key=lambda n: -(n.get("f") or 0))
         for n in nodes[:GALAXY_TOP]:
             if n["tid"] not in titles:
                 add(deezer(f"/track/{n['tid']}"), "galaxie")
-    for t in deezer(f"/chart/0/tracks?limit={CHART_TOP}").get("data", []):
+    for t in deezer("/chart/0/tracks?limit=300").get("data", []):
+        if len(titles) >= TARGET:
+            break
         add(t, "classement")
     TITLES.write_text(json.dumps(list(titles.values()), ensure_ascii=False, indent=1))
     print(f"{len(titles)} titres → {TITLES}")
@@ -158,7 +199,13 @@ def cmd_liste(_args) -> None:
 
 # ---------- audio ----------
 def decode(path: str | Path, rate: int) -> np.ndarray:
-    """Tout format lisible par ffmpeg (mp3, wav, m4a…) → mono float32 à `rate`."""
+    """mp3 ou wav (et tout format lu par ffmpeg s'il est installé) → mono float32 à `rate`."""
+    if not shutil.which("ffmpeg"):  # Mac sans ffmpeg : libsndfile lit le mp3 et le wav, soxr rééchantillonne
+        import soundfile as sf
+        import soxr
+        data, source_rate = sf.read(str(path), dtype="float32", always_2d=True)
+        mono = data.mean(axis=1)
+        return (soxr.resample(mono, source_rate, rate) if source_rate != rate else mono).astype(np.float32)
     out = subprocess.run(
         ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
         check=True, capture_output=True,
@@ -175,7 +222,7 @@ def models(need_demucs: bool = False) -> dict:
     if "encoder" not in _models:
         from hum2song.contour.config import ContourConfig
         from hum2song.contour.model import ContourEncoder
-        payload = torch.load(WEIGHTS / "e2b_best.pt", map_location="cpu", weights_only=False)
+        payload = torch.load(WEIGHTS / "e2b_best.pt", map_location="cpu", weights_only=True)
         cfg = ContourConfig(**payload["config"])
         enc = ContourEncoder(dim=cfg.dim, layers=cfg.layers, heads=cfg.heads, dropout=cfg.dropout, out_dim=cfg.out_dim,
                              temperature_init=cfg.temperature_init)
@@ -240,7 +287,9 @@ def _track_work(tid: int) -> dict:
     try:
         voc = vocals_16k(decode(mp3, DEMUCS_RATE))
         mix = decode(mp3, RATE)
-        np.savez_compressed(TRACKS / f"{tid}.npz", vocals=f0_track(voc), mix=f0_track(mix))
+        part = TRACKS / f"{tid}.part.npz"
+        np.savez_compressed(part, vocals=f0_track(voc), mix=f0_track(mix))
+        part.replace(TRACKS / f"{tid}.npz")  # un calcul interrompu ne laisse pas de piste tronquée
         return {"trackId": tid, "ok": True, "s": time.time() - t0}
     except Exception as e:  # aperçu illisible : noté, pas retenté
         return {"trackId": tid, "ok": False, "error": str(e)[:200], "s": time.time() - t0}
@@ -252,19 +301,25 @@ def cmd_catalogue(args) -> None:
     titles = json.loads(TITLES.read_text())
     todo = [t["trackId"] for t in titles if not (TRACKS / f"{t['trackId']}.npz").exists()]
     print(f"{len(titles)} titres, {len(todo)} à calculer", flush=True)
-    os.environ["H2S_THREADS"] = str(max(1, 16 // args.workers))
+    os.environ.setdefault("H2S_THREADS", str(max(1, min(4, (os.cpu_count() or 4) // args.workers))))
     started = time.time()
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         futures = []
         for tid in todo:
             mp3 = PREVIEWS / f"{tid}.mp3"
             if not mp3.exists():
-                t = deezer(f"/track/{tid}")
-                if not t.get("preview"):
-                    print(f"✗ {tid} : pas d'aperçu", flush=True)
+                try:
+                    t = deezer(f"/track/{tid}")
+                    if not t.get("preview"):
+                        print(f"✗ {tid} : pas d'aperçu", flush=True)
+                        continue
+                    with urllib.request.urlopen(t["preview"], timeout=30) as r:  # aussitôt : l'URL expire
+                        part = mp3.with_suffix(".part")
+                        part.write_bytes(r.read())
+                        part.replace(mp3)  # jamais d'aperçu tronqué en cache
+                except Exception as e:  # réseau : la relance reprendra ce titre
+                    print(f"✗ {tid} : aperçu non téléchargé ({str(e)[:120]})", flush=True)
                     continue
-                with urllib.request.urlopen(t["preview"], timeout=30) as r:  # aussitôt : l'URL expire
-                    mp3.write_bytes(r.read())
             futures.append(pool.submit(_track_work, tid))
         for k, f in enumerate(futures, 1):
             r = f.result()
@@ -293,20 +348,60 @@ def build_index(source: str = "vocals") -> None:
             conts.append(c)
     vecs = embed(conts)
     meta = [titles[i] for i in dict.fromkeys(ids)]
-    np.savez(INDEX, ids=np.array(ids), starts=np.array(starts, dtype=np.float32), vectors=vecs.astype(np.float32),
+    part = INDEX.with_name(INDEX.stem + ".part.npz")
+    np.savez(part, ids=np.array(ids), starts=np.array(starts, dtype=np.float32), vectors=vecs.astype(np.float32),
              meta=json.dumps(meta, ensure_ascii=False))
+    part.replace(INDEX)  # le serveur qui tourne ne lit jamais un index à moitié écrit
     print(f"index : {len(meta)} titres, {len(ids)} fenêtres ({empty} titres sans voix) → {INDEX}", flush=True)
+
+
+def cmd_contours_locaux(_args) -> None:
+    """Index du moteur local (melody.ts) sur le même catalogue, tiré des courbes RMVPE du mélange déjà calculées :
+    trames de 40 ms en demi-tons relatifs, comme rmvpe.py. Sert au banc (h2s-essais.ts), sans second calcul."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import rmvpe
+    tracks = []
+    for t in json.loads(TITLES.read_text()):
+        f = TRACKS / f"{t['trackId']}.npz"
+        if not f.exists():
+            continue
+        f0, conf = np.load(f)["mix"]
+        midi = np.where((conf >= rmvpe.VOICING) & (f0 > 50), 69 + 12 * np.log2(np.maximum(f0, 1e-6) / 440), np.nan)
+        frames = np.full(len(midi) // 4, np.nan)
+        for k in range(len(frames)):
+            seg = midi[k * 4:(k + 1) * 4]
+            seg = seg[~np.isnan(seg)]
+            if len(seg) >= 2:
+                frames[k] = np.median(seg)
+        frames = rmvpe._drop_short_runs(rmvpe._median_smooth(frames))
+        if np.all(np.isnan(frames)):
+            continue
+        frames = frames - np.nanmedian(frames)
+        tracks.append({"trackId": t["trackId"], "title": t["title"], "artist": t["artist"],
+                       "contours": [[None if np.isnan(v) else round(float(v), 1) for v in frames]]})
+    out = H2S / "index-local.json"
+    out.write_text(json.dumps({"version": 1, "tracks": tracks}, ensure_ascii=False))
+    print(f"{len(tracks)} titres → {out}")
 
 
 # ---------- recherche ----------
 _index = None
+_index_stamp = None
 
 
 def load_index():
-    global _index
-    if _index is None:
-        z = np.load(INDEX)
-        _index = (z["ids"], z["starts"], z["vectors"], {m["trackId"]: m for m in json.loads(str(z["meta"]))})
+    """L'index, relu dès que le fichier change : le serveur voit le catalogue s'enrichir sans redémarrer."""
+    global _index, _index_stamp
+    try:
+        st = INDEX.stat()
+        stamp = (str(INDEX), st.st_mtime_ns, st.st_size)
+        if _index is None or stamp != _index_stamp:
+            with np.load(INDEX) as z:
+                _index = (z["ids"], z["starts"], z["vectors"], {m["trackId"]: m for m in json.loads(str(z["meta"]))})
+            _index_stamp = stamp
+    except Exception:
+        if _index is None:
+            raise
     return _index
 
 
@@ -402,6 +497,9 @@ def cmd_serveur(args) -> None:
     lock = threading.Lock()
     models()
     load_index()
+    # Préchauffage sur 6 s d'un signal calculé (rien n'est joué) : la première vraie recherche tient dans le délai de l'app.
+    t = np.arange(6 * RATE) / RATE
+    search_audio((0.3 * np.sin(2 * np.pi * (220 + 40 * np.floor(t % 4)) * t)).astype(np.float32), 1)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -446,7 +544,7 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("liste")
     c = sub.add_parser("catalogue")
-    c.add_argument("--workers", type=int, default=4)
+    c.add_argument("--workers", type=int, default=1)
     sub.add_parser("index")
     q = sub.add_parser("chercher")
     q.add_argument("paths", nargs="+")
@@ -455,10 +553,12 @@ def main() -> None:
     b.add_argument("cas", nargs="*")
     b.add_argument("--coherence", type=int, default=0)
     b.add_argument("--deforme", action="store_true")
+    sub.add_parser("contours-locaux")
     s = sub.add_parser("serveur")
     s.add_argument("--port", type=int, default=3311)
     a = p.parse_args()
     {"liste": cmd_liste, "catalogue": cmd_catalogue, "index": lambda _a: build_index(), "chercher": cmd_chercher,
+     "contours-locaux": cmd_contours_locaux,
      "banc": cmd_banc, "serveur": cmd_serveur}[a.cmd](a)
 
 

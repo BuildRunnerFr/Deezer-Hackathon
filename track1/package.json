@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "sdk:install": "node scripts/install-sdk.mjs",
     "test:playground": "node --test tests/playground.test.mjs",
-    "map:build": "node scripts/map/build.mjs"
+    "map:build": "node scripts/map/build.mjs",
+    "hum2song": "nice -n 5 ../data/hum/py/bin/python scripts/hum/h2s.py serveur"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

@@ -1,0 +1,27 @@
+// hum2song : second avis local du fredonnement. Le serveur Python (scripts/hum/h2s.py serveur, `npm run hum2song`)
+// garde les modèles en mémoire et compare l'air à l'index de mélodies. Serveur absent, lent ou en erreur : liste vide,
+// et la route répond comme sans lui. Réglage : HUM2SONG_URL (défaut http://127.0.0.1:3311 ; « off » le coupe).
+export const HUM2SONG_URL = 'http://127.0.0.1:3311';
+export const HUM2SONG_TIMEOUT_MS = 3000;
+
+// score : similarité cosinus entre le vecteur du fredonnement et la meilleure fenêtre du titre (1 = identique).
+export type Hum2songMatch = {trackId: number; title: string; artist: string; score: number};
+
+export async function identifyWithHum2song(
+  wav: Buffer, env: Record<string, string | undefined> = process.env, fetcher: typeof fetch = fetch, timeoutMs = HUM2SONG_TIMEOUT_MS,
+): Promise<Hum2songMatch[]> {
+  const base = (env.HUM2SONG_URL ?? '').trim() || HUM2SONG_URL;
+  if (base === 'off') return [];
+  try {
+    const response = await fetcher(`${base.replace(/\/+$/, '')}/chercher`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      headers: {'Content-Type': 'audio/wav'}, body: new Uint8Array(wav),
+    });
+    if (!response.ok) return [];
+    const data = await response.json() as {candidates?: any[]};
+    return (Array.isArray(data?.candidates) ? data.candidates : [])
+      .map(c => ({trackId: Number(c?.trackId), title: String(c?.title || ''), artist: String(c?.artist || ''), score: Number(c?.score)}))
+      .filter(c => Number.isSafeInteger(c.trackId) && c.trackId > 0 && Number.isFinite(c.score))
+      .sort((a, b) => b.score - a.score).slice(0, 5);
+  } catch {return [];}
+}
