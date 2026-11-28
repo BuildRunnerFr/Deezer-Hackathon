@@ -54,6 +54,10 @@
           <h2 class="dz-h1 turn-title">À toi, <span id="turn-name"></span></h2>
         </div>
         <p id="turn-quota" class="dz-caption turn-quota"></p>
+        <div id="word-box" class="word-box" hidden>
+          <p class="field-label">Un mot plutôt qu’un son</p>
+          <div id="word-chips" class="word-chips"></div>
+        </div>
         <form id="search-form" class="search-form" role="search" autocomplete="off">
           <label class="field-label" for="query">Un titre, un artiste</label>
           <input id="query" class="input input--search" maxlength="80" placeholder="Daft Punk, Fela Kuti…">
@@ -71,8 +75,10 @@
         <h2 id="summary" class="summary">Ajoutez un son chacun : la playlist se compose ici.</h2>
         <div class="mix-meta">
           <span id="source" class="dz-caption source"></span>
-          <span id="mixing" class="mixing" role="status"><span id="mixing-beat"></span>le mix se recompose…</span>
+          <span id="tuning-note" class="dz-caption tuning-note"></span>
+          <button id="restore" class="restore-btn" type="button" hidden>Remettre le titre retiré</button>
           <span id="mix-error" class="mix-error" role="alert"></span>
+          <span id="mixing" class="mixing" role="status"><span id="mixing-beat"></span>le mix se recompose…</span>
         </div>
       </div>
 
