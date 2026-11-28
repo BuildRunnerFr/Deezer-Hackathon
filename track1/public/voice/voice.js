@@ -212,7 +212,9 @@ async function fiche(artistId) {
   const viaDeezer = await ficheFromDeezer(artistId).catch(() => null);
   if (viaDeezer) return viaDeezer;
   if (kept) return kept; // pas de bio chez Deezer (ou pas connecté) : la fiche Wikipédia déjà en cache
-  const response = await fetch(`/api/fiche/${id}`, { cache: 'no-store' });
+  // Dernier recours compris dans la demande : sans fiche vérifiée, le serveur rend ce que le catalogue Deezer montre
+  // de l'artiste (style, fans, titres, proches), marqué `catalog`. On ne répond « je ne trouve pas » que s'il n'y a rien.
+  const response = await fetch(`/api/fiche/${id}?catalog=1`, { cache: 'no-store' });
   if (response.ok) return response.json();
   if (response.status === 404) return null;
   throw new Error('fiche_failed');
@@ -227,7 +229,7 @@ async function prepare(artistIds, onStep) {
   for (let i = 0; i < artistIds.length; i++) {
     const found = await fiche(artistIds[i]).catch(() => null);
     if (found) await post('/api/voice/say', JSON.stringify({ text: found.bio20s }), { 'Content-Type': 'application/json' }).catch(() => null);
-    done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
+    done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (found.catalog ? 'Catalogue' : fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
     onStep?.(i + 1, artistIds.length, found?.name || null);
     await new Promise((r) => setTimeout(r, 400));
   }
@@ -242,12 +244,42 @@ async function ficheFromDeezer(artistId) {
   const session = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());
   if (!session?.authenticated) return null;
   const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf };
-  const query = 'query($id: String!) { artist(artistId: $id) { name bio { full source } } }';
-  const reply = await fetch('/api/pipe', { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ query, variables: { id: String(artistId) } }) }).then((r) => (r.ok ? r.json() : null));
-  const artist = reply?.data?.artist, bio = artist?.bio?.full;
-  if (!artist?.name || typeof bio !== 'string' || bio.trim().length < 40) return null;
-  const saved = await fetch(`/api/fiche/${encodeURIComponent(artistId)}/bio`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: artist.name, bio }) });
-  return saved.ok ? saved.json() : null;
+  const ask = (query) => fetch('/api/pipe', { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify({ query, variables: { id: String(artistId) } }) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // Une requête GraphQL échoue en entier si un seul champ n'existe pas : on essaie les formes connues l'une après l'autre.
+  let artist = null;
+  for (const query of BIO_QUERIES) { artist = (await ask(query))?.data?.artist; if (artist?.name) break; }
+  let facts = null;
+  for (const query of FACTS_QUERIES) { facts = factsFromGraphql(await ask(query)); if (facts) break; }
+  const name = artist?.name || facts?.name;
+  if (!name) return null;
+  const bio = [artist?.bio?.full, artist?.bio?.summary].find((text) => typeof text === 'string' && text.trim().length >= 40);
+  const send = (path, body) => fetch(`/api/fiche/${encodeURIComponent(artistId)}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => (r.ok ? r.json() : null));
+  if (bio) return send('bio', { name, bio, ...(facts ? { facts } : {}) });
+  // Pas de biographie chez Deezer : ses chiffres suffisent à une fiche « catalogue », sans passer par l'API publique et son quota.
+  return facts && (facts.fans != null || facts.topTracks.length) ? send('facts', { name, facts }) : null;
+}
+
+// Par le compte connecté (GraphQL), pas par l'API publique : pas de quota de 50 appels par 5 s partagé avec la page.
+export const BIO_QUERIES = [
+  'query($id: String!) { artist(artistId: $id) { name bio { full source } } }',
+  'query($id: String!) { artist(artistId: $id) { name bio { summary } } }',
+];
+export const FACTS_QUERIES = [
+  'query($id: String!) { artist(artistId: $id) { name fansCount topTracks(first: 3) { edges { node { title } } } relatedArtist(first: 3) { edges { node { name } } } } }',
+  'query($id: String!) { artist(artistId: $id) { name fansCount } }',
+];
+/** Les chiffres d'un artiste lus dans une réponse GraphQL (fans, titres phares, artistes proches), ou null si la requête a échoué. */
+export function factsFromGraphql(reply) {
+  const artist = reply?.data?.artist;
+  if (!artist?.name || reply?.errors?.length) return null;
+  const nodes = (list) => (Array.isArray(list?.edges) ? list.edges.map((e) => e?.node) : Array.isArray(list) ? list : []).filter(Boolean);
+  const text = (value) => (typeof value === 'string' ? value.trim().slice(0, 120) : '');
+  return {
+    name: text(artist.name), fans: Number.isFinite(artist.fansCount) ? artist.fansCount : null, genres: [],
+    topTracks: nodes(artist.topTracks).map((t) => ({ id: 0, title: text(t.title) })).filter((t) => t.title).slice(0, 3),
+    related: nodes(artist.relatedArtist).map((a) => ({ id: 0, name: text(a.name) })).filter((a) => a.name).slice(0, 5),
+    firstRelease: null, lastRelease: null,
+  };
 }
 
 async function openFiche(artistId, { why } = {}) {

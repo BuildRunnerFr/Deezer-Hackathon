@@ -10,7 +10,12 @@ const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite v
 // 13 s, trouvé à 0,97). L'arrêt automatique coupe à la première respiration : on redemande alors l'air, 11 s sans arrêt automatique.
 const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000;
 const wavSeconds = (wav) => Math.max(0, ((wav?.size || 0) - 44) / (24000 * 2));
-const DUCKED = 0.25; // volume de la musique pendant que la voix parle ou écoute
+const DUCKED = 0.08; // volume de la musique pendant un échange avec la voix (0,25 laissait la musique trop présente)
+// La musique reste baissée tant qu'une raison tient : la voix écoute ou parle ('voice'), ou un échange avec l'agent est
+// en cours ('agent'). Sans cela, elle remontait à plein volume entre la fin de l'écoute et le début de la réponse.
+const duckReasons = new Set();
+let applyDuck = () => {};
+function holdMusic(reason, on) { if (on) duckReasons.add(reason); else duckReasons.delete(reason); applyDuck(duckReasons.size > 0); }
 const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste underground du trajet du pitch (étape 3)
 let ready = null;
 
@@ -31,12 +36,13 @@ function fichePanel() {
   document.addEventListener('fiche:open', (event) => {
     const { fiche, why: reason } = event.detail;
     const byDeezer = (fiche.sources || []).some((url) => url.includes('deezer.com/artist'));
-    eyebrow.textContent = [byDeezer ? 'Biographie Deezer' : 'Humain vérifié', fiche.country].filter(Boolean).join(' · ');
+    eyebrow.textContent = [fiche.catalog ? 'Catalogue Deezer' : byDeezer ? 'Biographie Deezer' : 'Humain vérifié', fiche.country].filter(Boolean).join(' · ');
     name.textContent = fiche.name; bio.textContent = fiche.bio20s;
     why.textContent = reason || ''; why.hidden = !reason;
     const facts = fiche.facts || {};
     chips.replaceChildren(...[...(facts.genres || []).slice(0, 2), facts.fans != null ? fans(facts.fans) : null, ...(facts.related || []).slice(0, 2).map((a) => closeTo(a.name))].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
-    sources.replaceChildren(...fiche.sources.flatMap((url, i) => { const a = el('a', null, new URL(url).host.replace(/^www\./, '')); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; return i ? [' · ', a] : ['Sources : ', a]; }));
+    if (fiche.catalog) sources.replaceChildren('Source : catalogue Deezer, pas de biographie vérifiée');
+    else sources.replaceChildren(...fiche.sources.flatMap((url, i) => { const a = el('a', null, new URL(url).host.replace(/^www\./, '')); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; return i ? [' · ', a] : ['Sources : ', a]; }));
     panel.hidden = false; panel.dataset.open = fiche.artistId; panel.dataset.speaking = 'true';
   });
   document.addEventListener('fiche:close', () => { delete panel.dataset.speaking; });
@@ -166,13 +172,14 @@ function wireAgent(dz) {
       voice.say(found.length > 1 ? `J’ai ${found.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`).catch(() => {});
     } catch { if (mine === run) dz.agent.state('parle', 'La recherche par fredonnement ne répond pas.'); }
   };
-  dz.agent.on('close', () => { run++; voice.stop(); });
+  dz.agent.on('close', () => { run++; voice.stop(); holdMusic('agent', false); });
   // « J'ai fini » (ou Entrée) pendant l'écoute : on coupe le micro tout de suite, sans attendre le silence, et la suite s'enchaîne.
   dz.agent.on('done', () => voice.stop());
   dz.agent.on('refine', (track, candidates) => refineByVoice(candidates?.length ? candidates : [track], dz).catch(() => voice.say('La recherche ne répond pas. Réessaie.').catch(() => {})));
   dz.agent.on('open', async () => {
     const mine = ++run;
     const still = () => mine === run;
+    holdMusic('agent', true); // baissée pour tout l'échange : écoute, réflexion, réponse
     try {
       dz.agent.state('ecoute');
       // Une prise longue est sans doute un air fredonné : on l'envoie à la reconnaissance pendant la transcription, au lieu
@@ -238,7 +245,7 @@ function wireAgent(dz) {
       if (still()) dz.agent.close();
     } catch (error) {
       if (still()) dz.agent.state('parle', error?.name === 'NotAllowedError' ? 'Autorise le micro dans le navigateur, puis rappuie.' : 'La voix est indisponible pour le moment.');
-    }
+    } finally { if (still()) holdMusic('agent', false); }
   });
 }
 
@@ -249,14 +256,19 @@ export function setup(dz = window.dz) {
   // La musique baisse pendant que la voix écoute, réfléchit ou parle, puis revient à son volume.
   // Par dz.duck quand le socle l'expose (il suit aussi le lecteur complet du SDK), sinon par le volume de l'extrait.
   let before = null, ducked = false;
-  document.addEventListener('voice:state', (event) => {
-    const busy = event.detail.state !== 'idle';
+  applyDuck = (busy) => {
     if (busy === ducked) return;
     ducked = busy;
-    if (typeof dz.duck === 'function') return dz.duck(busy, DUCKED);
+    if (typeof dz.duck === 'function') {
+      dz.duck(busy, DUCKED);
+      // Le socle a pu baisser avant nous, à un niveau plus haut (0,2 à l'ouverture de l'agent) : on descend jusqu'au nôtre.
+      if (busy && dz.audio && dz.audio.volume > DUCKED) dz.audio.volume = DUCKED;
+      return;
+    }
     if (busy) { before = dz.audio.volume; dz.audio.volume = Math.min(before, DUCKED); }
     else if (before !== null) { dz.audio.volume = before; before = null; }
-  });
+  };
+  document.addEventListener('voice:state', (event) => holdMusic('voice', event.detail.state !== 'idle'));
 
   document.body.append(fichePanel());
   // La voix n'a plus de barre à elle : on lui parle par le bouton « agent Deezer » du socle (décision de Nicolas).
