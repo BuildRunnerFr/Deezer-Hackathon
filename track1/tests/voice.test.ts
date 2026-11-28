@@ -155,6 +155,12 @@ test('status, pages et fiche par la route', async t => {
   assert.equal((await call('GET', '/api/fiche/27%2F..%2Fsecret')).status, 404);
   assert.equal((await call('GET', '/api/fiche/abc')).status, 404);
   assert.deepEqual(asked, ['27', '999']);
+  // cached=1 : le serveur ne cherche pas en ligne, il rend seulement ce qu'il a déjà.
+  const modes: unknown[] = [];
+  const cached = await serve(createVoice({fiches: {async fiche(_id, o) {modes.push(o); return null;}}}), t);
+  assert.equal((await cached.call('GET', '/api/fiche/27?cached=1')).status, 404);
+  await cached.call('GET', '/api/fiche/27');
+  assert.deepEqual(modes, [{cachedOnly: true}, undefined]);
   const busy = await serve(createVoice({fiches: {async fiche() {throw new Error('upstream_busy');}}}), t);
   const saturated = await busy.call('GET', '/api/fiche/27');
   assert.deepEqual([saturated.status, JSON.parse(saturated.body.toString())], [503, {error: 'upstream_busy'}]);
@@ -228,6 +234,10 @@ test('createFiches : fiche préparée, puis Wikidata + Wikipédia FR, puis Music
   assert.equal(calls.length, afterFirst, 'déjà en mémoire');
   assert.equal((await createFiches({cacheDir, fetcher: (async () => {throw new Error('hors ligne');}) as typeof fetch, prepared: {}}).fiche('27'))!.name, 'Daft Punk', 'relu depuis le disque, sans réseau');
 
+  // cachedOnly : une fiche déjà gardée sort, une inconnue ne déclenche aucun appel.
+  const quiet = createFiches({cacheDir, fetcher: (async () => {throw new Error('aucun appel attendu');}) as typeof fetch, prepared});
+  assert.equal((await quiet.fiche('27', {cachedOnly: true}))!.name, 'Daft Punk');
+  assert.equal(await quiet.fiche('4242', {cachedOnly: true}), null);
   // Sur Wikidata mais sans page Wikipédia FR : MusicBrainz confirme l'identité et fournit des faits.
   const mb = await fiche('31');
   assert.deepEqual([mb!.name, mb!.bio20s, mb!.sources], ['Les Inconnus du Coin', 'Les Inconnus du Coin est un groupe référencé en France, actif depuis 2019.', ['https://musicbrainz.org/artist/mb-31']]);
