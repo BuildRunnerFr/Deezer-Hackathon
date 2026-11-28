@@ -11,7 +11,8 @@ Personnage : moi, le présentateur. Il y a un mois, je partais rejoindre mes pot
 ## Les étapes
 
 ### 1. « C'est quoi ce son déjà ? » (le fredonnement)
-- Il y a un mois, j'avais un son en tête, impossible de retrouver le nom. J'appuie sur un bouton dans l'app, je dis à mon agent « aide-moi à retrouver ce son », et je **fredonne**.
+- **L'ouverture se joue pendant l'installation** (précision de Nicolas, 28 nov.). Le jury croit qu'on n'a pas encore commencé : l'un de nous finit de brancher les PC et lâche « Ah, on est presque prêts… mais j'ai une musique qui me reste dans la tête. » Il appuie sur un bouton de l'app et dit **« Deezer, c'est quoi cette musique déjà ? »**, puis il **fredonne**. Deezer retrouve le son, et la présentation démarre vraiment à ce moment-là.
+- Conséquences pour les lots : un seul bouton bien visible déjà affiché à l'écran au moment de l'installation (pas de menu à ouvrir), la phrase « Deezer, c'est quoi cette musique déjà ? » est dite avant l'air et ne doit pas gêner la reconnaissance (la transcription Gradium la reconnaît comme la demande, l'air qui suit part vers la recherche par fredonnement), et une réponse rapide : le silence pendant l'installation tue l'effet.
 - L'agent trouve **du premier coup** : **« Menina de Vermelho » de MC Menor JP** (Deezer 3045191821). Effet waouh. C'est le son de la fin du voyage : celui qui m'attend à l'arrivée, au Brésil.
 - La voix (Gradium) restitue à l'oral ce qu'elle a trouvé ; je choisis, et on passe à la suite.
 - **Si l'agent ne trouve pas** : la petite voix dit « je ne trouve pas, aide-moi », et là je ne fredonne plus, je **parle** : « non, c'était plutôt un funk… », « c'était plus jazz ». Un modèle de langage comprend la précision et resserre la recherche avec les métadonnées Deezer, jusqu'à deviner le bon son. Ça nous distingue de SongCatcher (qui existe déjà chez Deezer) : c'est un **échange avec un agent**, pas un bouton qui écoute.

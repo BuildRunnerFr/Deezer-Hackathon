@@ -20,7 +20,7 @@ const repo = join(here, '..', '..', '..');
 async function loadPlaywright() {
   try { return await import('playwright'); } catch {}
   const home = homedir();
-  const dirs = [process.env.PLAYWRIGHT_DIR, join(home, 'projets/deezer/demos/node_modules'), join(repo, 'node_modules'), join(repo, 'track1/node_modules')];
+  const dirs = [process.env.PLAYWRIGHT_DIR, join(repo, 'node_modules'), join(repo, 'track1/node_modules')];
   const npx = join(home, '.npm/_npx');
   if (existsSync(npx)) for (const d of readdirSync(npx)) dirs.push(join(npx, d, 'node_modules'));
   for (const dir of dirs.filter(Boolean)) {
