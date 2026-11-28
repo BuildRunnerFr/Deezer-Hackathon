@@ -498,3 +498,64 @@ test('transcription : corrections relevées par la boucle voix → transcription
     assert.equal(fixHeard(same), same, same);
   }
 });
+
+// --- Voix au fil de l'eau ---
+function sine(seconds: number, rate = 48000, level = 9000): Buffer {
+  const out = Buffer.alloc(Math.round(seconds * rate) * 2);
+  for (let i = 0; i < out.length / 2; i++) out.writeInt16LE(Math.round(level * Math.sin(i / 20)), i * 2);
+  return out;
+}
+function streamingWav(pcm: Buffer, rate = 48000): Buffer {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0, 'latin1'); h.writeUInt32LE(0xffffffff, 4); h.write('WAVEfmt ', 8, 'latin1'); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36, 'latin1'); h.writeUInt32LE(0xffffffff, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+test('raccourcir les silences au fil de l’eau : même son quel que soit le découpage, en-tête exact à la fin', async () => {
+  const {createTightener} = await import('../src/voice/gradium.ts');
+  const silence = (s: number) => Buffer.alloc(Math.round(s * 48000) * 2);
+  const wav = streamingWav(Buffer.concat([sine(0.5), silence(1.0), sine(0.4), silence(0.1), sine(0.3)]));
+  const run = (sizes: number[]) => {
+    const t = createTightener(0.28); const sent: Buffer[] = [];
+    for (let at = 0, i = 0; at < wav.length; i++) { const n = sizes[i % sizes.length]; sent.push(t.push(wav.subarray(at, at + n))); at += n; }
+    return {sent: Buffer.concat(sent), file: t.file()!};
+  };
+  const whole = run([wav.length]), pieces = run([7, 44, 1001, 4096, 333]);
+  assert.deepEqual(pieces.file, whole.file);
+  // Le silence d'une seconde est ramené à 0,28 s ; celui de 0,1 s reste. Durée : 0,5 + 0,28 + 0,4 + 0,1 + 0,3 = 1,58 s.
+  const seconds = (whole.file.length - 44) / 96000;
+  assert.ok(Math.abs(seconds - 1.58) < 0.03, String(seconds));
+  assert.equal(whole.file.readUInt32LE(40), whole.file.length - 44);
+  assert.equal(whole.file.readUInt32LE(4), whole.file.length - 8);
+  // Ce qui est parti vers la page est le même son que le fichier gardé (seul l'en-tête diffère).
+  assert.deepEqual(pieces.sent.subarray(44), pieces.file.subarray(44));
+  // maxPause à 0 : rien n'est raccourci. Flux illisible : rendu tel quel, pas de fichier.
+  const off = createTightener(0); off.push(wav);
+  assert.equal(off.file()!.length, wav.length);
+  const odd = createTightener(0.28); const junk = Buffer.alloc(5000, 1);
+  assert.deepEqual(odd.push(junk), junk); assert.equal(odd.file(), null);
+});
+
+test('route say : une phrase neuve part au fil de l’eau puis est gardée ; redemandée, elle sort du cache d’un bloc', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-flux-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const wav = streamingWav(Buffer.concat([sine(0.3), Buffer.alloc(48000 * 2), sine(0.3)]));
+  let streams = 0;
+  const gradium = {
+    async tts() { throw new Error('la synthèse d’un bloc ne doit pas servir ici'); },
+    async ttsStream() { streams++; return (async function* () { for (let at = 0; at < wav.length; at += 5000) yield new Uint8Array(wav.subarray(at, at + 5000)); })(); },
+    async asr() { return {text: '', words: []}; },
+  };
+  const {json} = await serve(createVoice({gradium, cacheDir, pace: {maxPause: 0.28}}), t);
+  const first = await json('/api/voice/say', {text: 'Bonjour le jury.', voice: 'clemence'});
+  assert.equal(first.status, 200);
+  assert.equal(first.headers['x-voice-stream'], '1'); assert.equal(first.headers['x-voice-cache'], 'miss');
+  assert.equal(first.body.toString('latin1', 0, 4), 'RIFF');
+  assert.ok(first.body.length < wav.length - 48000, 'le silence d’une seconde est raccourci dans le flux');
+  const again = await json('/api/voice/say', {text: 'Bonjour le jury.', voice: 'clemence'});
+  assert.equal(again.headers['x-voice-cache'], 'hit'); assert.equal(again.headers['x-voice-stream'], undefined);
+  assert.equal(streams, 1);
+  assert.deepEqual(again.body.subarray(44), first.body.subarray(44));
+  assert.equal(again.body.readUInt32LE(40), again.body.length - 44);
+});

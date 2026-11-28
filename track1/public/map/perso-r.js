@@ -1,49 +1,44 @@
-// Récap ?perso=R, en attendant l'enchaînement animé (session carte, recap-gl.js) : la carte finale du récap
-// (recap-final.js, chapitre 4 de notes/brief-recap.md) montrée dans un cadre 9:16 centré sur la galaxie.
+// Proposition R, le récap à partager : la vidéo de 30 s (recap.js, scène WebGL2 de recap-gl.js, carte finale de
+// recap-final.js) jouée en direct dans un cadre 9:16 centré sur la galaxie. exportFrame(t) sert au montage vidéo.
 // Contrat du sélecteur (perso.js) : name, covers, loop, title(model, P), stats(model, P), draw(c, P, view, now, h).
-import { drawFinal } from './recap-final.js';
-import { constellation } from './perso-g.js';
+import { createRecap, TOTAL_MS, FPS, W, H } from './recap.js';
 
+export { TOTAL_MS, FPS };
 export const name = 'R · Mon récap';
 export const covers = true; // le cadre couvre la carte : ni indice ni étoile du son par-dessus
-export const loop = false;
+export const loop = true;
+export const title = () => 'Mon récap 2026';
+export const stats = (model) => `${model.idxs.length} artistes`;
+export const loopMs = () => TOTAL_MS;
 
-const ENTRY_S = 2.4; // entrée des éléments, puis image fixe
-const img = (src) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; });
-const json = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-// atlas des petites pochettes (le sol) et logo, chargés avec le module
-const [aj, atlasImg, logo] = await Promise.all([
-  json(new URL('data/covers-atlas.json', import.meta.url)), img(new URL('data/covers-atlas.jpg', import.meta.url).href), img('/brand/logo-horizontal-blanc.png'),
-]);
-const atlas = aj && atlasImg ? { img: atlasImg, tile: aj.tile, cols: aj.cols, index: new Map(aj.albums.map((a, k) => [a, k])) } : null;
+let recap = null, preparing = null, forModel = null;
 
-function genres(model) {
-  const tot = (model.genres || []).reduce((a, g) => a + g.v, 0) || 1;
-  return (model.genres || []).slice(0, 2).map((g) => `${g.name} ${Math.round((100 * g.v) / tot)} %`);
+function start(model, data) {
+  if (forModel === model && preparing) return preparing;
+  forModel = model;
+  preparing = createRecap(model, data).then((r) => { recap = r; return r; }, (e) => { console.error('récap :', e); preparing = null; throw e; });
+  return preparing;
 }
-export const title = (model, P) => (P?.data ? constellation(model, P.data).title : 'Mon récap');
-export const stats = (model) => [`${model.idxs.length} artistes`, ...genres(model)].join(' · ');
 
-/** Dessine la carte 1080 × 1920 réduite au centre de la vue ; renvoie true tant qu'elle entre ou que des pochettes chargent. */
+/** Pour le script d'export : attend que le récap soit prêt. */
+export function ready() { return preparing || Promise.reject(new Error('récap non lancé')); }
+
+/** Export : une image JPEG (data URL) du cadre 1080 × 1920 à t ms. */
+export function exportFrame(t, q = 0.92) { return recap.frame(t).toDataURL('image/jpeg', q); }
+
 export function draw(c, P, view, now, h) {
-  const M = P.model, data = P.data || h.data;
-  if (!M || !M.idxs.length || !data) return false;
-  const t = P.story || P.still ? 10 : (now - (P.t0 || now)) / 1000;
-  const top3 = M.idxs.slice(0, 3), ready = top3.every((i) => h.cover(i));
-  const R = (P._r ||= { model: M, data });
-  const hh = { colors: h.colors, fonts: h.fonts, cover: h.cover, atlas, logo };
-  // l'image fixe est gardée une fois tout chargé et l'entrée finie
-  let card = P._card;
-  if (!card || t < ENTRY_S || !P._cardReady) {
-    card = P._card ||= h.makeCanvas(1080, 1920);
-    drawFinal(card.getContext('2d'), R, hh, Math.max(0, t));
-    P._cardReady = t >= ENTRY_S && ready;
+  const { W: VW, H: VH } = view;
+  c.globalAlpha = 1; c.fillStyle = '#0f0d13'; c.fillRect(0, 0, VW, VH);
+  if (!recap || forModel !== P.model) {
+    start(P.model, P.data || h.data);
+    c.fillStyle = '#D09AFF'; c.font = `700 16px ${h.fonts.ui}, system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('Préparation du récap…', VW / 2, VH / 2);
+    return true;
   }
-  const { W, H } = view, s = Math.min(W / 1080, H / 1920) * 0.96, w = 1080 * s, ht = 1920 * s;
-  c.fillStyle = '#0f0d13'; c.fillRect(0, 0, W, H);
-  c.save(); c.shadowColor = 'rgba(162,56,255,0.35)'; c.shadowBlur = 40;
-  c.beginPath(); c.roundRect((W - w) / 2, (H - ht) / 2, w, ht, 18 * s * 2); c.fillStyle = '#0f0d13'; c.fill(); c.restore();
-  c.save(); c.beginPath(); c.roundRect((W - w) / 2, (H - ht) / 2, w, ht, 18 * s * 2); c.clip();
-  c.drawImage(card, (W - w) / 2, (H - ht) / 2, w, ht); c.restore();
-  return !P._cardReady;
+  const t = P.theta !== undefined ? ((P.theta - 0.6) / (Math.PI * 2)) * TOTAL_MS : P.still ? 29000 : now - P.t0;
+  const img = recap.frame(t);
+  const fh = VH * 0.95, fw = (fh * W) / H, x = (VW - fw) / 2, y = (VH - fh) / 2;
+  c.save(); c.beginPath(); c.roundRect(x, y, fw, fh, 18); c.clip(); c.drawImage(img, x, y, fw, fh); c.restore();
+  c.strokeStyle = 'rgba(162,56,255,0.35)'; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x, y, fw, fh, 18); c.stroke();
+  return !P.still;
 }

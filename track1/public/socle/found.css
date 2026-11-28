@@ -11,7 +11,7 @@
 .tr-beat i { width: 6px; border-radius: 99px; background: #A238FF; height: calc(14% + var(--h, .2) * 86%); transition: height 80ms linear; }
 
 /* La carte */
-.tr--carte { width: 860px; max-width: calc(100% - 48px); display: block; text-align: left; background: #121014; border-radius: 22px; padding: 22px 26px 22px 30px; overflow: hidden; box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 40px 100px rgba(0,0,0,.7); transition: opacity .45s, transform .6s cubic-bezier(.2,.9,.3,1.15), background-color .3s, box-shadow .3s; }
+.tr--carte { width: 860px; max-width: calc(100% - 48px); display: block; text-align: left; background: #121014; border-radius: 22px; padding: 22px 26px 22px 30px; overflow: hidden; box-shadow: 0 0 0 1.5px #A238FF, 0 0 0 7px rgba(162,56,255,.12), 0 40px 100px rgba(0,0,0,.7); transition: opacity .45s, transform .6s cubic-bezier(.2,.9,.3,1.15), background-color .3s, box-shadow .3s; }
 .trc-tint { position: absolute; top: -20%; bottom: -20%; right: -10%; width: 55%; background-size: cover; background-position: center; filter: blur(70px) saturate(1.5); opacity: .75; -webkit-mask-image: linear-gradient(to right, transparent, #000 70%); mask-image: linear-gradient(to right, transparent, #000 70%); pointer-events: none; transition: background-image .3s; }
 .trc-head, .trc-main, .trc-foot { position: relative; width: 100%; box-sizing: border-box; }
 .trc-head { display: flex; align-items: center; justify-content: space-between; margin-left: -4px; }
@@ -24,13 +24,17 @@
 .trc-info { padding-left: 34px; min-width: 0; transform-origin: 0 100%; }
 .trc-info h2 { margin: 0; font: 700 46px/1.05 var(--font); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .trc-info .tr-artist { font-weight: 500; font-size: 17px; }
-.trc-progress { width: 240px; max-width: 100%; height: 4px; margin-top: 26px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; }
+.trc-progress { width: 240px; max-width: 100%; height: 3px; margin-top: 18px; border-radius: 2px; background: rgba(255,255,255,.2); overflow: hidden; }
 .trc-progress div { height: 100%; width: 0; background: #fff; }
-.trc-score { margin: 14px 0 0; color: #a9a6aa; font: 500 14px/1.3 var(--font); }
-.trc-score b { color: #D09AFF; }
+/* L'onde sous le titre et la confiance en mots (« Pile dessus ») */
+.trc-wave { display: flex; align-items: center; gap: 4px; height: 40px; margin-top: 22px; }
+.trc-wave .trc-beat { height: 36px; gap: 4px; }
+.trc-wave .trc-beat i { width: 5px; background: #A238FF; }
+.trc-score { margin: 0 0 0 16px; font: 800 20px/1 var(--font-head); white-space: nowrap; }
+.trc-score b { color: #D09AFF; font-weight: inherit; }
 .trc-score[hidden] { display: none; }
-.trc-stage { display: flex; align-items: center; gap: 14px; }
-.trc-stage img { width: 230px; height: 230px; border-radius: 8px; object-fit: cover; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+.trc-stage { display: flex; align-items: center; gap: 14px; margin-right: 132px; } /* la place de l'étiquette « Placer sur la galaxie », qui ne mord plus sur la pochette */
+.trc-stage img { width: 230px; height: 230px; border-radius: 16px; object-fit: cover; box-shadow: 0 0 0 2px #A238FF, 0 0 0 7px rgba(162,56,255,.16), 0 24px 60px rgba(0,0,0,.55); }
 .trc-stage img.is-empty { background: linear-gradient(135deg, #A238FF, #1a0830); }
 .trc-beat { height: 60px; margin: 0; gap: 7px; }
 .trc-beat i { width: 6px; background: rgba(255,255,255,.28); }
@@ -73,7 +77,12 @@
 .trc-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .trc-alts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .trc-alts > span { color: #a9a6aa; font: 500 13px/1 var(--font); margin-right: 2px; }
-.trc-chip { border: 0; border-radius: 999px; padding: 9px 14px; background: rgba(255,255,255,.1); color: #fff; font: 500 14px/1 var(--font); cursor: pointer; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s; }
+.trc-chip { display: inline-flex; align-items: center; gap: 10px; border: 0; border-radius: 12px; padding: 6px 14px 6px 6px; background: rgba(255,255,255,.08); color: #fff; font: 500 14px/1.2 var(--font); cursor: pointer; max-width: 230px; text-align: left; transition: background .15s; }
+.trc-chip img { flex: none; width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: linear-gradient(135deg, #A238FF, #1a0830); }
+.trc-chip__text { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.trc-chip__text b, .trc-chip__text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trc-chip__text b { font-weight: 650; }
+.trc-chip__text small { color: #a9a6aa; font-size: 12.5px; }
 .trc-chip:hover { background: rgba(255,255,255,.18); }
 .trc-next { display: inline-flex; align-items: center; gap: 8px; flex: none; border-radius: 999px; padding: 11px 18px; background: rgba(255,255,255,.85); color: #111; border: 0; font: 700 15px/1 var(--font); cursor: pointer; transition: background .15s; }
 .trc-next:hover { background: #fff; }
@@ -99,7 +108,7 @@
 
 @media (max-width: 900px) {
   .trc-main { grid-template-columns: 1fr 44px; }
-  .trc-stage { grid-column: 1 / -1; justify-content: center; order: -1; }
+  .trc-stage { grid-column: 1 / -1; justify-content: center; order: -1; margin-right: 0; }
   .trc-info { padding-left: 0; }
   .trc-info h2 { font-size: 34px; }
 }

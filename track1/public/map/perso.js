@@ -16,7 +16,7 @@ export const isRelief = (kind) => kind === 'C' || kind === 'D';
  * s'anime. P.flat est l'image 2D de la vue d'ensemble prise juste avant (point de départ de la transition) et P.t0
  * l'heure de son début ; h donne N, data, colors, fonts, makeCanvas, hexA, glow, cover(i) et drawLegend.
  */
-export const EXTRA_KINDS = ['E', 'F', 'G', 'H'];
+export const EXTRA_KINDS = ['E', 'F', 'G', 'H', 'R'];
 export const persoKind = (v) => {
   const k = v ? String(v).toUpperCase() : '';
   return PERSO_KINDS.includes(k) || EXTRA_KINDS.includes(k) ? k : null;
@@ -169,7 +169,7 @@ export function drawPerso(c, P, view, now, h) {
       boxes.push(bx); c.fillText(N[i].n, x + 10, y);
     }
     c.shadowBlur = 0; c.globalAlpha = 1;
-    legend('TA GALAXIE', `${M.idxs.length} artistes · ${M.districts.length} quartiers`);
+    // pas d'encart « TA GALAXIE » : la navigation dit déjà « Ma galaxie » (revue d'interface du 28 nov.)
     return true; // scintillement
   }
   if (P.kind === 'B') {

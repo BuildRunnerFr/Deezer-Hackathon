@@ -62,8 +62,8 @@ test('plan passe par les escales, glisse un underground vérifié et explique ch
   const under = result.tracks.filter((t) => t.underground);
   assert.deepEqual(under.map((t) => t.artist), ['Hotel']);
   assert.match(under[0].why, /12 000 fans/);
-  assert.match(under[0].why, /Echo et à Foxtrot/);
-  assert.match(under[0].why, /Wikidata/);
+  assert.match(under[0].why, /rapproche de Echo et de Foxtrot/);
+  assert.equal(under[0].verified?.source, 'Wikidata'); // la source reste dans le titre, plus dans la phrase dite
   assert.deepEqual(result.artistIds, result.tracks.map((t) => t.artistId));
   assert.equal(new Set(result.artistIds).size, result.artistIds.length, 'aucun artiste deux fois');
   // Un lien Deezer n'est affirmé que s'il existe : Delta suit Charlie par un saut, pas par un lien.
@@ -164,7 +164,7 @@ test('un artiste de la liste du lot voix entre par un pont et reste entre deux �
   const names = bridged.tracks.map((t) => t.artist);
   const k = names.indexOf('Lima');
   assert.deepEqual(names.slice(k - 1, k + 3), ['Foxtrot', 'Lima', 'Kilo', 'Juliet']);
-  assert.match(bridged.tracks[k].why, /similaire à Foxtrot et à Kilo selon Deezer/);
+  assert.match(bridged.tracks[k].why, /rapproche de Foxtrot et de Kilo/);
   assert.equal(bridged.tracks[k].underground, true);
 });
 
@@ -234,4 +234,23 @@ test("chaque artiste joue un titre dont il est l'artiste principal", async () =>
   const result = await plan({from: 'Alpha', to: 'Charlie'}, {graph, verify: humans([]), own: async (artistId) => (artistId === 2 ? {id: 21, title: 'Vrai titre de Bravo'} : null)});
   const bravo = result.tracks.find((t) => t.artist === 'Bravo');
   assert.deepEqual([bravo?.id, bravo?.title], [21, 'Vrai titre de Bravo']);
+});
+
+test('sans underground dans le dernier tiers, un voisin peu suivi de la destination entre juste avant elle', async () => {
+  const withMike = buildGraph({...data, nodes: [...data.nodes, node(13, 'Mike', 310, 2, 'Bossa Nova', 3_000)], links: [...data.links, [6, 12], [10, 12]]});
+  const result = await plan({from: 'Rap US', to: 'Bossa Nova'}, {graph: withMike, verify: humans([8, 13]), preferred: []});
+  const under = result.tracks.filter((t) => t.underground).map((t) => t.artist);
+  assert.equal(under.at(-1), 'Mike');
+  const k = result.tracks.findIndex((t) => t.artist === 'Mike');
+  assert.equal(result.tracks[k + 1].artist, 'Golf', 'juste avant la destination');
+  assert.ok(k >= Math.floor((result.tracks.length * 2) / 3), 'dans le dernier tiers');
+  assert.match(result.tracks[k].why, /rapproche de .*Golf/);
+  const unverified = await plan({from: 'Rap US', to: 'Bossa Nova'}, {graph: withMike, verify: humans([8]), preferred: []});
+  assert.ok(!unverified.tracks.some((t) => t.artist === 'Mike'), 'jamais sans confirmation humaine');
+});
+
+test('le nom exact d\'une zone s\'écrit en minuscules quelle que soit la casse reçue ; les mots de l\'auditeur restent', () => {
+  assert.equal(resolve(graph, 'Rap Français')?.label, 'rap français');
+  assert.equal(resolve(graph, 'rap US')?.label, 'rap US');
+  assert.equal(resolve(graph, 'Paris')?.label, 'Paris');
 });

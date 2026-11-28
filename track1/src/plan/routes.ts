@@ -1,6 +1,7 @@
 // Routes du lot trajet, montées par le chargeur générique de src/app.ts (lot carte #6) via serve() en bas du fichier :
 //   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=&end=  → le trajet (voir plan.ts ; end = titre d'arrivée)
 //   GET /plan/api/why?id=<trackId>                         → { id, why }
+//   GET /plan/api/known?q=<zone>&q=…                        → { known: [vrai/faux par zone] } (la carte la reconnaît-elle ?)
 //   POST /plan/api/understand {text}                        → { intent } compris par Claude Code en local (understand.ts), 503 sinon
 // Préfixe /plan/ : convention du chargeur (un préfixe par lot, le dossier du lot étant src/plan/).
 //   Les fichiers de public/agent/ sont servis à /agent/ par la route statique générique de src/app.ts.
@@ -8,6 +9,7 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {loadGraph, type Graph} from './graph.ts';
 import {createVerifier, type Verifier} from './humans.ts';
 import {plan, why, PlanError} from './plan.ts';
+import {resolve} from './zones.ts';
 import {createOwnTrack, type OwnTrack} from './tracks.ts';
 import {createUnderstand, createZoneMapper, type Understand, type ZoneMapper} from './understand.ts';
 
@@ -20,10 +22,14 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
   let mapZone = options.mapZone;
   const own = options.own === undefined ? createOwnTrack() : options.own ?? undefined;
   return async (path: string, url: URL): Promise<RouteReply | null> => {
-    if (path !== '/plan/api/plan' && path !== '/plan/api/why') return null;
+    if (path !== '/plan/api/plan' && path !== '/plan/api/why' && path !== '/plan/api/known') return null;
     let g: Graph;
     try { g = graph(); } catch { return {status: 503, data: {error: 'carte_absente'}}; }
     const q = url.searchParams;
+    if (path === '/plan/api/known') {
+      const zones = q.getAll('q').map((v) => v.trim().slice(0, 80)).slice(0, 6);
+      return {status: 200, data: {known: zones.map((z) => Boolean(z && resolve(g, z)))}};
+    }
     if (path === '/plan/api/why') {
       const id = Number(q.get('id'));
       const text = Number.isSafeInteger(id) ? why(id, g) : '';
