@@ -539,6 +539,9 @@ test('galaxie personnelle : arbre couvrant, sommets regroupés, titres, part exp
 test('galaxie personnelle : D (constellation en relief) et format de la boucle vidéo de la story', async () => {
   const { isRelief, persoTitle, persoKind } = await import('../public/map/perso.js');
   assert.equal(persoKind('d'), 'D');
+  const { covering } = await import('../public/map/perso.js');
+  assert.equal(persoKind('e'), 'E'); assert.equal(persoKind('h'), 'H');
+  assert.ok(covering({ kind: 'D' }) && covering({ kind: 'E', mod: { covers: true } }) && !covering({ kind: 'A' }) && !covering(null));
   assert.ok(isRelief('C') && isRelief('D') && !isRelief('A') && !isRelief('B'));
   assert.equal(persoTitle('D', { idxs: [1, 2, 3], districts: [], peaks: [] }), 'Mes 3 artistes en relief');
   const { loopFormat } = await import('../public/map/core.js');

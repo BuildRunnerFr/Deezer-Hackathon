@@ -950,10 +950,11 @@ export function createRenderer(o) {
       persoActive = drawPerso(c, scene.perso, view, now, {
         N, data, colors, fonts: o.fonts, makeCanvas, hexA, drawDeep, glow: glowSprite(colors.purple),
         sc: (i) => [W / 2 + (N[i].x - cam.x) * z, H / 2 + (N[i].y - cam.y) * z],
+        cover: (i) => { const id = N[i].c; const img = id ? images.get(id) : null; if (id && !img) need(id); return img || null; },
       });
       c.setTransform(dpr, 0, 0, dpr, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     }
-    if (!(scene.perso && (scene.perso.kind === 'C' || scene.perso.kind === 'D'))) drawSongStar(c, scene, view, now);
+    if (!(scene.perso && (scene.perso.kind === 'C' || scene.perso.kind === 'D' || scene.perso.mod?.covers))) drawSongStar(c, scene, view, now);
   }
 
   /** Charge en avance les pochettes d'une vue future (destination d'un vol). */
