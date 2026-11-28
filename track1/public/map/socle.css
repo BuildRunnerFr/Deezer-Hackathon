@@ -26,7 +26,8 @@
   transition: background-color .15s ease, color .15s ease;
 }
 .map-socle__box .map-filtre__n { color: #706e73; font-weight: 450; font-variant-numeric: tabular-nums; }
-.map-socle__box .map-filtre:hover { color: #fff; background: var(--n180, #242326); }
+/* survol discret : le texte s'éclaire, sans fond ; seul le segment actif porte un fond */
+.map-socle__box .map-filtre:hover { color: #fff; background: rgba(255, 255, 255, 0.04); }
 .map-socle__box .map-filtre.is-on { color: #fff; background: var(--n170, #2e2c30); }
 .map-socle__box .map-filtre.is-on .map-filtre__n { color: var(--n70, #a19fa4); }
 .map-socle__box .map-filtre:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 1px; }
