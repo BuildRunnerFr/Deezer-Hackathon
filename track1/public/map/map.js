@@ -139,6 +139,7 @@ export function createMap(container, options = {}) {
   /** Ce que dessine draw.js. */
   const scene = {
     dim: 0, mineAlpha: 0, layers: [], lit: new Set(), priority: new Set(), highlight: -1,
+    filter: null, filterA: 0, // filtre de « Ma galaxie » (filtres.js) : { set, fade: { from, to, t0 } }
     route: null, ghost: null, hover: null, playing: null, marker: null, focus: null,
     hidden: options.hidden === true, reveal: null, star: null,
   };
@@ -176,6 +177,7 @@ export function createMap(container, options = {}) {
     if (scene.star) { lit.add(scene.star.idx); prio.add(scene.star.idx); } // l'étoile du son garde sa pochette
     if (scene.perso?.kind === 'A') { const M = scene.perso.model; for (const i of M.idxs) lit.add(i); for (const i of M.idxs.slice(0, 12)) prio.add(i); }
     if (F && !F.leaving) { lit.add(F.idx); prio.add(F.idx); for (const i of F.nb) lit.add(i); for (const i of F.mix) lit.add(i); }
+    if (scene.filter && scene.filter.fade.to > 0) for (const i of scene.filter.set) { lit.add(i); prio.add(i); } // filtre : pochettes forcées
     scene.lit = lit; scene.priority = prio;
     scene.layers = [...layers.values()];
   }
@@ -219,6 +221,14 @@ export function createMap(container, options = {}) {
       const P = scene.perso;
       if (P.kind === 'B' && (P.routeRef !== scene.route || P.starRef !== (scene.star ? scene.star.idx : -1))) persoClear(P, now);
       if (renderer.persoActive()) active = true;
+    }
+    // filtre : fondu de 300 ms (tout le reste descend à 20 %, voir draw.js)
+    if (scene.filter) {
+      const f = scene.filter.fade, k = reducedMotion() ? 1 : clamp01((now - f.t0) / 300), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      const a = f.from + (f.to - f.from) * e;
+      if (a !== scene.filterA) { scene.filterA = a; baseDirty = true; }
+      if (k < 1) active = true;
+      else if (f.to === 0) { scene.filter = null; scene.filterA = 0; refreshSets(); baseDirty = true; }
     }
     if (scene.dim !== dimTarget) { scene.dim = Math.abs(dimTarget - scene.dim) < 0.02 ? dimTarget : scene.dim + (dimTarget - scene.dim) * 0.15; baseDirty = true; active = true; }
     let mineA = 0;
@@ -504,7 +514,9 @@ export function createMap(container, options = {}) {
     const y = above ? sy - half - 10 : Math.min(sy + half + 10, H - m - tipH);
     tip.style.transform = `translate(${Math.round(x - tipW / 2)}px, ${Math.round(above ? y - tipH : y)}px)`;
   }
-  const hitAt = (sx, sy) => (scene.hidden || scene.reveal ? -1 : hitTest({ nodes: data.nodes, grid: data.grid, cam, W, H, placements: renderer.placements, small: renderer.smallPlacements, hover: scene.hover }, sx, sy));
+  const hitAt = (sx, sy) => filterHit(scene.hidden || scene.reveal ? -1 : hitTest({ nodes: data.nodes, grid: data.grid, cam, W, H, placements: renderer.placements, small: renderer.smallPlacements, hover: scene.hover }, sx, sy));
+  // filtre actif : seules les pochettes retenues se survolent et se jouent
+  const filterHit = (i) => (i >= 0 && scene.filter && scene.filter.fade.to > 0 && !scene.filter.set.has(i) ? -1 : i);
 
   // ---------- voisins d'un artiste ----------
   const mixIdxs = (ids) => (ids || []).map((id) => data.byId.get(id)).filter((i) => i !== undefined).slice(0, 24);
@@ -716,6 +728,16 @@ export function createMap(container, options = {}) {
   // ---------- galaxie personnelle, à l'essai (?perso=A|B|C, voir perso.js) ----------
   let persoArtists = null;
   /** Goûts de démo : profil local du compte de l'équipe (perso.json), sinon favoris Deezer connectés, sinon profil simulé. */
+  /**
+   * Filtre de « Ma galaxie » : les pochettes des artistes donnés (indices de nœuds) restent nettes, grossissent et portent
+   * un halo violet, tout le reste descend à 20 % d'opacité, en fondu de 300 ms ; null l'enlève.
+   */
+  function setFilter(idxs) {
+    const from = scene.filterA || 0;
+    if (!idxs) { if (scene.filter) { scene.filter.fade = { from, to: 0, t0: performance.now() }; } }
+    else scene.filter = { set: new Set(idxs), fade: { from: scene.filter ? from : 0, to: 1, t0: performance.now() } };
+    refreshSets(); invalidate();
+  }
   async function persoTastes() {
     if (persoArtists) return persoArtists;
     try { const r = await fetch(new URL('perso.json', dataBase).pathname, { cache: 'no-store' }); if (r.ok) { const j = await r.json(); if (j.artists?.length) return (persoArtists = { source: j.source || 'profil', artists: j.artists }); } } catch { /* repli */ }
@@ -1198,6 +1220,10 @@ export function createMap(container, options = {}) {
   const api = {
     get ready() { return loading; },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
+    /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null. */
+    setFilter,
+    /** Mes goûts (perso.json, sinon compte Deezer, sinon profil simulé) : { source, artists: [{ id, w }] }. */
+    tastes: () => persoTastes(),
     /** L'artiste est sur la carte (données chargées). */
     has: (artistId) => Boolean(data?.byId.has(Number(artistId))),
     get hidden() { return scene.hidden; },
