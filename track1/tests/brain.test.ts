@@ -54,7 +54,7 @@ test('question sur un artiste : le modèle reçoit les faits vérifiés, puis r�
   const {fetcher, seen} = gemini((_m, body) => (body.contents.length === 1 ? call('question_artiste', {artiste: 'Moreira da Silva'}) : say('Il vient du Brésil, et il a inventé la samba de breque.')));
   const brain = createBrain({apiKey: 'k', fetcher, lookupArtist: async name => { looked.push(name); return FICHE; }});
   const out = await brain.understand({text: 'Il vient d\'où Moreira da Silva ?'});
-  assert.deepEqual(out.intent, {intent: 'question', artistId: '13726', artist: 'Moreira da Silva', answer: 'Il vient du Brésil, et il a inventé la samba de breque.'});
+  assert.deepEqual(out.intent, {intent: 'question', artistId: '13726', artist: 'Moreira da Silva', verified: true, answer: 'Il vient du Brésil, et il a inventé la samba de breque.'});
   assert.equal(out.say, out.intent.intent === 'question' ? out.intent.answer : '');
   assert.deepEqual(looked, ['Moreira da Silva']);
   // Second tour : la réponse du modèle est renvoyée telle quelle (signature de réflexion comprise), suivie des faits.
@@ -73,7 +73,7 @@ test('question sur l\'artiste en cours, artiste introuvable, et modèle qui rede
 
   const unknown = gemini((_m, body) => (body.contents.length === 1 ? call('question_artiste', {artiste: 'Personne'}) : say('Je ne peux pas te présenter cet artiste.')));
   const none = await createBrain({apiKey: 'k', fetcher: unknown.fetcher, lookupArtist: async () => null}).understand({text: 'qui est Personne ?'});
-  assert.deepEqual(none.intent, {intent: 'question', artistId: null, artist: 'Personne', answer: 'Je ne peux pas te présenter cet artiste.'});
+  assert.deepEqual(none.intent, {intent: 'question', artistId: null, artist: 'Personne', verified: false, answer: 'Je ne peux pas te présenter cet artiste.'});
   assert.equal(unknown.seen[1].body.contents[2].parts[0].functionResponse.response.trouve, false);
 
   // Une fiche en panne ne fait pas tomber la réponse.
@@ -156,6 +156,52 @@ test('artiste sans fiche vérifiée : le modèle reçoit les faits du catalogue,
   assert.deepEqual(facts.titres_phares, ['Te quiero']);
   const {fetcher, seen} = gemini((_m, body) => (body.contents.length === 1 ? call('question_artiste', {artiste: 'Ma2x'}) : say('MA2X fait du rap, son titre le plus écouté est Te quiero.')));
   const out = await createBrain({apiKey: 'k', fetcher, lookupArtist: async () => catalog}).understand({text: 'c\'est qui Ma2x ?'});
-  assert.deepEqual(out.intent, {intent: 'question', artistId: '4346637', artist: 'MA2X', answer: 'MA2X fait du rap, son titre le plus écouté est Te quiero.'});
+  assert.deepEqual(out.intent, {intent: 'question', artistId: '4346637', artist: 'MA2X', verified: false, answer: 'MA2X fait du rap, son titre le plus écouté est Te quiero.'});
   assert.equal(seen[1].body.contents[2].parts[0].functionResponse.response.faits.bio, null);
+});
+
+// --- Humeurs, moments de la journée, noms dictés ---
+import {findMoods, moodPlan, zoneFor, translate, MOODS} from '../src/voice/humeur.ts';
+import {soundsLike, spokenKey} from '../src/fiche/fiche.ts';
+
+const ZONES = ['Blues', 'Soul', 'Pause acoustique', 'Dance', 'Funk', 'Rap français', 'Rap US', 'Jazz', 'Pop', 'Metal', 'Disco', 'Motown', 'Néo-classique'];
+const LIKED = ['Rap Français', 'Rap US', 'Funk Brésilienne', 'Soul', 'Jazz'];
+
+test("une phrase d'humeur donne un voyage dans les mots de la carte, selon les goûts", () => {
+  const said = "Pars de quelque chose de badant un peu, j'ai le moral à zéro, et jusqu'à quelque chose de plus tonique. Fais-moi une playlist sur ce sentiment.";
+  assert.deepEqual(findMoods(said).map(m => m.key), ['triste', 'tonique']);
+  assert.deepEqual(moodPlan(said, LIKED, ZONES), {from: 'Soul', to: 'Rap français'}); // ses goûts : soul et rap
+  assert.deepEqual(moodPlan(said, [], ZONES), {from: 'Blues', to: 'Dance'}); // sans goûts : la première zone de chaque famille
+  assert.deepEqual(moodPlan("j'ai le moral à zéro", [], ZONES), {from: 'Blues', to: 'Funk'}); // un état à quitter : on arrive à ce qui fait du bien
+  assert.deepEqual(moodPlan('un truc pour me motiver', LIKED, ZONES), {from: 'Rap français', to: 'Rap US'}); // une envie : on part de son style, on arrive à la zone tonique la plus proche de ses goûts, sans rester sur place
+  assert.equal(moodPlan('Je pars de Paris, je finis en samba', LIKED, ZONES), null);
+  assert.equal(zoneFor(MOODS.find(m => m.key === 'triste')!, [], ['Dance']), 'Blues'); // aucune zone de la famille sur la carte : on garde la table
+});
+
+test("un terme d'humeur laissé par le modèle est remplacé, un style est gardé", () => {
+  assert.deepEqual(translate('quelque chose de badant', [], ZONES), {zone: 'Blues', changed: true});
+  assert.deepEqual(translate('Dance', [], ZONES), {zone: 'Dance', changed: false});
+  assert.deepEqual(translate('samba', [], ZONES), {zone: 'samba', changed: false});
+});
+
+test('le modèle muet, une phrase d’humeur est quand même traduite ; les autres échouent comme avant', async () => {
+  const down = (async () => new Response('saturé', {status: 503})) as typeof fetch;
+  const brain = createBrain({apiKey: 'k', fetcher: down, zones: ZONES});
+  const out = await brain.understand({text: "j'ai le moral à zéro, emmène-moi vers quelque chose de tonique", tastes: {genres: LIKED}});
+  assert.deepEqual(out.intent, {intent: 'plan', from: 'Soul', via: [], to: 'Rap français', avoid: [], mood: true});
+  assert.equal(out.model, 'table');
+  await assert.rejects(brain.understand({text: 'Je pars de Paris, je finis en samba'}));
+});
+
+test('la réponse du modèle est corrigée quand il laisse une humeur dans le trajet', async () => {
+  const reply = (async () => Response.json({candidates: [{content: {role: 'model', parts: [{functionCall: {name: 'trajet', args: {from: 'quelque chose de badant', to: 'ce sentiment'}}}]}}]})) as typeof fetch;
+  const out = await createBrain({apiKey: 'k', fetcher: reply, zones: ZONES}).understand({text: "pars de quelque chose de badant jusqu'à quelque chose de tonique, une playlist sur ce sentiment"});
+  assert.deepEqual(out.intent, {intent: 'plan', from: 'Blues', via: [], to: 'Dance', avoid: [], mood: true}); // « ce sentiment » n'est pas un lieu : la phrase entière donne l'arrivée
+});
+
+test('un nom dicté retrouve son artiste : MA2X sous toutes ses formes', () => {
+  for (const heard of ['ma deux x', 'ma 2X', 'Ma2x', 'ma deux', 'madeux']) assert.ok(soundsLike('MA2X', heard), heard);
+  assert.equal(spokenKey('MA2X'), 'madeuxx');
+  for (const other of ['Maes', 'Mareux', 'Damso', 'MA']) assert.ok(!soundsLike(other, 'ma deux x'), other);
+  assert.ok(!soundsLike('Jul', 'Ju')); // trop court pour deviner
 });

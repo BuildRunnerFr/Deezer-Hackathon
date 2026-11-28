@@ -378,6 +378,23 @@ async function understand(text, { tastes: given, context } = {}) {
   } catch { return null; }
 }
 
+/** La phrase que l'agent du voyage (lot trajet) comprend à coup sûr, pour un trajet déjà traduit en zones de la carte. */
+export function planSentence(intent) {
+  if (!intent?.from || !intent?.to) return '';
+  let sentence = `Je pars de ${intent.from}, je finis en ${intent.to}`;
+  if (intent.via?.length) sentence += `, en passant par ${intent.via.join(' et ')}`;
+  if (intent.avoid?.length) sentence += `, sans ${intent.avoid.join(' ni ')}`;
+  if (intent.minutes) sentence += `, pendant ${intent.minutes} minutes`;
+  return `${sentence}.`;
+}
+
+// Indice rapide, côté page : la phrase parle-t-elle d'une humeur, d'une activité ou d'un moment ? La table complète est
+// sur le serveur (src/voice/humeur.ts) ; ici on décide seulement si la phrase doit passer par le modèle avant le voyage.
+const MOOD_HINT = /\b(?:trist|bad|deprim|moral|cafard|coup de mou|melancol|chagrin|pleur|sombre|spleen|rupture|seul|solitude|calm|tranquil|deten|relax|chill|pose|apais|dou[xc]|zen|repos|souffler|serein|concentr|travail|boss|revis|etudi|focus|lire|lecture|coder|bureau|toni|energ|peche|patate|motiv|boost|dynami|sport|cour|footing|running|muscu|entrainement|seance|reveil|puissant|intense|punchy|peps|nerveu|boug|fete|soiree|teuf|dans|ambian|apero|festi|club|boite|joyeu|joie|heureu|content|humeur|sourire|soleil|feel good|positi|leger|gai|mieux|amour|romant|romance|calin|sensuel|tendre|crush|rencard|colere|enerv|rage|furieu|defoul|venere|nerfs|agressif|hargne|nostalg|souvenir|enfance|jeunesse|vieux sons|ancienne|old school|retro|matin|dejeuner|cafe|lever|soir|fin de journee|coucher de soleil|diner|apres le|nuit|tard|minuit|insomnie|nocturne|dormir|sommeil|dodo|sieste|berceuse|voiture|conduire|road ?trip|rouler|autoroute|coeur brise|ensoleille|endormir|sentiment|emotion|ambiance)/;
+export function speaksOfMood(text) {
+  return MOOD_HINT.test(String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9&]+/g, ' '));
+}
+
 /**
  * Raccourci sans modèle pour les phrases sans ambiguïté : « c'est qui ? » pendant un titre, et la phrase d'ouverture du
  * fredonnement. Tout le reste (nom d'artiste, voyage, question précise) passe par le modèle. Rend null si la phrase ne colle pas.
@@ -444,5 +461,5 @@ function mount(zone, { onHeard, keyboard = true } = {}) {
   return { transcript, bar, showSaid(text) { const words = text.split(/\s+/).filter(Boolean); return (index) => show(words, index); } };
 }
 
-export const voice = { say, listen, stop, fiche, openFiche, prepare, understand, tastes, mount, get state() { return state; } };
+export const voice = { say, listen, stop, fiche, openFiche, prepare, understand, tastes, mount, deezerBio: ficheFromDeezer, get state() { return state; } };
 window.voice = voice;
