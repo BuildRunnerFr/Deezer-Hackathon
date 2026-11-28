@@ -65,7 +65,15 @@ def familles_g(d: str) -> list:
         ]
         return contexte.calculer(lot.select(cols), artiste, album)
 
-    return [calcul_contexte, deux_passes.calculateur(d)]
+    calculs = [calcul_contexte, deux_passes.calculateur(d)]
+    if __import__("os").environ.get("MAC_ETHAN_PAIRES") == "1":  # ORDRE 42 : famille `paires`
+        paires = table.calculateur_paires(d)
+
+        def calcul_paires(lot):
+            return paires(lot["playlist_idx"].to_numpy(), lot["track_idx"].to_numpy())
+
+        calculs = [calcul_paires, *calculs]  # avant `contexte`, qui classe sur co_moy
+    return calculs
 
 
 def tables(decoupes: list[str]) -> None:
