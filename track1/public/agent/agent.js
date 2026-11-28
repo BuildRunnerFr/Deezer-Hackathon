@@ -315,8 +315,41 @@ function undergroundTarget(context) {
   return tracks.find((t) => t.underground && t.id === current) ?? tracks.find((t) => t.underground) ?? null;
 }
 
+// Le cerveau : le modèle de langage du lot voix (voice.understand, #15) quand il répond, sinon la grammaire locale.
+// Le trajet du pitch reste déterministe : si la grammaire comprend un trajet complet, on garde les mots dits
+// (« São Paulo » plutôt que le style « samba » que le modèle en déduit). En mode démo (?demo=1), pas de modèle.
+const UNDERSTAND_TIMEOUT_MS = 2500;
+export async function understand(text, context = {}, env = {}) {
+  const local = parse(text);
+  const voice = env.voice ?? win()?.voice;
+  const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
+  if (demo || typeof voice?.understand !== 'function') return { intent: local, source: 'local' };
+  let understood = null;
+  try {
+    const c = context.current;
+    const options = c ? { context: { current: { title: c.title, artist: c.artist, artistId: c.artistId } } } : {};
+    const timeout = new Promise((resolveT) => setTimeout(() => resolveT(null), env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS));
+    understood = await Promise.race([voice.understand(text, options), timeout]);
+  } catch (err) {
+    console.warn('[agent] modèle de langage indisponible, grammaire locale', err);
+  }
+  const intent = understood?.intent;
+  if (!intent?.intent) return { intent: local, source: 'local' };
+  if (intent.intent === 'plan' && local.intent === 'plan' && local.from && local.to) return { intent: local, source: 'local' };
+  return { intent: { via: [], avoid: [], ...intent }, say: understood.say, source: 'model' };
+}
+
 export function handle(input, context = {}) {
-  const intent = parse(input?.text ?? '');
+  const intent = input?.intent ?? parse(input?.text ?? '');
+
+  if (intent.intent === 'hum') {
+    return { intent, say: input?.say || 'Vas-y, fredonne-moi ce son.', calls: [{ tool: 'hum', args: {} }] };
+  }
+
+  if (intent.intent === 'question') {
+    const say = intent.answer || input?.say || "Je n'ai pas la réponse.";
+    return { intent, say, calls: intent.artistId != null ? [{ tool: 'flyTo', args: { artistId: intent.artistId } }] : [] };
+  }
 
   if (intent.intent === 'fiche') {
     const select = fresh(context.lastSelect, context) ? context.lastSelect : null;
@@ -365,7 +398,7 @@ export function handle(input, context = {}) {
     return { intent, say, calls: [{ tool: 'plan', args }] };
   }
 
-  return { intent, say: `Je n'ai pas compris. Essaie : « ${EXAMPLE} »`, calls: [] };
+  return { intent, say: input?.say || `Je n'ai pas compris. Essaie : « ${EXAMPLE} »`, calls: [] };
 }
 
 // ---------------------------------------------------------------------------
@@ -484,6 +517,10 @@ export async function run(result, env = {}) {
       await spoken;
       await say(why || "Je n'ai pas encore d'explication pour ce titre.");
       outputs.push({ tool, ok: Boolean(why), why });
+    } else if (tool === 'hum') {
+      // Le fredonnement (lot #13) écoute cet événement pour ouvrir son micro.
+      win()?.dispatchEvent?.(new CustomEvent('agent:hum'));
+      outputs.push({ tool, ok: true });
     } else {
       outputs.push({ tool, ok: false, error: 'outil_inconnu' });
     }
@@ -500,10 +537,13 @@ export const state = { lastSelect: null, lastPlan: null, current: null, ficheAt:
 let generation = 0;
 
 export function ask(text, env = {}) {
-  const result = handle({ text }, state);
   const mine = ++generation;
-  const done = run(result, { state, stale: () => mine !== generation, ...env });
-  return Object.assign(done.then((outputs) => ({ ...result, outputs })), { result });
+  const stale = () => mine !== generation;
+  return understand(text, state, env).then(({ intent, say, source }) => {
+    const result = { ...handle({ text, intent, say }, state), source };
+    if (stale()) return { ...result, outputs: [] };
+    return run(result, { state, stale, ...env }).then((outputs) => ({ ...result, outputs }));
+  });
 }
 
 // Barre de voix du lot voix : voice.mount(zone, { onHeard }) avec heard = { text, words }.
@@ -539,5 +579,5 @@ if (w && typeof w.addEventListener === 'function') {
   w.addEventListener('track:change', (ev) => {
     if (ev?.detail) state.current = ev.detail;
   });
-  w.agent = { handle, run, ask, parse, state, mountVoice, listen };
+  w.agent = { handle, run, ask, parse, understand, state, mountVoice, listen };
 }
