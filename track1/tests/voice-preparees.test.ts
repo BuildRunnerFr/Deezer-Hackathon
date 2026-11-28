@@ -21,6 +21,21 @@ test('chaque fiche préparée a un identifiant numérique, une bio dite à voix 
   }
 });
 
+test('chaque fiche préparée se dit en une ou deux phrases, la première se suffit à elle-même', () => {
+  for (const fiche of Object.values(PREPARED)) {
+    const sentences = fiche.bio20s.match(/[^.!?]+[.!?]+(?=\s|$)/g) || [];
+    assert.ok(sentences.length >= 1 && sentences.length <= 2, `${fiche.name} : ${sentences.length} phrases`);
+    assert.equal(sentences.join(''), fiche.bio20s, `${fiche.name} : la bio ne finit pas par une phrase entière`);
+    // La voix dit au moins la première phrase entière : courte, avec un verbe qui dit qui c'est.
+    const head = sentences[0] ?? '';
+    assert.ok(head.length <= 180, `${fiche.name} : première phrase de ${head.length} caractères`);
+    assert.match(head, / (est|était) /, `${fiche.name} : la première phrase ne dit pas qui c'est`);
+    assert.ok(fiche.country, `${fiche.name} : pays manquant`);
+    assert.ok(fiche.sources.some((s) => /^https:\/\/(www\.wikidata\.org|[a-z]{2}\.wikipedia\.org)\//.test(s)), `${fiche.name} : ni Wikidata ni Wikipédia en source`);
+    assert.equal(fiche.prepared, undefined, `${fiche.name} : la marque prepared est posée par createFiches, pas à la main`);
+  }
+});
+
 test('CHATON garde le nom affiché par Deezer et Siméo reste un pseudonyme', () => {
   const chaton = PREPARED['262988'];
   assert.equal(chaton.name, 'CHATON');

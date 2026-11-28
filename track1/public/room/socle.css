@@ -176,3 +176,18 @@
 @media (prefers-reduced-motion: reduce) { .al-panel.is-mixing .al-skel { animation: none; } }
 .al-panel__sub:empty, .al-panel__title:empty { display: none; }
 .al-panel__sub { text-transform: none; letter-spacing: 0; font-weight: 550; color: var(--mute); }
+
+/* Playlist invitée : une ligne d'en-tête compacte, la liste dessous ne montre que les ajouts de la soirée. */
+.al-basehead { flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 0 14px; margin-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.al-basehead[hidden] { display: none; }
+.al-basehead__img { flex: none; width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--n180, #242326); }
+.al-basehead__img:not([src]) { visibility: hidden; }
+.al-basehead__text { min-width: 0; display: grid; gap: 2px; }
+.al-basehead__title { font: 700 16px var(--f-ui); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.al-basehead__count { font: 450 13px var(--f-ui); color: var(--mute); }
+/* L'initiale de l'ami qui a apporté le son, à sa couleur. */
+.al-panel .tracks--compact .track__badge.al-initial { width: 20px; height: 20px; padding: 0; display: inline-grid; place-items: center; border-radius: 50%; background: var(--friend, var(--accent, #ad47ff)); color: #0f0d13; font-size: 11px; font-weight: 700; }
+/* Chaque titre du mélange entre un par un. */
+.al-panel .tracks .track.al-enter { animation: al-track-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes al-track-in { from { opacity: 0; transform: translateY(-10px) scale(0.98); background: rgba(173, 71, 255, 0.22); } 60% { opacity: 1; background: rgba(173, 71, 255, 0.14); } to { opacity: 1; transform: none; background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .al-panel .tracks .track.al-enter { animation: none; } }
