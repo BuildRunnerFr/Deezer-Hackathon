@@ -96,6 +96,8 @@ export interface Catalog {
   track(id: number): Promise<Track | null>;
   relatedArtists(artistId: number): Promise<ArtistRef[]>; // dans l'ordre de Deezer, le plus proche d'abord
   topTracks(artistId: number): Promise<Track[]>; // le titre phare d'abord
+  /** La même source sur une voie lente : ses appels passent après ceux de la voie normale (préchauffage). */
+  background?(): Catalog;
   artistRadio?(artistId: number): Promise<Track[]>; // la radio de l'artiste (pour un artiste sans similaires), facultatif
 }
 

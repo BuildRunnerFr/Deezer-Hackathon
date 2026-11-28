@@ -210,9 +210,24 @@ test('POST /room/api/alchemy et /alchemy/warm : la route rend le mélange ; GET 
   assert.equal(r.source, 'clap');
   assert.equal(r.recipe, 'MC Menor JP + Stan Getz + cuivres');
   assert.equal((await post('/room/api/alchemy', {members, seeds: [{trackId: 404, memberId: 'moi'}]})).status, 422);
-  assert.deepEqual(await (await post('/room/api/alchemy/warm', {trackId: 2})).json(), {ok: true});
+  assert.equal((await post('/room/api/alchemy/warm', {trackId: 2})).status, 204);
   assert.equal((await post('/room/api/alchemy/warm', {trackId: 'x'})).status, 400);
   assert.equal((await fetch(base + '/room/api/alchemy')).status, 405);
+});
+
+test('POST /alchemy/warm répond tout de suite, même quand Deezer ne répond plus (bug de la vitrine, 28 nov.)', async (t) => {
+  const stuck = {...fakeCatalog()} as any;
+  for (const k of ['track', 'relatedArtists', 'topTracks', 'artistRadio', 'search']) stuck[k] = () => new Promise(() => {});
+  const room = createRoom({catalog: stuck, space: space(), log: () => {}});
+  const server = createServer((q, s) => {room.handleRequest(q, s);});
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise<void>((r) => {server.closeAllConnections(); server.close(() => r());}));
+  const base = `http://127.0.0.1:${(server.address() as any).port}`;
+  const started = Date.now();
+  const answers = await Promise.all([1, 2, 3, 4, 5, 6, 7].map((trackId) =>
+    fetch(base + '/room/api/alchemy/warm', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trackId})})));
+  assert.deepEqual(answers.map((r) => r.status), [204, 204, 204, 204, 204, 204, 204]);
+  assert.ok(Date.now() - started < 1000, `préchauffage bloquant : ${Date.now() - started} ms`);
 });
 
 test('creuset : un mot qui ne fait rien bouger, la phrase le dit au lieu de prétendre', async () => {

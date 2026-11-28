@@ -11,6 +11,9 @@ const PHRASES = [
   { id: 'phrase-qui', label: "C'est qui ?", text: "C'est qui ?" },
   { id: 'phrase-pourquoi', label: 'Pourquoi ce son ?', text: 'Pourquoi ce son ?' },
 ];
+// Caméra du trajet sur la galaxie (lot carte #6) : A cadre tout puis dessine, B suit la tête du trajet,
+// C plonge sur chaque escale. Réglable dans l'adresse : #/voyage?camera=A.
+const ROUTE_CAMERA = 'B';
 // Le trajet reste à l'écran un instant, cadré en entier, avant que le lecteur en grand ne s'ouvre.
 const QUEUE_DELAY_MS = 1800;
 
@@ -35,10 +38,6 @@ async function optional(src) {
   }
 }
 
-// La barre de voix du lot voix pose ses écouteurs de clavier sur le document : on ne la monte qu'une fois
-// et on la déplace d'une visite à l'autre de la page.
-let voiceHost = null;
-let sendHeard = null; // la page ouverte reçoit ce que la voix a entendu
 
 // Un titre du plan ({ id, title, artist, artistId }) devient un titre complet de l'appli (extrait, pochette).
 function createTracks(dz) {
@@ -70,7 +69,6 @@ export async function mount(root, dz) {
           <p class="voyage-page__eyebrow">Voyage</p>
           <h2 class="voyage-page__title">Dis d'où tu pars, je trace la route en musique</h2>
         </div>
-        <div id="voice" class="voyage-page__voice" aria-live="polite"></div>
       </header>
       <form class="voyage-page__form" autocomplete="off">
         <label class="sr-only" for="agent-input">Ce que tu dis à l'agent</label>
@@ -95,17 +93,10 @@ export async function mount(root, dz) {
     $('#map').innerHTML = '<p class="voyage-page__empty">La galaxie du lot carte n\'est pas servie.</p>';
   }
 
-  // Voix : la vraie si le lot voix est servi ; sinon la phrase s'affiche sous le champ.
+  // Voix : le micro est le bouton agent du socle ; le lot voix (/voice/socle.js) remet ce qu'il entend sur cette
+  // page à window.agentVoyage.send. Ici, la voix sert à parler, à comprendre et à ouvrir la fiche.
   const voice = voiceModule?.voice ?? window.voice;
   const sayText = (text) => { said.textContent = text; };
-  if (voice?.mount) {
-    if (!voiceHost) {
-      voiceHost = document.createElement('div');
-      voiceHost.className = 'voyage-page__voicebar';
-      voice.mount(voiceHost, { onHeard: (heard) => sendHeard?.(heard?.text ?? '') });
-    }
-    $('#voice').append(voiceHost);
-  }
   const speaker = {
     ...(voice ?? {}),
     understand: voice?.understand?.bind(voice),
@@ -115,6 +106,7 @@ export async function mount(root, dz) {
 
   // Lecteur : le plan passe des identifiants, l'appli veut des titres complets.
   const tracks = createTracks(dz);
+  const camera = ['A', 'B', 'C'].includes(new URLSearchParams(location.hash.split('?')[1] ?? '').get('camera')) ? new URLSearchParams(location.hash.split('?')[1]).get('camera') : ROUTE_CAMERA;
   let queueTimer = 0;
   const player = {
     play: async (id) => {
@@ -136,7 +128,7 @@ export async function mount(root, dz) {
     tracks.all(list); // les extraits se chargent pendant le tracé
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
-    return voyageAnimate(plan, env);
+    return voyageAnimate(plan, { ...env, camera });
   };
 
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
@@ -182,18 +174,16 @@ export async function mount(root, dz) {
   }
 
   // ?dire=… dans l'adresse de la page (#/voyage?dire=…) lance la phrase à l'ouverture.
-  const start = new URLSearchParams(location.hash.split('?')[1] ?? '').get('dire');
+  const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const start = params.get('dire');
   if (start) send(start);
 
-  sendHeard = send;
   window.agentVoyage = { send, state };
   return () => {
     cancelVoyage();
     clearTimeout(queueTimer);
     for (const off of offs) off();
     window.removeEventListener('map:select', onSelect);
-    voiceHost?.remove();
-    sendHeard = null;
     map?.destroy?.();
     delete window.agentVoyage;
   };
