@@ -7,7 +7,6 @@ const ROLE_LABEL = { from: 'Départ', via: 'Escale', to: 'Arrivée' };
 const TOTAL_MS = 11000;
 
 let active = null; // animation en cours : { cancel }
-let lastRoute = null; // dernier trajet dessiné, montré en fantôme au suivant
 
 const win = (env) => env.window ?? (typeof window !== 'undefined' ? window : undefined);
 const doc = (env) => env.document ?? (typeof document !== 'undefined' ? document : undefined);
@@ -210,6 +209,8 @@ export function animate(plan, env = {}) {
   });
 
   const end = () => {
+    const map = seam(env, 'map');
+    if (tracks.length) call(map?.showRoute?.bind(map), routePrefix(tracks, tracks.length - 1), { ghost: false, animate: false, fit: true });
     if (status) status.textContent = `${tracks.length} titres${plan.minutes ? `, environ ${plan.minutes} minutes` : ''}. La file démarre à la fin du son en cours.`;
     panel?.classList.add('is-done');
     const player = seam(env, 'player');
@@ -220,16 +221,15 @@ export function animate(plan, env = {}) {
     finish(true);
   };
 
-  if (lastRoute?.length) call(seam(env, 'map')?.showRoute?.bind(seam(env, 'map')), lastRoute, { ghost: true });
-
+  // La carte (lot #6) anime chaque showRoute depuis zéro : on lui passe chaque préfixe sans animation,
+  // le dévoilement vient de la cadence des titres. À la fin, un cadrage sur tout le trajet.
   let i = 0;
   const tick = () => {
     const t = tracks[i];
     addRow(t, i);
     const prefix = routePrefix(tracks, i);
-    lastRoute = prefix;
     const map = seam(env, 'map');
-    call(map?.showRoute?.bind(map), prefix, { ghost: false });
+    call(map?.showRoute?.bind(map), prefix, { ghost: false, animate: false });
     call(map?.flyTo?.bind(map), t.artistId);
     i++;
     if (i < tracks.length) later(tick, stepMs);

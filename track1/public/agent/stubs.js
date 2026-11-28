@@ -250,7 +250,7 @@ function createFakePlayer() {
   };
 
   // Le son de l'étape 1 tourne déjà quand on lance le voyage.
-  setTimeout(() => start({ id: 'etape-1', title: 'Le son retrouvé', artist: 'étape 1' }, Number(params.get('intro')) || 20000), 50);
+  setTimeout(() => start({ id: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP' }, Number(params.get('intro')) || 20000), 50);
 
   return {
     fake: true,
