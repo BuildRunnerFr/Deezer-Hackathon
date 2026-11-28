@@ -590,7 +590,8 @@ def cmd_gros(args) -> None:
             if offline:
                 print(f"{time.strftime('%H:%M:%S')} réseau coupé : nouvel essai dans 60 s", flush=True)
                 time.sleep(60)
-            if changed and time.time() - last_flush > 90:
+            # Plus le catalogue est gros, plus le serveur met de temps à le relire : on réécrit moins souvent.
+            if changed and time.time() - last_flush > (90 if len(titles) <= 3000 else 600):
                 flush(changed)
                 last_flush = time.time()
     flush(changed)
@@ -818,6 +819,8 @@ def cmd_serveur(args) -> None:
         l'application : une recherche à vide toutes les 30 s d'inactivité les garde en mémoire."""
         while True:
             time.sleep(5)
+            with lock:
+                load_index()  # un index qui change est relu ici, pas pendant la recherche de quelqu'un
             if time.time() - last_used[0] >= 30:
                 with lock:
                     search_audio(warm, 1)

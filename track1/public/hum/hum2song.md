@@ -41,7 +41,12 @@ nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py gros --nom titouan -
 Relancer `gros` reprend où il s'était arrêté (cache dans `vecteurs/`). Au-delà d'une charge de 20, un seul calcul ;
 au-delà de 40, pause. Réseau coupé : il attend au lieu d'échouer.
 
-### Sur le PC de Nicolas (au-delà des 3 000 premiers titres)
+### Jusqu'à 20 000 titres
+Les mêmes commandes avec `h2s_dataset_top.py 60000` puis `grande-liste --cible 20000` : l'ordre de la liste est
+conservé, `gros` ne calcule que les nouveaux. Recalibrer (`h2s-essais.ts`, `banc.ts --set synth --dry --second`) à
+chaque palier. À 1 596 titres, la synthèse est à 24/39 en tête (27 à 398, 25 à 945) ; les vrais essais tiennent.
+
+### Sur un second PC (au-delà des 3 000 premiers titres)
 Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
 poids déjà installés et le dataset du hack dans `data/tracks/` :
 
