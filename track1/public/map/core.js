@@ -536,3 +536,34 @@ export function diveStops(idxs, focus) {
   if (idxs.length <= 3) return [...idxs];
   return [idxs[0], idxs[Math.floor((idxs.length - 1) / 2)], idxs[idxs.length - 1]];
 }
+
+// ---------- story (étape 6, voir story.js) ----------
+/**
+ * Ligne de titre de la story. Un titre donné (showRoute(ids, { title })) l'emporte ; sinon le genre de départ et
+ * d'arrivée du trajet ; sinon l'artiste de l'étoile du son.
+ * @param {{ title?: string, from?: string, to?: string, artist?: string }} info
+ */
+export function storyTitle(info = {}) {
+  if (info.title) return info.title;
+  if (info.from && info.to) return info.from === info.to ? `Mon voyage en ${info.from}` : `Mon voyage : ${info.from} → ${info.to}`;
+  if (info.artist) return `Mon son du moment : ${info.artist}`;
+  return 'Ma galaxie musicale';
+}
+
+/** Coupe un texte en lignes d'au plus maxW pixels (au plus maxLines, la dernière finie par « … »). */
+export function wrapText(measure, text, maxW, maxLines = 2) {
+  const words = String(text).split(/\s+/).filter(Boolean), lines = [];
+  let cur = '';
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (measure(next) <= maxW || !cur) cur = next;
+    else { lines.push(cur); cur = w; }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  let last = kept[maxLines - 1];
+  while (last.length > 1 && measure(`${last}…`) > maxW) last = last.slice(0, -1);
+  kept[maxLines - 1] = `${last.trimEnd()}…`;
+  return kept;
+}
