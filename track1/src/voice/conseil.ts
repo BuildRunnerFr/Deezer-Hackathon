@@ -261,6 +261,7 @@ export function createAdvisor(options: {fetcher?: typeof fetch; map?: unknown; r
       }
       if (f.node === undefined) return null;
       const t = nodeTrack(f.node, `un titre phare de ${f.name}${tail}${focusTail(node)}`);
+      if (t && strict && served.has(t.id)) return null; // déjà proposé à la demande précédente : on ne ressert pas le même titre phare
       return t && !isLiked(t.id, t.title, f.name) ? {kind: 'same', track: t, style: node?.s} : null;
     };
     // (b) Un artiste que Deezer rapproche d'un favori : liens de la carte d'abord, puis l'API.

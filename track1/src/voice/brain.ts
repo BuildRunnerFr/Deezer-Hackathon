@@ -232,6 +232,9 @@ export function checkReason(reason: string, known: string[], allowed: string[] =
 
 /** Ce qu'on dit quand la phrase ne suffit pas pour lancer un voyage. */
 export const UNCLEAR = 'Tu peux préciser ? Dis-moi d’où tu pars, ou ce que tu cherches.';
+/** Phrase de voyage coupée avant la destination (« … et qui aille », « jusqu'à », « vers ») : on demande, on ne devine pas. */
+export const WHERE_TO = 'Et tu veux aller jusqu’où ?';
+const DANGLING_END = /(?:\b(?:et qui aille|qui aille|pour aller|et qui va|jusqu a|jusqu au|jusqu aux|jusqu|vers|et je finis|je finis|pour finir|en passant par|et j arrive|j arrive|a destination de)|[,;:])\s*$/;
 // Styles et lieux courants (phrase repliée) : même sans la carte ni la table des lieux, ils rendent une phrase reconnaissable.
 const COMMON = /\b(?:rap|jazz|samba|funk|rock|pop|drill|grime|house|techno|reggae|soul|blues|metal|disco|afro|afrobeats?|electro|classique|bossa|trap|r&b|rnb|zouk|kpop|salsa|paris|londres|rio|sao paulo|lagos|kingston|new york|bresil|berlin|tokyo|marseille)\b/;
 // Mots d'une demande à l'appli (phrase repliée) : sans aucun d'eux, une phrase longue et sans style ressemble à des paroles.
@@ -267,14 +270,19 @@ export function createBrain(options: BrainOptions) {
   async function generate(contents: unknown[], from = 0): Promise<{content: any; model: string; index: number}> {
     let last: unknown = new Error('no_model');
     // Un passage sur chaque modèle, puis une seconde chance au premier : un délai dépassé est souvent passager.
-    const order = [...models.keys()].filter(i => i >= from);
-    if (order.length) order.push(order[0]);
-    for (const i of order) {
+// Le premier modèle répond d'ordinaire en moins d'une seconde ; ses lenteurs sont passagères (vu en essai : deux
+    // délais dépassés en quelques minutes, puis 0,6 s). On le réessaie donc tout de suite, avant le modèle de secours,
+    // avec des délais courts : la page n'attend pas plus de 9 s en tout.
+    const rest = [...models.keys()].filter(i => i >= from);
+    const order = rest.length ? [rest[0], rest[0], ...rest.slice(1)] : [];
+    let slow = false; // le premier modèle a dépassé son délai (lenteur passagère) : lui seul mérite un second essai immédiat
+    for (const [turn, i] of order.entries()) {
       const model = models[i];
       if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
+      if (turn === 1 && !slow) continue; // saturé ou refusé : réessayer tout de suite ne sert à rien, on passe au suivant
       try {
         const response = await fetcher(`${API}${model}:generateContent`, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 6000),
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 3500),
           headers: {'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json'},
           body: JSON.stringify({
             systemInstruction: {parts: [{text: system}]}, contents, tools: TOOLS,
@@ -289,7 +297,7 @@ export function createBrain(options: BrainOptions) {
         // vide quand le premier est saturé) : on la compte comme un échec, pour passer au suivant ou au secours local.
         if (!content.parts.some((p: any) => p?.functionCall || (typeof p?.text === 'string' && p.text.trim()))) { last = new Error('model_empty'); continue; }
         return {content, model, index: i};
-      } catch (error) { last = error; }
+      } catch (error) { last = error; if (turn === 0) slow = true; }
     }
     throw last;
   }
@@ -345,6 +353,8 @@ export function createBrain(options: BrainOptions) {
       }
       const args = call.args && typeof call.args === 'object' ? call.args : {};
       if (call.name === 'trajet') {
+        // Demande de Titouan (#15) : une phrase coupée juste avant la destination ne doit pas être complétée au hasard.
+        if (DANGLING_END.test(fold(text)) || /[,;:]\s*$/.test(text.trim())) return {intent: {intent: 'inconnu'}, say: WHERE_TO, model};
         const minutes = Number(args.minutes);
         // Le modèle laisse parfois une humeur telle quelle (« quelque chose de badant ») ou un bout vide : la table tranche.
         const start = translate(clean(args.from, 80) || null, liked, zones);
@@ -368,7 +378,10 @@ export function createBrain(options: BrainOptions) {
         const moodDriven = spokeOfMood && !spoken(start.zone) && !spoken(end.zone) && !namesPlace(sentence);
         // Rien de reconnaissable dans la phrase : ni style ou artiste rendu et prononcé, ni lieu, ni humeur, ni zone de la carte.
         const words = sentence.split(' ').filter(Boolean);
-        const recognizable = spoken(start.zone) || spoken(end.zone) || namesPlace(sentence) || spokeOfMood || COMMON.test(sentence)
+        // Un nom que le modèle a complété (« Aya » → « Aya Nakamura », « Gims » → « Maître Gims ») compte aussi : il suffit
+        // qu'un mot du départ ou de l'arrivée ait été dit.
+        const partly = (term: string | null) => Boolean(term) && fold(term!).split(' ').some(w => w.length >= 3 && ` ${sentence} `.includes(` ${w} `));
+        const recognizable = spoken(start.zone) || spoken(end.zone) || partly(start.zone) || partly(end.zone) || namesPlace(sentence) || spokeOfMood || COMMON.test(sentence)
           || zones.some(z => fold(z).length >= 3 && ` ${sentence} `.includes(` ${fold(z)} `));
         // Bout de phrase (« tout à l'heure », « part de un son de ») : jamais un voyage, on demande de préciser.
         if (!recognizable && words.length < 6) return {intent: {intent: 'inconnu'}, say: UNCLEAR, model};
@@ -401,7 +414,9 @@ export function createBrain(options: BrainOptions) {
       if (call.name === 'fredonner') {
         // Les paroles recopiées par le modèle, si elles sont bien dans la phrase ; sinon la phrase telle quelle.
         const lyrics = clean(args.paroles, LIMITS.lyricsLength);
-        if (!lyrics) return {intent: {intent: 'hum'}, say: '', model};
+        // Un air fredonné est parfois transcrit en syllabes (« pa pa pa pa ») : ce ne sont pas des paroles, c'est l'air qui compte.
+        const realWords = new Set(fold(lyrics).split(' ').filter(w => w.length >= 3 && !/^(?:la+|na+|da+|pa+|ta+|dam|doum?|hum+|mmm*|ouh+|yeah?|oh+|ah+)$/.test(w)));
+        if (!lyrics || realWords.size < 3) return {intent: {intent: 'hum'}, say: '', model};
         return {intent: {intent: 'hum', lyrics: fold(text).includes(fold(lyrics)) ? lyrics : clean(text, LIMITS.lyricsLength)}, say: '', model};
       }
       if (call.name === 'conseiller') {

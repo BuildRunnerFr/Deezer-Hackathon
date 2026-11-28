@@ -1,5 +1,5 @@
 # État de la session « Arbitre » (track 2 : mélange et reclassement)
-Mis à jour : 28 nov. 21:58
+Mis à jour : 28 nov. 23:20
 - PRÉCÉDENT (20:02) : `arbitre-f12`, 0,2012 sur V, adverse 0,543 — fichier **`C:\Users\Adem\deezer-cache\soumissions\2002-arbitre-f12.csv`** (validé ; contrôle contre `1641-arbitre-b8.csv` : aucune alerte). Le même que `d12`, mais tables reconstruites avec les fichiers `album` / `artiste` définitifs (sans fuite à la source), la récence commune, et la famille L « contexte de liste » de Y2. V2 non regardé pour ce modèle (son jumeau `d12` : 0,1998). PAS une demande de dépôt.
   - Par scénario sur V : titre + 10 : 0,2037 ; 25 au hasard 0,3219 ; 5 morceaux 0,1974 ; 10 morceaux 0,1987 ; titre + 1 : 0,1741 ; titre seul 0,1034.
   - Famille L, mesurée sur les mêmes tables avec et sans elle : **+0,0006 [+0,0002 ; +0,0009]**, moitiés +0,0006 / +0,0005 : réelle mais petite (sa variable la plus utilisée, le rang par `rrf`, redit `rrf`). Reconstruire avec les fichiers `album` / `artiste` définitifs : −0,0003 (ces deux sources ont un peu perdu en étant nettoyées). Bilan contre `d12` : +0,0003 [−0,0001 ; +0,0007].
@@ -22,7 +22,7 @@ Mis à jour : 28 nov. 21:58
   - `paires` gagne `co_idf_moy`, `co_3_premiers` et `co_3_derniers`, et les variables de titre `t_*` sont réintégrées.
   - Écarté : le vote dense `vd_*`. Il demande 1 h 30 de calcul et il est corrélé à 0,88 avec `co_cond_moy`.
   - Mesure sur un lot de V (AUC prise seule) : `h_cos_fin` 0,708, `h_cos_top3` 0,703, `h_aud_top3` 0,618, `h_ep_ecart` 0,612, `h_ratio_albums` 0,569.
-  - 300 arbres, mesure sur V, puis confirmation sur V2. Fin estimée vers 23h00.
+  - 300 arbres, mesure sur V, puis confirmation sur V2. **Incident :** le processus est mort à 23:17 pendant la table de B, au lot 101 sur 120 (cause inconnue, sans doute la mémoire : pic de 7,6 Go). Reprise à 23:19 (`scripts/arbitre_reprise.py`) : les lots déjà écrits sont gardés, puis la chaîne repart sans refaire V. Résultat attendu vers 23:50.
 - **MODÈLE D'ETHAN (b240, 0,1960 sur V seul) EN MOYENNE : n'apporte rien.** Sur V : g12 + b240 0,2013 (−0,0008 [−0,0012 ; −0,0004]) ; g12 + f12 + g12b + b240 0,2030 contre 0,2033 sans lui ; au poids 0,15, 0,3 ou 0,5 dans g12 + f12 + g12b : +0,0000. Choix sur V inchangé : g12 + f12 + g12b (0,2033 ; V2 0,2023, déjà regardé). V2 non regardé pour b240.
 - **POUR LE MAC D'ETHAN : familles L et second passage sur une table de pli** (code sur `lot/track2` : `6e55574` pour les modules, **`6413788`** pour la vue des plis, rien de poussé par moi) :
   1. `from banc.arbitre import table, contexte, deux_passes, variables` ; une table se construit par `table.ecrire(pli, sources, playlists, nom, part_negatifs=0.1, avant_tirage=[...])`.

@@ -514,7 +514,10 @@ async function say(text, { voice: voiceName, onWord } = {}) {
   } finally {
     try { run.controller.abort(); } catch { /* requête déjà finie : on libère ce qui pourrait encore arriver */ }
     if (sayRun === run) { sayRun = null; speaking = null; }
-    if (started) { duck(false); if (!sayRun && !recording) setState('idle'); }
+    if (started) duck(false);
+    // Toujours revenir au repos quand plus rien ne parle ni n'écoute, même si cette phrase n'avait pas commencé : sinon,
+    // une phrase remplacée puis une remplaçante annulée laissaient l'état « speaking », et la musique à 15 %.
+    if (!sayRun && !recording && state === 'speaking') setState('idle');
   }
 }
 
@@ -530,12 +533,12 @@ async function say(text, { voice: voiceName, onWord } = {}) {
  * (« c'est quoi cette musique déjà ? » puis l'air) passait sous le seuil et l'écoute coupait au milieu de l'air.
  * `smoothMs: 0` redonne la règle d'avant (pic brut).
  */
-export function createEndpointer({ silenceMs = 1000, minMs = 1200, floor = 0.008, ratio = 0.15, smoothMs = 200 } = {}) {
+export function createEndpointer({ silenceMs = 1000, minMs = 1200, floor = 0.008, ratio = 0.15, smoothMs = 200, latch = true } = {}) {
   let peak = 0, smooth = 0, last = null, heardAt = null, quietSince = null, done = false;
   return {
     /** Un niveau mesuré à l'instant `now` (ms, croissant) → true s'il faut arrêter l'écoute (et true ensuite). */
     push(level, now) {
-      if (done) return true;
+      if (done && latch) return true; // latch à false : le décompte repart si la personne reprend la parole
       const v = Number.isFinite(level) && level > 0 ? level : 0;
       if (last === null || !(smoothMs > 0)) smooth = v;
       else smooth += (v - smooth) * (1 - Math.exp(-Math.max(0, now - last) / smoothMs));
@@ -549,6 +552,8 @@ export function createEndpointer({ silenceMs = 1000, minMs = 1200, floor = 0.008
     /** Le seuil courant, au-dessus duquel un niveau compte comme du son. */
     get threshold() { return Math.max(floor, peak * ratio); },
     get heard() { return heardAt !== null; },
+    /** Durée du silence en cours à l'instant `now` (0 tant qu'on parle, qu'on n'a rien entendu, ou avant `minMs`). */
+    quietFor(now) { return heardAt !== null && quietSince !== null && now - heardAt > minMs ? now - quietSince : 0; },
   };
 }
 
@@ -597,6 +602,21 @@ document.addEventListener?.('visibilitychange', () => {
   if (document.visibilityState === 'hidden') micHiddenTimer = setTimeout(() => { if (!micUsers) dropMicrophone(); }, VOICE_LIMITS.micHiddenMs);
 });
 window.addEventListener?.('pagehide', () => { stop(); dropMicrophone(); });
+
+// --- Phrase inachevée ---
+// Retour de Titouan (essai réel) : « fais-moi une playlist qui part de…, et qui aille… » a été coupé à la pause, et la
+// destination manquait. Quand les derniers mots reconnus annoncent une suite, l'écoute attend 2,4 s de silence au lieu de 1 s.
+const UNFINISHED_SILENCE_MS = 2400, LIVE_LAG_MS = 300;
+const DANGLING = new Set(['et', 'ou', 'mais', 'puis', 'donc', 'qui', 'que', 'de', 'du', 'des', 'd', 'a', 'au', 'aux', 'vers', 'jusqu', 'jusqua', 'pour', 'par', 'avec', 'en', 'dans', 'sur', 'chez', 'sans', 'depuis', 'comme', 'le', 'la', 'les', 'l', 'un', 'une', 'mon', 'ma', 'mes', 'ton', 'ta', 'ce', 'cette', 'aille', 'va', 'vais', 'pars', 'part', 'finis', 'finit', 'arrive', 'passant', 'passe', 'genre', 'style']);
+/** Vrai si la phrase s'arrête sur un mot qui en appelle un autre, ou sur une virgule. Une phrase vide n'est pas « inachevée ». */
+export function looksUnfinished(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  if (/[,;:]$/.test(raw)) return true;
+  const words = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/'/g, ' ').trim().split(/\s+/);
+  const last = words.at(-1) || '';
+  return DANGLING.has(last) || (last === 'a' && words.at(-2) === 'jusqu');
+}
 
 // --- Transcription en direct ---
 
@@ -693,6 +713,10 @@ function startLive() {
   return {
     push(block) { if (!failed) waiting.push(block); },
     turnEnded: (now) => !failed && turn.push(latest, now),
+    /** La voie directe est ouverte et n'a pas échoué. */
+    active: () => !failed && id !== null,
+    /** Le texte reconnu jusqu'ici (en retard d'une seconde environ sur la voix), ou '' si la voie directe ne marche pas. */
+    heardSoFar: () => (failed ? '' : latest.text),
     async finish() {
       clearInterval(pump);
       await opening; await flush(); await sending;
@@ -795,7 +819,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
 
   const floats = analyser ? new Float32Array(analyser.fftSize) : null, bytes = analyser ? new Uint8Array(analyser.fftSize) : null;
   // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
-  const endpointer = createEndpointer({ silenceMs });
+  const endpointer = createEndpointer({ silenceMs, latch: false });
   const meter = () => {
     if (ended) return;
     // Niveau = énergie du signal (RMS). Une moyenne du spectre sous-estime un son tenu : un air fredonné paraissait
@@ -806,7 +830,17 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     // Deux façons de savoir qu'on a fini de parler : le silence mesuré au micro, ou l'avis de Gradium, qui tient mieux
     // dans une salle bruyante (il n'est écouté que si des mots ont été reconnus : un air fredonné n'en a pas).
     const now = performance.now();
-    if (autoStop && (endpointer.push(value, now) || live?.turnEnded(now))) return end();
+    if (autoStop) {
+      // Les deux décomptes tournent ensemble ; l'avis de Gradium et le silence court ne suffisent que si la phrase a l'air finie.
+      endpointer.push(value, now);
+      const quiet = endpointer.quietFor(now);
+      // Le texte en direct arrive une seconde après la voix : on lui laisse 0,3 s de plus que le silence court pour
+      // rattraper les derniers mots, puis on regarde si la phrase a l'air finie. Inachevée (« … et qui aille »,
+      // « jusqu'à ») : on attend 2,4 s de silence, le temps de la reprendre. Sans texte en direct : le silence court seul.
+      const following = Boolean(live?.active?.());
+      const unfinished = following && looksUnfinished(live.heardSoFar());
+      if (quiet > Math.max(silenceMs, UNFINISHED_SILENCE_MS) || (!unfinished && (quiet > silenceMs + (following ? LIVE_LAG_MS : 0) || live?.turnEnded(now)))) return end();
+    }
     frame = frameLater(meter);
   };
 
@@ -956,7 +990,7 @@ export function shortBio(text, max = 130) {
   let out = '';
   for (const sentence of sentences) {
     const next = out ? `${out} ${sentence.trim()}` : sentence.trim();
-    if (out && next.length > max) break;
+    if (out && next.length > max && out.length > 20) break; // une « phrase » de deux lettres (« J. » de J. Cole) n'en est pas une
     out = next;
   }
   return out;
@@ -1129,7 +1163,7 @@ function tastes() {
  * Le serveur refuse un corps de plus de 16 Kio (LIMITS.jsonBytes, src/voice/voice.ts) : 300 titres aimés le dépassent.
  * On garde la phrase et le contexte entiers, et on retire des titres aimés (puis des playlists) jusqu'à tenir.
  */
-export const UNDERSTAND_MAX_BYTES = 15 * 1024;
+export const UNDERSTAND_MAX_BYTES = 120 * 1024; // le serveur accepte 128 Ko : les 300 titres aimés passent en entier
 const byteLength = (text) => (typeof TextEncoder === 'function' ? new TextEncoder().encode(text).length : text.length * 3);
 export function understandBody(text, tastes, context) {
   const body = { text, tastes: tastes && typeof tastes === 'object' ? { ...tastes } : tastes, context };

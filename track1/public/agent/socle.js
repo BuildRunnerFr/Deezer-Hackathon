@@ -36,9 +36,15 @@ function routeStops(core, tracks) {
 // dessine sans zoomer ; le dessin commence quand le zoom se fige. Sans vol visible, 1,2 s après l'appel.
 function traceProgress(map) {
   const t0 = performance.now();
-  let start = null, lastZ = null, flying = false;
+  let start = null, lastZ = null, flying = false, seen = false;
   return (durationMs) => {
-    if (typeof map.routeProgress === 'function') return map.routeProgress();
+    // map.routeProgress() (lot carte) : l'avance adoucie pendant le dessin, null avant et après ; null après une
+    // avance déjà vue veut dire trait fini (sinon les derniers titres attendraient pour rien).
+    if (typeof map.routeProgress === 'function') {
+      const p = map.routeProgress();
+      if (p != null) { seen = true; return p; }
+      return seen ? 1 : null;
+    }
     const now = performance.now();
     if (start == null) {
       const z = map.camera().z;
