@@ -6,7 +6,7 @@
 import { createGame } from './engine.js';
 import { PLAYERS, PROMPTS, PICKABLE, MODE_TITLE } from './content.js';
 import { TOKENS } from './tokens.js';
-import { createVoice, speechMs, canRecord, startRecording, playNote } from './voice.js';
+import { createVoice, speechMs, playNote } from './voice.js';
 import { createMusic } from './music.js';
 import { mountBeat, levelsFromMedia, levelsFake, levelsSilent } from '/brand/kit/beat.js';
 
@@ -26,7 +26,6 @@ const stickers = (k, avoid) => STICKER_SPOTS[k % STICKER_SPOTS.length]
     return `<span class="st st--${color} st--${spot}" aria-hidden="true">?</span>`;
   }).join('');
 const TROPHY = '<svg class="trophy" viewBox="0 0 48 48" aria-hidden="true"><path d="M14 6h20v12a10 10 0 0 1-20 0zM14 10H6v4a8 8 0 0 0 8 8M34 10h8v4a8 8 0 0 1-8 8M24 28v8M16 42h16v-6H16z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>';
-const MIC = '<svg viewBox="0 0 24 30" width="26" height="32" aria-hidden="true"><rect x="6" y="1" width="12" height="19" rx="6" fill="currentColor"/><path d="M2 14a10 10 0 0 0 20 0M12 24v5" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/></svg>';
 
 export function mountGame(root, { say, player, img = (url) => url, socle = false, demo = false } = {}) {
   const T = demo ? { ...TOKENS, ...TOKENS.demo } : TOKENS;
@@ -130,30 +129,11 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     return top.length > 1 ? `Égalité entre ${names(top.map((p) => p.name))}.` : `${top[0].name} gagne.`;
   }
 
-  // Maintenir le bouton enregistre, le relâcher envoie. Le micro peut répondre après le relâchement : on s'en souvient.
-  async function record(down) {
-    if (down) {
-      if (ui.rec || ui.recPending) return;
-      ui.recPending = true; ui.releaseEarly = false; ui.micError = '';
-      music.duck(true);
-      try { ui.rec = await startRecording(); } catch { ui.micError = 'Micro refusé : réponds sans souvenir, ou autorise le micro.'; music.duck(false); }
-      ui.recPending = false;
-      render();
-      if (ui.rec && ui.releaseEarly) record(false);
-      return;
-    }
-    if (ui.recPending) { ui.releaseEarly = true; return; }
-    if (!ui.rec) return;
-    const rec = ui.rec;
-    ui.rec = null;
-    const note = await rec.stop();
-    music.duck(false);
-    finishAnswer(note);
-  }
-
-  function finishAnswer(note) {
+  // Le présentateur écrit sa propre phrase (décision de Nicolas, 28 nov.) : elle s'affiche et entre dans la playlist.
+  function finishAnswer() {
     if (ui.answer == null || game.state.phase !== 'answer') return;
-    game.reveal(me().id, ui.answer, note);
+    const text = (ui.text || '').trim().slice(0, T.noteMaxChars);
+    game.reveal(me().id, ui.answer, text ? { kind: 'text', text, ms: speechMs(text) } : null);
   }
 
   // La note passe avant le titre (maquette 5).
@@ -220,7 +200,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
         <div class="banner__text">
           <span class="pill pill--black">Multijoueur</span>
           <h2 class="banner__title">Pour plus de souvenirs entre ami·es</h2>
-          <p class="banner__lead">Chacun ajoute un son. Les autres devinent ce qu'il lui évoque, et le souvenir, dit à voix haute, entre dans la playlist de la soirée.</p>
+          <p class="banner__lead">Chacun ajoute un son. Les autres devinent ce qu'il lui évoque, et le souvenir de chacun entre dans la playlist de la soirée.</p>
           <div class="banner__row"><label class="sr-only" for="name">Ton prénom</label><input id="name" class="field field--light" value="${esc(me().name)}" maxlength="20" autocomplete="off">
           <button id="start" class="dz-btn banner__go">Jouer</button></div>
           <p class="banner__note">${players.length} joueurs, dont ${players.filter((p) => p.bot).length} simulés pour la démo.</p>
@@ -256,17 +236,16 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
       if (!iChoose) {
         return `${head}${question}${tilesHtml(false)}<p class="status quote">${avatar(chooser, 'sm')} ${ui.speaking ? esc(ui.speaking) : `${esc(chooser.name)} raconte…`}</p>`;
       }
-      const mic = canRecord();
       return `${head}${question}${tilesHtml(true)}
-        <div class="answer ${ui.answer == null ? 'is-locked' : ''}">
-          <button id="mic" class="mic ${ui.rec ? 'is-rec' : ''}" ${ui.answer == null || !mic ? 'disabled' : ''} aria-label="Maintenir pour enregistrer ton souvenir">${MIC}</button>
-          <div><b>${ui.answer == null ? 'Touche ce qu’il t’évoque' : ui.rec ? 'Je t’écoute… relâche pour envoyer' : 'Maintiens et raconte ton souvenir'}</b>
-          <p class="dz-caption">${mic ? `${T.noteMaxMs / 1000} s au plus. Il passera avant le son dans la playlist.` : 'Micro indisponible ici (il faut HTTPS ou localhost).'}${ui.micError ? ` ${esc(ui.micError)}` : ''}</p></div>
-          <button id="skip-note" class="dz-btn dz-btn--ghost" ${ui.answer == null || ui.rec || ui.recPending ? 'disabled' : ''}>Sans souvenir</button>
+        <form class="answer ${ui.answer == null ? 'is-locked' : ''}" id="note-form" autocomplete="off">
+          <label class="sr-only" for="note">Ce que ce son t’évoque</label>
+          <input id="note" class="field answer__field" maxlength="${T.noteMaxChars}" placeholder="${ui.answer == null ? 'Touche d’abord la bonne tuile' : 'Écris ce que ce son t’évoque'}" value="${esc(ui.text || '')}">
+          <button id="send-note" class="dz-btn" type="submit" ${ui.answer == null ? 'disabled' : ''}>Valider</button>
         </div>`;
     }
     const won = [...s.guesses].filter(([, g]) => g === s.answer).map(([id]) => id);
-    return `${head}${question}${tilesHtml(false)}
+    const said = s.note?.kind === 'text' ? `<p class="status quote" data-testid="note">${avatar(chooser, 'sm')} « ${esc(s.note.text)} »</p>` : '';
+    return `${head}${question}${tilesHtml(false)}${said}
       <div class="reveal-row"><p class="result" data-testid="result">${won.length ? `${esc(names(won.map((id) => byId(id).name)))} : +${T.points.rightGuess} point` : 'Personne n’a trouvé'}</p>
       <button id="next" class="dz-btn" ${line.at ? 'disabled' : ''}>${s.round >= players.length ? 'Voir les scores' : 'Tour suivant'}</button></div>`;
   }
@@ -283,7 +262,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     return `<p class="dz-eyebrow">Playlist de la soirée</p>
       <ol class="group-list" data-testid="playlist">${list.map((e, k) => `<li class="dz-row ${k === ui.fresh ? 'fresh' : ''}" data-entry="${k}" title="${esc(e.reason)}">${cover(e.track)}
         <span class="dz-module__text"><span class="dz-module__title">${esc(e.track.title)}</span><span class="dz-module__artist">${esc(e.track.artist)}</span>
-        <span class="tag" data-c="${byId(e.by).color}">${esc(byId(e.by).name)}${e.note ? ` · souvenir ${duration(e.note.ms)}` : ' · sans souvenir'}</span></span>
+        <span class="tag" data-c="${byId(e.by).color}">${esc(byId(e.by).name)}${!e.note ? ' · sans souvenir' : e.note.kind === 'text' ? ` · « ${esc(e.note.text)} »` : ` · souvenir ${duration(e.note.ms)}`}</span></span>
         <button class="dz-play play-entry" data-entry="${k}" aria-label="Écouter le souvenir puis le son"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg></button></li>`).join('')
         || '<li class="dz-caption empty">Chaque son arrive ici avec son souvenir.</li>'}</ol>
       ${music.error ? `<p class="dz-caption warn">${esc(music.error)}</p>` : ''}
@@ -291,6 +270,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
   }
 
   function render() {
+    const typing = document.activeElement?.id === 'note' ? document.activeElement.selectionStart : null;
     const t = music.current;
     $('now').hidden = !t;
     if (t) { $('now-cover').src = img(t.cover); $('now-title').textContent = t.title; $('now-artist').textContent = t.artist; }
@@ -303,6 +283,8 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     // La CSP refuse les attributs style : les couleurs des joueurs passent par le CSSOM.
     for (const el of root.querySelectorAll('[data-c]')) el.style.setProperty('--c', el.dataset.c);
     renderLine();
+    const field = $('note');
+    if (field && typing != null) { field.focus(); field.setSelectionRange(typing, typing); }
   }
 
   root.addEventListener('click', (e) => {
@@ -314,7 +296,6 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
       game = null; ui = {}; music.current = null; render();
     }
     else if (b.id === 'next') game.nextTurn();
-    else if (b.id === 'skip-note') finishAnswer(null);
     else if (b.classList.contains('pick')) pick(PICKABLE.find((t) => String(t.id) === b.dataset.track));
     else if (b.classList.contains('play-entry')) playEntry(game.state.playlist[Number(b.dataset.entry)]);
     else if (b.dataset.choice != null) {
@@ -322,20 +303,17 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
       if (game.state.phase === 'guess') { game.guess(me().id, k); afterGuess(); } else { ui.answer = k; render(); }
     }
   });
-  root.addEventListener('pointerdown', (e) => { if (e.target.closest('#mic:not([disabled])')) record(true); });
-  const release = () => { if (ui.rec || ui.recPending) record(false); };
-  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, release);
+  root.addEventListener('input', (e) => { if (e.target.id === 'note') ui.text = e.target.value; });
+  root.addEventListener('submit', (e) => { if (e.target.id === 'note-form') { e.preventDefault(); finishAnswer(); } });
 
   render();
   if (demo) start();
   return {
     get game() { return game; },
-    /** Quitte la page : coupe la voix, la musique et le micro, libère les souvenirs enregistrés. */
+    /** Quitte la page : coupe la voix et la musique, libère les souvenirs enregistrés. */
     destroy() {
       stopped = true;
       clearInterval(lineTimer);
-      for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, release);
-      ui.rec?.stop();
       try { globalThis.speechSynthesis?.cancel(); } catch { /* pas de synthèse vocale */ }
       music.stop();
       for (const entry of game?.state.playlist || []) if (entry.note?.kind === 'voice') URL.revokeObjectURL(entry.note.url);

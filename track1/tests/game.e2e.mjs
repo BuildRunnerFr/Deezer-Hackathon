@@ -1,4 +1,4 @@
-// Lot jeu (#8) : joue l'étape 5 (« Que t'évoque ce son ? ») de bout en bout dans Chromium headless (micro simulé), captures comprises.
+// Lot jeu (#8) : joue l'étape 5 (« Que t'évoque ce son ? ») de bout en bout dans Chromium headless, captures comprises.
 // Usage (depuis track1/) : node tests/game.e2e.mjs [dossier-des-captures]     (hors de npm test : il faut Chromium)
 //                         node tests/game.e2e.mjs --serve                     (laisse l'aperçu ouvert sur le port 3101)
 // Le serveur est la vraie application (createApp) : /game/ passe par le chargeur des lots, /brand/ par sa route statique.
@@ -21,7 +21,7 @@ mkdirSync(out, {recursive: true});
 const {chromium} = await import('playwright');
 const browser = await chromium.launch({
   executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined,
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+  args: ['--autoplay-policy=no-user-gesture-required'],
 });
 const page = await browser.newPage({viewport: {width: 1440, height: 900}});
 const errors = [];
@@ -47,15 +47,13 @@ try {
   assert.equal(await page.locator('.warn').count(), 0, 'l’extrait de Menina de Vermelho joue (pas d’avertissement)');
   await page.click('.tile[data-choice="0"]');
   await shot('3-reponse');
-  await page.locator('#mic').hover();
-  await page.mouse.down();
-  await page.waitForSelector('.mic.is-rec', T);
-  await page.waitForTimeout(1500);
-  await page.mouse.up();
+  await page.fill('#note', 'Thiago me l’a envoyée depuis São Paulo, c’est le son du voyage');
+  await page.click('#send-note');
   await page.waitForSelector('[data-testid="result"]', T);
   assert.match(await page.textContent('[data-testid="result"]'), /Thiago et Sam/);
+  assert.match(await page.textContent('[data-testid="note"]'), /c’est le son du voyage/, 'la phrase écrite s’affiche à la révélation');
   const tag = await page.textContent('[data-testid="playlist"] li:nth-child(1) .tag');
-  assert.match(tag, /souvenir 0:0[1-3]/, `le souvenir enregistré entre dans la playlist : ${tag}`);
+  assert.match(tag, /Nico · « Thiago me l’a envoyée/, `la phrase écrite entre dans la playlist : ${tag}`);
   await shot('4-revelation');
 
   // Tours 2 à 4 : Thiago, Inès, Sam choisissent, on devine.
@@ -90,14 +88,15 @@ try {
   await page.waitForFunction(() => String(window.dz.current()?.id) === '3045191821' && window.dz.isPlaying(), null, T);
   await page.waitForSelector('.answer', T);
   await page.click('.tile[data-choice="0"]');
+  await page.fill('#note', 'Mes potes de São Paulo');
   await shot('9-socle-reponse');
-  await page.click('#skip-note');
+  await page.click('#send-note');
   await page.waitForSelector('[data-testid="result"]', T);
   await shot('10-socle-revelation');
   await page.click('.nav__item[data-nav="accueil"]');
   await page.waitForFunction(() => !window.dz.isPlaying() && window.dz.audio.loop === false && !window.game, null, T);
   assert.deepEqual(errors, []);
-  console.log('✅ étape 5 jouée de bout en bout : son du voyage, 4 tours, 4 sons dans la playlist, un souvenir enregistré ; mode démo direct ; dans la réplique Deezer, la tuile Blind tests ouvre le jeu et Menina de Vermelho joue dans le lecteur du bas');
+  console.log('✅ étape 5 jouée de bout en bout : son du voyage, 4 tours, 4 sons dans la playlist, la phrase du présentateur affichée puis rangée dans la playlist ; mode démo direct ; dans la réplique Deezer, la tuile Blind tests ouvre le jeu et Menina de Vermelho joue dans le lecteur du bas');
 } catch (e) {
   await shot('echec').catch(() => {});
   console.error(`❌ ${e.message}`);
