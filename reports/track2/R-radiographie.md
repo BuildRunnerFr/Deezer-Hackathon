@@ -2,6 +2,37 @@
 
 Session « Socle et radiographie », 28 nov. 2026. **Chiffres mesurés seulement, aucun modèle entraîné.** Chaque chiffre porte entre parenthèses le bloc qui le produit : `(A04)` se rejoue par `uv run python -X utf8 scripts/radiographie.py A04` depuis `track2/` (le bloc imprime son code, donc la requête, puis le résultat). Autres scripts cités : `controle.py`, `regle.py`, `fidelite.py`, `cle_de_tri.py`, `point_zero.py` (même dossier). Sorties brutes : `data/_radio/`. Contrôle des fichiers : `R-controle-des-donnees.md`. Mode d'emploi du socle : `R-socle-mode-d-emploi.md`.
 
+## Anatomie des morceaux cachés : par où les retrouve-t-on ? (anatomie)
+Protocole : 5 000 playlists d'entraînement d'au moins 26 morceaux, coupées selon trois scénarios ; chaque morceau caché va dans la **première** case qui s'applique. La playlist elle-même est retirée de tous les comptes. Seuil de la case 3 : l'artiste du caché est parmi les 20 artistes les plus souvent réunis (cosinus sur les playlists, au moins 3 playlists communes) avec l'un des artistes visibles. Cachés par playlist dans cet échantillon : médiane 57 (10 visibles), 66 (1 visible), 42 (25 au hasard).
+
+| Première case qui s'applique (part des morceaux cachés / moyenne par playlist) | 10 premiers | 1 premier | 25 au hasard |
+|---|---|---|---|
+| 1. Même album qu'un visible | 3,9 % / 5,4 % | 1,9 % / 2,6 % | 18,5 % / 22,4 % |
+| 2. Même artiste qu'un visible | 9,8 % / 10,9 % | 4,7 % / 5,5 % | 20,9 % / 22,1 % |
+| 3. Artiste souvent réuni avec un artiste visible | 32,2 % / 33,0 % | 18,7 % / 19,5 % | 32,5 % / 30,5 % |
+| 4. Dans les 100 playlists les plus proches (IDF) | 21,8 % / 21,4 % | 25,7 % / 25,9 % | 13,0 % / 12,0 % |
+| 5. Top 200 des playlists de même titre exact | 0,6 % / 0,5 % | 2,2 % / 2,3 % | 0,1 % / 0,1 % |
+| 6. Top 1 000 du corpus | 0,6 % / 0,5 % | 1,1 % / 1,0 % | 0,2 % / 0,1 % |
+| 7. Vu dans moins de 5 autres playlists | 9,6 % / 9,1 % | 11,9 % / 11,6 % | 4,9 % / 4,4 % |
+| 8. Reste | 21,5 % / 19,2 % | 33,8 % / 31,7 % | 9,9 % / 8,3 % |
+
+Rappel plafond de chaque case prise seule (cases non exclusives) : part des cachés couverts, et nombre médian de candidats par playlist.
+
+| Case prise seule | 10 premiers | 1 premier | 25 au hasard |
+|---|---|---|---|
+| 1. Albums des visibles | 3,9 % avec 78 candidats | 1,9 % avec 11 | 18,5 % avec 215 |
+| 2. Artistes des visibles | 13,2 % avec 2 170 | 6,3 % avec 264 | 37,5 % avec 6 338 |
+| 3. Artistes souvent réunis (tous leurs morceaux) | 32,5 % avec 24 952 | 18,8 % avec 6 815 | 33,7 % avec 55 653 |
+| 4. Morceaux des 100 playlists les plus proches | **56,6 % avec 6 392** | 43,2 % avec 5 664 | **68,8 % avec 6 655** |
+| 5. Top 200 du même titre exact | **14,4 % avec 200** | **15,2 % avec 200** | 14,7 % avec 200 |
+| 6. Top 1 000 du corpus | 7,9 % avec 1 000 | 8,0 % avec 1 000 | 8,1 % avec 1 000 |
+| Union des six | 68,8 % avec 35 389 | 54,3 % avec 13 867 | 85,2 % avec 70 558 |
+
+- **Rendement par candidat** (scénario principal) : même titre 0,072 % de cachés couverts par candidat, même album 0,050 %, playlists proches 0,009 %, top 1 000 0,008 %, même artiste 0,006 %, artistes réunis 0,001 %. Les playlists proches sont la seule source large ; le titre et l'album sont les sources fines ; « tous les morceaux des artistes réunis » ne vaut rien tel quel.
+- **Hors d'atteinte par ces six voies** : 31,1 % des cachés avec 10 visibles (9,6 % de morceaux rares + 21,5 % de reste), 45,7 % avec un seul visible, 14,8 % avec 25 au hasard.
+- **Artiste déjà visible** : 6,3 % des cachés avec 1 premier morceau visible, 10,3 % avec 5, 13,2 % avec 10, 19,0 % avec 25 premiers, mais **37,5 % avec 25 au hasard** (les graines sont alors éparpillées dans toute la playlist).
+- **Titres du test** : 68,9 % des playlists titrées ont au moins 20 playlists d'entraînement de même titre exact (96,1 % au moins une, 85,6 % au moins 5, 49,5 % au moins 100).
+
 ## 0. Version simple
 On a un million de playlists propres, un catalogue énorme dont la moitié des morceaux n'apparaît qu'une fois, et un fichier de test qui ressemble au train coupé pareil. Deux découvertes changent le plan : **le fichier de test est trié par nombre d'albums distincts de la playlist**, donc le numéro de ligne dit à quel genre de playlist on a affaire et combien de morceaux sont cachés ; et **un même titre existe sous plusieurs identifiants** dans les trois quarts des occurrences.
 
@@ -104,7 +135,7 @@ Les 50 morceaux les plus fréquents, comptés sur ce que les générateurs voien
 6. 5,7 % des graines du test sont inconnues du train et l'embedding collaboratif n'en rattrape que 44 % : il manque à 11,4 % des graines.
 7. 3 % des playlists à 10 graines ont un jumeau exact dans le train ; recopier sa suite donne un Recall de 0,55 sur ces playlists.
 8. 96 % des titres du test existent tels quels dans le train, sans aucune normalisation : une table « titre → morceaux » couvre presque tout « titre seul ».
-9. `popularity_rank` ne remplace pas la fréquence dans les playlists (corrélation 0,29) : c'est un second signal, pas un repli.
+9. Anatomie : les 100 playlists les plus proches couvrent 57 % des cachés (6 400 candidats), le top 200 du même titre 14 % (200 candidats), les albums visibles 4 % (78 candidats) ; 31 % des cachés échappent aux six voies. Avec 25 graines au hasard, album et artiste montent à 18,5 % et 37,5 %. `popularity_rank` seul ne vaut rien (0,0004 sur V).
 10. La machine n'offrait que 0,8 à 4,3 Go de mémoire vive libre (relevés `psutil` entre 13 h 40 et 14 h 35, le reste étant pris par les sessions Claude, Chrome, Discord et Notion) : le socle complet a coûté 810 s et 3,4 Go de pic.
 
 ## Non vérifié

@@ -215,7 +215,7 @@ def main(arguments: list[str]) -> None:
         debut = time.perf_counter()
         travail = f"variables titre ({decoupe})"
         with ressources.reserver(
-            "lourd", memoire_go=3.0, travail=travail, session=mesurer.SESSION,
+            "lourd", memoire_go=2.7, travail=travail, session=mesurer.SESSION,
             attendre_s=1800, marge_go=0.3,
         ):  # fmt: skip
             modele = mesurer.modele_retenu(decoupe)
