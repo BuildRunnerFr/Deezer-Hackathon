@@ -21,12 +21,8 @@
 .voyage-page__playlist[hidden] { display: none; }
 /* L'aperçu de playlist du socle remplit la colonne ; sa liste défile seule (overflow-y du socle). */
 .voyage-page__playlist > .pl-mini { flex: 1; min-height: 0; }
-.voyage-page__playlist .pl-mini__list .track { animation: voyage-in 360ms var(--dz-ease-out, ease-out) both; }
-.voyage-page__playlist .pl-mini__list .track:nth-child(n+2) { animation-delay: 60ms; }
-.voyage-page__playlist .pl-mini__list .track:nth-child(n+3) { animation-delay: 110ms; }
-.voyage-page__playlist .pl-mini__list .track:nth-child(n+4) { animation-delay: 160ms; }
-.voyage-page__playlist .pl-mini__list .track:nth-child(n+5) { animation-delay: 210ms; }
-.voyage-page__playlist .pl-mini__list .track:nth-child(n+6) { animation-delay: 260ms; }
+.voyage-page__playlist .track[hidden] { display: none; }
+.voyage-page__playlist .track.voyage-in { animation: voyage-in 360ms var(--dz-ease-out, ease-out) both; }
 /* « Voir la playlist » : un lien discret sous le nombre de titres. */
 .voyage-page__open {
   margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer;
