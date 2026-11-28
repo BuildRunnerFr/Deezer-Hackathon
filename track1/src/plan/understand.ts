@@ -2,8 +2,8 @@
 // de la machine qui fait tourner l'appli répond. Utilisé par l'agent quand sa grammaire ne comprend pas.
 // Sans outils, sans crochets, sans mémoire de session ; la sortie est validée avant de servir.
 import {spawn} from 'node:child_process';
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {mkdirSync, readFileSync, writeFileSync, accessSync, constants} from 'node:fs';
+import {dirname, join, delimiter} from 'node:path';
 import {dataDir, type Graph} from './graph.ts';
 import {learn, lowerName, normalize} from './zones.ts';
 
@@ -34,12 +34,32 @@ export function systemPrompt(graph: Graph): string {
 
 // Lance claude -p hors du dépôt : dossier vide, réglages du projet seulement, tous les crochets coupés
 // (sinon le crochet de fin de tour de la machine posterait chaque réponse sur Discord).
+// CLAUDE_BIN (ou AGENT_CLAUDE_BIN) donne le chemin du binaire quand `claude` n'est pas dans le PATH du serveur.
+// Binaire introuvable : une seule ligne au démarrage, puis chaque appel échoue tout de suite, sans bruit, et l'appli
+// passe à son repli (grammaire locale, trajet figé du pitch : le voyage de la démo ne dépend pas de Claude).
+const absent = new Map<string, boolean>();
+export function claudeMissing(bin: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!absent.has(bin)) {
+    const exe = (p: string) => { try { accessSync(p, constants.X_OK); return true; } catch { return false; } };
+    const found = bin.includes('/') ? exe(bin) : String(env.PATH || '').split(delimiter).some((d) => d && exe(join(d, bin)));
+    absent.set(bin, !found);
+    if (!found) console.info(`[plan] Claude local absent (${bin}) : repli sur la grammaire locale. CLAUDE_BIN=<chemin> pour le brancher.`);
+  }
+  return absent.get(bin)!;
+}
+
+export class ClaudeAbsent extends Error { constructor() { super('claude_absent'); } }
+
+export const claudeBin = () => process.env.CLAUDE_BIN || process.env.AGENT_CLAUDE_BIN || 'claude';
+
 export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?: number; cwd?: string} = {}): Runner {
-  const bin = options.bin || process.env.AGENT_CLAUDE_BIN || 'claude';
+  const bin = options.bin || claudeBin();
+  const missing = claudeMissing(bin);
   const model = options.model || process.env.AGENT_CLAUDE_MODEL || 'sonnet';
   const timeoutMs = options.timeoutMs ?? 25_000;
   const cwd = options.cwd || join(dataDir(), 'agent-claude');
   return (prompt, input) => new Promise((resolve, reject) => {
+    if (missing) return reject(new ClaudeAbsent());
     try { mkdirSync(cwd, {recursive: true}); } catch { /* le spawn échouera proprement */ }
     const env = {...process.env};
     for (const key of ['TMUX', 'TMUX_PANE', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']) delete env[key];
@@ -102,7 +122,7 @@ export function createUnderstand(options: {graph: () => Graph; run?: Runner}): U
       const g = options.graph();
       return speakable(validate(await run(systemPrompt(g), input)), g);
     } catch (error) {
-      console.warn('[agent] Claude local indisponible', error instanceof Error ? error.message : error);
+      if (!(error instanceof ClaudeAbsent)) console.warn('[agent] Claude local indisponible', error instanceof Error ? error.message : error);
       return null;
     } finally {
       busy--;
@@ -133,7 +153,7 @@ export function createZoneMapper(options: {graph: () => Graph; run?: Runner; cac
     ].join('\n');
     let answer = '';
     try { answer = (await run(prompt, query.slice(0, MAX_ZONE))).trim().replace(/^["«\s]+|["».\s]+$/g, ''); } catch (error) {
-      console.warn('[plan] Claude local indisponible pour', query, error instanceof Error ? error.message : error);
+      if (!(error instanceof ClaudeAbsent)) console.warn('[plan] Claude local indisponible pour', query, error instanceof Error ? error.message : error);
       return null;
     }
     const zone = names.find((n) => normalize(n) === normalize(answer));
