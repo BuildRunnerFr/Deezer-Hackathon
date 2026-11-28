@@ -22,11 +22,12 @@ async function optional<T>(file: string): Promise<T | null> {
   try {return await import(new URL(file, import.meta.url).href) as T;} catch {return null;}
 }
 
-// ACRCloud (lot acr). En panne ou absent : liste vide, la mélodie locale prend le relais.
+// ACRCloud (lot acr). Liste vide = ACRCloud a répondu « rien trouvé ». Module absent, clés absentes, erreur réseau ou refus :
+// erreur 'acr_unavailable' (sans détail, qui pourrait citer une clé), et la route passe en secours sur la mélodie locale.
 export async function identifyWithAcr(wav: Buffer): Promise<Candidate[]> {
   const mod = await optional<{identifyWithAcr?: (wav: Buffer) => Promise<Candidate[]>}>('./acr.ts');
-  if (!mod?.identifyWithAcr) return [];
-  try {return await mod.identifyWithAcr(wav);} catch {return [];}
+  if (!mod?.identifyWithAcr) throw new Error('acr_unavailable');
+  try {return await mod.identifyWithAcr(wav);} catch {throw new Error('acr_unavailable');}
 }
 
 export async function loadMelody(): Promise<MelodyModule | null> {
