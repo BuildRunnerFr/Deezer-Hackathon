@@ -61,10 +61,16 @@ function byGenre(graph: Graph, name: string): Resolved | null {
   return {query: name, label: name, kind: 'genre', zone: graph.data.genres[g], index: representative(graph, members, center)};
 }
 
+// Un nom de zone de la carte s'écrit en minuscules dans les phrases et les titres (« rap français → samba ») ;
+// les sigles et noms composés restent tels quels (« drill UK », « K-pop », « R&B »).
+export const lowerName = (name: string) => name.split(' ').map((w) => (w.includes('-') || w !== w[0] + w.slice(1).toLowerCase() ? w : w.toLowerCase())).join(' ');
+
 export function resolve(graph: Graph, raw: string | number): Resolved | null {
   const query = String(raw).trim();
   if (!query) return null;
-  const asAsked = (r: Resolved | null): Resolved | null => (r ? {...r, query, label: query} : null);
+  // L'étiquette garde les mots de l'auditeur (« Paris », « samba ») ; le nom exact d'une zone passe en minuscules,
+  // quelle que soit la casse reçue (« Rap Français » → « rap français »).
+  const asAsked = (r: Resolved | null): Resolved | null => (r ? {...r, query, label: r.zone && normalize(r.zone) === normalize(query) ? lowerName(r.zone) : query} : null);
   if (/^\d+$/.test(query)) {
     const i = graph.byArtist.get(Number(query));
     if (i !== undefined) return {query, label: graph.nodes[i].n, kind: 'artist', index: i};

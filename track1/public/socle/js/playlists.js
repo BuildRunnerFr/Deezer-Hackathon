@@ -88,8 +88,8 @@ export function linkForFx(opts) {
 // ---------------------------------------------------------------- « Créer une playlist » : les deux choix
 let menuEl = null, menuBtn = null;
 const CHOICES = [
-  { href: '#/voyage', icon: 'playlistAdd', title: 'Nouvelle playlist', line: 'Dis d’où tu pars, Deezer trace la route' },
-  { href: '#/soiree', icon: 'credits', title: 'Playlist collaborative', line: 'Chacun met un son, Deezer fait le pont' },
+  { href: '#/voyage', icon: 'playlistAdd', title: 'Nouvelle playlist', line: 'Un trajet d’un genre à un autre' },
+  { href: '#/soiree', icon: 'credits', title: 'Playlist collaborative', line: 'À plusieurs, en direct' },
 ];
 export function openCreateMenu(button) {
   if (menuEl && menuBtn === button) return closeCreateMenu();
@@ -140,6 +140,8 @@ export const playlistsApi = Object.freeze({
   get: (id) => store.get(id),
   /** Ouvre la page de la playlist (#/playlist/<id>). */
   open: (id) => { location.hash = `#/playlist/${id}`; },
+  /** update(id, { title?, tracks?, sub?, cover?, collaborative?, members? }) : modifie une playlist créée ici (null si inconnue). */
+  update: (id, patch) => store.update(id, patch),
   remove: (id) => store.remove(id),
   /** Événements : create, update, remove (la playlist en argument). Renvoie le désabonnement. */
   on: (event, fn) => store.on(event, fn),

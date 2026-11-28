@@ -1,22 +1,24 @@
-// Page « Voyage » de la réplique Deezer (#/voyage, socle #10) : l'agent du voyage dans l'appli.
+// Page « Voyage » de la réplique Deezer (#/voyage, socle #10) : la galaxie seule, en grand. Le voyage se demande à
+// l'agent (le bouton cœur du socle, à la voix #15), qui remet la phrase à window.agentVoyage.send. Une fois le
+// trajet tracé, l'aperçu de playlist du socle entre à droite et la file d'attente devient le voyage.
+// Filet de sécurité de la démo : #/voyage?q=<phrase> trace ce voyage à l'ouverture.
 // Contrat du socle : mount(root, dz) remplit #lot-root et renvoie le démontage (track1/public/socle/README.md).
-// La carte du lot carte (#6) se monte dans la page, la file du voyage se dessine à droite, puis elle part
-// dans la vraie file d'attente (dz.queue) et le lecteur en grand s'ouvre. La voix (#15) est facultative.
 import { ask, state } from './agent.js';
-import { animate as voyageAnimate, cancel as cancelVoyage } from './voyage.js';
+import { animate as voyageAnimate, cancel as cancelVoyage, routePrefix } from './voyage.js';
 
-const FIL_ROUGE = 'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.';
-const PHRASES = [
-  { id: 'phrase-voyage', label: 'Le voyage à São Paulo', text: FIL_ROUGE },
-  { id: 'phrase-qui', label: "C'est qui ?", text: "C'est qui ?" },
-  { id: 'phrase-pourquoi', label: 'Pourquoi ce son ?', text: 'Pourquoi ce son ?' },
-];
 // Caméra du trajet sur la galaxie (lot carte #6) : A cadre tout puis dessine, B suit la tête du trajet,
 // C plonge sur chaque escale. Réglable dans l'adresse : #/voyage?camera=A.
 const ROUTE_CAMERA = 'B';
 // La file du voyage remplace la file d'attente un instant après la fin du tracé (le son en cours n'est pas coupé net).
 // Le lecteur en grand ne s'ouvre plus : la suite de la démo se joue sur cette page (« c'est qui ? », « Voir la playlist »).
 const QUEUE_DELAY_MS = 1800;
+// Recadrage de la galaxie quand l'aperçu entre : le trajet se cale dans la partie restée visible.
+const REFRAME_MS = 650;
+const FOLLOW_IDLE_MS = 5000;
+const voyageTitle = (plan) => {
+  const stops = plan?.stops ?? [];
+  return stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
+};
 
 const STYLES = ['/brand/kit/fonts.css', '/brand/kit/tokens.css', '/agent/voyage.css', '/agent/socle.css'];
 function loadStyles() {
@@ -65,26 +67,12 @@ export async function mount(root, dz) {
   const [mapModule, voiceModule] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js')]);
   root.innerHTML = `
     <div class="voyage-page">
-      <header class="voyage-page__head">
-        <div>
-          <p class="voyage-page__eyebrow">Voyage</p>
-          <h2 class="voyage-page__title">Dis d'où tu pars, je trace la route en musique</h2>
-        </div>
-      </header>
-      <form class="voyage-page__form" autocomplete="off">
-        <label class="sr-only" for="agent-input">Ce que tu dis à l'agent</label>
-        <input id="agent-input" class="voyage-page__input" type="text" placeholder="Je pars de Paris et je rejoins mes potes à São Paulo">
-        <button class="voyage-page__send" type="submit">Tracer</button>
-      </form>
-      <div class="voyage-page__phrases" role="group" aria-label="Phrases de la démo"></div>
-      <p class="voyage-page__said" aria-live="polite"></p>
       <div class="voyage-page__stage">
         <section id="map" class="voyage-page__map" aria-label="Galaxie d'artistes"></section>
-        <aside id="playlist" class="voyage-page__playlist" aria-label="File du voyage"></aside>
+        <aside id="playlist" class="voyage-page__playlist" aria-label="Playlist du voyage" hidden></aside>
       </div>
     </div>`;
   const $ = (sel) => root.querySelector(sel);
-  const said = $('.voyage-page__said');
 
   // Carte : la page monte la sienne (createMap) ; on la détruit au démontage.
   let map = null;
@@ -95,14 +83,18 @@ export async function mount(root, dz) {
   }
 
   // Voix : le micro est le bouton agent du socle ; le lot voix (/voice/socle.js) remet ce qu'il entend sur cette
-  // page à window.agentVoyage.send. Ici, la voix sert à parler, à comprendre et à ouvrir la fiche.
+  // page à window.agentVoyage.send. La réponse est dite par la voix et écrite par l'agent (dz.agent.say), jamais
+  // sur la page.
   const voice = voiceModule?.voice ?? window.voice;
-  const sayText = (text) => { said.textContent = text; };
+  const speak = (text) => {
+    dz.agent?.say?.(text);
+    return voice?.say ? voice.say(text) : undefined;
+  };
   const speaker = {
     ...(voice ?? {}),
     understand: voice?.understand?.bind(voice),
     openFiche: voice?.openFiche?.bind(voice),
-    say: (text) => { sayText(text); return voice?.say ? voice.say(text) : undefined; },
+    say: speak,
   };
 
   // Lecteur : le plan passe des identifiants, l'appli veut des titres complets.
@@ -129,36 +121,131 @@ export async function mount(root, dz) {
       }, QUEUE_DELAY_MS);
     },
   };
+  // La colonne du voyage : rien avant le premier voyage. Dès le début du tracé, l'aperçu de playlist du socle
+  // (dz.ui.playlistPreview) entre par la droite, par-dessus la galaxie, et chaque titre s'y ajoute quand le trait
+  // atteint son étoile. À la fin, la caméra recale le trajet dans la partie restée visible.
+  // Défilement : la liste du socle défile seule ; elle ne suit le dernier titre apparu que si l'auditeur n'y a pas
+  // touché depuis 5 s, et seulement vers le bas : jamais de retour forcé.
+  const column = $('#playlist');
+  let lastTouch = -Infinity;
+  const touched = () => { lastTouch = Date.now(); };
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) column.addEventListener(type, touched, { passive: true });
+  let viewSeq = 0;
+  let rows = [];
+  let shown = -1;
+  const showRow = (row) => {
+    if (!row || !row.hidden) return;
+    row.hidden = false;
+    row.classList.add('voyage-in');
+    const box = row.closest('.pl-mini__list');
+    if (!box || Date.now() - lastTouch < FOLLOW_IDLE_MS) return;
+    const below = row.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+    if (below > 0) box.scrollBy({ top: below + 8, behavior: 'smooth' });
+  };
+  // Pose l'aperçu du voyage (titres au-delà de `shown` cachés) ; renvoie false si un autre voyage a pris la place.
+  async function render(plan, mine) {
+    const items = plan.tracks ?? [];
+    const full = await tracks.all(items);
+    if (mine !== viewSeq) return false;
+    // Pas de pastille dans les lignes : elle mangeait le titre, et l'en-tête dit déjà le trajet.
+    const preview = dz.ui.playlistPreview({ title: voyageTitle(plan), tracks: full, numbered: true });
+    // Un titre cliqué dans la liste devient la cible de « c'est qui ? » et « pourquoi ce son ? » (dits à l'agent).
+    preview.addEventListener('click', (ev) => {
+      const t = items[Number(ev.target.closest?.('.track')?.dataset.index)];
+      if (t) state.lastSelect = { artistId: t.artistId, trackId: t.id, at: Date.now() };
+    }, true);
+    const open = playlistButton(plan, lastPhrase);
+    // Rangée d'actions sous l'en-tête, comme la page playlist : le bouton lecture puis « Voir la playlist ».
+    const play = preview.querySelector('.pl-mini__play');
+    if (open && play) {
+      const actions = document.createElement('div');
+      actions.className = 'voyage-page__actions';
+      actions.append(play, open);
+      preview.querySelector('.pl-mini__head')?.append(actions);
+    }
+    rows = [...preview.querySelectorAll('.track')];
+    rows.forEach((row, i) => { row.hidden = i > shown; });
+    column.replaceChildren(preview);
+    column.hidden = false;
+    return true;
+  }
+  const listView = {
+    start(plan) {
+      const mine = ++viewSeq;
+      shown = -1;
+      rows = [];
+      column.dataset.voyage = 'trace';
+      column.hidden = true;
+      render(plan, mine).then((ok) => { if (ok && column.dataset.voyage === 'done') rows.forEach(showRow); });
+    },
+    reveal(i) {
+      shown = Math.max(shown, i);
+      showRow(rows[i]);
+    },
+    async done(plan) {
+      shown = Infinity;
+      if (!rows.length && !(await render(plan, viewSeq))) return;
+      rows.forEach(showRow);
+      column.dataset.voyage = 'done';
+      reframe(plan.tracks ?? []);
+    },
+  };
+
+  // Le trajet entier dans la partie de la galaxie que l'aperçu ne couvre pas (vol court, après celui de la carte).
+  async function reframe(items) {
+    if (!map?.camera || !map?.setCamera || !items.length) return;
+    await map.whenIdle?.(2500);
+    const cam = map.camera();
+    const W = cam.width, H = cam.height;
+    const visible = W - column.offsetWidth - 32;
+    if (!(W > 0 && H > 0 && visible > 200)) return;
+    const xs = items.map((t) => Number(t.x)).filter(Number.isFinite);
+    const ys = items.map((t) => Number(t.y)).filter(Number.isFinite);
+    if (!xs.length) return;
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    // Le trajet remplit la zone que le panneau laisse libre (marges de 12 %), sans zoomer au-delà de 1,6 fois la vue.
+    const z = Math.min(cam.z * 1.6, visible / (Math.max(1, maxX - minX) * 1.24), H / (Math.max(1, maxY - minY) * 1.24));
+    const to = { x: (minX + maxX) / 2 + (W - visible) / 2 / z, y: (minY + maxY) / 2, z };
+    const from = { x: cam.x, y: cam.y, z: cam.z };
+    const t0 = performance.now();
+    const ease = (k) => 1 - (1 - k) ** 3;
+    const mine = viewSeq;
+    const step = (now) => {
+      if (mine !== viewSeq || !map) return;
+      const k = ease(Math.min(1, (now - t0) / REFRAME_MS));
+      map.setCamera({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, z: from.z * (to.z / from.z) ** k });
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
   const animate = (plan, env) => {
     const list = plan?.tracks ?? [];
     tracks.all(list); // les extraits se chargent pendant le tracé
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
-    const run = voyageAnimate(plan, { ...env, camera });
-    const phrase = lastPhrase;
-    run.then((done) => { if (done) offerPlaylist(plan, phrase); });
-    return run;
+    return voyageAnimate(plan, { ...env, camera, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
   };
 
-  // « Voir la playlist » : le voyage devient une vraie playlist de la réplique (dz.playlists, socle #10).
-  // Tant que l'API manque, le bouton n'apparaît pas. Un seul enregistrement par voyage, même après plusieurs clics.
-  function offerPlaylist(plan, phrase) {
+  // « Voir la playlist », discret, dans l'en-tête de l'aperçu : le voyage devient une vraie playlist de la réplique
+  // (dz.playlists, socle #10). Sans cette API, pas de bouton. Un seul enregistrement par voyage.
+  function playlistButton(plan, phrase) {
     const api = dz.playlists;
-    const head = root.querySelector('.voyage-page__head');
-    if (typeof api?.create !== 'function' || typeof api?.open !== 'function' || !head) return;
-    head.querySelector('.voyage-page__open')?.remove();
-    const stops = plan.stops ?? [];
-    const title = stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
+    if (typeof api?.create !== 'function' || typeof api?.open !== 'function') return null;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'voyage-page__open';
+    button.className = 'pill-btn voyage-page__open';
     button.id = 'voyage-playlist';
     button.textContent = 'Voir la playlist';
     let created = null;
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        created ||= await api.create({ title, tracks: await tracks.all(plan.tracks ?? []), sub: phrase, kind: 'voyage' });
+        // La playlist garde le trajet en pochette (la route sur la galaxie) ; sa description est la phrase de
+        // l'auditeur seule (« Voyage à São Paulo »), le titre disant déjà les escales.
+        const [list, cover] = await Promise.all([tracks.all(plan.tracks ?? []), routeCover()]);
+        const sub = phrase ? phrase[0].toUpperCase() + phrase.slice(1) : '';
+        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', ...(cover ? { cover } : {}) });
         api.open(created.id);
       } catch (err) {
         console.warn('[voyage] playlist non créée', err);
@@ -166,7 +253,26 @@ export async function mount(root, dz) {
         button.disabled = false;
       }
     });
-    head.append(button); // dans l'en-tête de la page : toujours visible, même quand la file a défilé
+    return button;
+  }
+
+  // La photo du trajet sur la galaxie (carte #6, snapshot), en JPEG carré ; rien si la carte ne sait pas la prendre.
+  async function routeCover() {
+    if (typeof map?.snapshot !== 'function') return '';
+    try {
+      const shot = map.snapshot({ width: 500, height: 500, frame: 'content' });
+      const late = new Promise((r) => setTimeout(() => r(null), 4000));
+      const bitmap = await Promise.race([shot, late]);
+      if (!bitmap) return '';
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext('2d').drawImage(bitmap, 0, 0);
+      return canvas.toDataURL('image/jpeg', 0.82);
+    } catch (err) {
+      console.info('[voyage] pas de photo du trajet', err?.message);
+      return '';
+    }
   }
 
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
@@ -184,43 +290,39 @@ export async function mount(root, dz) {
   window.addEventListener('map:select', onSelect);
 
   function send(text) {
-    root.querySelector('.voyage-page__open')?.remove(); // un nouveau voyage efface le bouton du précédent
     const clean = String(text ?? '').trim();
     if (!clean) return null;
     syncCurrent();
     lastPhrase = clean;
-    sayText(`« ${clean} »`);
     root.dataset.agentBusy = 'true';
-    const pending = ask(clean, { map, player, voice: speaker, animate, onThinking: () => sayText(`« ${clean} » · je réfléchis…`) });
+    const ui = { error: (msg) => { speak(msg); } };
+    const pending = ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
   }
 
-  $('.voyage-page__form').addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const input = $('#agent-input');
-    send(input.value);
-    input.value = '';
-  });
-  const phrases = $('.voyage-page__phrases');
-  for (const p of PHRASES) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.id = p.id;
-    b.className = 'voyage-page__chip';
-    b.textContent = p.label;
-    b.addEventListener('click', () => send(p.text));
-    phrases.append(b);
-  }
-
-  // ?dire=… dans l'adresse de la page (#/voyage?dire=…) lance la phrase à l'ouverture.
-  const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
-  const start = params.get('dire');
-  if (start) send(start);
-
   window.agentVoyage = { send, state };
+  // Filet de sécurité (démo, parcours) : #/voyage?q=<phrase encodée> trace ce voyage à l'ouverture (?dire= aussi).
+  const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  const start = params.get('q') || params.get('dire');
+  // Revenir sur la page (ou changer ?q=, qui la remonte) retrouve le dernier voyage : trajet posé, aperçu ouvert.
+  const previous = state.lastPlan?.plan;
+  if (previous?.tracks?.length) {
+    const ids = routePrefix(previous.tracks, previous.tracks.length - 1);
+    Promise.resolve(map?.showRoute?.(ids, { ghost: false, animate: false, fit: true })).catch(() => {});
+    listView.done(previous);
+  }
+  if (start) {
+    send(start);
+    // L'adresse oublie la phrase : un retour arrière sur la page retrouve le voyage sans le retracer.
+    params.delete('q');
+    params.delete('dire');
+    const rest = params.toString();
+    history.replaceState(history.state, '', `#/voyage${rest ? `?${rest}` : ''}`);
+  }
   return () => {
     cancelVoyage();
+    viewSeq++;
     clearTimeout(queueTimer);
     for (const off of offs) off();
     window.removeEventListener('map:select', onSelect);

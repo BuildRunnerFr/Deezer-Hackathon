@@ -40,6 +40,27 @@ test('relais API : appelle Deezer, met en cache, ignore les autres chemins', asy
   assert.equal((await call(serve, '/socle/api/search?q=jul', 'POST')).res.statusCode, 405);
 });
 
+test('relais API : une erreur de quota Deezer est réessayée une fois et jamais gardée en cache', async () => {
+  const quota = Buffer.from('{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}');
+  const good = Buffer.from('{"data":[1]}');
+  let n = 0;
+  const serve = createSocleRoutes({retryMs: 1, transport: async () => ({status: 200, type: 'application/json', body: ++n <= 2 ? quota : good})});
+  assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(quota)); // deux essais, toujours le quota
+  assert.equal(n, 2);
+  assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(good)); // l'erreur n'était pas en cache
+  await call(serve, '/socle/api/search?q=sdm');
+  assert.equal(n, 3); // la bonne réponse, elle, est gardée
+});
+
+test('relais image : une pochette de la table COVER_SWAPS est servie à la place de celle de Deezer', async () => {
+  const calls: string[] = [];
+  const serve = createSocleRoutes({transport: async (url) => {calls.push(url); return {status: 200, type: 'image/jpeg', body: Buffer.from('x')};}});
+  const cdn = (md5: string) => `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg`;
+  await call(serve, '/socle/img?u=' + encodeURIComponent(cdn('fa4bd5cc4b37e4781e08083f3c3d4fde')));
+  await call(serve, '/socle/img?u=' + encodeURIComponent(cdn('69d1e459e5274eef43960e324f110eb9')));
+  assert.deepEqual(calls, [cdn('e5c2a22fa41a8c7bf4a7aa96d50d2e50'), cdn('69d1e459e5274eef43960e324f110eb9')]);
+});
+
 test('relais image : type image exigé, erreurs amont en 502', async () => {
   let reply: Upstream = {status: 200, type: 'image/jpeg', body: Buffer.from([0xff, 0xd8])};
   const serve = createSocleRoutes({transport: async () => reply});
@@ -101,3 +122,20 @@ test('playlists locales : ids, mise à jour sans doublon, persistance et membres
   assert.equal(S.membersLine([]), '');
   assert.equal(S.totalDuration([{duration: 60}, {duration: 30}, {}]), 90);
 });
+test('playlists locales : update enrichit une playlist à plusieurs sans en créer une autre', async () => {
+  const S: any = await import(new URL('../public/socle/js/playlist-store.js', import.meta.url).href);
+  const store = S.createStore({now: () => 2000});
+  const t = (id: number) => ({id, title: `T${id}`, artist: {id, name: `A${id}`}, album: {id, title: 'x'}, duration: 100, preview: ''});
+  const {id} = store.create({title: 'Paris → São Paulo', tracks: [t(1), t(2)], kind: 'voyage'});
+  const events: string[] = [];
+  store.on('update', (p: any) => events.push(`${p.id} ${p.tracks.length} ${p.collaborative}`));
+  const p = store.update(id, {tracks: [t(1), t(2), t(3)], collaborative: true, members: ['Thiago', 'Inès']});
+  assert.equal(p.tracks.length, 3);
+  assert.deepEqual(p.members, ['Thiago', 'Inès']);
+  assert.equal(p.kind, 'voyage');
+  assert.equal(store.list().length, 1);
+  assert.deepEqual(events, ['local-1 3 true']);
+  assert.equal(store.update('local-99', {title: 'x'}), null);
+  assert.equal(store.update(id, {collaborative: false}).members.length, 0);
+});
+

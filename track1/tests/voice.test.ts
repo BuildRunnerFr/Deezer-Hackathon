@@ -430,11 +430,132 @@ test('route /api/fiche/:id/facts : fiche « catalogue » depuis les chiffres lus
   assert.equal(ok.status, 200);
   const fiche = JSON.parse(ok.body.toString());
   assert.equal(fiche.catalog, true); assert.equal(fiche.human, false);
-  assert.equal(fiche.bio20s, "MA2X est sur Deezer, avec plus de 85 000 fans. Ses titres les plus écoutés : Rappelle-Toi et Reste Avec Moi. Si tu aimes RIDSA, ça devrait te parler. Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
+  assert.equal(fiche.bio20s, 'MA2X est sur Deezer, avec plus de 85 000 fans. Titres phares : Rappelle-Toi et Reste Avec Moi.');
   assert.equal(fiche.facts.topTracks.length, 3); assert.equal(fiche.facts.firstRelease, null); assert.equal(fiche.facts.intrus, undefined);
   // Gardée : la question suivante sur cet artiste n'appelle pas l'API publique (le fetcher lèverait une erreur).
   assert.equal((await fiches.catalog('4346637'))?.name, 'MA2X');
   assert.equal((await json('/api/fiche/4346637/facts', {name: '', facts})).status, 400);
   assert.equal((await json('/api/fiche/4346637/facts', {name: 'MA2X'})).status, 400);
   assert.equal((await json('/api/fiche/4346637/facts', {name: 'MA2X', facts}, {origin: 'https://ailleurs.example'})).status, 403);
+});
+
+test('forSpeech : noms à chiffres, sigles et symboles réécrits pour la voix (formes validées par la boucle voix → transcription)', async () => {
+  const {forSpeech} = await import('../src/voice/gradium.ts');
+  // Entendus après réécriture : « Ma2X », « PNL et SCH », « R'n'B », « rap et hip-hop ».
+  assert.equal(forSpeech('MA2X est classé en rap sur Deezer.'), 'Ma deux X est classé en rap sur Deezer.');
+  assert.equal(forSpeech('PNL et SCH, avec 13 Block.'), 'pé-ène-èl et èss-cé-ache, avec 13 Block.');
+  assert.equal(forSpeech('Du R&B : Damso feat. Hamza.'), 'Du ère-ène-bi : Damso avec Hamza.');
+  assert.equal(forSpeech('RnB, R’n’B'), 'ère-ène-bi, ère-ène-bi');
+  assert.equal(forSpeech('Classé en Rap/Hip Hop, avec plus de 85 000 fans.'), 'Classé en Rap et Hip Hop, avec plus de 85 000 fans.');
+  assert.equal(forSpeech('Bande Organisée (feat. SCH) ft. Jul, Featuring Naps'), 'Bande Organisée (avec èss-cé-ache) avec Jul, avec Naps');
+  assert.equal(forSpeech('U2, M83, 2Pac, MP3'), 'U deux, M quatre-vingt-trois, deux Pac, èm-pé trois');
+  assert.equal(forSpeech('Simon & Garfunkel'), 'Simon et Garfunkel');
+  assert.equal(forSpeech('NTM'), 'ène-té-èm');
+});
+
+test('forSpeech ne touche pas ce qui se lit déjà bien (contre-exemples)', async () => {
+  const {forSpeech} = await import('../src/voice/gradium.ts');
+  for (const same of [
+    "C'est qui cet artiste ?", 'Titres phares : Sweet Dreams et Menina de Vermelho.', 'Un peu de drill UK.', 'Rendez-vous à 20h, le 3e titre, le 1er album.',
+    'DJ Snake', 'AC/DC', 'le 12/05', 'Jul et Naps', 'IAM', 'Fifty, ft', 'defeat. Feather', 'Gims, Aya Nakamura', 'São Paulo', '',
+  ]) assert.equal(forSpeech(same), same, same);
+});
+
+test('frenchNumber : nombres en toutes lettres', async () => {
+  const {frenchNumber} = await import('../src/voice/gradium.ts');
+  assert.deepEqual([0, 2, 16, 17, 21, 70, 71, 77, 80, 81, 91, 99, 100, 101, 200, 280, 999].map(frenchNumber), [
+    'zéro', 'deux', 'seize', 'dix-sept', 'vingt-et-un', 'soixante-dix', 'soixante-et-onze', 'soixante-dix-sept', 'quatre-vingts', 'quatre-vingt-un',
+    'quatre-vingt-onze', 'quatre-vingt-dix-neuf', 'cent', 'cent-un', 'deux-cents', 'deux-cent-quatre-vingts', 'neuf-cent-quatre-vingt-dix-neuf',
+  ]);
+  assert.equal(frenchNumber(1234), 'un deux trois quatre');
+});
+
+test('say : la voix reçoit le texte réécrit, la clé de cache suit le texte dit, et une phrase ordinaire garde sa clé d\'avant', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const {gradium, calls} = fakeGradium();
+  const {json} = await serve(createVoice({gradium, cacheDir}), t);
+  assert.equal((await json('/api/voice/say', {text: 'MA2X  est sur Deezer.'})).headers['x-voice-cache'], 'miss');
+  assert.deepEqual(calls.tts, [['Ma deux X est sur Deezer.', VOICES.clemence]]);
+  // Même texte dit → même fichier : la forme déjà réécrite retombe sur le cache.
+  assert.equal((await json('/api/voice/say', {text: 'Ma deux X est sur Deezer.'})).headers['x-voice-cache'], 'hit');
+  assert.equal(calls.tts.length, 1);
+  // Une phrase que forSpeech ne change pas garde la clé calculée avant ce changement : les voix de la démo restent en cache.
+  await json('/api/voice/say', {text: "C'est qui cet artiste ?"});
+  assert.deepEqual((await readdir(cacheDir)).sort(), [cacheKey(VOICES.clemence, 'Ma deux X est sur Deezer.'), cacheKey(VOICES.clemence, "C'est qui cet artiste ?")].map(k => k + '.wav').sort());
+});
+
+test('transcription : corrections relevées par la boucle voix → transcription, et leurs contre-exemples', async () => {
+  const {fixHeard} = await import('../src/voice/gradium.ts');
+  assert.equal(fixHeard('Mets-moi Ménina de Vermelio'), 'Mets-moi Menina de Vermelho');
+  assert.equal(fixHeard('Titre phare, Sweet Dreams et Menina de Vermello'), 'Titre phare, Sweet Dreams et Menina de Vermelho');
+  assert.equal(fixHeard('Mets du damseau'), 'Mets du Damso');
+  assert.equal(fixHeard('Mekartola puis Elisette Cardozo.'), 'mets Cartola puis Elizeth Cardoso.');
+  assert.equal(fixHeard('un disque de kartola'), 'un disque de Cartola');
+  // Contre-exemples : des phrases légitimes restent intactes.
+  for (const same of ['Elle a vu un damoiseau', 'Le vermeil de Menina', 'Une menina en vermeil', 'Elisette chante', 'Fernando Cardozo marque', 'Mets du PNL', 'Mais du PNL',
+    "C'est qui lui", "C'est quoi cette musique déjà", 'Je pars de Paris et je finis en samba.', 'Un peu de drill UK', "De la bossa nova, s'il te plaît.", 'Mais Eduardo Gudin', 'Mékanique']) {
+    assert.equal(fixHeard(same), same, same);
+  }
+});
+
+// --- Voix au fil de l'eau ---
+function sine(seconds: number, rate = 48000, level = 9000): Buffer {
+  const out = Buffer.alloc(Math.round(seconds * rate) * 2);
+  for (let i = 0; i < out.length / 2; i++) out.writeInt16LE(Math.round(level * Math.sin(i / 20)), i * 2);
+  return out;
+}
+function streamingWav(pcm: Buffer, rate = 48000): Buffer {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0, 'latin1'); h.writeUInt32LE(0xffffffff, 4); h.write('WAVEfmt ', 8, 'latin1'); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36, 'latin1'); h.writeUInt32LE(0xffffffff, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+test('raccourcir les silences au fil de l’eau : même son quel que soit le découpage, en-tête exact à la fin', async () => {
+  const {createTightener} = await import('../src/voice/gradium.ts');
+  const silence = (s: number) => Buffer.alloc(Math.round(s * 48000) * 2);
+  const wav = streamingWav(Buffer.concat([sine(0.5), silence(1.0), sine(0.4), silence(0.1), sine(0.3)]));
+  const run = (sizes: number[]) => {
+    const t = createTightener(0.28); const sent: Buffer[] = [];
+    for (let at = 0, i = 0; at < wav.length; i++) { const n = sizes[i % sizes.length]; sent.push(t.push(wav.subarray(at, at + n))); at += n; }
+    return {sent: Buffer.concat(sent), file: t.file()!};
+  };
+  const whole = run([wav.length]), pieces = run([7, 44, 1001, 4096, 333]);
+  assert.deepEqual(pieces.file, whole.file);
+  // Le silence d'une seconde est ramené à 0,28 s ; celui de 0,1 s reste. Durée : 0,5 + 0,28 + 0,4 + 0,1 + 0,3 = 1,58 s.
+  const seconds = (whole.file.length - 44) / 96000;
+  assert.ok(Math.abs(seconds - 1.58) < 0.03, String(seconds));
+  assert.equal(whole.file.readUInt32LE(40), whole.file.length - 44);
+  assert.equal(whole.file.readUInt32LE(4), whole.file.length - 8);
+  // Ce qui est parti vers la page est le même son que le fichier gardé (seul l'en-tête diffère).
+  assert.deepEqual(pieces.sent.subarray(44), pieces.file.subarray(44));
+  // maxPause à 0 : rien n'est raccourci. Flux illisible : rendu tel quel, pas de fichier.
+  const off = createTightener(0); off.push(wav);
+  assert.equal(off.file()!.length, wav.length);
+  const odd = createTightener(0.28); const junk = Buffer.alloc(5000, 1);
+  assert.deepEqual(odd.push(junk), junk); assert.equal(odd.file(), null);
+});
+
+test('route say : une phrase neuve part au fil de l’eau puis est gardée ; redemandée, elle sort du cache d’un bloc', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-flux-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const wav = streamingWav(Buffer.concat([sine(0.3), Buffer.alloc(48000 * 2), sine(0.3)]));
+  let streams = 0;
+  const gradium = {
+    async tts() { throw new Error('la synthèse d’un bloc ne doit pas servir ici'); },
+    async ttsStream() { streams++; return (async function* () { for (let at = 0; at < wav.length; at += 5000) yield new Uint8Array(wav.subarray(at, at + 5000)); })(); },
+    async asr() { return {text: '', words: []}; },
+  };
+  const {json} = await serve(createVoice({gradium, cacheDir, pace: {maxPause: 0.28}}), t);
+  const first = await json('/api/voice/say', {text: 'Bonjour le jury.', voice: 'clemence'});
+  assert.equal(first.status, 200);
+  assert.equal(first.headers['x-voice-stream'], '1'); assert.equal(first.headers['x-voice-cache'], 'miss');
+  assert.equal(first.body.toString('latin1', 0, 4), 'RIFF');
+  assert.ok(first.body.length < wav.length - 48000, 'le silence d’une seconde est raccourci dans le flux');
+  const again = await json('/api/voice/say', {text: 'Bonjour le jury.', voice: 'clemence'});
+  assert.equal(again.headers['x-voice-cache'], 'hit'); assert.equal(again.headers['x-voice-stream'], undefined);
+  assert.equal(streams, 1);
+  assert.deepEqual(again.body.subarray(44), first.body.subarray(44));
+  assert.equal(again.body.readUInt32LE(40), again.body.length - 44);
 });

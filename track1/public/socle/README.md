@@ -100,7 +100,7 @@ Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredo
 dz.play(track, list?, index?, { startMs }?)   // joue un titre ; `list` devient la file d'attente ; startMs : départ à cette position
 dz.seek(ms)                     // va à `ms` millisecondes dans le titre en cours
 dz.position()                   // position du titre en cours, en ms (SDK ou extrait)
-dz.duck(on, level = 0.25)       // baisse (true) ou remet (false) la musique pendant une voix, SDK ou extrait
+dz.duck(on, level = 0.25, who = 'socle')  // baisse (true) ou remet (false) la musique pendant une voix, SDK ou extrait ; chaque `who` tient sa demande, le volume ne remonte que quand plus personne ne tient
 dz.source()                     // { full, connected, canLogin, reason } : morceau complet ou extrait (événement « source »)
 dz.queue(tracks, {play, startIndex}?)  // remplace la file ; sans argument, la renvoie
 dz.addToQueue(tracks) · dz.playNext(tracks)
@@ -174,6 +174,16 @@ dz.playlists.on('create', (p) => {});   // aussi 'update' et 'remove' ; renvoie 
 - La playlist est gardée en mémoire et dans `localStorage` (clé `dz.playlists.v1`) : elle survit au rechargement. Si le stockage est interdit, elle vit jusqu'au rechargement.
 - La page `#/playlist/local-<n>` a le gabarit des playlists Deezer de la réplique : mosaïque, titre, « par toi » (ou les membres), nombre de titres et durée, Écouter, liste des titres avec le menu « … ». En plus, un lien « ‹ Playlists » vers `#/bibliotheque/playlists` et un bouton « Voir sur la galaxie ».
 - Les pages qui affichent une playlist locale (la page elle-même, Bibliothèque > Playlists) se redessinent à chaque `create`, `update` ou `remove`.
+
+### Enrichir une playlist à plusieurs : « Inviter des amis »
+
+La page d'une playlist créée ici porte le bouton « Inviter des amis », qui ouvre `#/soiree?playlist=<id>`. Le lot collectif (#7) y part des titres de cette playlist (`dz.playlists.get(id)`), laisse chacun ajouter ses sons, puis enregistre dans la MÊME playlist :
+
+```js
+dz.playlists.update(id, { tracks, collaborative: true, members: ['Thiago', 'Inès', 'Sam'] }); // null si l'id est inconnu
+```
+
+La playlist garde son id, son titre et sa place ; elle gagne la pastille « Collaborative » et ses membres. `update` accepte aussi `title`, `sub` et `cover`.
 
 ### Couture avec le lot carte : `dz:playlist-on-map`
 

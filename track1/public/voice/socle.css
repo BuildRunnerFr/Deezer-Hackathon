@@ -1,6 +1,9 @@
 /* La voix dans la réplique Deezer : fiche artiste et messages. On parle par le bouton agent du socle, la voix n'a pas de barre à elle. */
-.vx-fiche { position: fixed; right: 24px; bottom: 112px; z-index: 61; width: min(380px, calc(100vw - 48px)); background: #191922; color: #fdfcfe; border: 1px solid #555257; border-radius: 8px; padding: 24px; }
+/* La fiche se pose au-dessus du bouton agent (lecteur + 20 px + 64 px de bouton + 16 px) : à 112 px du bas, elle le
+   recouvrait, et on ne pouvait plus rouvrir l'agent tant qu'elle était là. Elle passe sous le rideau de l'agent (z-index 61). */
+.vx-fiche { position: fixed; right: 24px; bottom: calc(var(--player-h, 81px) + 100px); z-index: 59; width: min(380px, calc(100vw - 48px)); max-height: calc(100vh - var(--player-h, 81px) - 124px); overflow-y: auto; box-sizing: border-box; background: #191922; color: #fdfcfe; border: 1px solid #555257; border-radius: 8px; padding: 24px; }
 .vx-fiche[hidden] { display: none; }
+.vx-fiche:focus { outline: none; } /* le panneau prend le focus pour être annoncé ; seuls ses boutons et liens montrent l'anneau */
 .vx-fiche[data-speaking] { border-color: #a238ff; }
 .vx-fiche__close { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: #a9a6aa; font-size: 1.25rem; cursor: pointer; }
 .vx-fiche__close:hover, .vx-fiche__close:focus-visible { background: #2a2a35; color: #fdfcfe; }

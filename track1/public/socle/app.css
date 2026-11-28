@@ -337,15 +337,17 @@ h1, h2, h3, p { margin: 0; }
 .pl-mini__list { flex: 1; min-height: 0; padding-bottom: 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--n160) transparent; }
 /* Liste compacte (dz.ui.trackList) : les mêmes lignes sur une colonne étroite, l'artiste sous le titre */
 .tracks--compact { margin-top: 0; }
-.tracks--compact .track { grid-template-columns: minmax(0, 1fr) auto 48px; padding-right: 8px; }
-.tracks--compact.tracks--numbered .track { grid-template-columns: 26px minmax(0, 1fr) auto 48px; }
+/* Les boutons d'une ligne ne réservent pas de place : ils se posent sur la fin du titre au survol, sinon le titre
+   serait coupé en permanence (« Maman ne dort … ») dans un panneau étroit. */
+.tracks--compact .track { position: relative; grid-template-columns: minmax(0, 1fr) 48px; padding-right: 8px; }
+.tracks--compact.tracks--numbered .track { grid-template-columns: 26px minmax(0, 1fr) 48px; }
 .tracks--compact .track__num { color: var(--n70); font-size: 13px; font-variant-numeric: tabular-nums; }
 .tracks--compact .track__main { gap: 12px; }
 .tracks--compact .track__text { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .tracks--compact .track__by { color: var(--n70); font-size: 13px; }
 .tracks--compact .track__badge { flex: none; margin-left: 8px; padding: 2px 8px; border-radius: 99px; background: rgba(162,56,255,.18); color: #D09AFF; font-size: 11px; font-weight: 600; white-space: nowrap; }
-.tracks--compact .track__btns { padding-right: 0; gap: 2px; opacity: 0; transition: opacity .1s; }
-.tracks--compact .track:hover .track__btns, .tracks--compact .track.is-menu .track__btns, .tracks--compact .track__btns:focus-within { opacity: 1; }
+.tracks--compact .track__btns { position: absolute; right: 60px; top: 50%; transform: translateY(-50%); padding: 0 0 0 28px; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .1s; background: linear-gradient(to right, transparent, var(--n190) 26px); }
+.tracks--compact .track:hover .track__btns, .tracks--compact .track.is-menu .track__btns, .tracks--compact .track__btns:focus-within { opacity: 1; pointer-events: auto; }
 .tracks--compact .track__dur { text-align: right; color: var(--n70); font-size: 13px; font-variant-numeric: tabular-nums; }
 .tracks--compact .track.is-current .track__title { color: var(--accent-text); }
 .tracks__head { height: 47px; padding-left: 8px; border-bottom: 1px solid var(--n160); font-size: 12px; font-weight: 550; text-transform: uppercase; color: var(--n70); letter-spacing: .01em; }
@@ -631,6 +633,8 @@ h1, h2, h3, p { margin: 0; }
 .hero__avatar--turquoise { background: #96f9f3; color: #000; }
 .actions .actions__galaxy { height: 40px; padding: 0 16px 0 12px; font-size: 14px; border-color: var(--n110); }
 .actions .actions__galaxy svg { width: 22px; height: 22px; color: var(--accent-text); }
+.actions .actions__invite { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; font-size: 14px; text-decoration: none; border-color: var(--n110); }
+.actions .actions__invite svg { width: 22px; height: 22px; color: var(--accent-text); }
 .play-btn:disabled { opacity: .4; cursor: default; }
 .card__mosaic { width: 100%; height: 100%; }
 

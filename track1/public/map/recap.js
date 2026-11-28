@@ -1,0 +1,446 @@
+// Le récap à partager (notes/brief-recap.md, mise à jour 22 h 15) : une vidéo de 30 s en 1080 × 1920, sept temps
+// joués sur la même galaxie en 3D (recap-gl.js), sans coupe : la caméra enchaîne d'un temps à l'autre. Textes, logo et
+// barre de progression en canvas 2D par-dessus. Le temps 7 est la carte finale de recap-final.js (session arrivée).
+// frame(t) rend l'image à t ms : l'export vidéo rend les 900 images une à une (temps piloté, donc fluide même lent).
+import { createScene, orbitCamera } from './recap-gl.js';
+import { categories } from './perso-e.js';
+import { drawFinal } from './recap-final.js';
+import { constellation } from './perso-g.js';
+import { famousTwin } from './filtres.js';
+
+export const W = 1080, H = 1920, FPS = 30, TOTAL_MS = 30000;
+const BG = '#0f0d13', PURPLE = '#A238FF', LIGHT = '#D09AFF';
+const MX = 72;
+const BEATS = [
+  { k: 'open', t0: 0, t1: 3000, acc: LIGHT, base: 0.8 },
+  { k: 'n1', t0: 3000, t1: 7000, acc: '#FF673D', base: 0.5 },
+  { k: 'genres', t0: 7000, t1: 14000, acc: '#96F9F3', base: 0.62 },
+  { k: 'top5', t0: 14000, t1: 19000, acc: '#FCFF60', base: 0.52 },
+  { k: 'gem', t0: 19000, t1: 23000, acc: '#F673FF', base: 0.5 },
+  { k: 'trip', t0: 23000, t1: 26000, acc: LIGHT, base: 0.55 },
+  { k: 'final', t0: 26000, t1: 30000, acc: '#FCFF60', base: 0.3 },
+];
+const BLEND = 650, PRE = 850, POST = 250; // la caméra part 850 ms avant la coupe et arrive 250 ms après : le sujet est cadré quand son titre entre
+// bande réservée à la scène : au-dessus le titre, au-dessous le chiffre ; aucune pochette ni nom n'en sort
+const BAND = { top: 560, bottom: 1310, left: 60, right: W - 60 };
+const NUM_Y = 1490, LEG_Y = 1570; // ligne de base du chiffre et de sa légende (la légende touche la zone sûre du bas)
+const G_SEG = 2100, G_T0 = 300;
+// pochettes d'un titre en duo qui montrent un autre artiste (celle d'Anitta montre The Weeknd) : jamais en vitrine d'un genre
+const MISLEADING_COVERS = new Set([705649321]); // « Mes genres » : un genre toutes les 2,1 s, la caméra va de l'un à l'autre
+const TOP5 = [150, 112, 104, 98, 94];
+const N1_SIZE = 100, GEM_SIZE = 78; // côté (unités de carte) des pochettes du top 5, par rang // la caméra passe d'un plan au suivant entre t0 − BLEND et t0 + BLEND
+
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const easeOut = (t) => 1 - (1 - t) ** 3;
+const easeIn = (t) => t * t * t;
+const easeOutBack = (t) => { const c1 = 1.4, c3 = c1 + 1; return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2; };
+const fr = (n) => Math.round(n).toLocaleString('fr-FR');
+const loadImg = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+
+/** Angle de la perpendiculaire à l'axe principal d'un nuage de points : la caméra regarde le long, ils s'étalent en largeur. */
+function spreadView(pts) {
+  const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length, cz = pts.reduce((s, p) => s + p.z, 0) / pts.length;
+  let sxx = 0, sxz = 0, szz = 0;
+  for (const p of pts) { const dx = p.x - cx, dz = p.z - cz; sxx += dx * dx; sxz += dx * dz; szz += dz * dz; }
+  const axis = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+  const spread = Math.max(120, ...pts.map((p) => Math.hypot(p.x - cx, p.z - cz)));
+  return { cx, cz, yaw: -axis + Math.PI / 2, spread };
+}
+
+/** Tout ce que le récap montre, calculé une fois : n°1, genres, top 5, pépite, voyage. */
+function plan(M, data) {
+  const N = data.nodes, P = (i) => ({ i, x: N[i].x, z: N[i].y, id: N[i].c });
+  const top = [...M.idxs].sort((a, b) => M.w.get(b) - M.w.get(a));
+  const r = (i) => Math.sqrt(M.w.get(i) / M.wmax);
+  const cats = categories(M, data).slice(0, 3);
+  const gcards = [];
+  const dGenre = new Map((data.districts || []).map((d) => [d.name, d.genre]));
+  cats.forEach((g, gi) => {
+    // genre n°1 : ses 2 premiers ; genres 2 et 3 : une pochette, hors de mon top 5 (montré juste après, et un artiste
+    // classé dans un genre qui n'est pas le sien sur la carte, comme Kendrick Lamar en jazz, troublerait la lecture)
+    const top5set = new Set(top.slice(0, 5));
+    let byW = [...g.idxs].sort((a, b) => M.w.get(b) - M.w.get(a));
+    byW = byW.filter((i) => !MISLEADING_COVERS.has(N[i].c));
+    if (gi > 0 && byW.some((i) => !top5set.has(i))) byW = byW.filter((i) => !top5set.has(i));
+    const sure = byW.filter((i) => dGenre.get(N[i].s) === g.name);
+    (sure.length ? sure : byW).slice(0, gi ? 1 : 2).forEach((i) => gcards.push({ ...P(i), gi, r: gi ? Math.max(0.75, r(i)) : r(i) }));
+  });
+  // chaque genre est éclairé et étiqueté là où sont ses pochettes montrées (pas au centre du continent)
+  cats.forEach((g, gi) => { const m = gcards.filter((k) => k.gi === gi); if (m.length) { g.sx = m.reduce((a, k) => a + k.x, 0) / m.length; g.sz = m.reduce((a, k) => a + k.z, 0) / m.length; } else { g.sx = g.x; g.sz = g.y; } });
+  const gview = spreadView(gcards);
+  const top5 = top.slice(0, 5).map((i, k) => ({ ...P(i), k, r: r(i) }));
+  const tview = spreadView(top5);
+  // rangée face caméra, du n°5 (à gauche) au n°1 (à droite) : la caméra la parcourt en compte à rebours
+  { const right = [Math.cos(tview.yaw), -Math.sin(tview.yaw)], slots = [4, 3, 2, 1, 0], gap = 42;
+    const width = slots.reduce((a, k) => a + TOP5[k], 0) + gap * 4; let x = -width / 2;
+    for (const k of slots) { const o = x + TOP5[k] / 2; top5[k].px = tview.cx + right[0] * o; top5[k].pz = tview.cz + right[1] * o; x += TOP5[k] + gap; }
+    tview.width = width; }
+  // pépite : mon artiste le moins suivi sur Deezer (parmi mes artistes : c'est mon récap), sans doublon d'un artiste
+  // célèbre (famousTwin de filtres.js, la même règle que le filtre Underground de la galaxie)
+  const mine = new Set(M.idxs), twin = famousTwin(data);
+  const gem = [...M.idxs].filter((i) => N[i].f > 0 && N[i].c && !twin(N[i])).sort((a, b) => N[a].f - N[b].f)[0] ?? top[top.length - 1];
+  // voyage : de mon n°1 à ma pépite en passant par tous mes artistes, toujours vers le plus proche non visité
+  const left = new Set(M.idxs); left.delete(top[0]); left.delete(gem);
+  const route = [top[0]];
+  while (left.size) {
+    const a = N[route[route.length - 1]]; let best = null, bd = Infinity;
+    for (const i of left) { const d = (N[i].x - a.x) ** 2 + (N[i].y - a.y) ** 2; if (d < bd) { bd = d; best = i; } }
+    route.push(best); left.delete(best);
+  }
+  route.push(gem);
+  const all = spreadView(M.idxs.map(P));
+  const stars = constellation(M, data).stars.slice(0, 7), d2 = (a, b) => (N[a].x - N[b].x) ** 2 + (N[a].y - N[b].y) ** 2;
+  const edges = [], best = stars.slice(1).map((j) => ({ j, d: d2(j, stars[0]), from: stars[0] }));
+  while (best.length) {
+    let k = 0; for (let q = 1; q < best.length; q++) if (best[q].d < best[k].d) k = q;
+    const { j, from } = best.splice(k, 1)[0]; edges.push([from, j]);
+    for (const b of best) { const d = d2(b.j, j); if (d < b.d) { b.d = d; b.from = j; } }
+  }
+  const sview = spreadView(stars.map(P));
+  const starPos = new Map(stars.map((i) => [i, { x: N[i].x, z: N[i].y }]));
+  return { top, stars, starPos, edges, sview, n1: { ...P(top[0]), r: 1 }, cats, gcards, gview, top5, tview, gem: { ...P(gem), mine: mine.has(gem) }, route, all };
+}
+
+/** Plan de caméra de chaque temps, à l'avancement u (peut dépasser 1 : la caméra continue de dériver). */
+function shot(k, u, A) {
+  const p = rawShot(k, u, A), f = A.fit?.[k];
+  if (!f) return p;
+  return { ...p, x: p.x + Math.cos(p.yaw) * f.off, z: p.z - Math.sin(p.yaw) * f.off, dist: p.dist * f.ds, lookUp: p.lookUp + f.dl };
+}
+function rawShot(k, u, A) {
+  const n1 = A.n1, g = A.gview, tv = A.tview, al = A.all;
+  switch (k) {
+    case 'open': return { x: al.cx, z: al.cz, dist: lerp(2500, 2100, u), pitch: 1.42, yaw: 0.2 + 0.12 * u, lookUp: 0 };
+    case 'n1': return { x: n1.x, z: n1.z, dist: lerp(520, 410, easeInOut(clamp01(u))), pitch: lerp(0.42, 0.3, easeInOut(clamp01(u))), yaw: 0.45 + 0.25 * u, lookUp: 52 };
+    case 'genres': {
+      const lt = u * (BEATS[2].t1 - BEATS[2].t0), seg = Math.max(0, Math.min(A.cats.length - 1, Math.floor((lt - G_T0) / G_SEG)));
+      const cur = A.cats[seg], prev = A.cats[Math.max(0, seg - 1)], m = seg === 0 ? 1 : easeInOut(clamp01((lt - G_T0 - seg * G_SEG) / 900));
+      return { x: lerp(prev.sx, cur.sx, m), z: lerp(prev.sz, cur.sz, m), dist: 1250 + 60 * Math.sin(u * 3), pitch: 0.36, yaw: g.yaw + lerp(-0.12, 0.12, u), lookUp: 78 };
+    }
+    case 'top5': {
+      const a = A.top5[4], b = A.top5[0], m = easeInOut(clamp01((u * (BEATS[3].t1 - BEATS[3].t0) - 500) / 3700));
+      return { x: lerp(a.px, b.px, m), z: lerp(a.pz, b.pz, m), dist: 1056, pitch: 0.32, yaw: tv.yaw, lookUp: 72 };
+    }
+    case 'gem': return { x: A.gem.x, z: A.gem.z, dist: lerp(470, 430, easeInOut(clamp01(u))), pitch: lerp(0.5, 0.36, easeInOut(clamp01(u))), yaw: tv.yaw - 0.3 + 0.3 * u, lookUp: 45 };
+    case 'trip': { const sv = A.sview; return { x: sv.cx, z: sv.cz, dist: lerp(sv.spread * 3.3, sv.spread * 3.6, u), pitch: lerp(0.95, 1.1, u), yaw: tv.yaw - 0.1 * u, lookUp: -sv.spread * 0.25 }; }
+    default: return { x: al.cx, z: al.cz, dist: 2600, pitch: 1.2, yaw: 0.3 * u, lookUp: 0 };
+  }
+}
+function mixShot(a, b, t) {
+  let dy = b.yaw - a.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  return { x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), dist: Math.exp(lerp(Math.log(a.dist), Math.log(b.dist), t)), pitch: lerp(a.pitch, b.pitch, t), yaw: a.yaw + dy * t, lookUp: lerp(a.lookUp, b.lookUp, t) };
+}
+function camAt(t, A) {
+  const bi = beatIndex(t), B = BEATS[bi], u = (t - B.t0) / (B.t1 - B.t0);
+  let p = shot(B.k, u, A), base = B.base;
+  const next = BEATS[bi + 1], prev = BEATS[bi - 1];
+  if (next && t > next.t0 - PRE) {
+    const m = easeInOut(clamp01((t - (next.t0 - PRE)) / (PRE + POST)));
+    p = mixShot(p, shot(next.k, (t - next.t0) / (next.t1 - next.t0), A), m); base = lerp(base, next.base, m);
+  } else if (prev && t < B.t0 + POST) {
+    const m = easeInOut(clamp01((t - (B.t0 - PRE)) / (PRE + POST)));
+    p = mixShot(shot(prev.k, (t - prev.t0) / (prev.t1 - prev.t0), A), p, m); base = lerp(prev.base, base, m);
+  }
+  return { p, base };
+}
+const beatIndex = (t) => Math.max(0, BEATS.findIndex((b) => t >= b.t0 && t < b.t1));
+
+/**
+ * Cadrage automatique : pour chaque temps à pochettes, la caméra (distance, hauteur visée, décalage latéral) est réglée
+ * pour que les pochettes debout et la place de leurs noms tiennent dans la bande BAND, au milieu du temps.
+ */
+function fitShots(A) {
+  const sets = {
+    n1: { cards: [{ x: A.n1.x, z: A.n1.z, size: N1_SIZE }], label: 95, minPx: 600 },
+    gem: { cards: [{ x: A.gem.x, z: A.gem.z, size: GEM_SIZE }], label: 95, minPx: 560, top: 650 },
+    trip: { cards: A.stars.map((i) => ({ x: A.starPos.get(i).x, z: A.starPos.get(i).z, size: 0 })), label: 20 },
+  };
+  A.fit = {};
+  for (const [k, S] of Object.entries(sets)) {
+    const f = (A.fit[k] = { ds: 1, dl: 0, off: 0 });
+    for (let it = 0; it < 40; it++) {
+      const p = shot(k, 0.55, A), cam = orbitCamera(p, W, H), ppu = 1920 / (0.686 * p.dist);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      const right = [Math.cos(p.yaw), -Math.sin(p.yaw)];
+      for (const c of S.cards) {
+        for (const [dx, h] of [[-0.5, 0], [0.5, 0], [-0.5, 1.1], [0.5, 1.1]]) {
+          const q = cam.project(c.x + right[0] * dx * c.size, h * c.size, c.z + right[1] * dx * c.size);
+          x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]);
+        }
+      }
+      y1 += S.label; x0 -= 40; x1 += 40;
+      const top = S.top ?? BAND.top, bw = BAND.right - BAND.left, bh = BAND.bottom - top, sw = (x1 - x0) / bw, sh = (y1 - y0) / bh, sz = Math.max(sw, sh);
+      if (sz > 1) f.ds *= 1 + Math.min(0.15, (sz - 1) * 0.6); else if (sz < 0.85) f.ds *= 1 - Math.min(0.08, (0.85 - sz) * 0.4);
+      if (S.minPx) f.ds = Math.min(f.ds, (1920 * S.cards[0].size) / (0.686 * S.minPx) / rawShot(k, 0.55, A).dist); // plancher de taille à l'écran
+      f.dl += ((top + BAND.bottom) / 2 - (y0 + y1) / 2) / ppu * 0.7;
+      f.off += ((x0 + x1) / 2 - W / 2) / ppu * 0.7;
+    }
+  }
+}
+
+/** Position d'une pochette du top 5 : elle se lève à sa place sur la carte, puis glisse vers son rang du podium. */
+function podium(p, t, B) {
+  const g = 1; // directement sur la rangée, là où la caméra arrive
+  return { x: lerp(p.x, p.px, g), z: lerp(p.z, p.pz, g) };
+}
+
+/** Une pochette qui se lève à tIn et se recouche à tOut (temps absolus, ms). */
+function standing(t, tIn, tOut) {
+  if (t < tIn) return { rise: 0, alpha: 0 };
+  if (t < tOut) { const p = clamp01((t - tIn) / 750); return { rise: easeOutBack(p), alpha: clamp01(p * 4) }; }
+  const q = clamp01((t - tOut) / 420); return { rise: 1 - easeIn(q), alpha: 1 - q };
+}
+
+// --- textes : entrée 350 ms (glisse + fondu), sortie 250 ms, 60 ms de décalage entre lignes ---
+// titres de chaque temps : [texte, ligne de base, corps, couleur (null = blanc, 'acc' = couleur du temps)]
+const TITLES = {
+  open: [['Ma galaxie', 520, 150], ['2026', 660, 150, 'acc']],
+  n1: [['Mon artiste n°1', 500, 130]],
+  genres: [['Mes genres', 500, 136]],
+  top5: [['Mon top 5', 500, 136]],
+  gem: [['Mon artiste', 500, 118], ['le plus rare', 612, 118]],
+  trip: [['Ma constellation', 500, 136], ['se dessine', 630, 136]],
+};
+const T_IN = -220;
+// les sujets se lèvent 250 ms avant la coupe, pendant le déplacement de la caméra : ils sont là en même temps que le titre
+const S_IN = -250; // un titre commence à entrer 220 ms avant la coupe, pendant la sortie du précédent
+function drawTitle(c, B, at) {
+  (TITLES[B.k] || []).forEach(([s, y, fs, col], line) => text(c, s, MX, y, TITLE(fs), col === 'acc' ? B.acc : '#FFFFFF', at(line)));
+}
+function anim(t, tIn, tOut, line = 0) {
+  const a = t - (tIn + line * 60), b = t - (tOut + line * 60);
+  if (a < 0 || b >= 250) return null;
+  if (b >= 0) { const p = easeOut(clamp01(b / 250)); return { alpha: 1 - p, dy: -20 * p }; }
+  const p = easeOut(clamp01(a / 350)); return { alpha: p, dy: 28 * (1 - p) };
+}
+function text(c, s, x, y, font, color, a, align = 'left') {
+  if (!a || a.alpha <= 0) return;
+  c.globalAlpha = a.alpha; c.font = font; c.fillStyle = color; c.textAlign = align; c.textBaseline = 'alphabetic';
+  c.fillText(s, x, y + a.dy); c.globalAlpha = 1;
+}
+const TITLE = (px) => `800 ${px}px "Deezer Condensed", "Arial Narrow", sans-serif`;
+const UI = (px, w = 700) => `${w} ${px}px "Deezer Normal", system-ui, sans-serif`;
+
+/** Nom sous une pochette debout (résolution de collision : on descend jusqu'à trouver la place). */
+function labelUnder(c, boxes, s, x, y, font, color, a) {
+  if (!a) return;
+  c.font = font; const tw = c.measureText(s).width;
+  let lx = Math.max(MX + tw / 2, Math.min(W - MX - tw / 2, x)), ly = Math.max(BAND.top + 40, Math.min(BAND.bottom, Number.isFinite(y) ? y : BAND.bottom));
+  const hit = (x, y) => boxes.some((b) => x - tw / 2 < b[2] && x + tw / 2 > b[0] && y - 40 < b[3] && y + 6 > b[1]);
+  if (hit(lx, ly)) {
+    const tries = [];
+    for (let k = 1; k < 8; k++) tries.push([lx + k * 60, ly], [lx - k * 60, ly], [lx, ly - k * 46]);
+    const ok = tries.map(([x, y]) => [Math.max(MX + tw / 2, Math.min(W - MX - tw / 2, x)), Math.max(BAND.top + 40, y)]).find(([x, y]) => !hit(x, y));
+    if (ok) [lx, ly] = ok;
+  }
+  boxes.push([lx - tw / 2 - 16, ly - 42, lx + tw / 2 + 16, ly + 8]);
+  c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14; text(c, s, lx, ly, font, color, a, 'center'); c.restore();
+}
+
+/**
+ * Prépare le récap pour un profil : scène WebGL, sol (atlas des pochettes aux positions de la carte), grandes pochettes,
+ * polices, logo. Renvoie { frame(t) → canvas 1080 × 1920 }.
+ */
+export async function createRecap(M, data) {
+  const scene = createScene(W, H);
+  if (!scene) throw new Error('WebGL2 indisponible');
+  const [aj, atlasImg, logo] = await Promise.all([
+    fetch('/map/data/covers-atlas.json').then((r) => r.json()), loadImg('/map/data/covers-atlas.jpg'), loadImg('/brand/logo-horizontal-blanc.png'),
+  ]);
+  const at = new Map(aj.albums.map((id, k) => [id, k]));
+  // sol : 4096 px pour 1200 unités de carte
+  const R = 600, S2 = 4096, kx = S2 / (2 * R), side = 8.8 * kx;
+  const gcv = document.createElement('canvas'); gcv.width = S2; gcv.height = S2;
+  const gc = gcv.getContext('2d'); gc.fillStyle = BG; gc.fillRect(0, 0, S2, S2);
+  // couleurs relevées une seule fois sur l'atlas (un filtre par vignette prendrait des minutes en rendu logiciel)
+  const atl = document.createElement('canvas'); atl.width = atlasImg.width; atl.height = atlasImg.height;
+  const ac = atl.getContext('2d'); ac.filter = 'saturate(1.35) contrast(1.12) brightness(1.12)'; ac.drawImage(atlasImg, 0, 0);
+  for (const n of data.nodes) {
+    const x = (n.x + R) * kx, y = (n.y + R) * kx, a = at.get(n.c);
+    if (a === undefined) { gc.fillStyle = 'rgba(208,154,255,0.45)'; gc.fillRect(x - 3, y - 3, 6, 6); continue; }
+    gc.drawImage(atl, (a % aj.cols) * aj.tile, Math.floor(a / aj.cols) * aj.tile, aj.tile, aj.tile, x - side / 2, y - side / 2, side, side);
+  }
+  scene.setGround(gcv, [-R, -R, R, R]);
+  const A = plan(M, data), N = data.nodes;
+  fitShots(A);
+  const want = new Set([A.n1.i, ...A.gcards.map((c) => c.i), ...A.top5.map((c) => c.i), A.gem.i, ...A.top.slice(0, 3)]);
+  const imgs = new Map();
+  await Promise.all([...want].map(async (i) => { const im = await loadImg(`/map/data/covers/${N[i].c}.jpg`); if (im) { imgs.set(i, im); scene.setCover(N[i].c, im); } }));
+  await Promise.all([TITLE(130), UI(44), UI(30, 500), '700 36px "Deezer Normal"'].map((f) => document.fonts.load(f).catch(() => {})));
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const fin = document.createElement('canvas'); fin.width = W; fin.height = H;
+  const atlas = { img: atlasImg, tile: aj.tile, cols: aj.cols, index: at };
+  const fh = { colors: { bg: BG, purple: PURPLE, purple300: LIGHT, white: '#FFFFFF', acid: '#FCFF60', orange: '#FF673D', teal: '#96F9F3' }, fonts: { title: '"Deezer Condensed"', ui: '"Deezer Normal"' }, cover: (i) => imgs.get(i) || null, atlas, logo, segments: 7, chrome: false };
+  const FR = { model: M, data };
+
+  /** Pochettes debout et projecteurs à t. */
+  function actors(t) {
+    const cards = [], spots = [];
+    const b = (k) => BEATS.find((x) => x.k === k);
+    const sz = (r, lo, hi) => lerp(lo, hi, r);
+    { const B = b('n1'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.n1.id, x: A.n1.x, z: A.n1.z, size: N1_SIZE, ...s, halo: 0.7 * s.alpha, haloCol: B.acc }); spots.push({ x: A.n1.x, z: A.n1.z, r: 90, a: 0.9 * s.alpha, col: B.acc }); }
+    { const B = b('genres');
+      const gOut = (gi) => (gi < A.cats.length - 1 ? B.t0 + G_T0 + (gi + 1) * G_SEG + 150 : B.t1 - 380);
+      A.gcards.forEach((g) => { const s = standing(t, B.t0 + (g.gi ? G_T0 + g.gi * G_SEG - 150 : S_IN), gOut(g.gi)); cards.push({ id: g.id, x: g.x, z: g.z, size: sz(g.r, 70, 160), ...s, halo: 0.55 * s.alpha, haloCol: B.acc }); });
+      A.cats.forEach((g, gi) => { const s = standing(t, B.t0 + (gi ? G_T0 + gi * G_SEG - 150 : S_IN), gOut(gi)); spots.push({ x: g.sx, z: g.sz, r: 130, a: 0.85 * Math.min(1, s.rise), col: B.acc }); }); }
+    { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
+    { const B = b('gem'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 0.65 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: 0.7 * s.alpha, col: B.acc }); }
+    return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4) };
+  }
+
+  function overlay(c, t, cam) {
+    const bi = beatIndex(t), B = BEATS[bi], lt = t - B.t0, tOut = B.t1 - B.t0 - 300, acc = B.acc;
+    const L = (tin, line = 0) => anim(lt, tin, tOut, line);
+    const boxes = [];
+    const under = (p, size) => cam.project(p.x, 0, p.z);
+    switch (B.k) {
+      case 'open': {
+        drawTitle(c, B, (line) => L(-400, line));
+        // mes artistes s'allument dans la galaxie, pour que la phrase soit vraie à l'image
+        { const a = clamp01((lt - 1000) / 500) * (1 - clamp01((lt - 2700) / 300));
+          if (a > 0) { c.save(); c.globalCompositeOperation = 'lighter';
+            for (const i of M.idxs) { const q = cam.project(N[i].x, 0, N[i].y); const g = c.createRadialGradient(q[0], q[1], 0, q[0], q[1], 26);
+              g.addColorStop(0, `rgba(208,154,255,${0.95 * a})`); g.addColorStop(0.25, `rgba(162,56,255,${0.6 * a})`); g.addColorStop(1, 'rgba(162,56,255,0)');
+              c.fillStyle = g; c.fillRect(q[0] - 26, q[1] - 26, 52, 52); }
+            c.restore(); } }
+        text(c, `${fr(N.length)} artistes. ${M.idxs.length} sont les miens.`, MX, 1500, UI(44), '#FFFFFF', L(700));
+        break;
+      }
+      case 'n1': {
+        drawTitle(c, B, (line) => L(T_IN, line));
+        const p = under(A.n1); labelUnder(c, boxes, N[A.n1.i].n, p[0], p[1] + 70, TITLE(72), '#FFFFFF', L(450));
+        const v = M.w.get(A.n1.i) * easeOut(clamp01((lt - 800) / 900));
+        text(c, fr(v), MX, NUM_Y, TITLE(220), acc, L(800));
+        text(c, 'titres aimés ou ajoutés à mes playlists', MX, LEG_Y, UI(42), '#FFFFFF', L(800, 1));
+        break;
+      }
+      case 'genres': {
+        drawTitle(c, B, (line) => L(T_IN, line));
+        A.cats.forEach((g, gi) => {
+          // fondu croisé : le chiffre du genre suivant entre 200 ms après la sortie du précédent
+          const tIn = gi ? G_T0 + gi * G_SEG + 100 : G_T0 + 450, segOut = gi < A.cats.length - 1 ? G_T0 + (gi + 1) * G_SEG - 100 : tOut;
+          const a = anim(lt, gi ? tIn : G_T0 + 350, segOut); if (a) {
+            const mine = A.gcards.filter((k) => k.gi === gi).map((k) => cam.project(k.x, 0, k.z));
+            const fx = mine.length ? mine.reduce((v, q) => v + q[0], 0) / mine.length : cam.project(g.sx, 0, g.sz)[0];
+            const fy = mine.length ? Math.max(...mine.map((q) => q[1])) : cam.project(g.sx, 0, g.sz)[1];
+            labelUnder(c, boxes, g.name.toUpperCase(), fx, fy + 62, TITLE(54), '#FFFFFF', a);
+          }
+          const na = anim(lt, tIn, segOut), la = anim(lt, tIn, segOut, 1);
+          text(c, `${Math.round(g.share * 100 * easeOut(clamp01((lt - tIn) / 800)))} %`, MX, NUM_Y, TITLE(220), acc, na);
+          text(c, `de mes coups de cœur vont au ${g.name.toLowerCase()}`, MX, LEG_Y, UI(44), '#FFFFFF', la);
+        });
+        break;
+      }
+      case 'top5': {
+        drawTitle(c, B, (line) => L(T_IN, line));
+        for (const p of [...A.top5].reverse()) {
+          const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380); if (s.alpha < 0.2) continue;
+          const size = TOP5[p.k], rise = Math.min(1, s.rise);
+          const q = podium(p, t, B), topP = cam.project(q.x, size * rise + size * 0.05, q.z), bot = cam.project(q.x, size * 0.05, q.z);
+          const r = Math.max(20, Math.min(36, (bot[1] - topP[1]) * 0.13));
+          c.save(); c.globalAlpha = s.alpha; c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = 12;
+          c.fillStyle = acc; c.beginPath(); c.arc(topP[0], topP[1], r, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
+          c.fillStyle = BG; c.font = TITLE(Math.round(r * 1.5)); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${p.k + 1}`, topP[0], topP[1] + r * 0.06);
+          c.restore();
+          const f = cam.project(q.x, 0, q.z), la = L(1100 + (4 - p.k) * 80);
+          if (la) {
+            // largeur permise : la pochette plus l'écart avec ses voisines (deux noms voisins ne se touchent jamais)
+            const cardPx = Math.abs(bot[1] - topP[1]) / Math.max(0.05, rise), maxW = cardPx * (1 + 36 / size);
+            let fs = 34, lines;
+            for (;;) {
+              c.font = UI(fs); lines = [''];
+              for (const w of N[p.i].n.split(' ')) { const t2 = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${w}` : w; if (c.measureText(t2).width <= maxW || !lines[lines.length - 1]) lines[lines.length - 1] = t2; else if (lines.length < 2) lines.push(w); else lines[1] += ` ${w}`; }
+              if (fs <= 24 || Math.max(...lines.map((ln) => c.measureText(ln).width)) <= maxW) break;
+              fs -= 2;
+            }
+            // un nom qui toucherait le bord s'efface avant d'être coupé
+            const half = Math.max(...lines.map((ln) => c.measureText(ln).width)) / 2;
+            const edge = clamp01(Math.min(f[0] - half - 24, W - 24 - f[0] - half) / 60 + 1) * clamp01(Math.min(f[0] - half - 24, W - 24 - f[0] - half) >= 0 ? 1 : 0);
+            const lh = fs * 1.12;
+            if (edge > 0) {
+              c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14;
+              lines.forEach((ln, j) => text(c, ln, f[0], Math.min(BAND.bottom - (lines.length - 1 - j) * lh, f[1] + 50 + j * lh), UI(fs), '#FFFFFF', { ...la, alpha: la.alpha * edge }, 'center'));
+              c.restore();
+            }
+          }
+        }
+        text(c, 'classés par coups de cœur', MX, LEG_Y, UI(44), '#FFFFFF', L(700));
+        break;
+      }
+      case 'gem': {
+        drawTitle(c, B, (line) => L(T_IN, line));
+        const f = under(A.gem); labelUnder(c, boxes, N[A.gem.i].n, f[0], f[1] + 60, TITLE(60), '#FFFFFF', L(650));
+        text(c, fr(N[A.gem.i].f * easeOut(clamp01((lt - 800) / 1000))), MX, NUM_Y, TITLE(220), acc, L(800));
+        text(c, "fans sur Deezer. J'en fais partie.", MX, LEG_Y, UI(42), '#FFFFFF', L(800, 1));
+        break;
+      }
+      case 'trip': {
+        // le tracé : de mon n°1 à ma pépite, à travers tous mes artistes
+        // la figure de ma carte finale (mêmes 7 étoiles, mêmes traits), tracée trait par trait
+        const pj = (i) => cam.project(N[i].x, 0, N[i].y);
+        const prog = easeInOut(clamp01((lt + 250) / 2300)) * A.edges.length;
+        c.save(); c.beginPath(); c.rect(0, 700, W, H - 700); c.clip(); c.lineJoin = 'round'; c.lineCap = 'round';
+        const reached = new Set([A.stars[0]]);
+        for (const [lw, col, blur] of [[14, 'rgba(162,56,255,0.35)', 24], [5, LIGHT, 10], [2, '#FFFFFF', 0]]) {
+          c.lineWidth = lw; c.strokeStyle = col; c.shadowColor = PURPLE; c.shadowBlur = blur; c.beginPath();
+          A.edges.forEach(([a, b2], k) => {
+            const f = clamp01(prog - k); if (f <= 0) return;
+            const p = pj(a), q = pj(b2); c.moveTo(p[0], p[1]); c.lineTo(lerp(p[0], q[0], f), lerp(p[1], q[1], f));
+            if (f >= 1) reached.add(b2);
+          });
+          c.stroke();
+        }
+        c.shadowBlur = 18; c.shadowColor = LIGHT; c.fillStyle = '#FFFFFF';
+        const sa = L(T_IN)?.alpha ?? 0;
+        for (const i of A.stars) { const p = pj(i); c.globalAlpha = reached.has(i) ? 1 : 0.75 * sa; c.beginPath(); c.arc(p[0], p[1], 9, 0, Math.PI * 2); c.fill(); }
+        c.globalAlpha = 1;
+        c.restore();
+        { const p = pj(A.stars[0]); labelUnder(c, boxes, N[A.stars[0]].n, p[0], p[1] + 52, UI(36), '#FFFFFF', L(300)); }
+        drawTitle(c, B, (line) => L(T_IN, line));
+        text(c, fr(A.stars.length * easeOut(clamp01((lt - 500) / 1500))), MX, NUM_Y, TITLE(220), acc, L(500));
+        text(c, 'étoiles : mes artistes les plus aimés', MX, LEG_Y, UI(42), '#FFFFFF', L(500, 1));
+        break;
+      }
+      default: break;
+    }
+    // le titre du temps suivant entre pendant que celui-ci sort (et que la caméra se déplace) : jamais d'écran sans titre
+    const NB = BEATS[bi + 1], len = B.t1 - B.t0;
+    if (NB && TITLES[NB.k] && lt > len + T_IN) drawTitle(c, NB, (line) => anim(lt - len, T_IN, 1e9, line));
+  }
+
+  function chrome(c, t) {
+    const bi = beatIndex(t), y = 168, gap = 10, n = BEATS.length, w = (W - 2 * MX - gap * (n - 1)) / n;
+    for (let k = 0; k < n; k++) {
+      const B = BEATS[k], x = MX + k * (w + gap), fill = k < bi ? 1 : k > bi ? 0 : clamp01((t - B.t0) / (B.t1 - B.t0));
+      c.fillStyle = 'rgba(255,255,255,0.28)'; c.beginPath(); c.roundRect(x, y, w, 6, 3); c.fill();
+      if (fill > 0) { c.fillStyle = '#FFFFFF'; c.beginPath(); c.roundRect(x, y, w * fill, 6, 3); c.fill(); }
+    }
+    if (logo) { const lh = 52; c.drawImage(logo, MX, 262, (logo.width / logo.height) * lh, lh); }
+  }
+
+  function frame(t) {
+    t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
+    const c = out.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
+    const { p, base } = camAt(t, A), cam = orbitCamera(p, W, H);
+    const { cards, spots } = actors(t);
+    scene.render({ cam, bg: BG, fog: 1 / (p.dist * 2.8), blur: 2.0 / p.dist, base, spots, cards });
+    c.drawImage(scene.canvas, 0, 0);
+    for (const [y0, y1, a] of [[0, 640, 0.9], [H, 1300, 0.82]]) {
+      const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, `rgba(15,13,19,${a})`); g.addColorStop(1, 'rgba(15,13,19,0)');
+      c.fillStyle = g; c.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
+    }
+    const F = BEATS[BEATS.length - 1];
+    if (t >= F.t0 - 450) {
+      // carte finale (recap-final.js), en fondu depuis la galaxie
+      const fc = fin.getContext('2d'); fc.setTransform(1, 0, 0, 1, 0, 0);
+      try { drawFinal(fc, FR, fh, Math.max(0, (t - F.t0 + 450) / 1000)); c.globalAlpha = easeInOut(clamp01((t - F.t0 + 450) / 600)); c.drawImage(fin, 0, 0); c.globalAlpha = 1; } catch (e) { console.error('carte finale :', e); }
+      if (t >= F.t0 + 150) { chrome(c, t); return out; }
+    }
+    overlay(c, t, cam);
+    chrome(c, t);
+    return out;
+  }
+  return { frame, plan: A };
+}

@@ -62,13 +62,23 @@ async function mountLotModule(route, parts) {
   const root = document.getElementById('lot-root');
   if (!src || !root) return;
   try {
-    const mod = await import(src);
+    // Le serveur peut redémarrer au moment du clic (une fusion, en démo) : on réessaie le chargement du module avant
+    // de renoncer. L'adresse change à chaque essai, car le navigateur garde en mémoire un import qui a échoué.
+    const hash = location.hash;
+    let mod = null, lastError = null;
+    for (let n = 0; n < 4 && !mod; n++) {
+      try { mod = await import(n ? `${src}?essai=${n}` : src); }
+      catch (e) { lastError = e; await new Promise((r) => setTimeout(r, 1200)); if (location.hash !== hash) return; }
+    }
+    if (!mod) throw lastError;
     if (typeof mod.mount !== 'function') throw new Error(`${src} n'exporte pas mount(root, dz)`);
     const off = await mod.mount(root, window.dz);
     if (typeof off === 'function') unmountLot = off;
   } catch (e) {
     console.warn('[replique] page de lot', src, e.message);
-    root.innerHTML = `<p class="lot-empty">Cette page attend <code>${src}</code> : un module qui exporte <code>mount(root, dz)</code>.</p>`;
+    // Rien à l'écran : le message pour les développeurs est dans la console, jamais devant un spectateur.
+    console.warn(`[replique] cette page attend ${src} : un module qui exporte mount(root, dz)`);
+    root.innerHTML = '<div class="lot-empty" hidden></div>';
   }
 }
 
@@ -419,7 +429,7 @@ window.dz = Object.freeze({
   /** Position du titre en cours, en millisecondes (morceau complet du SDK ou extrait). */
   position: () => Math.round(P.position() * 1000),
   /** Baisse (true) ou remet (false) la musique, SDK ou extrait. level : volume pendant la baisse (0.25). */
-  duck: (on, level) => P.duck(on, level),
+  duck: (on, level, who) => P.duck(on, level, who),
   /** { full, connected, canLogin, reason } : morceau complet (SDK) ou extrait de 30 s. Événement « source ». */
   source: () => P.source(),
   /** Remplace la file d'attente ; sans argument, renvoie la file. Options : { play: true, startIndex, fx }.

@@ -196,7 +196,7 @@ export function parse(text) {
 
   // Repli « un voyage de Paris à la samba », « emmène-moi du jazz à la techno », seulement si aucun marqueur n'a servi.
   if (!out.from && !out.to && !out.via.length && TRAVEL_RE.test(norm)) {
-    const m = norm.match(/\b(?:(?:de|du|des|depuis)\s+|d'\s*)(\S.*?)\s+(?:a|au|aux|jusqu'a|jusqu'au|jusqu'en|vers|en)\s+(\S.*?)(?:[.!?]|$)/);
+    const m = norm.match(/\b(?:(?:de|du|des|depuis)\s+|d'\s*)([^\s,;][^,;]*?)\s+(?:a|au|aux|jusqu'a|jusqu'au|jusqu'en|vers|en)\s+(\S.*?)(?:[.!?]|$)/);
     if (m) {
       const s1 = m.index + m[0].indexOf(m[1]);
       const s2 = m.index + m[0].lastIndexOf(m[2]);
@@ -313,10 +313,12 @@ function fresh(select, context) {
   return at >= planAt && now - at <= SELECT_MAX_AGE_MS;
 }
 
+// Sans artiste choisi : l'underground qui joue, sinon le dernier du trajet (la découverte entendue juste avant
+// l'arrivée, celle dont on parle à la fin du voyage).
 function undergroundTarget(context) {
   const tracks = context.lastPlan?.plan?.tracks ?? [];
   const current = context.current?.id;
-  return tracks.find((t) => t.underground && t.id === current) ?? tracks.find((t) => t.underground) ?? null;
+  return tracks.find((t) => t.underground && t.id === current) ?? tracks.findLast((t) => t.underground) ?? null;
 }
 
 // Le cerveau, du plus rapide au plus lent :
@@ -326,7 +328,23 @@ function undergroundTarget(context) {
 //   4. à défaut, la grammaire locale telle quelle. En mode démo (?demo=1), jamais de modèle.
 const UNDERSTAND_TIMEOUT_MS = 2500;
 const CLAUDE_TIMEOUT_MS = 25000;
+const KNOWN_TIMEOUT_MS = 800;
 const complete = (i) => (i.intent === 'plan' && i.from && i.to) || i.intent === 'fiche' || i.intent === 'why';
+// Un trajet compris par la grammaire n'est sûr que si la carte reconnaît chaque étape (« chez moi », « sao polo »,
+// « un truc triste » passent la grammaire mais pas la carte) : sinon le modèle reprend la phrase. Si la carte ne
+// répond pas en 800 ms, on garde la grammaire.
+async function onMap(intent, env) {
+  if (intent.intent !== 'plan') return true;
+  const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
+  if (!fetchFn) return true;
+  const zones = [intent.from, ...intent.via, intent.to];
+  const query = zones.map((z) => `q=${encodeURIComponent(z)}`).join('&');
+  const ask = fetchFn(`/plan/api/known?${query}`, { cache: 'no-store', credentials: 'same-origin' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((body) => (Array.isArray(body?.known) && body.known.length === zones.length ? body.known.every(Boolean) : true))
+    .catch(() => true);
+  return (await within(ask, env.knownTimeoutMs ?? KNOWN_TIMEOUT_MS)) ?? true;
+}
 function within(p, ms) {
   let timer;
   const late = new Promise((r) => { timer = setTimeout(() => r(null), ms); });
@@ -347,7 +365,7 @@ async function askClaude(text, env) {
 export async function understand(text, context = {}, env = {}) {
   const local = parse(text);
   const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
-  if (demo || complete(local)) return { intent: local, source: 'local' };
+  if (demo || (complete(local) && (await onMap(local, env)))) return { intent: local, source: 'local' };
   const voice = env.voice ?? win()?.voice;
   if (typeof voice?.understand === 'function') {
     try {

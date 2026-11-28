@@ -27,12 +27,19 @@ function fakeRepo() {
   put(join(root, 'public', 'demo', 'js', 'app.js'), 'console.log(1)');
   put(join(root, 'public', 'demo', '.env.json'), '{"key":"secret"}');
   put(join(root, 'public', 'demo', 'notes.ts'), 'secret');
-  symlinkSync(join(repo, 'secret.txt'), join(root, 'public', 'demo', 'leak.txt'));
-  return {repo, root};
+  // Windows sans mode développeur refuse les liens symboliques (EPERM) : le test du lien est alors sauté, pas les autres
+  let linked = true;
+  try {
+    symlinkSync(join(repo, 'secret.txt'), join(root, 'public', 'demo', 'leak.txt'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EPERM') throw e;
+    linked = false;
+  }
+  return {repo, root, linked};
 }
 
 async function fixture(t: any, hosts?: string[]) {
-  const {repo, root} = fakeRepo();
+  const {repo, root, linked} = fakeRepo();
   const errors: unknown[] = []; const original = console.error; console.error = (...a: unknown[]) => {errors.push(a);};
   const server = createServer(createApp({clientId: 'test-client', root, ...(hosts ? {hosts} : {})}));
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
@@ -45,7 +52,7 @@ async function fixture(t: any, hosts?: string[]) {
     });
     q.on('error', reject); q.end();
   });
-  return {req, root, errors};
+  return {req, root, errors, linked};
 }
 
 test('src/<lot>/routes.ts est chargé et répond ; un lot cassé est ignoré sans faire tomber le serveur', async t => {
@@ -84,10 +91,16 @@ test('public/<lot>/ est servi sans liste blanche, index.html pour le dossier', a
   assert.equal((await f.req('/brand/kit/tokens.js')).status, 200);
 });
 
-test('ni fichier caché, ni extension inconnue, ni traversée, ni lien qui sort du dossier', async t => {
+test('ni fichier caché, ni extension inconnue, ni traversée', async t => {
   const f = await fixture(t);
-  for (const path of ['/demo/.env.json', '/demo/notes.ts', '/demo/leak.txt', '/demo/%2e%2e/%2e%2e/secret.txt', '/demo/..%2f..%2fsecret.txt', '/demo/%00', '/demo/%E0%A4%A', '/brand/../secret.txt', '/brand/', '/nothing/', '/src/app.ts'])
+  for (const path of ['/demo/.env.json', '/demo/notes.ts', '/demo/%2e%2e/%2e%2e/secret.txt', '/demo/..%2f..%2fsecret.txt', '/demo/%00', '/demo/%E0%A4%A', '/brand/../secret.txt', '/brand/', '/nothing/', '/src/app.ts'])
     assert.equal((await f.req(path)).status, 404, path);
+});
+
+test('un lien symbolique qui sort du dossier n’est pas servi', async t => {
+  const f = await fixture(t);
+  if (!f.linked) { t.skip('liens symboliques interdits sur cette machine'); return; }
+  assert.equal((await f.req('/demo/leak.txt')).status, 404);
 });
 
 test('les routes du kit restent prioritaires et l’hôte reste vérifié', async t => {
