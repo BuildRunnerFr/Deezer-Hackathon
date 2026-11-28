@@ -74,6 +74,14 @@
 .trc-next { display: inline-flex; align-items: center; gap: 8px; flex: none; border-radius: 999px; padding: 11px 18px; background: rgba(255,255,255,.85); color: #111; border: 0; font: 700 15px/1 var(--font); cursor: pointer; transition: background .15s; }
 .trc-next:hover { background: #fff; }
 
+/* Apparition (js/found.js, intro) : le carré lumineux qui devient la pochette. La fiche est posée tout de suite à
+   sa place (is-intro) et ses parties entrent par la Web Animations API. */
+.tr-overlay.is-intro .tr { transition: none; opacity: 1; transform: none; }
+.tr-overlay.is-intro .tr-backdrop { transition-duration: .3s; } /* le voile prend le relais du rideau sans laisser voir la page */
+.trc-seed { position: fixed; z-index: 72; display: grid; place-items: center; border-radius: 8px; background: radial-gradient(circle at 50% 45%, #D09AFF, #A238FF 62%); box-shadow: 0 0 0 1px rgba(208,154,255,.5), 0 0 60px rgba(162,56,255,.85), 0 0 160px rgba(162,56,255,.45); pointer-events: none; }
+.trc-seed img { width: 38%; height: auto; animation: trc-lueur .5s ease-in-out infinite alternate; }
+@keyframes trc-lueur { from { opacity: .55; } to { opacity: 1; } }
+
 /* Passation vers la galaxie : la fiche se replie, la pochette reste (clone .trg-disc), l'écran passe au noir */
 .tr--carte.is-folding { background-color: transparent; box-shadow: none; }
 .tr--carte.is-folding .trc-head, .tr--carte.is-folding .trc-foot, .tr--carte.is-folding .trc-tint { opacity: 0; transition: opacity .22s; }
@@ -93,5 +101,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .tr, .tr-backdrop, .tr--carte, .tr-beat i { transition: none !important; }
-  .trc-spark, .trc-ring, .trc-tools svg { animation: none !important; }
+  .trc-spark, .trc-ring, .trc-tools svg, .trc-seed img { animation: none !important; }
 }

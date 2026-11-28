@@ -45,7 +45,8 @@ function score(t) {
 /**
  * Montre la fiche pour une liste de candidats (le premier est joué, les autres vont dans « Ou peut-être »).
  * opts : { kicker, play (défaut true), onChoose(track), onRefine(track, candidates) → promesse facultative,
- *          onReject(track), onClose(raison) }
+ *          onReject(track), onClose(raison), intro: { from: {left, top, width, height} } }
+ * intro.from : le carré lumineux d'où part la pochette (l'agent y a condensé sa vague) ; sans lui, il éclot sur place.
  * Renvoie la fiche : { update(tracks), choose(indexOuTitre), close(), done } ; done se résout à la fermeture
  * avec 'close' | 'reject' | 'galaxy' | 'replace'.
  */
@@ -133,7 +134,33 @@ function build(initial, opts) {
       return c;
     })] : []));
   }
-  function startMusic() { if (options.play !== false && dzRef) { try { const r = dzRef.play(main); r?.catch?.(() => {}); } catch { /* la fiche reste */ } } }
+  // fade (ms) : la musique monte en fondu à partir du moment où elle part vraiment (événement play du lecteur).
+  // Le fondu passe par dz.audio.volume (recopié sur le SDK) et s'arrête net si quelqu'un d'autre change le volume
+  // entre-temps (une voix qui baisse la musique, la coupure du son) : on ne se bat jamais avec un autre lot.
+  function startMusic(fade = 0) {
+    if (options.play === false || !dzRef) return;
+    if (sameId(dzRef.current?.(), main) && dzRef.isPlaying?.()) return; // déjà en train de jouer ce titre
+    const a = dzRef.audio;
+    if (fade && a && !a.muted && a.volume > 0.01) {
+      const goal = a.volume, t = main;
+      let last = 0, started = false, off = null;
+      a.volume = 0;
+      const begin = () => {
+        if (started) return; started = true; off?.();
+        const t0 = performance.now();
+        const step = (now) => {
+          if (Math.abs(a.volume - last) > 0.003) return;
+          const k = Math.min(1, (now - t0) / fade);
+          last = goal * k * k; a.volume = last;
+          if (k < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      };
+      off = dzRef.on('play', (tr) => { if (sameId(tr, t)) begin(); });
+      setTimeout(() => { if (!started) { started = true; off?.(); if (Math.abs(a.volume - last) <= 0.003) a.volume = goal; } }, 4000);
+    }
+    try { const r = dzRef.play(main); r?.catch?.(() => {}); } catch { /* la fiche reste */ }
+  }
 
   // Un autre candidat : la fiche se met à jour sur place (texte et pochette changent en fondu), il joue.
   async function choose(trackOrIndex) {
@@ -231,6 +258,7 @@ function build(initial, opts) {
   }
   function hide(reason) {
     if (closed) return;
+    document.querySelectorAll('.trc-seed').forEach((n) => n.remove());
     ov.classList.remove('is-in');
     finish(reason);
     setTimeout(() => ov.remove(), reduced() ? 0 : 500);
@@ -265,11 +293,69 @@ function build(initial, opts) {
   const api = { update, choose, close: () => hide('close'), element: ov, done, get track() { return main; }, get candidates() { return cands.slice(); } };
 
   paint();
-  requestAnimationFrame(() => ov.classList.add('is-in'));
   raf = requestAnimationFrame(loop);
-  startMusic();
+  if (reduced()) {
+    // Version courte : la fiche apparaît en fondu, sans mouvement.
+    ov.classList.add('is-in');
+    ov.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+    startMusic();
+  } else intro();
   options.onChoose?.(main);
   return api;
+
+  // ---------------- l'apparition : un carré lumineux devient la pochette, puis la fiche se déplie autour d'elle
+  // Repères (ms, à partir de l'appel) : le carré voyage ou éclot (0 → S), la vraie pochette se révèle dedans (S - 60),
+  // la musique monte en fondu (S + 80), la carte se déplie (U = S + 60) : titre depuis la gauche, actions depuis la
+  // droite, beats qui naissent contre la pochette, en-tête et pied, et la couleur de la pochette déborde en dernier.
+  function intro() {
+    busy = true;
+    // Ce qui jouait avant s'arrête : le titre trouvé montera en fondu une fois la pochette révélée.
+    if (options.play !== false && dzRef?.isPlaying?.() && !sameId(dzRef.current?.(), main)) dzRef.pause();
+    ov.classList.add('is-intro'); void ov.offsetWidth; // voile à 0 d'abord, pour que son fondu ait lieu
+    ov.classList.add('is-in'); // .tr posée tout de suite à sa place : les mouvements sont ci-dessous
+    const a = coverImg.getBoundingClientRect(), bx = box.getBoundingClientRect();
+    const from = options.intro?.from;
+    const EASE = 'cubic-bezier(.2,.9,.3,1)', MOVE = 'cubic-bezier(.55,0,.2,1)';
+    const seed = el('div', 'trc-seed');
+    const glow = el('img'); glow.src = '/brand/logo-coeur-blanc.png'; glow.alt = '';
+    seed.append(glow);
+    Object.assign(seed.style, { left: `${a.left}px`, top: `${a.top}px`, width: `${a.width}px`, height: `${a.height}px` });
+    document.body.append(seed);
+    let S;
+    if (from && from.width) {
+      S = 460;
+      seed.style.transformOrigin = '0 0';
+      const t0 = `translate(${from.left - a.left}px, ${from.top - a.top}px) scale(${from.width / a.width}, ${from.height / a.height})`;
+      seed.animate([{ transform: t0, borderRadius: '4px' }, { transform: 'none', borderRadius: '8px' }], { duration: S, easing: MOVE, fill: 'both' });
+      // les ovales serrés de la vague prennent feu : le carré plein apparaît par-dessus
+      seed.animate([{ filter: 'brightness(1.5) saturate(.7)' }, { filter: 'none' }], { duration: 260, easing: 'ease-out' });
+    } else {
+      S = 400;
+      seed.animate([{ transform: 'scale(.18)', opacity: 0, borderRadius: '50%' }, { transform: 'scale(1.05)', opacity: 1, borderRadius: '10px', offset: 0.75 }, { transform: 'none', opacity: 1, borderRadius: '8px' }], { duration: S, easing: EASE, fill: 'both' });
+    }
+    // Le carré s'efface pendant que la pochette se révèle en son centre, dans un éclat qui retombe.
+    seed.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, delay: S, easing: 'ease-in', fill: 'forwards', composite: 'replace' })
+      .finished.then(() => seed.remove(), () => seed.remove());
+    coverImg.animate([{ clipPath: 'circle(0% at 50% 50%)', filter: 'brightness(2.2) saturate(.4)' }, { clipPath: 'circle(72% at 50% 50%)', filter: 'none' }], { duration: 380, delay: S - 60, easing: EASE, fill: 'backwards' });
+    setTimeout(() => { if (!closed) startMusic(900); }, S + 80);
+    const U = S + 60;
+    // La carte se déplie depuis le rectangle de la pochette jusqu'à sa taille (ombre comprise, d'où l'encart négatif).
+    const r = { t: a.top - bx.top, l: a.left - bx.left, b: bx.bottom - a.bottom, rt: bx.right - a.right };
+    box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1, delay: S - 60, fill: 'backwards' }); // rien avant que la pochette se révèle
+    box.animate([{ clipPath: `inset(${r.t}px ${r.rt}px ${r.b}px ${r.l}px round 8px)` }, { clipPath: 'inset(-120px round 22px)' }], { duration: 520, delay: U, easing: EASE, fill: 'backwards' });
+    const enter = (node, from, delay, dur = 420) => node.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], { duration: dur, delay, easing: EASE, fill: 'backwards' });
+    enter(info, 'translateX(-56px)', U + 100, 480);
+    [...tools.children].forEach((b, i) => enter(b, 'translateX(32px) scale(.8)', U + 140 + i * 60, 380));
+    [beatL, beatR].forEach((side) => [...side.children].forEach((bar, i) => {
+      const k = side === beatL ? 4 - i : i; // les barres naissent contre la pochette puis vers l'extérieur
+      bar.animate([{ opacity: 0, transform: 'scaleY(0)' }, { opacity: 1, transform: 'none' }], { duration: 300, delay: U + 120 + k * 50, easing: EASE, fill: 'backwards' });
+    }));
+    enter(head, 'translateY(-10px)', U + 220, 360);
+    enter(foot, 'translateY(12px)', U + 280, 380);
+    tint.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 0.75, transform: 'none' }], { duration: 560, delay: U + 340, easing: 'ease-out', fill: 'backwards' });
+    setTimeout(() => { busy = false; }, U + 400); // les actions répondent dès que la carte est lisible
+    setTimeout(() => { ov.classList.remove('is-intro'); }, U + 900);
+  }
 }
 
 // La carte du lot carte : window.map (avec flyTo) une fois #/galaxie monté. On n'attend pas si la page dit déjà
