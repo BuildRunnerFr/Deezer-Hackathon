@@ -608,11 +608,16 @@ export function mount(root, dz) {
     }
     // Les mots : des étiquettes acides dans le creuset (t17)
     wordTags.replaceChildren(...state.words.map((w, i) => place(h('button', {
-      type: 'button', class: w.pending ? 'al-wordtag is-pending' : 'al-wordtag',
+      type: 'button', class: ['al-wordtag', w.pending && 'is-pending', wordPos(i)[2] && 'is-left'].filter(Boolean).join(' '),
       title: w.pending ? 'Mot en cours de lecture' : 'Retirer ce mot', 'aria-busy': w.pending ? 'true' : null,
       onclick: () => { if (w.pending) return; state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
-    }, `+ ${w.label.toLocaleLowerCase('fr')}`), CX + 150 - i * 28, CY - 254 - i * 52)));
+    }, `+ ${w.label.toLocaleLowerCase('fr')}`), wordPos(i)[0], wordPos(i)[1])));
     wordInput.placeholder = state.words.length ? 'un autre mot' : 'un mot : cuivres, voix, piano…';
+  }
+  /** Place du i-ième mot : en haut du creuset, à droite puis à gauche, en remontant par paires (pas sur l'étagère). */
+  function wordPos(i) {
+    const k = Math.floor(i / 2), left = i % 2 === 1;
+    return [left ? CX - 150 + k * 28 : CX + 150 - k * 28, CY - 254 - k * 52, left];
   }
   function localRecipe() {
     const plus = [...new Set(state.seeds.map((x) => x.track.artist.name))];
@@ -632,47 +637,108 @@ export function mount(root, dz) {
     const [x0, y0] = toStage(a.left + 100, a.top + a.height / 2);
     const pill = h('span', {class: 'al-flyword'}, `+ ${label.toLocaleLowerCase('fr')}`);
     stage.append(pill);
-    const x1 = CX + 150, y1 = CY - 230 - (state.words.length - 1) * 52;
+    const [px, py, left] = wordPos(state.words.length - 1);
+    const x1 = left ? px - pill.offsetWidth : px, y1 = py + 24;
     pill.animate([
       {transform: `translate(${x0}px, ${y0}px) translate(0, -50%) rotate(-8deg)`},
       {transform: `translate(${(x0 + x1) / 2}px, ${(y0 + y1) / 2 - 120}px) translate(0, -50%) rotate(-4deg)`, offset: 0.5},
       {transform: `translate(${x1}px, ${y1}px) translate(0, -50%) rotate(0deg)`},
     ], {duration: 860, easing: 'cubic-bezier(0.45, 0, 0.2, 1)'}).onfinish = () => pill.remove();
   }
+  // Minuteries des mots (message bref, relectures) : coupées au démontage.
+  const wordTimers = new Set();
+  const later = (fn, ms) => { const t = setTimeout(() => { wordTimers.delete(t); if (!destroyed) fn(); }, ms); wordTimers.add(t); return t; };
+  cleanups.push(() => { for (const t of wordTimers) clearTimeout(t); wordTimers.clear(); });
+  let msgTimer = null;
+  /** Un message sous le champ ; `ms` le fait disparaître seul. */
+  function sayWord(text, ms = 0) {
+    if (msgTimer) { clearTimeout(msgTimer); wordTimers.delete(msgTimer); msgTimer = null; }
+    wordMsg.textContent = text;
+    if (ms) msgTimer = later(() => { msgTimer = null; if (wordMsg.textContent === text) wordMsg.textContent = ''; }, ms);
+  }
+  /** Doublon : le champ se vide et reste prêt, le message part seul au bout de 2 s. */
+  function alreadyIn(q) {
+    wordInput.value = '';
+    wordInput.focus();
+    sayWord(`« ${q} » est déjà dans le creuset`, 2000);
+  }
   /** Un mot de la liste connue : il entre tout de suite, confirmé. */
-  function addWord(word) {
-    if (state.words.some((w) => w.word === word.id)) { wordInput.value = ''; return; }
+  function addWord(word, typed = word.label) {
+    if (state.words.some((w) => w.word === word.id)) { alreadyIn(typed); return; }
     state.words.push({word: word.id, label: word.label, memberId: turnFriend().id});
-    wordMsg.textContent = '';
+    sayWord('');
     flyWord(word.label);
     wordInput.value = '';
     gesture();
   }
   /**
-   * Remplace un mot du creuset (l'entrée « en cours » par sa lecture, ou plus tard une lecture
-   * provisoire `refined: false` par sa version raffinée) et refait le mélange si le sens a changé.
+   * Remplace un mot du creuset : l'entrée « en cours » par sa lecture, ou une lecture provisoire
+   * (`refined: false`) par sa version raffinée. Refait le mélange si le sens a changé, sans relancer
+   * l'animation d'entrée. Rend l'entrée qui reste dans le creuset, ou null.
    */
   function replaceWord(entry, word) {
     const i = state.words.indexOf(entry);
-    if (i < 0) return;
+    if (i < 0) return null;
     const wasPending = entry.pending;
     const twin = state.words.find((w) => w !== entry && !w.pending && w.word === word.id);
-    if (twin) { state.words.splice(i, 1); renderAll(); return; } // déjà dans le creuset sous ce sens
-    const changed = wasPending || entry.word !== word.id;
-    state.words[i] = {word: word.id, label: word.label || entry.label, memberId: entry.memberId, ...(word.refined === false ? {refined: false} : {})};
-    if (wasPending) { gesture(); return; }
+    if (twin) { // déjà dans le creuset sous ce sens
+      state.words.splice(i, 1);
+      save(); renderAll();
+      if (wasPending) alreadyIn(entry.label); else mix();
+      return null;
+    }
+    // Une lecture raffinée change le réglage côté serveur même sous le même identifiant : on refait le mélange.
+    const changed = wasPending || entry.word !== word.id || (entry.refined === false && word.refined !== false);
+    const next = {word: word.id, label: word.label || entry.label, memberId: entry.memberId, ...(word.refined === false ? {refined: false} : {})};
+    state.words[i] = next;
+    if (wasPending) { gesture(); return next; }
     save(); renderAll();
     if (changed) mix();
+    return next;
   }
   const WORD_TIMEOUT = 4000;
+  /** Lit un mot sur le serveur, 4 s au plus. Rend {word} ou {error} ; lève l'erreur si le délai saute. */
+  async function readWord(q) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WORD_TIMEOUT);
+    try {
+      const response = await fetch(`/room/api/word?q=${encodeURIComponent(q.slice(0, 40))}`, {credentials: 'same-origin', signal: controller.signal});
+      const data = await response.json().catch(() => ({}));
+      const w = data.word && typeof data.word === 'object' ? data.word : null;
+      if (response.ok && typeof w?.id === 'string' && w.id) {
+        return {word: {id: w.id, label: typeof w.label === 'string' && w.label ? w.label : q, refined: w.refined === false || data.refined === false ? false : undefined}};
+      }
+      return {error: typeof data.error === 'string' ? data.error : `« ${q} » n’est pas compris. Change de mot.`};
+    } catch (error) {
+      throw controller.signal.aborted ? new Error('timeout') : error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /**
+   * Lecture provisoire (repli CLAP) : la traduction arrive en arrière-plan sur le serveur.
+   * On relit le mot vers 5 s puis vers 12 s ; dès qu'il revient raffiné, il remplace le provisoire.
+   */
+  function refineLater(entry, q) {
+    const tries = [5000, 12000];
+    const step = (k) => later(async () => {
+      if (!state.words.includes(entry)) return; // retiré entre-temps, ou nouvelle soirée
+      let read = null;
+      try { read = await readWord(q); } catch { /* réseau ou délai : on retente plus tard */ }
+      if (destroyed || !state.words.includes(entry)) return;
+      if (read?.word && read.word.refined !== false) { replaceWord(entry, read.word); return; }
+      if (k + 1 < tries.length) step(k + 1);
+    }, tries[k] - (k ? tries[k - 1] : 0));
+    step(0);
+  }
   async function addFreeWord(q) {
     const chip = words.find((w) => fold(w.id) === fold(q) || fold(w.label) === fold(q));
-    if (chip) return addWord(chip);
-    if (state.words.some((w) => fold(w.label) === fold(q) || w.word === fold(q))) { wordInput.value = ''; return; }
+    if (chip) return addWord(chip, q);
+    if (state.words.some((w) => fold(w.label) === fold(q) || w.word === fold(q))) { alreadyIn(q); return; }
     // Le mot entre TOUT DE SUITE en pastille acide, « en cours », hors du mélange tant qu'il n'est pas lu.
     const entry = {word: null, label: q, memberId: turnFriend().id, pending: true};
     state.words.push(entry);
-    wordMsg.textContent = '';
+    sayWord('');
     flyWord(q);
     wordInput.value = '';
     renderPot();
@@ -680,29 +746,20 @@ export function mount(root, dz) {
       if (destroyed || !state.words.includes(entry)) return;
       state.words = state.words.filter((x) => x !== entry);
       renderAll();
-      wordMsg.textContent = message;
+      sayWord(message);
       if (!wordInput.value) { wordInput.value = q; wordInput.select(); } // le champ reste utilisable, le mot prêt à corriger
     };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), WORD_TIMEOUT);
+    let read;
     try {
-      const response = await fetch(`/room/api/word?q=${encodeURIComponent(q.slice(0, 40))}`, {credentials: 'same-origin', signal: controller.signal});
-      const data = await response.json().catch(() => ({}));
-      if (destroyed) return;
-      const w = data.word && typeof data.word === 'object' ? data.word : null;
-      if (response.ok && typeof w?.id === 'string' && w.id) {
-        // `refined: false` : lecture provisoire. Elle est gardée sur le mot ; une version raffinée
-        // pourra passer par replaceWord() et refaire le mélange (canal à brancher côté serveur).
-        return replaceWord(entry, {id: w.id, label: typeof w.label === 'string' && w.label ? w.label : q, refined: data.refined === false || w.refined === false ? false : undefined});
-      }
-      fail(typeof data.error === 'string' ? data.error : `« ${q} » n’est pas compris. Change de mot.`);
-    } catch {
-      fail(controller.signal.aborted
-        ? `« ${q} » ne répond pas, réessaie.`
-        : `« ${q} » n’a pas pu être lu, réessaie.`);
-    } finally {
-      clearTimeout(timer);
+      read = await readWord(q);
+    } catch (error) {
+      fail(error?.message === 'timeout' ? `« ${q} » ne répond pas, réessaie.` : `« ${q} » n’a pas pu être lu, réessaie.`);
+      return;
     }
+    if (destroyed) return;
+    if (!read.word) { fail(read.error); return; }
+    const kept = replaceWord(entry, read.word);
+    if (kept && read.word.refined === false) refineLater(kept, q);
   }
   wordInput.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;

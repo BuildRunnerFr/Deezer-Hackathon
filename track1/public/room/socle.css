@@ -69,6 +69,7 @@
 .al-wordtags { left: 0; top: 0; width: 0; height: 0; }
 .al-wordtag { position: absolute; transform: translateY(-50%); border: 0; font: 800 26px var(--f-ui); color: #000 !important; background: var(--acid); border-radius: 999px; padding: 8px 20px; white-space: nowrap; cursor: pointer; }
 /* Mot tapé, pas encore lu par le serveur : la pastille est là tout de suite, en retrait et qui respire. */
+.al-wordtag.is-left { transform: translate(-100%, -50%); }
 .al-wordtag.is-pending { cursor: progress; opacity: .6; animation: al-word-pending 1.1s ease-in-out infinite alternate; }
 @keyframes al-word-pending { from { opacity: .45; } to { opacity: .8; } }
 @media (prefers-reduced-motion: reduce) { .al-wordtag.is-pending { animation: none; } }
