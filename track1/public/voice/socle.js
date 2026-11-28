@@ -3,7 +3,7 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice, trimWav, shortcut } from '/voice/voice.js';
+import { voice, trimWav, shortcut, planSentence, speaksOfMood } from '/voice/voice.js';
 
 const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
 // Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
@@ -166,23 +166,45 @@ function wireAgent(dz) {
       if (!still()) return;
       if (!heard.text) return hum(heard); // rien de dit : c'est un air
       dz.agent.state('parle', heard.text);
-      if (location.hash.startsWith('#/voyage') && window.agentVoyage?.send) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
+      // Sur la page du voyage, une phrase sans humeur va droit à son agent : c'est rapide, et c'est le parcours de la démo.
+      // Une phrase d'humeur (« j'ai le moral à zéro ») passe d'abord par le modèle : la carte ne connaît que des styles.
+      const onVoyage = location.hash.startsWith('#/voyage') && Boolean(window.agentVoyage?.send);
+      if (onVoyage && !speaksOfMood(heard.text)) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
       const current = dz.current?.();
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
       // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
       const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
-      const intent = understood?.intent;
+      let intent = understood?.intent;
+      if (onVoyage && !(intent?.intent === 'plan' && intent.mood)) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
       if (!intent) { dz.agent.state('parle', 'Je n’ai pas pu réfléchir à ta phrase. Réessaie.'); return; }
       if (intent.intent === 'hum') return hum(heard);
       if (intent.intent === 'ouvrir') { dz.agent.close(); return dz.navigate(`#/${intent.page}`); }
-      if (intent.intent === 'plan') { dz.agent.close(); return toVoyage(heard.text, dz); }
+      if (intent.intent === 'plan') {
+        dz.agent.close();
+        if (!intent.mood) return toVoyage(heard.text, dz);
+        // Humeur : le lot humeur (#28) peut prendre la main en écoutant `agent:mood` et en appelant preventDefault().
+        // Sinon le voyage reçoit la phrase réécrite avec les zones choisies, que son analyse comprend à coup sûr.
+        const tastes = await voice.tastes().catch(() => null);
+        const event = new CustomEvent('agent:mood', { cancelable: true, detail: { text: heard.text, plan: intent, tastes } });
+        if (!window.dispatchEvent(event)) return;
+        return toVoyage(planSentence(intent) || heard.text, dz);
+      }
       if (intent.intent === 'fiche') {
         dz.agent.close();
         return current?.artist?.id ? cestQui(current.artist.id) : voice.say('Lance un titre, puis redemande-moi qui c’est.');
       }
       if (intent.intent === 'why') { dz.agent.close(); return; } // lot trajet, par voice:intent
+      // Artiste connu du seul catalogue (ni Wikipédia ni MusicBrainz) : si Deezer publie sa biographie, on la récupère
+      // avec le compte connecté, le serveur la garde, et on repose la question pour une vraie réponse.
+      if (intent.intent === 'question' && intent.artistId && intent.verified === false) {
+        const bio = await voice.deezerBio(intent.artistId).catch(() => null);
+        if (!still()) return;
+        const again = bio ? await voice.understand(heard.text, { context }) : null;
+        if (!still()) return;
+        if (again?.intent?.intent === 'question' && again.intent.answer) intent = again.intent;
+      }
       const answer = intent.intent === 'question' ? intent.answer || 'Je ne sais pas.' : understood.say;
       if (intent.intent === 'question' && intent.artistId) cestQuiPanelOnly(intent.artistId);
       if (!answer) { dz.agent.close(); return; }

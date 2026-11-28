@@ -49,6 +49,22 @@ export function spokenDigits(text: string): string {
   const words = fold(text).split(' ');
   return words.some(w => w in NUMBERS) ? words.map(w => NUMBERS[w] ?? w).join('') : text;
 }
+const DIGIT_WORDS = Object.fromEntries(Object.entries(NUMBERS).map(([word, digit]) => [digit, word]));
+/** Un nom tel qu'on le prononce, collé : « MA2X », « ma deux x » et « ma 2 X » donnent tous « madeuxx ». */
+export function spokenKey(name: string): string {
+  return fold(name).replace(/\d/g, d => DIGIT_WORDS[d] ?? d).replace(/ /g, '');
+}
+/**
+ * Un nom entendu peut-il être cet artiste ? Oui s'ils se prononcent pareil, ou si l'un n'est que le début de l'autre à
+ * une lettre près (la transcription avale souvent la dernière syllabe). Les noms très courts doivent être identiques.
+ */
+export function soundsLike(candidate: string, heard: string): boolean {
+  const a = spokenKey(candidate), b = spokenKey(heard);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 5 && long.length - short.length <= 1 && long.startsWith(short);
+}
 /** Deux noms désignent le même artiste : identiques une fois sans accents, sans casse et sans espaces. */
 export function sameName(a: string, b: string): boolean {
   const x = fold(a).replace(/ /g, ''), y = fold(b).replace(/ /g, '');
@@ -200,12 +216,26 @@ export function createFiches(options: FicheOptions = {}) {
   async function findArtist(name: string): Promise<string | null> {
     const query = name.replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!query) return null;
-    for (const variant of new Set([query, spokenDigits(query)])) {
+    // Formes à chercher : le nom tel quel, avec les nombres en chiffres (« ma deux x » → « ma2x »), et collé
+    // (« ma 2 X » → « ma2x », « madeux » → « ma2 ») : la recherche Deezer ne retrouve MA2X que sous une forme collée.
+    const glued = fold(query).replace(/ /g, '');
+    const inner = glued.replace(new RegExp(Object.keys(NUMBERS).filter(w => w.length > 2).join('|'), 'g'), w => NUMBERS[w]);
+    const variants = [...new Set([query, spokenDigits(query), glued, inner])];
+    const near: {id: number; fans: number; exact: boolean}[] = [];
+    for (const variant of variants) {
       const found = await getJson('https://api.deezer.com/search/artist?limit=5&q=' + encodeURIComponent(variant)).catch(() => null);
-      const hit = (Array.isArray(found?.data) ? found.data : []).find((a: any) => Number.isInteger(a?.id) && a.id > 0 && sameName(String(a?.name || ''), variant));
+      const list = (Array.isArray(found?.data) ? found.data : []).filter((a: any) => Number.isInteger(a?.id) && a.id > 0);
+      // Même nom à l'écrit, pour une forme réellement dite : c'est lui. Les formes collées, elles, ne servent qu'à élargir la recherche.
+      const hit = variant === query || variant === spokenDigits(query) ? list.find((a: any) => sameName(String(a?.name || ''), variant)) : null;
       if (hit) return String(hit.id);
+      for (const a of list) if (soundsLike(String(a?.name || ''), query)) near.push({id: a.id, fans: Number(a.nb_fan) || 0, exact: spokenKey(String(a.name)) === spokenKey(query)});
     }
-    return null;
+    // Rien d'identique à l'écrit : on prend ce qui se prononce pareil. Entre plusieurs, celui qui s'écrit comme on l'a
+    // entendu, sauf s'il est dix fois moins suivi qu'un voisin (« ma deux » dit pour MA2X, pas pour un MA2 confidentiel).
+    if (!near.length) return null;
+    const top = near.reduce((a, b) => (b.fans > a.fans ? b : a));
+    const exact = near.filter(a => a.exact).reduce<typeof top | null>((a, b) => (!a || b.fans > a.fans ? b : a), null);
+    return String((exact && exact.fans * 10 >= top.fans ? exact : top).id);
   }
 
   /**

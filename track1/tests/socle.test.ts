@@ -66,3 +66,38 @@ test('données préparées : servies depuis data/socle, liste fermée, 404 expli
   assert.equal((await call(serve, '/socle/data/secret.json')).handled, false);
   assert.equal((await call(serve, '/socle/data/../.env.json')).handled, false);
 });
+
+// dz.playlists : la logique pure des playlists créées dans la réplique (public/socle/js/playlist-store.js).
+test('playlists locales : ids, mise à jour sans doublon, persistance et membres', async () => {
+  const S: any = await import(new URL('../public/socle/js/playlist-store.js', import.meta.url).href);
+  const mem = new Map<string, string>();
+  const storage = {getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => {mem.set(k, v);}};
+  const store = S.createStore({storage, now: () => 1000});
+  const events: string[] = [];
+  store.on('create', (p: any) => events.push(`create ${p.id}`));
+  store.on('update', (p: any) => events.push(`update ${p.id}`));
+  const tracks = [{id: 1, title: 'Djadja', artist: {id: 75798, name: 'Aya Nakamura'}, album: {id: 9, title: 'Nakamura', md5: 'abc'}, duration: 171, preview: 'p', _norm: true}];
+  assert.deepEqual(store.create({title: 'Paris → Rio', tracks, kind: 'voyage'}), {id: 'local-1', updated: false});
+  assert.deepEqual(store.create({title: ' paris → rio ', tracks: [...tracks, ...tracks], kind: 'voyage'}), {id: 'local-1', updated: true});
+  assert.equal(store.get('local-1').tracks.length, 2);
+  assert.equal(store.get('local-1').tracks[0]._norm, undefined);
+  assert.equal(store.create({title: 'Paris → Rio', kind: 'soiree'}).id, 'local-2');
+  assert.equal(store.create({title: 'Paris → Rio'}).id, 'local-2', 'sans kind : rejoint la playlist du même titre');
+  assert.equal(store.get('local-2').tracks.length, 0);
+  const c = store.create({title: 'Soirée', collaborative: true, kind: 'soiree'});
+  assert.deepEqual(store.get(c.id).members, ['Thiago', 'Inès', 'Sam']);
+  store.create({title: 'Soirée', kind: 'soiree', tracks});
+  assert.equal(store.get(c.id).collaborative, true, 'une mise à jour garde le caractère collaboratif');
+  assert.deepEqual(events, ['create local-1', 'update local-1', 'create local-2', 'update local-2', 'create local-3', 'update local-3']);
+  assert.deepEqual(store.list().map((p: any) => p.id), ['local-3', 'local-2', 'local-1']);
+  assert.equal(store.remove('local-2'), true);
+  const again = S.createStore({storage});
+  assert.deepEqual(again.list().map((p: any) => p.id), ['local-3', 'local-1']);
+  assert.equal(again.create({title: 'Nouvelle'}).id, 'local-4', 'un id retiré ne revient pas');
+  const broken = S.createStore({storage: {getItem: () => { throw new Error('interdit'); }, setItem: () => { throw new Error('plein'); }}});
+  assert.equal(broken.create({title: 'x'}).id, 'local-1');
+  assert.equal(S.membersLine(['Thiago', 'Inès', 'Sam']), 'avec Thiago, Inès et Sam');
+  assert.equal(S.membersLine(['Inès']), 'avec Inès');
+  assert.equal(S.membersLine([]), '');
+  assert.equal(S.totalDuration([{duration: 60}, {duration: 30}, {}]), 90);
+});

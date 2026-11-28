@@ -14,7 +14,8 @@ const PHRASES = [
 // Caméra du trajet sur la galaxie (lot carte #6) : A cadre tout puis dessine, B suit la tête du trajet,
 // C plonge sur chaque escale. Réglable dans l'adresse : #/voyage?camera=A.
 const ROUTE_CAMERA = 'B';
-// Le trajet reste à l'écran un instant, cadré en entier, avant que le lecteur en grand ne s'ouvre.
+// La file du voyage remplace la file d'attente un instant après la fin du tracé (le son en cours n'est pas coupé net).
+// Le lecteur en grand ne s'ouvre plus : la suite de la démo se joue sur cette page (« c'est qui ? », « Voir la playlist »).
 const QUEUE_DELAY_MS = 1800;
 
 const STYLES = ['/brand/kit/fonts.css', '/brand/kit/tokens.css', '/agent/voyage.css', '/agent/socle.css'];
@@ -108,10 +109,16 @@ export async function mount(root, dz) {
   const tracks = createTracks(dz);
   const camera = ['A', 'B', 'C'].includes(new URLSearchParams(location.hash.split('?')[1] ?? '').get('camera')) ? new URLSearchParams(location.hash.split('?')[1]).get('camera') : ROUTE_CAMERA;
   let queueTimer = 0;
+  let lastPhrase = '';
   const player = {
+    // Un titre choisi dans la file du voyage : la file d'attente devient le voyage, à partir de ce titre
+    // (et la file programmée pour la fin du tracé ne vient plus le remplacer).
     play: async (id) => {
-      const t = state.lastPlan?.plan?.tracks?.find((x) => String(x.id) === String(id));
-      if (t) dz.play(await tracks.full(t));
+      const list = state.lastPlan?.plan?.tracks ?? [];
+      const at = list.findIndex((x) => String(x.id) === String(id));
+      if (at < 0) return;
+      clearTimeout(queueTimer);
+      dz.queue(await tracks.all(list), { play: true, startIndex: at });
     },
     queue: async (ids) => {
       const list = (state.lastPlan?.plan?.tracks ?? []).filter((t) => ids.some((id) => String(id) === String(t.id)));
@@ -119,7 +126,6 @@ export async function mount(root, dz) {
       clearTimeout(queueTimer);
       queueTimer = setTimeout(() => {
         dz.queue(full, { play: true, startIndex: 0 });
-        dz.openQueue();
       }, QUEUE_DELAY_MS);
     },
   };
@@ -128,8 +134,40 @@ export async function mount(root, dz) {
     tracks.all(list); // les extraits se chargent pendant le tracé
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
-    return voyageAnimate(plan, { ...env, camera });
+    const run = voyageAnimate(plan, { ...env, camera });
+    const phrase = lastPhrase;
+    run.then((done) => { if (done) offerPlaylist(plan, phrase); });
+    return run;
   };
+
+  // « Voir la playlist » : le voyage devient une vraie playlist de la réplique (dz.playlists, socle #10).
+  // Tant que l'API manque, le bouton n'apparaît pas. Un seul enregistrement par voyage, même après plusieurs clics.
+  function offerPlaylist(plan, phrase) {
+    const api = dz.playlists;
+    const head = root.querySelector('.voyage-page__head');
+    if (typeof api?.create !== 'function' || typeof api?.open !== 'function' || !head) return;
+    head.querySelector('.voyage-page__open')?.remove();
+    const stops = plan.stops ?? [];
+    const title = stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'voyage-page__open';
+    button.id = 'voyage-playlist';
+    button.textContent = 'Voir la playlist';
+    let created = null;
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        created ||= await api.create({ title, tracks: await tracks.all(plan.tracks ?? []), sub: phrase, kind: 'voyage' });
+        api.open(created.id);
+      } catch (err) {
+        console.warn('[voyage] playlist non créée', err);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    head.append(button); // dans l'en-tête de la page : toujours visible, même quand la file a défilé
+  }
 
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
   const asCurrent = (t) => (t ? { id: t.id, title: t.title, artist: t.artist?.name, artistId: t.artist?.id } : null);
@@ -146,9 +184,11 @@ export async function mount(root, dz) {
   window.addEventListener('map:select', onSelect);
 
   function send(text) {
+    root.querySelector('.voyage-page__open')?.remove(); // un nouveau voyage efface le bouton du précédent
     const clean = String(text ?? '').trim();
     if (!clean) return null;
     syncCurrent();
+    lastPhrase = clean;
     sayText(`« ${clean} »`);
     root.dataset.agentBusy = 'true';
     const pending = ask(clean, { map, player, voice: speaker, animate, onThinking: () => sayText(`« ${clean} » · je réfléchis…`) });
