@@ -315,28 +315,48 @@ function undergroundTarget(context) {
   return tracks.find((t) => t.underground && t.id === current) ?? tracks.find((t) => t.underground) ?? null;
 }
 
-// Le cerveau : le modèle de langage du lot voix (voice.understand, #15) quand il répond, sinon la grammaire locale.
-// Le trajet du pitch reste déterministe : si la grammaire comprend un trajet complet, on garde les mots dits
-// (« São Paulo » plutôt que le style « samba » que le modèle en déduit). En mode démo (?demo=1), pas de modèle.
+// Le cerveau, du plus rapide au plus lent :
+//   1. la grammaire locale, si elle comprend la phrase en entier (le trajet du pitch reste instantané et déterministe) ;
+//   2. le modèle de langage du lot voix (voice.understand, Gemini, #15), 2,5 s au plus ;
+//   3. Claude Code en local sur la machine de l'appli (POST /plan/api/understand, claude -p), 25 s au plus ;
+//   4. à défaut, la grammaire locale telle quelle. En mode démo (?demo=1), jamais de modèle.
 const UNDERSTAND_TIMEOUT_MS = 2500;
+const CLAUDE_TIMEOUT_MS = 25000;
+const complete = (i) => (i.intent === 'plan' && i.from && i.to) || i.intent === 'fiche' || i.intent === 'why';
+const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+
+async function askClaude(text, env) {
+  const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
+  if (!fetchFn) return null;
+  try {
+    const res = await fetchFn('/plan/api/understand', { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    return res.ok ? (await res.json())?.intent ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function understand(text, context = {}, env = {}) {
   const local = parse(text);
-  const voice = env.voice ?? win()?.voice;
   const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
-  if (demo || typeof voice?.understand !== 'function') return { intent: local, source: 'local' };
-  let understood = null;
-  try {
-    const c = context.current;
-    const options = c ? { context: { current: { title: c.title, artist: c.artist, artistId: c.artistId } } } : {};
-    const timeout = new Promise((resolveT) => setTimeout(() => resolveT(null), env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS));
-    understood = await Promise.race([voice.understand(text, options), timeout]);
-  } catch (err) {
-    console.warn('[agent] modèle de langage indisponible, grammaire locale', err);
+  if (demo || complete(local)) return { intent: local, source: 'local' };
+  const voice = env.voice ?? win()?.voice;
+  if (typeof voice?.understand === 'function') {
+    try {
+      const c = context.current;
+      const options = c ? { context: { current: { title: c.title, artist: c.artist, artistId: c.artistId } } } : {};
+      const understood = await within(voice.understand(text, options), env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS);
+      if (understood?.intent?.intent) return { intent: { via: [], avoid: [], ...understood.intent }, say: understood.say, source: 'model' };
+    } catch (err) {
+      console.warn('[agent] modèle du lot voix indisponible', err);
+    }
   }
-  const intent = understood?.intent;
-  if (!intent?.intent) return { intent: local, source: 'local' };
-  if (intent.intent === 'plan' && local.intent === 'plan' && local.from && local.to) return { intent: local, source: 'local' };
-  return { intent: { via: [], avoid: [], ...intent }, say: understood.say, source: 'model' };
+  if (env.claude !== false) {
+    env.onThinking?.();
+    const intent = await within(askClaude(text, env), env.claudeTimeoutMs ?? CLAUDE_TIMEOUT_MS);
+    if (intent?.intent) return { intent: { via: [], avoid: [], ...intent }, source: 'claude' };
+  }
+  return { intent: local, source: 'local' };
 }
 
 export function handle(input, context = {}) {
