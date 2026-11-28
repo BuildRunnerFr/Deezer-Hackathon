@@ -1,3 +1,9 @@
+**PILOTE DES LECTEURS : SCRIPT DE MESURE PRÊT (18:26), EN ATTENTE DES SORTIES** (`C:\Users\Adem\deezer-cache\lecteurs\pilote\sortie_XX.jsonl` : aucune à 18:26).
+- Commande : `uv run --no-sync python -X utf8 -m banc.titres.lecteurs mesurer` (environ 5 min, place « lourd » 2,5 Go). Résultat écrit dans `lecteurs\pilote\mesure.txt` et au journal (`pilote_lecteurs`).
+- Ce qu'il mesure : (a) rattachement des noms au catalogue ; (b) couverture des artistes à k = 10, 20, 40, lecteur contre `votes_artistes` et leur union ; (c) source `lecteur` (300 par playlist) : rappel à 50 et 300, et cachés trouvés HORS de l'union de nos 11 sources ; (d) deux mélanges sans réapprentissage avec les 50 de `arbitre-c8s` (rangs réciproques avec la source `lecteur` ; bonus aux candidats des artistes pariés), poids choisi sur la moitié paire des 300 playlists, écart et intervalle sur la moitié impaire, par scénario et par marché.
+- Vérifié sur une sortie FICTIVE (30 playlists : moitié « oracle » qui connaît les cachés, moitié noms au hasard ; dossier `titres\lecteurs_faux`) : rattachement 96,5 % des artistes et 87,4 % des morceaux (suffixes « feat. », « (Remastered 2011) » compris) ; la chaîne va jusqu'au tableau et aux exemples. 4 tests sur données de synthèse.
+- Lots du test prêts à fabriquer, NON lancés : `uv run --no-sync python -X utf8 -m banc.titres.lecteurs preparer-test` écrit `lecteurs\test\lot_000.md` à `lot_233.md` (30 playlists par lot, même format que le pilote) et `cle.json`.
+
 **RECLASSEURS SÉPARÉS : RÉSULTAT (18:08). Verdict : un seul modèle. Séparer fait perdre partout.**
 Appris sur B (`c8_pas4`, 15 000 playlists, tables propres), notés sur V (14 000), jamais V2. Écart apparié avec la référence (a) = `arbitre-c8`, **0,1962** sur V ; intervalle à 95 %. Arbres fixés d'avance : (b) 300, (c) 300 par groupe, (d) 300 + 75 ; réglages de l'arbitre inchangés.
 
