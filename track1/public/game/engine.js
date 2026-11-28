@@ -52,9 +52,14 @@ export function createGame({ players, prompts, points = { rightGuess: 1 } }) {
     return turn;
   }
 
-  function choose(who, track) {
+  /** `choices` (facultatif) remplace les réponses du tour : la phrase écrite par le présentateur, parmi des leurres. */
+  function choose(who, track, choices) {
     expect('choose');
     if (who !== state.chooser) throw new Error(`${who} ne choisit pas ce tour`);
+    if (choices) {
+      if (!Array.isArray(choices) || choices.length !== state.prompt.choices.length || !choices.every((c) => typeof c === 'string' && c.trim())) throw new Error('réponses invalides');
+      state.prompt = { ...state.prompt, choices };
+    }
     state.track = track;
     state.phase = 'guess';
     emit('game:choose', { who, track });
