@@ -37,5 +37,8 @@ Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la quest
 - Le fond de la soirée (#7) est le creuset de l'alchimie (maquette 6), pas la carte.
 - 28 nov., 18h (Nicolas, lot carte) : parmi les cinq pistes visuelles (toile de design), on garde le « ciel en profondeur » : trois couches d'étoiles de fond en parallaxe et un vignettage. Nébuleuses, scintillement et titres en capitales ne sont pas retenus.
 
+## 28 nov., soir : le trajet garde les Hits
+- Décision de Nicolas : le planificateur du trajet (#11) n'évite pas le quartier Hits par défaut. Le plus court chemin peut passer par des titres très connus ; l'underground vérifié reste l'étape de découverte.
 ## 28 nov., soir : le présentateur écrit sa phrase
 Décision de Nicolas (lot jeu, #8) : dans « Que t'évoque ce son ? », le présentateur écrit librement ce que le son lui évoque, au clavier, au lieu d'un souvenir enregistré au micro. Ordre du tour : il choisit le son, écrit sa phrase et valide ; alors seulement sa phrase devient l'une des trois tuiles, entre deux leurres, et les potes devinent laquelle est la sienne. Elle entre ensuite dans la playlist de la soirée.
+- Décision de Nicolas : sans clé d'API, l'agent du trajet comprend les phrases libres par Claude Code en local (`claude -p` lancé par le serveur de l'appli, `POST /plan/api/understand`), après la grammaire locale et le modèle du lot voix. Il faut une session Claude Code connectée sur la machine de la démo ; `AGENT_CLAUDE=0` le coupe.

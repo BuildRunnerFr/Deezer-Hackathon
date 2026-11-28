@@ -1,12 +1,14 @@
 // Routes du lot trajet, montées par le chargeur générique de src/app.ts (lot carte #6) via serve() en bas du fichier :
 //   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=&end=  → le trajet (voir plan.ts ; end = titre d'arrivée)
 //   GET /plan/api/why?id=<trackId>                         → { id, why }
+//   POST /plan/api/understand {text}                        → { intent } compris par Claude Code en local (understand.ts), 503 sinon
 // Préfixe /plan/ : convention du chargeur (un préfixe par lot, le dossier du lot étant src/plan/).
 //   Les fichiers de public/agent/ sont servis à /agent/ par la route statique générique de src/app.ts.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {loadGraph, type Graph} from './graph.ts';
 import {createVerifier, type Verifier} from './humans.ts';
 import {plan, why, PlanError} from './plan.ts';
+import {createUnderstand, type Understand} from './understand.ts';
 
 export type RouteReply = {status: number; data: unknown};
 
@@ -38,10 +40,31 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
 // Point d'entrée du chargeur générique du lot carte (#6) : il importe chaque src/*/routes.ts et appelle serve().
 // Renvoie true quand la requête a reçu sa réponse ici.
 let handle: ReturnType<typeof createPlanRoutes> | undefined;
+let understand: Understand | undefined;
+
+// POST /plan/api/understand : réservé à la page de l'appli (même origine, JSON). AGENT_CLAUDE=0 le coupe.
+export async function understandRoute(req: IncomingMessage, run: Understand | undefined): Promise<RouteReply> {
+  const origin = req.headers.origin;
+  if (origin && origin !== `http://${req.headers.host}`) return {status: 403, data: {error: 'origine_refusee'}};
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) return {status: 415, data: {error: 'json_attendu'}};
+  if (!run || process.env.AGENT_CLAUDE === '0') return {status: 503, data: {error: 'claude_coupe'}};
+  let body = '';
+  for await (const chunk of req) { body += chunk; if (body.length > 4000) return {status: 413, data: {error: 'trop_long'}}; }
+  let text = '';
+  try { text = String(JSON.parse(body).text ?? ''); } catch { return {status: 400, data: {error: 'json_invalide'}}; }
+  const intent = await run(text);
+  return intent ? {status: 200, data: {intent, source: 'claude'}} : {status: 503, data: {error: 'claude_indisponible'}};
+}
+
 export async function serve({path, url, req, res}: {path: string; url: URL; req: IncomingMessage; res: ServerResponse; root?: string}): Promise<boolean> {
-  if (req.method !== 'GET') return false;
-  handle ||= createPlanRoutes();
-  const reply = await handle(path, url);
+  let reply: RouteReply | null;
+  if (req.method === 'POST' && path === '/plan/api/understand') {
+    understand ||= createUnderstand({graph: () => loadGraph()});
+    reply = await understandRoute(req, understand);
+  } else if (req.method === 'GET') {
+    handle ||= createPlanRoutes();
+    reply = await handle(path, url);
+  } else return false;
   if (!reply) return false;
   res.statusCode = reply.status;
   res.setHeader('Content-Type', 'application/json');
