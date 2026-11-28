@@ -233,6 +233,20 @@ function paintSource(src) {
   if (src.canLogin) $('#pl-login-csrf').value = P.loginCsrf();
 }
 P.on('source', paintSource);
+// Le jeton du formulaire peut être périmé (serveur relancé, connexion faite dans un autre onglet) : on le relit juste
+// avant l'envoi. Si la session est déjà connectée, un simple rechargement suffit pour passer aux morceaux complets.
+$('#pl-login')?.addEventListener('submit', async (event) => {
+  const form = event.currentTarget;
+  if (form.dataset.fresh === '1') return;
+  event.preventDefault();
+  try {
+    const s = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());
+    if (s?.authenticated) return location.reload();
+    if (s?.csrf) $('#pl-login-csrf').value = s.csrf;
+  } catch { /* on tente quand même avec le jeton de la page */ }
+  form.dataset.fresh = '1';
+  form.submit();
+});
 P.on('error', ({ message }) => toast(message.includes('extrait') ? message : 'Extrait indisponible pour ce titre'));
 
 let dragging = false;

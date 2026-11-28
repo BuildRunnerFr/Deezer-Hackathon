@@ -15,7 +15,7 @@ type Reply = {status: number; data: Json};
 type Transport = (url: string, body: Json, token?: string) => Promise<Reply>;
 type Session = {
   csrf: string; deadline: number; valid: boolean; generation: number;
-  pending?: {state: string; verifier: string; expires: number};
+  pending?: {state: string; verifier: string; expires: number; next?: string};
   tokens?: {access: string; refresh?: string; expires: number};
   refreshing?: Promise<void>;
 };
@@ -185,7 +185,7 @@ export function createApp(options: Options) {
           if (!session.valid || sessions.get(id) !== session || session.generation !== generation || session.deadline < now()) throw new HttpError(400, 'invalid_callback');
           accept(session, reply);
           sessions.delete(id); id = random(); session.csrf = random(); sessions.set(id, session); setCookie(id);
-          return redirect('/');
+          return redirect(pending.next || '/');
         }
         const asset = assets[path];
         if (asset && existsSync(join(root, asset[0]))) {
@@ -211,7 +211,9 @@ export function createApp(options: Options) {
       if (path === '/login') {
         if (!configured) throw new HttpError(503, 'configure_client_id');
         const verifier = randomBytes(48).toString('base64url'), state = random();
-        session.generation++; session.pending = {verifier, state, expires: now() + 600_000}; delete session.tokens;
+        // Connexion lancée depuis la réplique : on y revient après /callback. Seule cette adresse est acceptée (pas de redirection libre).
+        const next = body.next === '/socle/' ? '/socle/' : undefined;
+        session.generation++; session.pending = {verifier, state, expires: now() + 600_000, ...(next ? {next} : {})}; delete session.tokens;
         return redirect('https://oauth.deezer.com/authorize?' + new URLSearchParams({client_id: options.clientId, response_type: 'code', scope: 'all', redirect_uri: ORIGIN + '/callback', state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256'}));
       }
       if (path === '/logout') {session.valid = false; session.generation++; delete session.tokens; delete session.pending; sessions.delete(id); setCookie('', 0); return send(200, {loggedOut: true});}
