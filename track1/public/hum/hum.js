@@ -10,10 +10,12 @@
 //   onFound(c) appelé à chaque titre lancé ;
 //   panel      élément où poser les cartes (par défaut un panneau à droite dans mount) ;
 //   demo       false | true | 'miss' : réponse enregistrée (demo-response.json) ; 'miss' force d'abord un échec ;
-//   reserveRight  largeur laissée libre à droite par le fil (le panneau).
+//   reserveRight  largeur laissée libre à droite par le fil (le panneau) ;
+//   dz         l'API de la réplique Deezer (window.dz) : lecteur du bas, images relayées, page galaxie ;
+//   filHost    élément sous lequel dessiner le fil (défaut : #map, sinon toute la page).
 // Dès que `found` : la voix annonce le titre, puis le son part sans clic. « Pas ça » coupe et repasse aux autres candidats.
 // Résout au premier titre lancé avec { trackId, title, artist, artistId?, cover?, preview?, confidence, source, kind, transcript?, demo }.
-// À chaque titre lancé : window.player?.play(trackId) (sinon l'extrait), window.map?.flyTo(artistId), CustomEvent 'fredonner:found'.
+// À chaque titre lancé : dz.play(track) dans la réplique, sinon window.player?.play(trackId), sinon l'extrait ;, window.map?.flyTo(artistId), CustomEvent 'fredonner:found'.
 import { mountBeat, levelsFake } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
@@ -26,16 +28,17 @@ const HEART = '/brand/logo-coeur-violet.png';
 const here = (f) => new URL(f, import.meta.url).href;
 
 export function startHum({ mount = document.body, say, onFound, panel, endpoint = '/api/hum', demo = false, reserveRight,
-  demoUrl = here('./demo-response.json') } = {}) {
+  dz = null, filHost, demoUrl = here('./demo-response.json') } = {}) {
   const speaker = createSpeaker(); // synchrone, dans le geste de l'utilisateur
-  const ui = mountUi(mount, panel);
-  const fil = createFil({ reserveRight: reserveRight ?? (panel ? 0 : 460) });
-  let usedDemo = false, refined = false, silentRetry = 0, playing = null, firstResolve;
+  if (dz?.data?.img) imageProxy = (u) => dz.data.img(u); // la réplique Deezer relaie les images (/socle/img)
+  const ui = mountUi(mount, panel, dz);
+  const fil = createFil({ host: filHost, reserveRight: reserveRight ?? (panel ? 0 : 460) });
+  let usedDemo = false, refined = false, silentRetry = 0, playing = null, firstResolve, currentRec = null;
   const first = new Promise((r) => { firstResolve = r; });
 
   const speak = async (text, opts = {}) => {
     ui.say(text);
-    await speakText(text, speaker, { say, onLevels: (lv) => ui.speaking(lv), ...opts });
+    await speakText(text, speaker, { say, dz, onLevels: (lv) => ui.speaking(lv), ...opts });
     ui.speaking(null);
   };
 
@@ -51,6 +54,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       usedDemo = true; // pas de micro (refus, page file://, démo) : on rejoue un air enregistré pour garder la scène
       rec = simulateHum((f) => { fil.push(f); tick(f.t); });
     }
+    currentRec = rec;
     ui.onStop(() => rec.stop());
     const out = await rec.done;
     ui.hint(null);
@@ -87,7 +91,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
   async function launch(c, res) {
     stopPlaying();
     ui.nowPlaying(c, { loading: true });
-    const ctl = await playCandidate(c, speaker);
+    const ctl = await playCandidate(c, speaker, { dz });
     playing = { c, ctl };
     ui.nowPlaying(c, { ctl });
     const detail = { ...c, kind: res.kind, transcript: res.transcript, demo: usedDemo, playback: ctl.source };
@@ -158,6 +162,8 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
   }
 
   run().catch((e) => { console.error(e); fil.destroy(); });
+  // démontage (changement de page dans la réplique) : on coupe le micro, la voix et le fil ; le lecteur du bas continue
+  first.cancel = () => { try { currentRec?.stop(); } catch {} speaker.audio.pause(); fil.destroy(); if (playing?.ctl.source !== 'socle') playing?.ctl.stop(); };
   return first;
 }
 
@@ -166,7 +172,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg>';
 
-function mountUi(mount, panelHost) {
+function mountUi(mount, panelHost, dz) {
   mount.querySelector(':scope > .hum')?.remove();
   const root = el('div', 'hum');
   const agent = el('div', 'hum-agent');
@@ -235,6 +241,11 @@ function mountUi(mount, panelHost) {
     const actions = el('div', 'hum-actions');
     const no = el('button', 'hum-lien', 'Pas ça'); no.type = 'button';
     no.addEventListener('click', () => emit({ type: 'reject', candidate: order[0], all: order.slice() }));
+    if (dz?.navigate && top.artistId) { // dans la réplique Deezer : aller voir l'artiste sur la galaxie, la musique continue
+      const go = el('button', 'dz-btn dz-btn--ghost hum-galaxie', 'Voir sur la galaxie'); go.type = 'button';
+      go.addEventListener('click', () => flyToOnGalaxy(dz, order[0].artistId));
+      actions.append(go);
+    }
     actions.append(no);
     foot.append(legend, actions);
     aside.append(big);
@@ -249,7 +260,7 @@ function mountUi(mount, panelHost) {
     if (current?.c === p.top && current.ctl) {
       const paused = current.ctl.paused === true;
       p.nowTitle.textContent = current.ctl.source === 'none' ? 'Extrait indisponible' : paused ? 'En pause' : 'En lecture';
-      p.nowSub.textContent = current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
+      p.nowSub.textContent = current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
       if (paused || current.ctl.source === 'none') { p.play.innerHTML = PLAY; p.play.setAttribute('aria-label', 'Lecture'); }
       else {
         p.play.replaceChildren(p.playBeat); p.play.setAttribute('aria-label', 'Pause');
@@ -280,11 +291,24 @@ function mountUi(mount, panelHost) {
   };
 }
 
+// Galaxie (lot carte) : on change de page, puis on vole vers l'artiste dès que window.map est monté.
+function flyToOnGalaxy(dz, artistId) {
+  dz.navigate('#/galaxie');
+  const t0 = Date.now();
+  const tick = () => {
+    if (window.map?.flyTo) { try { window.map.flyTo(artistId); } catch (e) { console.warn('map.flyTo', e); } return; }
+    if (Date.now() - t0 < 8000) setTimeout(tick, 250);
+  };
+  setTimeout(tick, 300);
+}
+
 // Pochettes Deezer : la politique de sécurité du serveur n'autorise les images que de même origine ou en blob:,
 // mais autorise fetch vers *.dzcdn.net (en-tête CORS ouvert). On passe donc par un blob, avec l'URL directe en secours.
 const covers = new Map();
+let imageProxy = null;
 function loadCover(img, url) {
   if (!url) return;
+  if (imageProxy) { img.src = imageProxy(url); return; }
   const cached = covers.get(url);
   if (cached) { img.src = cached; return; }
   fetch(url, { mode: 'cors' }).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))

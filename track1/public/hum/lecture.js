@@ -5,7 +5,7 @@
 //   const playing = await playCandidate(candidate, speaker);   // { stop(), levels, source: 'player' | 'preview' | 'none' }
 //
 // Voix : window.voice.say (lot voix) s'il existe, sinon POST /api/voice/say { text } → audio ; si tout échoue, la bulle suffit.
-// Lecture : window.player.play(trackId) (lecteur SDK du socle, titre complet) s'il existe, sinon l'extrait Deezer de 30 s.
+// Lecture : dz.play(track) dans la réplique Deezer (/socle/), sinon window.player.play(trackId), sinon l'extrait Deezer de 30 s.
 import { levelsFromMedia, levelsFake } from '/brand/kit/beat.js';
 import { encodeWav } from './audio.js';
 
@@ -61,7 +61,13 @@ async function voiceFromRoute(text) {
  * La voix de l'agent lit `text`. `say` injecté > window.voice.say > /api/voice/say > `fallbackFile` (ex. demo-voix.wav).
  * Ne lève jamais : sans voix, la bulle déjà affichée suffit. Renvoie la source utilisée ou 'none'.
  */
-export async function speakText(text, speaker, { say, fallbackFile, onLevels } = {}) {
+export async function speakText(text, speaker, opts = {}) {
+  const dz = opts.dz;
+  const vol = dz?.audio ? dz.audio.volume : null;
+  if (dz?.audio && !dz.audio.paused) dz.audio.volume = 0.25; // la musique baisse pendant la phrase
+  try { return await speakInner(text, speaker, opts); } finally { if (dz?.audio && vol != null) dz.audio.volume = 1; }
+}
+async function speakInner(text, speaker, { say, fallbackFile, onLevels } = {}) {
   try { if (say) { await say(text); return 'injected'; } } catch (e) { console.error(e); }
   try { if (window.voice?.say) { await window.voice.say(text); return 'voice'; } } catch (e) { console.warn('voice.say', e); }
   if (speaker) {
@@ -95,13 +101,40 @@ export function previewByJsonp(trackId, { timeoutMs = 4000 } = {}) {
   });
 }
 
+/** URL fraîche de l'extrait : relais /socle/api du serveur (même origine) puis JSONP. */
+export async function freshPreview(trackId) {
+  try {
+    const r = await fetch(`/socle/api/track/${encodeURIComponent(trackId)}`, { signal: AbortSignal.timeout(4000) });
+    if (r.ok) { const d = await r.json(); if (typeof d?.preview === 'string' && d.preview.startsWith('https://')) return d.preview; }
+  } catch { /* pas de socle sur ce serveur */ }
+  return previewByJsonp(trackId);
+}
+
+/** Titre au format du socle { id, title, artist:{id,name}, preview, album:{id,title,md5}, duration }. */
+export async function socleTrack(c, dz) {
+  try {
+    const raw = await dz.data.api(`track/${c.trackId}`);
+    const t = dz.data.mapTrack ? dz.data.mapTrack(raw) : raw;
+    if (t?.id) return t;
+  } catch (e) { console.warn('dz.data.api', e); }
+  const md5 = /\/images\/cover\/([0-9a-f]{32})\//.exec(c.cover || '')?.[1] || '';
+  return { id: Number(c.trackId) || c.trackId, title: c.title, artist: { id: c.artistId ? Number(c.artistId) : null, name: c.artist },
+    preview: c.preview || '', album: { id: null, title: '', md5 }, duration: 30 };
+}
+
 /** Sources d'extrait à essayer dans l'ordre (les URL d'extrait Deezer sont signées et expirent vite). */
 export function previewSources(c, fresh) {
   return [fresh, c.preview, c.trackId === DEMO_TRACK ? here('./demo-extrait.mp3') : null].filter((x, i, l) => x && l.indexOf(x) === i);
 }
 
 /** Lance le titre. Ne lève jamais. */
-export async function playCandidate(c, speaker) {
+export async function playCandidate(c, speaker, { dz } = {}) {
+  if (dz?.play) {
+    try {
+      await dz.play(await socleTrack(c, dz)); // lecteur du bas de la réplique Deezer
+      return { source: 'socle', levels: levelsFake(), stop() { dz.pause(); }, toggle() { dz.toggle(); }, get paused() { return !dz.isPlaying(); } };
+    } catch (e) { console.warn('dz.play', e); }
+  }
   try {
     if (window.player?.play) {
       await window.player.play(c.trackId);
@@ -109,7 +142,7 @@ export async function playCandidate(c, speaker) {
     }
   } catch (e) { console.warn('player.play', e); }
   if (!speaker) return none();
-  const fresh = await previewByJsonp(c.trackId);
+  const fresh = await freshPreview(c.trackId);
   const a = speaker.audio;
   for (const candidateSrc of previewSources(c, fresh)) {
     const src = isLocal(candidateSrc) ? await localAsBlob(candidateSrc) : candidateSrc;
