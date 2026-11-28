@@ -64,6 +64,7 @@ body.dz-app { margin: 0; min-height: 100vh; background: var(--dz-black, #000); c
 .tile--acid { background: var(--bt-yellow); color: var(--bt-ink); }
 .tile--teal { background: var(--bt-cyan); color: var(--bt-ink); }
 .tile__label { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(1.5rem, 2.3vw, 2.1rem); line-height: 0.95; letter-spacing: -0.01em; }
+.tile__label--long { font-size: clamp(1.1rem, 1.6vw, 1.45rem); line-height: 1.05; overflow-wrap: anywhere; }
 .tile__by { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }
 .tile.is-mine { box-shadow: 0 0 0 4px var(--dz-white, #fff); }
 .tile.is-out { opacity: 0.28; }
