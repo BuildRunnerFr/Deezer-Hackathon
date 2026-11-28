@@ -27,6 +27,14 @@ async function readCapped(response: Response, max: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+// Noms propres que la transcription française écorche, relevés sur les phrases de la démo : on les remet d'aplomb,
+// sinon le planificateur du lot trajet reçoit un lieu qu'il ne connaît pas (« San Paolo »).
+const HEARD_FIXES: [RegExp, string][] = [
+  [/\bs[aã][on]\s+pa[ou]l[oa]\b/gi, 'São Paulo'],
+  [/\bmenina\s+d[eé]\s+verm[eé]l[hi]?[ao]\b/gi, 'Menina de Vermelho'],
+];
+export const fixHeard = (text: string) => HEARD_FIXES.reduce((t, [pattern, right]) => t.replace(pattern, right), text);
+
 /** Lit la réponse de transcription : une ligne JSON par événement (`text` puis `end_text` pour chaque mot). */
 export function parseTranscript(body: string): Transcript {
   const words: Word[] = [];
@@ -43,7 +51,7 @@ export function parseTranscript(body: string): Transcript {
       last.stop = Math.max(last.start, Number(event.stop_s) || last.start);
     }
   }
-  return {text: words.map(w => w.text).join(' ').replace(/\s+/g, ' ').trim(), words};
+  return {text: fixHeard(words.map(w => w.text).join(' ').replace(/\s+/g, ' ').trim()), words};
 }
 
 export function createGradium(apiKey: string, fetcher: typeof fetch = fetch): Gradium {
