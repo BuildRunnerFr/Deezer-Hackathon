@@ -382,9 +382,12 @@ test('paroles chantées : fredonner avec les paroles, et un trajet sur des parol
   const hum = (args: unknown, text: string) => createBrain({apiKey: 'k', fetcher: gemini(() => call('fredonner', args)).fetcher}).understand({text});
   assert.deepEqual((await hum({paroles: sung}, sung)).intent, {intent: 'hum', lyrics: sung});
   assert.deepEqual((await hum({paroles: 'au gré des saisons'}, "c'est quoi ce son, ça fait au gré des saisons")).intent, {intent: 'hum', lyrics: 'au gré des saisons'});
-  assert.deepEqual((await hum({paroles: 'texte inventé'}, 'c\'est quoi ce son')).intent, {intent: 'hum', lyrics: "c'est quoi ce son"});
+  // Des « paroles » de moins de trois vrais mots (inventées, ou un air transcrit en syllabes) : c'est l'air qu'on cherche.
+  assert.deepEqual((await hum({paroles: 'texte inventé'}, 'c\'est quoi ce son')).intent, {intent: 'hum'});
+  assert.deepEqual((await hum({paroles: 'Pa pa pa pa pa'}, "Deezer, c'est quoi cette musique déjà ? Pa pa pa pa pa.")).intent, {intent: 'hum'});
   assert.deepEqual((await hum({}, "j'ai un air dans la tête")).intent, {intent: 'hum'});
-  assert.equal(((await hum({paroles: 'x'.repeat(500)}, 'x'.repeat(500))).intent as any).lyrics.length, 300);
+  const long = 'au gré des saisons des photomatons '.repeat(20);
+  assert.equal(((await hum({paroles: long}, long)).intent as any).lyrics.length, 300);
   const wrong = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'Années 80', to: 'Jazz'})).fetcher, zones: ZONES}).understand({text: sung});
   assert.deepEqual(wrong.intent, {intent: 'hum', lyrics: sung});
   const {fetcher, seen} = gemini(() => call('fredonner'));
@@ -407,4 +410,24 @@ test("sans outil, une promesse que rien ne tiendra devient une demande de préci
   assert.deepEqual(promise.intent, {intent: 'inconnu'}); assert.equal(promise.say, UNCLEAR);
   const chat = await createBrain({apiKey: 'k', fetcher: gemini(() => say('Je ne connais pas la météo, mais dis-moi ce que tu veux écouter.')).fetcher}).understand({text: 'il fait quel temps'});
   assert.equal(chat.say, 'Je ne connais pas la météo, mais dis-moi ce que tu veux écouter.');
+});
+
+test('un voyage coupé avant la destination : on demande jusqu’où, on ne devine pas', async () => {
+  const {WHERE_TO} = await import('../src/voice/brain.ts');
+  const guess = gemini(() => call('trajet', {from: 'Paradono', to: 'rap français'})).fetcher;
+  const cut = await createBrain({apiKey: 'k', fetcher: guess}).understand({text: 'fais-moi une playlist qui part de Paradono by Lau, la musique que je viens de mettre, et qui aille'});
+  assert.deepEqual(cut.intent, {intent: 'inconnu'}); assert.equal(cut.say, WHERE_TO);
+  const until = await createBrain({apiKey: 'k', fetcher: guess}).understand({text: "je pars de Paris et je vais jusqu'à"});
+  assert.equal(until.say, WHERE_TO);
+  const whole = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'rap parisien', to: 'samba'})).fetcher}).understand({text: 'Je pars de Paris et je rejoins mes potes à São Paulo.'});
+  assert.equal(whole.intent.intent, 'plan');
+});
+
+test('un nom complété par le modèle reste un trajet ; un modèle lent est réessayé, un modèle saturé non', async () => {
+  const aya = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'rap français', to: 'Aya Nakamura'})).fetcher}).understand({text: 'mets Aya'});
+  assert.equal(aya.intent.intent, 'plan');
+  let calls = 0;
+  const slowThenOk = (async (url: string) => { calls++; if (calls === 1) throw Object.assign(new Error('The operation was aborted due to timeout'), {name: 'TimeoutError'}); return Response.json({candidates: [{content: {role: 'model', parts: [{functionCall: {name: 'fredonner', args: {}}}]}}]}); }) as unknown as typeof fetch;
+  const out = await createBrain({apiKey: 'k', fetcher: slowThenOk, models: ['rapide', 'solide']}).understand({text: 'c est quoi cette musique'});
+  assert.equal(out.model, 'rapide'); assert.equal(calls, 2);
 });
