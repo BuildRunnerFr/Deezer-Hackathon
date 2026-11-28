@@ -50,6 +50,8 @@ const PAGES: Record<string, [string, string]> = {
   '/voice/voice.js': ['public/voice/voice.js', 'text/javascript; charset=utf-8'],
   '/voice/demo.js': ['public/voice/demo.js', 'text/javascript; charset=utf-8'],
   '/voice/voice.css': ['public/voice/voice.css', 'text/css; charset=utf-8'],
+  '/voice/socle.js': ['public/voice/socle.js', 'text/javascript; charset=utf-8'],
+  '/voice/socle.css': ['public/voice/socle.css', 'text/css; charset=utf-8'],
 };
 
 /** Le texte tel qu'il sert de clé de cache : espaces réduits, pour qu'une même phrase retombe sur le même fichier. */
@@ -190,11 +192,14 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   // Clé Gemini dans GEMINI_API_KEY ; GEMINI_MODELS (noms séparés par des virgules) change l'ordre des modèles essayés.
   const gemini = (env.GEMINI_API_KEY || '').trim();
   const models = (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean);
+  // Table lieu → styles, produite hors git (données Deezer) ; absente, le modèle s'appuie sur ses connaissances.
+  let places: unknown[] = [];
+  try { const table = JSON.parse(await readFile(join(data, 'styles', 'styles-par-pays.json'), 'utf8')); if (Array.isArray(table?.places)) places = table.places; } catch { /* pas de table sur ce poste */ }
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
     fiches,
     brain: gemini ? createBrain({
-      apiKey: gemini, models, log,
+      apiKey: gemini, models, log, places: places as never,
       ficheById: id => fiches.fiche(id),
       lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? fiches.fiche(id) : null; },
     }) : undefined,
