@@ -438,3 +438,11 @@ def test_deux_passes_premier_tri_et_soi_exclu():
     assert v["cos2_moy"][0] == pytest.approx(1.0) and v["cos2_max"][1] == pytest.approx(1.0)
     assert variables.famille_de("k2_part") == "deux_passes"
     assert variables.famille_de("cos2_max") == "deux_passes"
+
+
+def test_un_pli_a_sa_propre_vue():
+    """Un pli B2 ne relit jamais les fichiers gardés de la vue commune (qui le contient en
+    entier, cachés compris)."""
+    assert variables.nom_de_vue("V") == variables.nom_de_vue("B") == "validation"
+    assert variables.nom_de_vue("test") == variables.nom_de_vue("controles") == "test"
+    assert variables.nom_de_vue("B2a") == "B2a" and variables.nom_de_vue("B2c") == "B2c"

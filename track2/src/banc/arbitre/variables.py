@@ -90,14 +90,28 @@ class Contexte:
     nb_versions: np.ndarray | None = None  # log1p du nombre de versions de l'œuvre
 
 
+COMMUNE = ("B", "V", "V2")  # jeux qui lisent la vue commune (A + parties visibles)
+
+
+def nom_de_vue(decoupe: str) -> str:
+    """Nom de la vue que lisent les sources d'un jeu : « test » (tout l'entraînement + visibles
+    du test), « validation » (vue commune de B, V, V2), ou le nom du pli (« B2a »…), qui a SA
+    vue (tout l'entraînement moins ses seuls cachés). Sert aussi de nom aux fichiers gardés
+    (index inversé, fréquences) : un pli ne doit jamais relire ceux de la vue commune, qui
+    contient ses playlists en entier, cachés compris."""
+    if decoupe in ("test", "controles"):
+        return "test"
+    return "validation" if decoupe in COMMUNE else decoupe
+
+
 def _frequences(decoupe: str, socle) -> np.ndarray:
     """log(1 + nombre de playlists de la vue qui contiennent le morceau), pour ce jeu."""
     if decoupe in ("test", "controles"):
         compte = np.bincount(socle.train_indices, minlength=socle.n_morceaux)
         compte += np.bincount(socle.test_indices, minlength=socle.n_morceaux)
     else:
-        # un pli B2 a SA vue (la vue commune contient ses playlists entières : fuite)
-        compte = cache.charger_generateurs(decoupe=decoupe).nb_playlists_par_morceau()
+        vue = None if decoupe in COMMUNE else decoupe  # un pli : sa propre vue
+        compte = cache.charger_generateurs(decoupe=vue).nb_playlists_par_morceau()
     # log1p du compte BRUT : même grille de valeurs en validation et au test. Rapporter le compte
     # au total (ancienne version) décalait toutes les valeurs d'un jeu à l'autre, et un
     # classifieur distinguait les deux tables par `freq` seule (validation adverse, 28 nov.).
@@ -108,9 +122,7 @@ def contexte(decoupe: str, dossier_memo: Path | None = None) -> Contexte:
     """Charge le contexte d'un jeu (« V », « B », « V2 », « test »). Les fréquences sont
     gardées dans `dossier_memo` pour ne les compter qu'une fois."""
     socle = cache.charger()
-    vue = "test" if decoupe in ("test", "controles") else "validation"
-    if decoupe.startswith("B2"):  # un pli B2 : sa propre vue, sa propre mémoire
-        vue = decoupe
+    vue = nom_de_vue(decoupe)
     memo = Path(dossier_memo) / f"freq_brute_{vue}.npy" if dossier_memo else None
     if memo is not None and memo.exists():
         freq = np.load(memo)
@@ -135,10 +147,9 @@ def contexte(decoupe: str, dossier_memo: Path | None = None) -> Contexte:
     if chemin_oeuvres.exists():
         o = pl.read_parquet(chemin_oeuvres)
         part = "part_test" if vue == "test" else "part_validation"  # jamais la part du test
-        # Pour un pli B2, `part_validation` compte ses playlists entières : on le désactive.
-        if decoupe.startswith("B2"):
-            part = "absente"
-        if {"oeuvre", part, "nb_versions"} <= set(o.columns) and len(o) == len(freq):
+        # `part_validation` est comptée sur la vue commune : elle fuit pour un pli.
+        if vue in ("test", "validation") and {"oeuvre", part, "nb_versions"} <= set(o.columns) \
+                and len(o) == len(freq):  # fmt: skip
             ctx.oeuvre = o["oeuvre"].to_numpy().astype(np.int32)
             ctx.part_version = o[part].to_numpy().astype(np.float32)
             ctx.nb_versions = np.log1p(o["nb_versions"].to_numpy()).astype(np.float32)

@@ -26,8 +26,10 @@ def centrer(t: pl.DataFrame, nom: str) -> pl.DataFrame:
     return t.select("playlist_idx", "track_idx", z.fill_nan(0.0).alias(nom))
 
 
-def moyenne(classements: dict) -> pl.DataFrame:
+def moyenne(classements: dict, poids: dict | None = None) -> pl.DataFrame:
+    """Moyenne pondérée (`poids` : {modèle: poids}, 1 par défaut) des scores centrés-réduits."""
     noms = list(classements)
+    poids = {n: (poids or {}).get(n, 1.0) for n in noms}
     u = None
     for nom, t in classements.items():
         z = centrer(t, nom)
@@ -38,9 +40,23 @@ def moyenne(classements: dict) -> pl.DataFrame:
         )
     planchers = [pl.col(n).fill_null(pl.col(n).min().over("playlist_idx")) for n in noms]
     u = u.with_columns(planchers).with_columns(
-        (pl.sum_horizontal(noms) / len(noms)).cast(pl.Float32).alias("score")
+        (pl.sum_horizontal([pl.col(n) * poids[n] for n in noms]) / sum(poids.values()))
+        .cast(pl.Float32)
+        .alias("score")
     )
     return candidats.normaliser(u["playlist_idx"], u["track_idx"], u["score"], n_max=None)
+
+
+EXTERNES = {  # classements venus d'une autre machine (colonnes playlist_idx, track_idx, score)
+    "b240": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240.parquet",
+}
+
+
+def lire_classement(d, decoupe: str, modele: str) -> pl.DataFrame:
+    if modele in EXTERNES:
+        t = pl.read_parquet(EXTERNES[modele].format(decoupe=decoupe))
+        return candidats.normaliser(t["playlist_idx"], t["track_idx"], t["score"], n_max=None)
+    return pl.read_parquet(d / f"classement_{decoupe}_{modele}.parquet")
 
 
 def main(decoupe: str, modeles: list[str]) -> None:
@@ -48,7 +64,7 @@ def main(decoupe: str, modeles: list[str]) -> None:
     e = candidats.entree(decoupe)
     ref = candidats.lire("voisins", decoupe)
     repli = candidats.vue(decoupe).populaires()
-    cl = {m: pl.read_parquet(d / f"classement_{decoupe}_{m}.parquet") for m in modeles}
+    cl = {m: lire_classement(d, decoupe, m) for m in modeles}
 
     def noter(t):
         pred = reclasseur.propositions(t, e, secours=[ref], repli=repli)

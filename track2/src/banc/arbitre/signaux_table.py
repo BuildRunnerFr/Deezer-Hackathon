@@ -100,7 +100,13 @@ def calculateur(decoupe: str):
     from banc import cache, signaux
 
     d = cache.charger().dossier
-    vue = "test" if decoupe in ("test", "controles") else "validation"
+    vue = variables.nom_de_vue(decoupe)
+    if vue not in ("test", "validation"):
+        raise ValueError(
+            f"Famille signaux indisponible pour le pli {decoupe} : année, votes d'artistes et "
+            "types de playlist sont calculés sur la vue commune (fuite) ; ne pas demander la "
+            "famille (pas de --signaux)."
+        )
     # Récence : `recence_commune` (session Socle, une seule colonne calculée sans aucun caché
     # de B, V, V2 ni des plis) pour TOUS les jeux. Une même fonction des deux côtés évite le
     # décalage : avec `recence_test` pour le test, la validation adverse distinguait les
