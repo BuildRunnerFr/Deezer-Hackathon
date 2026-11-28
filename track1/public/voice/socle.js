@@ -8,7 +8,7 @@ import { voice, trimWav, shortcut, planSentence, speaksOfMood, closeTo, shortBio
 const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
 // Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
 // 13 s, trouvé à 0,97). L'arrêt automatique coupe à la première respiration : on redemande alors l'air, 11 s sans arrêt automatique.
-const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000;
+const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000, HUM_TIMEOUT_MS = 20000;
 const wavSeconds = (wav) => Math.max(0, ((wav?.size || 0) - 44) / (24000 * 2));
 // Volume de la musique pendant un échange avec la voix (0,25 laissait la musique trop présente) : elle glisse à 15 % en
 // 0,3 s, et remonte en 0,6 s, 450 ms après la fin du dernier échange.
@@ -244,10 +244,14 @@ async function recognise(heard, dz) {
   const form = new FormData();
   form.append('audio', heard.speechEnd ? await trimWav(heard.wav, heard.speechEnd) : heard.wav, 'fredonnement.wav');
   const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
-  const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
+  // 20 s au plus : la route peut attendre ses propres fournisseurs bien plus longtemps, et la barre resterait sur « je cherche ».
+  const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {}, signal: AbortSignal.timeout(HUM_TIMEOUT_MS) });
   if (!response.ok) throw new Error('hum_failed');
-  const { candidates } = normalizeResponse(await response.json());
-  return toTracks(candidates, socleTrack, dz);
+  const { candidates, found } = normalizeResponse(await response.json());
+  const tracks = await toTracks(candidates, socleTrack, dz);
+  // La route peut rendre des pistes faibles avec found: false : on les montre, mais on ne les annonce pas comme sûres.
+  tracks.sure = found !== false;
+  return tracks;
 }
 
 // Candidats du lot fredonnement → titres du socle. `_hum` garde le candidat d'origine (même convention que /hum/hum.js).
@@ -322,8 +326,10 @@ export function wireAgent(dz) {
     try {
       // La recherche lancée pendant la transcription n'est gardée que pour un air sans phrase devant : sinon la voix
       // parlée se mêle à l'air, et on cherche sur l'air seul, coupé à la fin du dernier mot.
-      const early = heard.speechEnd < 1 ? await (heard.early || Promise.resolve([])).catch(() => []) : [];
-      found = early.length ? early : await recognise(heard, dz);
+      // Une réponse anticipée arrivée, même vide, n'est pas redemandée : chaque recherche coûte jusqu'à trois appels
+      // au service de reconnaissance, dont le quota est serré. On ne relance que si elle a échoué (null).
+      const early = heard.speechEnd < 1 && heard.early ? await heard.early.catch(() => null) : null;
+      found = early ?? await recognise(heard, dz);
     } catch {
       if (still()) await reply('La recherche par fredonnement ne répond pas. Réessaie dans un instant.');
       return;
@@ -335,7 +341,8 @@ export function wireAgent(dz) {
     const letGo = keepMusicLow();
     dz.agent.found(found.length > 1 ? found : found[0]);
     const first = found[0];
-    voice.say(found.length > 1 ? `J’ai ${found.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`).catch(() => {}).finally(letGo);
+    voice.say(found.sure === false ? `Je ne suis pas sûre. ${found.length > 1 ? `J’ai ${found.length} pistes, regarde si c’est l’une d’elles.` : `Regarde si c’est ${first.title}, de ${first.artist?.name}.`}`
+      : found.length > 1 ? `J’ai ${found.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`).catch(() => {}).finally(letGo);
   };
   dz.agent.on('close', () => { run++; voice.stop(); holdMusic('agent', false); });
   // « J'ai fini » (ou Entrée) pendant l'écoute : on coupe le micro tout de suite, sans attendre le silence, et la suite s'enchaîne.
@@ -358,7 +365,7 @@ export function wireAgent(dz) {
       // Une prise longue est sans doute un air fredonné : on l'envoie à la reconnaissance pendant la transcription, au lieu
       // d'attendre l'une puis l'autre (jusqu'à 13 s d'attente mesurées par Nicolas). Une phrase courte ne déclenche rien.
       let early = null;
-      const onWav = (wav) => { if (still() && wav.size > 44 + PARALLEL_HUM_SECONDS * 24000 * 2) early = recognise({ wav, speechEnd: 0 }, dz).catch(() => []); };
+      const onWav = (wav) => { if (still() && wav.size > 44 + PARALLEL_HUM_SECONDS * 24000 * 2) early = recognise({ wav, speechEnd: 0 }, dz); early.catch(() => {}); };
       const heard = await voice.listen({ autoStop: true, maxMs: 14000, onWav, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
       heard.early = early;
       if (!still()) return;
@@ -409,7 +416,8 @@ export function wireAgent(dz) {
       if (intent.intent === 'question' && intent.artistId && intent.verified === false) {
         const bio = await voice.deezerBio(intent.artistId).catch(() => null);
         if (!still()) return;
-        const again = bio ? await voice.understand(heard.text, { context }) : null;
+        // Seulement s'il y a une vraie biographie : des chiffres du catalogue ne changeraient pas la réponse déjà faite.
+        const again = bio && !bio.catalog ? await voice.understand(heard.text, { context }) : null;
         if (!still()) return;
         if (again?.intent?.intent === 'question' && again.intent.answer) intent = again.intent;
       }

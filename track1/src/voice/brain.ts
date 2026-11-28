@@ -144,6 +144,9 @@ export function createBrain(options: BrainOptions) {
   const models = options.models?.length ? options.models : DEFAULT_MODELS;
   const log = options.log || (() => {});
   const zones = options.zones || [];
+  // Villes et pays de la table lieu → styles, pour reconnaître qu'une phrase nomme un lieu.
+  const placeNames = (options.places || []).flatMap(p => [p.city, p.country]).map(n => fold(clean(n, 40))).filter(n => n.length >= 3);
+  const namesPlace = (sentence: string) => placeNames.some(name => new RegExp(`\\b${name.replace(/[^a-z0-9 ]/g, '')}\\b`).test(sentence));
   const system = SYSTEM + placesGuide(options.places) + moodsGuide(zones);
 
   /** Un tour de conversation avec le premier modèle qui répond. */
@@ -189,7 +192,9 @@ export function createBrain(options: BrainOptions) {
       try { reply = await generate(contents, index); }
       catch (error) {
         // Aucun modèle ne répond : une phrase d'humeur se traduit quand même, avec la table seule.
-        const plan = round === 0 ? moodPlan(text, liked, zones) : null;
+        // Pas de secours pour une demande qui n'est visiblement pas une playlist (« ouvre la soirée », « c'est qui… »).
+        const other = /\b(?:ouvre|ouvrir|montre|affiche|c est qui|qui est|c est quoi|pourquoi)\b/.test(fold(text));
+        const plan = round === 0 && !other ? moodPlan(text, liked, zones) : null;
         if (!plan) throw error;
         log('cerveau : modèle muet, humeur traduite par la table', error);
         return {intent: {intent: 'plan', from: plan.from, via: [], to: plan.to, avoid: [], mood: true}, say: '', model: 'table'};
@@ -210,15 +215,27 @@ export function createBrain(options: BrainOptions) {
         const start = translate(clean(args.from, 80) || null, liked, zones);
         const end = translate(clean(args.to, 80) || null, liked, zones, start.zone || '');
         const table = spokeOfMood ? moodPlan(text, liked, zones) : null;
-        // Deux humeurs dans la phrase (« du moral à zéro à quelque chose de tonique ») : la table donne le départ et
-        // l'arrivée, sauf si le modèle a repris un style que l'auditeur a vraiment prononcé (« du jazz à la bossa »).
-        const sentence = fold(text), twoMoods = findMoods(text).length >= 2;
-        const keep = (term: string | null) => Boolean(term) && !(twoMoods && table && !sentence.includes(fold(term!)));
-        const from = (keep(start.zone) ? start.zone : table?.from) || start.zone || null, to = (keep(end.zone) ? end.zone : table?.to) || end.zone || null;
+        // Phrase qui ne parle QUE d'humeur, des deux côtés (« du moral à zéro à quelque chose de tonique ») : le modèle
+        // répond parfois par les goûts de l'auditeur au lieu des humeurs. La table décide alors, mais seulement si aucun
+        // des deux styles rendus n'a été prononcé et si la phrase ne nomme aucun lieu connu (une ville traduite en style,
+        // « Londres » → drill UK, n'est jamais prononcée telle quelle : elle doit rester).
+        const sentence = fold(text);
+        const spoken = (term: string | null) => Boolean(term) && sentence.includes(fold(term!));
+        const pureMood = Boolean(table) && findMoods(text).length >= 2 && !spoken(start.zone) && !spoken(end.zone) && !namesPlace(sentence);
+        const fromTable = pureMood || !start.zone, toTable = pureMood || !end.zone;
+        const from = (fromTable ? table?.from : null) || start.zone || null;
+        let to = (toTable ? table?.to : null) || end.zone || null;
+        // Départ et arrivée identiques : on garde ce que le modèle avait donné pour l'arrivée s'il diffère.
+        if (from && to && fold(from) === fold(to) && end.zone && fold(end.zone) !== fold(from)) to = end.zone;
+        // `mood` ne marque que les trajets où la table a vraiment servi : un mot banal (« ce soir ») ne détourne pas un voyage.
+        // Est aussi une demande d'humeur la phrase qui en parle sans nommer ni style ni lieu (« un truc pour courir ») :
+        // le modèle a choisi lui-même les deux styles, à partir de l'humeur.
+        const moodDriven = spokeOfMood && !spoken(start.zone) && !spoken(end.zone) && !namesPlace(sentence);
+        const usedTable = moodDriven || start.changed || end.changed || (fromTable && Boolean(table?.from)) || (toTable && Boolean(table?.to));
         return {
           intent: {
             intent: 'plan', from, via: list(args.via).map(v => translate(v, liked, zones).zone || v), to, avoid: list(args.avoid),
-            ...(Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? {minutes} : {}), ...(spokeOfMood || start.changed || end.changed ? {mood: true as const} : {}),
+            ...(Number.isInteger(minutes) && minutes > 0 && minutes <= 600 ? {minutes} : {}), ...(usedTable ? {mood: true as const} : {}),
           },
           say: '', model,
         };

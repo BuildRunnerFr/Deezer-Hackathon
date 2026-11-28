@@ -176,12 +176,22 @@ function homeZone(tastes: string[], known: string[]): string {
 }
 
 const VAGUE = /\b(?:sentiment|sentiments|emotion|emotions|humeur|quelque chose|mood|vibe|truc)\b/;
+const FILLER = new Set(['quelque', 'chose', 'de', 'd', 'du', 'des', 'un', 'une', 'le', 'la', 'les', 'l', 'truc', 'trucs', 'peu', 'plus', 'tres', 'trop', 'bien', 'assez', 'plutot', 'vraiment', 'musique', 'son', 'sons', 'ambiance', 'playlist', 'pour', 'me', 'moi', 'qui', 'a', 'au', 'en', 'et', 'mon', 'ma', 'ce', 'cette']);
+/** Vrai si, une fois retirés les mots d'humeur et les mots creux, il ne reste rien dans le terme. */
+export function isOnlyMood(term: string): boolean {
+  let norm = fold(term).replace(NOT_MOODS, ' ');
+  for (const {re} of PATTERNS) norm = norm.replace(re, ' ');
+  return norm.split(' ').filter(word => word && !FILLER.has(word)).length === 0;
+}
 /** Remplace un terme qui est une humeur (« quelque chose de badant ») par sa zone ; rend le terme tel quel sinon. */
 export function translate(term: string | null, tastes: string[] = [], known: string[] = [], not = ''): {zone: string | null; changed: boolean} {
   if (!term) return {zone: term, changed: false};
   if (known.some(z => fold(z) === fold(term))) return {zone: term, changed: false}; // « Dance », « Soul » : déjà une zone
+  // Un terme n'est une humeur que s'il ne dit rien d'autre : « quelque chose de badant », « un truc tonique ».
+  // « Rage Against the Machine » ou « Calme Bloc » sont des noms : on n'y touche pas.
   const mood = findMoods(term)[0];
-  if (mood) return {zone: zoneFor(mood, tastes, known, not), changed: true};
+  if (mood && isOnlyMood(term)) return {zone: zoneFor(mood, tastes, known, not), changed: true};
+  if (mood) return {zone: term, changed: false};
   // « ce sentiment », « quelque chose » : ni un style ni une humeur précise. On rend vide, l'appelant relit la phrase entière.
   return VAGUE.test(fold(term)) ? {zone: null, changed: true} : {zone: term, changed: false};
 }
