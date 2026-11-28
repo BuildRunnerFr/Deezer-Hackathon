@@ -116,8 +116,9 @@
 .al-reset:hover { color: rgba(255, 255, 255, 0.85) !important; }
 .al-reset.is-armed { color: #FF673D !important; }
 .al-rows-wrap { flex: 1; min-height: 0; overflow: hidden; margin: 0 calc(-1 * clamp(4px, 1.4cqw, 10px)); -webkit-mask-image: linear-gradient(transparent 0, #000 14px, #000 calc(100% - 10px), transparent 100%); mask-image: linear-gradient(transparent 0, #000 14px, #000 calc(100% - 10px), transparent 100%); }
-/* Playlist de base : la liste du socle (dz.ui.trackList) défile dans la colonne. */
-.al-panel.is-base .al-rows-wrap { overflow-y: auto; -webkit-mask-image: none; mask-image: none; margin: 0; }
+/* La liste du socle (dz.ui.trackList) garde la police de la réplique, pas celle du creuset, et défile dans la colonne. */
+.al-rows:has(> :not(.al-row)) { font-family: var(--font, "Inter", Arial, sans-serif); letter-spacing: normal; }
+.al-panel .al-rows-wrap:has(.al-rows > :not(.al-row)) { overflow-y: auto; -webkit-mask-image: none; mask-image: none; margin: 0; }
 .al-panel.is-mixing .al-rows-wrap { opacity: 0.6; transition: opacity 200ms; }
 .al-rows { padding-top: 8px; display: flex; flex-direction: column; gap: clamp(2px, 0.6cqw, 4px); }
 .al-row { display: flex; align-items: center; gap: clamp(10px, 2.4cqw, 16px); width: 100%; padding: clamp(5px, 1.2cqw, 8px) clamp(6px, 1.4cqw, 10px); border: 0; border-radius: 14px; background: transparent; text-align: left; cursor: pointer; }
