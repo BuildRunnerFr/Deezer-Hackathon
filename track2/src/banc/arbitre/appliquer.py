@@ -22,7 +22,16 @@ import numpy as np
 import polars as pl
 
 from banc import candidats
-from banc.arbitre import contexte, deux_passes, reclasseur, signaux_table, suivi, table, variables
+from banc.arbitre import (
+    contexte,
+    deux_passes,
+    pile,
+    reclasseur,
+    signaux_table,
+    suivi,
+    table,
+    variables,
+)
 
 
 def scorer(decoupe: str, tables: dict, modele: str, playlists=None, taille_lot: int = 500):
@@ -42,6 +51,7 @@ def scorer(decoupe: str, tables: dict, modele: str, playlists=None, taille_lot: 
     calc_paires = table.calculateur_paires(decoupe) if "paires" in familles else None
     calc_signaux = signaux_table.calculateur(decoupe) if "signaux" in familles else None
     calc_deux = deux_passes.calculateur(decoupe) if "deux_passes" in familles else None
+    calc_pile = pile.calculateur(decoupe) if "pile" in familles else None
     playlists = np.arange(len(e)) if playlists is None else np.sort(np.asarray(playlists))
     parts = []
     for depart in range(0, len(playlists), taille_lot):
@@ -54,6 +64,10 @@ def scorer(decoupe: str, tables: dict, modele: str, playlists=None, taille_lot: 
                 lot = lot.with_columns([pl.Series(n, v) for n, v in calcul(p, t).items()])
         if "deux_passes" in familles:  # après les sources : lit `rrf`
             lot = lot.with_columns([pl.Series(n, v) for n, v in calc_deux(lot).items()])
+        if "titres" in familles or "oeuvres" in familles:
+            raise ValueError("Familles titres / oeuvres : passer par les tables (chaîne).")
+        if "pile" in familles:  # après les paires : lit `co_3_*`, `part_album`
+            lot = lot.with_columns([pl.Series(n, v) for n, v in calc_pile(lot).items()])
         if "contexte" in familles:  # après les paires : elle lit `co_moy`, `co_cond_moy`
             lot = lot.with_columns(
                 [pl.Series(n, v) for n, v in contexte.calculer(lot, ctx.artiste, ctx.album).items()]

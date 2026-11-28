@@ -446,3 +446,28 @@ def test_un_pli_a_sa_propre_vue():
     assert variables.nom_de_vue("V") == variables.nom_de_vue("B") == "validation"
     assert variables.nom_de_vue("test") == variables.nom_de_vue("controles") == "test"
     assert variables.nom_de_vue("B2a") == "B2a" and variables.nom_de_vue("B2c") == "B2c"
+
+
+def test_pile_rang_dans_artiste_et_paires_idf():
+    from banc.arbitre import paires, pile
+
+    freq = np.array([5.0, 9.0, 1.0, 0.0, 3.0], dtype=np.float32)
+    artiste = np.array([1, 1, 1, 1, -1])
+    rang, nb = pile.rangs_dans_artiste(freq, artiste)
+    assert rang[:3].tolist() == [2.0, 1.0, 3.0]  # 1 = le plus fréquent de l'artiste 1
+    assert np.isnan(rang[3]) and np.isnan(rang[4])  # non vu ; sans artiste
+    assert nb[0] == pytest.approx(np.log1p(3))
+    # IDF : la vue a 4 playlists ; visibles 0 (dans 3 playlists) et 1 (dans 1)
+    listes = [[0, 5], [0, 5], [0, 6], [1, 6]]
+    indptr = np.concatenate([[0], np.cumsum([len(x) for x in listes])]).astype(np.int64)
+    indices = np.array([m for x in listes for m in x], dtype=np.int32)
+    inverse = paires.index_inverse(indptr, indices, 8)
+    v = paires.calculer([0, 0], [5, 6], np.array([0, 2]), np.array([0, 1]), indptr, indices,
+                        inverse, 1)  # fmt: skip
+    s5 = [2 / np.sqrt(2 * 3), 0.0]  # 5 : avec 0 dans 2 playlists ; jamais avec 1
+    s6 = [1 / np.sqrt(2 * 3), 1 / np.sqrt(2 * 1)]
+    w = [np.log(4 / 3), np.log(4 / 1)]
+    assert v["co_idf_moy"][0] == pytest.approx(np.dot(w, s5) / sum(w), rel=1e-5)
+    assert v["co_idf_moy"][1] == pytest.approx(np.dot(w, s6) / sum(w), rel=1e-5)
+    assert v["co_3_premiers"][1] == pytest.approx(np.mean(s6), rel=1e-5)
+    assert variables.famille_de("h_cos_top3") == "pile"

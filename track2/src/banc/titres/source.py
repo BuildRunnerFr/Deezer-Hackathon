@@ -162,12 +162,33 @@ class ModeleTitre:
         morceaux, inverse = np.unique(colonnes, return_inverse=True)
         return morceaux, np.bincount(inverse, weights=valeurs, minlength=len(morceaux))
 
-    def scores_titre(self, canon: str, voisines=None, marche: int = -1):
+    def _comptes_famille(self, f: int, n: int, marche: int, contexte=None):
+        """(morceaux triés, comptes, nombre de playlists) de la famille f, marché compris.
+
+        `contexte` : ignoré ici ; une sous-classe s'en sert pour pondérer les playlists
+        (`banc.titres.fautes_albums`).
+        """
+        g = self.grille
+        d, fin = g.comptes_familles.indptr[f], g.comptes_familles.indptr[f + 1]
+        morceaux, comptes = g.comptes_familles.indices[d:fin], g.comptes_familles.data[d:fin]
+        if marche >= 0 and self.comptes_marche is not None:
+            ligne = f * self.nb_marche.shape[1] + marche
+            n_marche = int(self.nb_marche[f, marche])
+            if self.seuil_marche <= n_marche < n:
+                d, fin = self.comptes_marche.indptr[ligne], self.comptes_marche.indptr[ligne + 1]
+                comptes = comptes * (self.kappa_marche / n)
+                comptes[np.searchsorted(morceaux, self.comptes_marche.indices[d:fin])] += (
+                    self.comptes_marche.data[d:fin]
+                )
+                n = n_marche + self.kappa_marche
+        return morceaux, comptes, n
+
+    def scores_titre(self, canon: str, voisines=None, marche: int = -1, contexte=None):
         """(morceaux, scores, étage) pour une étiquette canonique, sans limite de nombre.
 
         `marche` (indice dans `marche.MARCHES`, -1 = inconnu) : si la famille a assez de
         playlists de ce marché, leurs comptages passent devant, la famille entière servant
-        de complément (poids `kappa_marche`).
+        de complément (poids `kappa_marche`). `contexte` : voir `_comptes_famille`.
         """
         g = self.grille
         e = g.index.get(canon, -1)
@@ -178,18 +199,7 @@ class ModeleTitre:
         morceaux = np.empty(0, dtype=np.int32)
         comptes = np.empty(0, dtype=np.float32)
         if n > 0:
-            d, fin = g.comptes_familles.indptr[f], g.comptes_familles.indptr[f + 1]
-            morceaux, comptes = g.comptes_familles.indices[d:fin], g.comptes_familles.data[d:fin]
-        if n > 0 and marche >= 0 and self.comptes_marche is not None:
-            ligne = f * self.nb_marche.shape[1] + marche
-            n_marche = int(self.nb_marche[f, marche])
-            if self.seuil_marche <= n_marche < n:
-                d, fin = self.comptes_marche.indptr[ligne], self.comptes_marche.indptr[ligne + 1]
-                comptes = comptes * (self.kappa_marche / n)
-                comptes[np.searchsorted(morceaux, self.comptes_marche.indices[d:fin])] += (
-                    self.comptes_marche.data[d:fin]
-                )
-                n = n_marche + self.kappa_marche
+            morceaux, comptes, n = self._comptes_famille(f, n, marche, contexte)
         for nom_parent, pret in self.parents.get(canon, ()):
             parent = g.index.get(nom_parent, -1)
             parent = -1 if parent < 0 else int(g.famille[parent])
@@ -228,7 +238,7 @@ class ModeleTitre:
     # ------------------------------------------------------------------ un lot
     def candidats(
         self, titres, visibles_indptr=None, visibles_indices=None, k: int = K_CANDIDATS,
-        groupes=None,
+        groupes=None, contextes=None,
     ):  # fmt: skip
         """Candidats de chaque playlist : `(morceaux, scores, etage)`.
 
@@ -236,6 +246,8 @@ class ModeleTitre:
         titre est absent. Les morceaux visibles de la playlist ne sont jamais proposés.
         `groupes` (facultatif) : sous-groupe imposé à chaque playlist (-1 = aucun), à la place
         du marché déduit des morceaux visibles ; sert aux essais d'autres découpages.
+        `contextes` (facultatif) : une valeur par playlist passée à `scores_titre` (par exemple
+        le nombre d'albums estimé) ; None pour toutes par défaut.
         """
         n = len(titres)
         morceaux = np.full((n, k), -1, dtype=np.int32)
@@ -264,9 +276,10 @@ class ModeleTitre:
                 parts = self.parts_morceaux[vus].astype(np.float32).mean(axis=0)
                 if parts.max() >= self.confiance_marche * parts.sum():
                     marche = int(parts.argmax())
-            cle = (canon, marche)
+            contexte = None if contextes is None else contextes[i]
+            cle = (canon, marche, contexte)
             if cle not in memoire:
-                tous, score, etage = self.scores_titre(canon, trouvees.get(canon), marche)
+                tous, score, etage = self.scores_titre(canon, trouvees.get(canon), marche, contexte)
                 garde = min(len(tous), k + 300)
                 tete = np.argpartition(-score, garde - 1)[:garde] if garde < len(tous) else None
                 if tete is not None:

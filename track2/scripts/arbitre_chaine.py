@@ -92,6 +92,12 @@ def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
         with journal.Chrono() as c:
             signaux_table.ajouter(decoupe, nom, **SILENCE)
         print(f"  signaux ajoutés à {decoupe}/{nom} en {c.duree_s:.0f} s")
+    if a.pile and "h_cos_top3" not in table.noms_variables(decoupe, nom):
+        from banc.arbitre import pile
+
+        with journal.Chrono() as c:
+            pile.ajouter(decoupe, nom, **SILENCE)
+        print(f"  pile ajoutée à {decoupe}/{nom} en {c.duree_s:.0f} s")
     if a.titres and "t_etage" not in table.noms_variables(decoupe, nom):
         with journal.Chrono() as c:
             table.ajouter_titres(decoupe, nom, **SILENCE)
@@ -183,6 +189,7 @@ def main() -> None:
     p.add_argument("--contexte", action="store_true", help="famille L du rapport Y2 (+ paires)")
     p.add_argument("--vote", action="store_true", help="famille N du rapport Y2 (vote dense)")
     p.add_argument("--deux-passes", action="store_true", help="second passage du rapport RC1")
+    p.add_argument("--pile", action="store_true", help="petits signaux empilés (h12)")
     p.add_argument("--refaire", action="store_true")
     p.add_argument("--train-b", type=int, default=0, help="apprendre sur une playlist de B sur N")
     p.add_argument("--v2", action="store_true", help="contrôle unique sur V2")

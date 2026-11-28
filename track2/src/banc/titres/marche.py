@@ -80,7 +80,7 @@ def propager(vue: Vue, depart: np.ndarray, tours: int = 2, lissage: float = 0.5)
     """
     k = len(MARCHES)
     matrice = _matrice(vue)
-    transposee = matrice.T.tocsr()
+    transposee = matrice.T  # vue en colonnes, sans copie : 500 Mo de moins sur la vue complète
     connus = depart >= 0
     poids = np.zeros((len(depart), k), dtype=np.float32)
     poids[np.flatnonzero(connus), depart[connus]] = 1

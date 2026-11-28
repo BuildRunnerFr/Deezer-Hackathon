@@ -380,3 +380,23 @@ Dix agents ont lu 300 playlists de V (titre + morceaux visibles) et parié sur 4
 - 35,2 % de nos propositions fausses sont d'un artiste qui a des cachés dans la playlist. Ce que nous proposons à tort : le tube ou l'album visible (rang médian 7 parmi les morceaux de l'artiste) ; ce que nous ratons : un morceau de fond d'un autre album (rang médian 20, 7 % du même album qu'un visible). Nos propositions d'artistes visibles restent plus souvent justes (25,3 % sur le même album, 19,7 % sur un autre, contre 16,9 % ailleurs) ; un morceau de fond d'un artiste visible est juste à 23,4 %, un de ses 5 tubes à 21,8 % : la variable « rang du morceau dans son artiste » est à essayer au reclasseur.
 - « Trop loin quand c'est simple » est faux : nous proposons environ deux fois plus de morceaux des artistes visibles qu'il n'y en a parmi les cachés, à toutes les concentrations. Réserver aux artistes visibles la part prévue des 50 places perd −0,0084 [−0,0093 ; −0,0075] sur la moitié impaire de V.
 - Pilote des lecteurs contre `arbitre-d12` : poids retenu 0, écart nul. Artistes cachés principaux parmi les 5 premiers pariés : lecteurs 1,12, `votes_artistes` 1,32, union 1,59 (seuil du remplissage par blocs : 2,5).
+
+## 19. Titres mal orthographiés et nombre d'albums (V, « titre seul » et « titre + 1 », 22:00) : arrêt
+Commande : `OPENBLAS_NUM_THREADS=2 uv run --no-sync python -X utf8 -m banc.titres.fautes_albums` (634 s). 2 768 playlists mesurées (1 404 « titre seul », 1 364 « titre + 1 »). Le modèle « léger » ne compte que les familles et voisines utiles ; contrôle : il refait `titre` à 0,0001 près. Écarts à `titre`, intervalle de confiance à 95 % (tirage apparié), et sur les deux moitiés de V. Porte : +0,005 sur un des deux scénarios.
+
+| variante | titre seul : score, rappel@50, rappel@300 | écart | titre + 1 : score | écart |
+|---|---|---|---|---|
+| `titre` | 0,1004 · 0,0818 · 0,1919 | | 0,1026 | |
+| `titre_passe2` | 0,0994 · 0,0809 · 0,1937 | −0,0011 | 0,1508 | (+0,048 : il lit le morceau visible) |
+| étiquette corrigée (rapidfuzz ≥ 85) | 0,1001 | −0,0004 | 0,1027 | +0,0001 |
+| catalogue de l'artiste devant | 0,1021 · 0,0832 · 0,1946 | **+0,0017** [+0,0003 ; +0,0033], moitiés +0,0023/+0,0011 | 0,1023 | −0,0003 |
+| artiste, rangs réciproques | 0,1016 | +0,0012 | 0,1024 | −0,0002 |
+| catalogue de l'album devant | 0,1003 | −0,0001 | 0,1018 | −0,0008 |
+| albums, beta 0,5 | 0,1001 | −0,0003 | 0,1028 | +0,0002 |
+| albums, beta 1 (consigne) | 0,1004 | −0,0001 [−0,0015 ; +0,0016] | 0,1026 | −0,0000 |
+| albums, beta 2 | 0,0979 | −0,0026 | 0,1006 | −0,0020 |
+
+- **Fautes.** Sur V, 314 playlists mesurées sur 2 768 ont un titre rare ou orphelin (famille de moins de 5 playlists). Rapidfuzz en rattache 57 à une étiquette fréquente, 82 à un artiste, 111 à un album. Corriger l'étiquette ne rapporte rien : les voisines par bouts de mots (source actuelle) rattrapaient déjà ces fautes. Le catalogue de l'artiste rapporte +0,0017 sur « titre seul », significatif et dans le même sens sur les deux moitiés, mais trois fois sous la porte. Il fait −0,0003 sur « titre + 1 ». L'album fait perdre.
+- **Nombre d'albums.** La pondération ne change rien à beta 1 (rappel à 300 en baisse : 0,1919 → 0,1909) et fait perdre à beta 2. Dans une famille de titre, les playlists à peu d'albums ne se complètent pas par d'autres playlists à peu d'albums du même titre : le nombre d'albums dit la forme de la playlist, pas les morceaux qu'elle contient.
+- **Verdict : arrêt des deux pistes.** Seul reste exploitable le catalogue de l'artiste pour un titre rare (+0,0017 en « titre seul »), à donner au reclasseur comme variable « l'artiste nommé par un titre rare », pas comme source.
+- Mémoire : pic de 1 832 Mo, au-dessus des 1,5 Go demandés. Le premier calcul du marché de la vue est mis en cache dans `titres\marche_vue_V.npz`, et `marche.propager` ne copie plus la matrice transposée (500 Mo de moins).

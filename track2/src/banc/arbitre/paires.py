@@ -13,7 +13,11 @@ validation et le vrai test) :
 - `co_part` : part des visibles qui partagent au moins une playlist avec le candidat ;
 - `suite_moy`, `suite_max`, `suite_dernier` : apres / fréquence de v ;
 - `co_part_apres` : Σ_v (playlists où c vient après v, à n'importe quelle distance) ÷ Σ_v n(c, v)
-  (paquet « ordre » du rapport RC1, `k_part_apres`).
+  (paquet « ordre » du rapport RC1, `k_part_apres`) ;
+- `co_idf_moy` : moyenne de n / racine(f_c × f_v) pondérée par l'IDF de chaque visible,
+  log(N / f_v) (N = playlists de la vue) : un visible rare compte plus qu'un tube ;
+- `co_3_premiers`, `co_3_derniers` : la même valeur moyenne sur les 3 premiers et les 3
+  derniers visibles (dérive de la playlist ; la chaîne en tire leur rapport).
 
 Aucun morceau caché n'entre ici : on ne lit que la vue des sources (`candidats.vue`), où les
 playlists de B, V et V2 sont réduites à leur partie visible.
@@ -37,6 +41,9 @@ NOMS = (
     "suite_max",
     "suite_dernier",
     "co_part_apres",
+    "co_idf_moy",
+    "co_3_premiers",
+    "co_3_derniers",
 )
 
 
@@ -92,7 +99,8 @@ def _noyau(
     """Neuf variables par ligne (voir `NOMS`). `bornes[i] : bornes[i + 1]` = lignes de la
     i-ième playlist du lot ; `playlists[i]` = son numéro dans la découpe."""
     n = len(cands)
-    sortie = np.full((n, 10), np.nan, dtype=np.float32)
+    sortie = np.full((n, 13), np.nan, dtype=np.float32)
+    n_vue = np.float32(len(indptr) - 1)
     n_lot = len(bornes) - 1
     for fil in prange(n_fils):
         local = np.full(n_morceaux, -1, dtype=np.int32)
@@ -147,6 +155,10 @@ def _noyau(
                 s = np.float32(0.0)
                 cond = np.float32(0.0)
                 suite = np.float32(0.0)
+                s_idf = np.float32(0.0)
+                w_idf = np.float32(0.0)
+                s_deb = np.float32(0.0)
+                s_fin = np.float32(0.0)
                 for a in range(nv):
                     s = np.float32(0.0)
                     cond = np.float32(0.0)
@@ -164,6 +176,14 @@ def _noyau(
                     a_max = max(a_max, suite)
                     if co[j, a] > 0:
                         part += 1
+                    if fv[a] > 0:
+                        idf = np.float32(np.log(n_vue / fv[a]))
+                        s_idf += idf * s
+                        w_idf += idf
+                    if a < 3:
+                        s_deb += s
+                    if a >= nv - 3:
+                        s_fin += s
                 ligne = d + j
                 sortie[ligne, 0] = s_max
                 sortie[ligne, 1] = s_moy / nv
@@ -177,6 +197,11 @@ def _noyau(
                 total_co = co[j, :].sum()
                 if total_co > 0:
                     sortie[ligne, 9] = apres_tout[j] / total_co
+                if w_idf > 0:
+                    sortie[ligne, 10] = s_idf / w_idf
+                k3 = min(3, nv)
+                sortie[ligne, 11] = s_deb / k3
+                sortie[ligne, 12] = s_fin / k3
             for j in range(nc):
                 local[cands[d + j]] = -1
     return sortie

@@ -310,6 +310,8 @@ def famille_de(colonne: str) -> str:
         return "vote"
     if colonne.startswith(("k2_", "cos2_")):
         return "deux_passes"
+    if colonne.startswith("h_"):
+        return "pile"
     if colonne in ("version_part", "version_nb", "oeuvre_visible"):
         return "oeuvres"
     return "sources"
