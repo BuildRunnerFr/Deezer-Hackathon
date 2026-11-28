@@ -2,7 +2,7 @@
  "url": "http://localhost:3000",
  "_lisezmoi": "Le parcours joué par node tools/capture.mjs, une étape par ligne de demo/SCRIPT.md. Chaque lot remplit les actions de SON étape dès qu'un morceau marche, même avec des réponses figées, et le fait fusionner. etat : vide → fige (réponses préparées) → vrai. Les actions possibles : goto, click, fill {selector, texte}, attendre (sélecteur), pause (ms), api (chemin).",
  "etapes": [
-  {"n": 1, "nom": "fredonnement", "lots": ["fredonnement #13", "voix #15", "carte #6", "socle #10"], "etat": "vide", "actions": [{"goto": "/"}, {"attendre": "#map canvas[data-map]"}]},
+  {"n": 1, "nom": "fredonnement", "lots": ["fredonnement #13", "voix #15", "carte #6", "socle #10"], "etat": "fige", "actions": [{"goto": "/socle/#/lot/hum?demo"}, {"attendre": ".hum-socle .dz-btn"}, {"click": ".hum-socle .dz-btn"}, {"attendre": "[data-act=\"galaxy\"]:not([disabled])", "timeout": 30000}, {"pause": 800}, {"click": "[data-act=\"galaxy\"]"}, {"attendre": ".map-socle__box[data-etoile]", "timeout": 30000}, {"pause": 800}]},
 
   {"n": 2, "nom": "trajet", "lots": ["trajet #11", "carte #6", "voix #15", "socle #10"], "etat": "vrai", "actions": [{"goto": "/socle/#/voyage"}, {"attendre": "#phrase-voyage"}, {"click": "#phrase-voyage"}, {"attendre": ".voyage-track--underground", "timeout": 30000}, {"attendre": ".voyage.is-done", "timeout": 30000}, {"pause": 800}]},
 

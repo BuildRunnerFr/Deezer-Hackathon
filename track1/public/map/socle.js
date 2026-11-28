@@ -107,7 +107,12 @@ export async function mount(root, dz) {
     born = b;
     b.promise = Promise.resolve(before)
       .then((o) => (gone || born !== b || (before && !o) ? false : map.reveal(id, { variant, ...o })))
-      .then((ok) => { b.until = performance.now() + 4000; return ok; });
+      .then((ok) => {
+        b.until = performance.now() + 4000;
+        // repère pour le parcours de démo (tools/capture.mjs) : l'étoile du son est née, la galaxie est là
+        if (ok && born === b) box.dataset.etoile = String(id);
+        return ok;
+      });
     return b.promise;
   };
   const signal = { gone: false };
@@ -126,7 +131,7 @@ export async function mount(root, dz) {
     const id = Number(e.detail?.track?.artist?.id);
     lastFound = null; // pris en charge ici
     if (!id) return;
-    pendingId = id; born = null;
+    pendingId = id; born = null; delete box.dataset.etoile;
     map.hide();
     // la fiche a laissé sa pochette (handoff) : elle devient l'astéroïde qui file se poser sur l'étoile
     if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, ...tuning, signal }));
