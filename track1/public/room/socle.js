@@ -12,9 +12,8 @@ import {loadWords, FALLBACK_WORDS} from '/room/mix-client.js';
 const STORE_KEY = 'deezer-soiree-alchimie-v2';
 // La toile de Demo6 (1920 de large, sans sa barre du haut de 100 px), réduite à sa partie gauche : le panneau de
 // playlist vit à part, en vraies tailles CSS, pour rester lisible sur un portable.
-const W = 1000, X0 = 60, H_MIN = 1000; // fenêtre visible de la toile : x de 60 à 1060
+const W = 1000, X0 = 60, H_MIN = 1040; // fenêtre visible de la toile : x de 60 à 1060
 const CX = 560; // le centre du creuset (Demo6 : 560, 578), CY et la rangée du bas se calent sur la hauteur
-const SHELF_END = 236; // bas des libellés de l'étagère
 const SHELF_SLOTS = 7;
 const MAX_SEEDS = 8;
 const MAX_FRIENDS = 12;
@@ -130,10 +129,16 @@ export function mount(root, dz) {
   const input = h('input', {class: 'al-search', type: 'text', maxLength: 80, autocomplete: 'off', spellcheck: false, 'aria-label': 'Cherche un son'});
   const menu = h('div', {class: 'al-menu', hidden: true});
   const head = place(h('div', {class: 'al-head'}, friendsBox, input, menu), 380, 20);
+  /** L'en-tête suit le titre de l'étagère, dont la taille a un plancher aux petites tailles. */
+  function placeHead() {
+    const left = 90 + shelfLabel.offsetWidth + 28;
+    place(head, left, 28 + shelfLabel.offsetHeight / 2 - 20);
+    head.style.setProperty('width', `${Math.max(360, 1050 - left)}px`);
+  }
   const shelf = h('div', {class: 'al-shelf'});
 
   // Le creuset (SVG : cercle en pointillés, anneau de barres, flèche du « moins »)
-  let CY = 530, MS = [200, 870], HC = H_MIN;
+  let CY = 530, MS = [190, 910], HC = H_MIN, INV = 1, RH = 44; // INV = 1 / échelle, RH = hauteur de la recette
   const svg = s('svg', {class: 'al-svg', width: W, height: H_MIN, 'aria-hidden': 'true'});
   const dashed = s('circle', {cx: CX, cy: CY, r: 250, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 2, 'stroke-dasharray': '4 10'});
   const barsG = s('g');
@@ -175,9 +180,13 @@ export function mount(root, dz) {
    *  recette centrés entre les deux, avec une marge nette sous les libellés de l'étagère. */
   function layout(hc) {
     HC = hc;
-    MS = [200, HC - 110];
-    const top = SHELF_END + 40, bottom = MS[1] - 36 - 18; // haut du creuset, bas de la recette (au-dessus du champ mot)
-    CY = Math.max(top + 250, Math.round((top + bottom) / 2 - 28)); // bloc creuset + recette : CY - 250 → CY + 306
+    MS = [190, HC - 110];
+    // Les libellés « SUGGESTION » ont un plancher de 10 px à l'écran : leur hauteur sur la toile grandit aux petites tailles.
+    const shelfEnd = 214 + Math.max(14, 10 * INV) * 1.3;
+    const top = shelfEnd + 40; // haut du cercle en pointillés
+    const bottom = MS[1] - 80; // bas de la recette, au-dessus de la case moins et du champ mot
+    const blockH = 250 + 262 + RH; // du haut du cercle au bas de la recette
+    CY = Math.round(Math.max(top + 250, Math.min(bottom - 262 - RH, (top + bottom - blockH) / 2 + 250)));
     stage.style.setProperty('height', `${HC}px`);
     stage.style.setProperty('--cy', `${CY}px`);
     svg.setAttribute('height', String(HC));
@@ -189,7 +198,7 @@ export function mount(root, dz) {
     place(slotCover, CX - 140 - 90, CY - 90);
     place(disc, CX - 180, CY - 180);
     place(crucibleZone, CX - 250, CY - 250);
-    place(recipe, CX - 260, CY + 262);
+    place(recipe, CX - 340, CY + 262);
     place(minusBox, MS[0] - 70, MS[1] - 70);
     place(minusItem, MS[0] - 66, MS[1] - 66);
     place(wordField, 330, MS[1] - 36);
@@ -211,7 +220,13 @@ export function mount(root, dz) {
     if (w < 200) return; // feuille de style pas encore chargée
     const k = Math.min(w / W, hgt / H_MIN);
     const hc = Math.round(hgt / k);
-    if (hc !== HC) { layout(hc); if (ready) renderPot(); }
+    const inv = 1 / k;
+    if (Math.abs(inv - INV) > 0.001) {
+      INV = inv;
+      stage.style.setProperty('--inv', inv.toFixed(4)); // planchers de lisibilité : calc(12px * var(--inv)) = 12 px à l'écran
+      placeHead();
+    }
+    if (hc !== HC || ready) { layout(hc); if (ready) renderPot(); }
     stage.style.setProperty('transform', `translate(${(Math.max(0, (w - W * k) / 2) - X0 * k).toFixed(1)}px, 0px) scale(${k.toFixed(4)})`);
   }
   fit();
@@ -543,9 +558,14 @@ export function mount(root, dz) {
     recipe.textContent = text;
     recipe.classList.toggle('is-faint', n < 2);
     // La recette garde la taille de Demo6 (38 px) tant qu'elle tient, sinon elle se resserre (sans toucher la case moins).
-    let size = 38;
-    recipe.style.setProperty('font-size', `${size}px`);
-    while (size > 24 && recipe.scrollWidth > recipe.clientWidth) { size -= 2; recipe.style.setProperty('font-size', `${size}px`); }
+    // La recette garde une ligne en se resserrant un peu (jusqu'à 30 px sur la toile, jamais sous 26 px à l'écran),
+    // sinon elle passe sur deux lignes : la mise en page réserve sa hauteur.
+    recipe.style.removeProperty('font-size');
+    let size = parseFloat(getComputedStyle(recipe).fontSize) || 38;
+    const minSize = Math.max(30, 26 * INV);
+    while (size > minSize && recipe.offsetHeight > size * 1.6) { size = Math.max(minSize, size - 2); recipe.style.setProperty('font-size', `${size}px`); }
+    const rh = recipe.offsetHeight || RH;
+    if (Math.abs(rh - RH) > 1) { RH = rh; layout(HC); }
     // La case « moins »
     const last = state.minus[state.minus.length - 1];
     minusBox.classList.toggle('has-item', Boolean(last));
@@ -677,16 +697,30 @@ export function mount(root, dz) {
     else if (dz.audio.volume > 0.05) baseVolume = dz.audio.volume;
     if (dz.isPlaying()) await fadeVolume(0, 350);
     if (preview !== tok || destroyed) return;
-    dz.audio.volume = 0;
-    const seek = () => {
-      if (preview !== tok || dz.audio.currentTime > 3) return;
-      const d = Number.isFinite(dz.audio.duration) ? dz.audio.duration : 30;
-      try { dz.audio.currentTime = Math.max(0, Math.min(8, d - 14)); } catch { /* pas encore cherchable */ }
-    };
-    dz.audio.addEventListener('loadedmetadata', seek, {once: true});
-    dz.audio.addEventListener('playing', seek, {once: true});
-    dz.play(toDz(track));
-    if (dz.audio.readyState >= 1) seek();
+    dz.audio.volume = 0; // recopié sur le lecteur du SDK quand le morceau complet joue
+    if (typeof dz.seek === 'function') {
+      // Socle avec le SDK : le morceau complet démarre à 8 s ; un extrait de 30 s part du début, on l'avance ensuite.
+      dz.play(toDz(track), null, null, {startMs: 8000});
+      // Position par l'événement « time » (dz.audio reste immobile quand le SDK joue).
+      const off = dz.on('time', ({currentTime, duration} = {}) => {
+        if (preview !== tok) { off(); return; }
+        if (!(duration > 0)) return;
+        off();
+        if (!dz.source?.()?.full && currentTime < 3) dz.seek(Math.min(8000, Math.max(0, duration - 14) * 1000));
+      });
+      setTimeout(off, 5000);
+    } else {
+      // Socle sans SDK : l'extrait est dans dz.audio, on le cherche dès qu'il est chargé.
+      const seek = () => {
+        if (preview !== tok || dz.audio.currentTime > 3) return;
+        const d = Number.isFinite(dz.audio.duration) ? dz.audio.duration : 30;
+        try { dz.audio.currentTime = Math.max(0, Math.min(8, d - 14)); } catch { /* pas encore cherchable */ }
+      };
+      dz.audio.addEventListener('loadedmetadata', seek, {once: true});
+      dz.audio.addEventListener('playing', seek, {once: true});
+      dz.play(toDz(track));
+      if (dz.audio.readyState >= 1) seek();
+    }
     fadeVolume(baseVolume, 700);
     tok.timer = setTimeout(() => stopPreview(1200), 11000);
   }
