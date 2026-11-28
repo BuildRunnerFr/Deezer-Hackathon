@@ -1,16 +1,22 @@
 // L'agent Deezer : la pastille ronde en bas à droite, le rideau d'ellipses qui monte, et la révélation du son trouvé.
 // Décision de Nicolas (28 nov.) : pastille violette, cœur du logo en « lueur » (les barres s'allument une à une,
-// aucune ne bouge). Icône de rechange : le mémo vocal (?agent-icon=memo ou dz.agent.icon('memo')).
+// aucune ne bouge ni ne se déforme). Icône de rechange : le mémo vocal (?agent-icon=memo ou dz.agent.icon('memo')).
 //
 // Les lots pilotent l'agent par dz.agent (voir README) ; tant qu'aucun lot n'écoute 'open', l'appui joue une démo figée.
+// Le rideau a une hauteur fixe : seuls la vague et le texte bougent d'un état à l'autre, sans saut.
+// Le son trouvé s'affiche dans la fiche E (js/found.js) : dz.agent.found(tracks) ferme le rideau et ouvre la fiche,
+// le premier candidat joue, les autres sont proposés en pastilles (« Ou peut-être »).
 
 import { img } from '../data.js';
+import { showFound, currentFound } from './found.js';
+import { wire } from './meter.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 // Le cœur Deezer en 9 ovales, relevé sur brand/logo-coeur-blanc.png (écart 1,5 % des pixels).
 const HEART = [[8.5, 96, 9.5, 37], [38.5, 104, 15.9, 83], [72, 117.5, 26.2, 117.5], [113, 148, 23.4, 128], [158.5, 191, 32.2, 127], [204, 148, 23.4, 128], [245, 117.5, 26.2, 117.5], [278.5, 104, 15.9, 83], [309.5, 96, 9.5, 37]];
 const MEMO = [[4.5, 2.6], [8.7, 6], [12.9, 10.5], [17.1, 7.5], [21.3, 11.5], [25.5, 5.5], [29.5, 2.4]];
 const STATES = { repos: '', ecoute: 'je t’écoute', parle: 'je t’écoute', fredonne: 'fredonne…', cherche: 'je cherche', candidats: 'c’est lequel ?', trouve: 'trouvé' };
+const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 function svg(viewBox, cls, shapes) {
   const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', viewBox); s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true');
@@ -23,151 +29,223 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const noise = (i) => { const s = Math.sin(i * 127.1) * 43758.5453; return s - Math.floor(s); };
 const smooth = (t, k) => { const a = Math.floor(t), f = t - a, u = f * f * (3 - 2 * f); return noise(a * 13 + k) * (1 - u) + noise((a + 1) * 13 + k) * u; };
 const cover = (t, size = 500) => t?.coverUrl || (t?.album?.md5 ? img(`https://cdn-images.dzcdn.net/images/cover/${t.album.md5}/${size}x${size}-000000-80-0-0.jpg`) : '');
+const ENTER = [{ opacity: 0, transform: 'translateY(.6em) scaleY(1.25)' }, { opacity: 1, transform: 'translateY(-.04em) scaleY(.96)', offset: 0.7 }, { opacity: 1, transform: 'none' }];
 
 // Niveau simulé quand aucun micro ne nourrit l'agent : voix hachée, fredonnement souple, presque rien sinon.
 function simLevel(state, t) {
   if (state === 'parle') return 0.25 + 0.65 * smooth(t / 70, 1) * (0.6 + 0.4 * Math.abs(Math.sin(t / 140)));
   if (state === 'fredonne') return 0.45 + 0.35 * Math.sin(t / 260) * Math.sin(t / 610) + 0.15 * smooth(t / 200, 2);
-  if (state === 'cherche') return 0.18 + 0.08 * Math.sin(t / 120);
-  return 0.08;
+  if (state === 'cherche') return 0.35;
+  if (state === 'candidats' || state === 'trouve') return 0.4;
+  return 0.12 + 0.05 * Math.sin(t / 500);
 }
 
-// Le motif de la marque : des colonnes d'ovales coupées par deux lignes en X qui ondulent.
-function drawWave(ctx, w, h, t, amp) {
-  ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#A238FF';
-  const cols = Math.max(12, Math.round(w / 22)), cw = w / cols, rx = cw * 0.41, c = h / 2, pad = 4;
+// ---------------------------------------------------------------- la vague
+// Le motif de la marque : des colonnes d'ovales coupées par deux lignes en X qui ondulent (cut = 0).
+// En mode candidats (cut = 1), les ovales du haut et du bas s'effacent et il reste le « beat » : un ovale par
+// colonne, de hauteur variable, comme un égaliseur. scan > 0 : une bande claire balaie les colonnes (« je cherche »).
+// Tous les réglages glissent d'un état à l'autre (wave.* suit target.* à chaque image).
+const wave = { amp: 0.1, cut: 0, scan: 0, alpha: 1, y: 0, h: 0, intro: 0 };
+const target = { cut: 0, scan: 0, alpha: 1 };
+const VIOLET = [162, 56, 255], LIGHT = [208, 154, 255];
+const mix = (a, b, k) => `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.round(a[1] + (b[1] - a[1]) * k)},${Math.round(a[2] + (b[2] - a[2]) * k)})`;
+
+function drawWave(ctx, w, now) {
+  const { amp, cut, scan, alpha, y: top, h, intro } = wave;
+  if (h < 6) return;
+  const cols = Math.max(12, Math.round(w / 22)), cw = w / cols, rx = cw * 0.38, c = top + h / 2, pad = 3;
+  const scanPos = 0.5 + 0.5 * Math.sin(now / 520); // aller-retour de la bande claire
   for (let i = 0; i < cols; i++) {
     const x = i * cw + cw / 2, u = (i + 0.5) / cols;
-    const k = Math.abs(Math.sin(Math.PI * (u - 0.5) * 1.1 + Math.sin(t / 900) * 0.45));
-    const a = (h / 2 - 12) * (0.12 + 0.88 * Math.min(1, amp * 1.25 + 0.15)) * k;
-    for (const [y0, y1] of [[pad, c - a - 3], [c - a + 3, c + a - 3], [c + a + 3, h - pad]]) {
-      const ry = (y1 - y0) / 2; if (ry < 2) continue;
+    const grow = Math.max(0, Math.min(1, intro * 1.7 - Math.abs(u - 0.5) * 1.4)); // les colonnes naissent du centre
+    if (grow <= 0) continue;
+    const lit = scan * Math.exp(-Math.pow((u - scanPos) * 9, 2));
+    // X-motif : écart central qui suit le niveau
+    const k = Math.abs(Math.sin(Math.PI * (u - 0.5) * 1.1 + Math.sin(now / 900) * 0.45));
+    const aX = (h / 2 - 10) * (0.12 + 0.88 * Math.min(1, amp * 1.25 + 0.15)) * k;
+    // beat : un ovale par colonne, de hauteur douce et vivante
+    const eq = 0.42 + 0.45 * smooth(now / 380 + i * 0.37, i % 7) * (0.6 + 0.4 * amp) + 0.15 * Math.sin(now / 260 + i * 0.6);
+    const aB = (h / 2 - pad) * Math.min(1, eq);
+    const a = Math.min(h / 2 - pad, (aX * (1 - cut) + aB * cut) * (1 + lit * 0.5)) * grow + (1 - grow) * 2;
+    ctx.globalAlpha = alpha * (0.4 + 0.6 * grow);
+    ctx.fillStyle = mix(VIOLET, LIGHT, Math.min(1, lit * 1.4));
+    const segs = [[c - a + 3, c + a - 3, 1]];
+    if (cut < 0.99) segs.push([top + pad, c - a - 3, 1 - cut], [c + a + 3, top + h - pad, 1 - cut]);
+    for (const [y0, y1, o] of segs) {
+      const ry = (y1 - y0) / 2; if (ry < rx * 0.9 || o <= 0.01) continue; // pas de petits ronds : un ovale ou rien
+      ctx.globalAlpha = alpha * o * (0.4 + 0.6 * grow);
       ctx.beginPath(); ctx.ellipse(x, (y0 + y1) / 2, Math.min(rx, ry), ry, 0, 0, Math.PI * 2); ctx.fill();
     }
   }
+  ctx.globalAlpha = 1;
 }
 
-const listeners = { open: new Set(), close: new Set(), choose: new Set() };
+// ---------------------------------------------------------------- état
+const listeners = { open: new Set(), close: new Set(), choose: new Set(), refine: new Set(), reject: new Set() };
 let ui = null, dzRef = null;
-let state = 'repos', since = 0, fedLevel = null, fedAt = 0, timers = [], candidates = [];
+let state = 'repos', since = 0, fedLevel = null, fedAt = 0, timers = [], openedAt = 0;
 
 function setState(name, text) {
   if (!ui) return;
+  const prev = state;
   state = name in STATES ? name : 'ecoute'; since = performance.now();
   document.body.dataset.agent = state;
-  ui.state.textContent = STATES[state];
+  if (prev !== state) swapLabel(STATES[state]);
   if (text != null) say(text);
-  ui.cands.hidden = state !== 'candidats';
-  ui.reveal.hidden = state !== 'trouve';
+  target.cut = state === 'candidats' || state === 'trouve' ? 1 : 0;
+  target.scan = state === 'cherche' ? 1 : 0;
+  target.alpha = state === 'candidats' ? 0.75 : 1;
 }
-function say(text) { if (ui) ui.say.textContent = text; }
+
+// Le petit libellé d'état, à côté de « Deezer » : il glisse vers le haut et le suivant monte.
+function swapLabel(text) {
+  const s = ui.state;
+  if (reduced() || !s.textContent) { s.textContent = text; return; }
+  s.getAnimations().forEach((a) => a.cancel());
+  s.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px)' }], { duration: 120, easing: 'ease-in' })
+    .finished.then(() => { s.textContent = text; s.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' }); }, () => {});
+}
+
+// La phrase : le texte entre par le bas et se pose avec une légère déformation (motion de la marque).
+// Si la nouvelle phrase prolonge l'ancienne (transcription mot à mot), seuls les mots ajoutés entrent.
+let sayText = '', sayAnim = null;
+function say(text) {
+  if (!ui) return;
+  text = String(text ?? '');
+  const p = ui.say, old = sayText;
+  if (text === old) return;
+  sayText = text;
+  if (reduced()) { p.textContent = text; return; }
+  if (old && text.startsWith(old) && p.lastChild) {
+    const add = el('span', 'ag-word', text.slice(old.length));
+    p.append(add);
+    add.animate(ENTER, { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1)' });
+    return;
+  }
+  sayAnim?.cancel();
+  const put = () => {
+    p.replaceChildren(el('span', 'ag-line', text));
+    if (text) p.firstChild.animate(ENTER, { duration: 400, easing: 'cubic-bezier(.2,.9,.3,1)' });
+  };
+  if (!old || !p.firstChild) return put();
+  sayAnim = p.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-.35em)' }], { duration: 150, easing: 'ease-in' });
+  sayAnim.finished.then(put, () => {});
+}
 function clearTimers() { timers.forEach(clearTimeout); timers = []; }
 const later = (ms, fn) => timers.push(setTimeout(fn, ms));
 
 function open() {
-  if (!ui || !ui.panel.hidden) return;
-  clearTimers(); ui.panel.hidden = false; document.body.classList.add('agent-open'); ui.button.setAttribute('aria-expanded', 'true');
-  ui.prevVolume = dzRef.audio.volume; dzRef.audio.volume = Math.min(ui.prevVolume, 0.2);
+  if (!ui || (!ui.panel.hidden && !ui.panel.classList.contains('is-closing'))) return;
+  clearTimers();
+  ui.panel.getAnimations().forEach((a) => a.cancel());
+  ui.panel.classList.remove('is-closing');
+  ui.panel.hidden = false; document.body.classList.add('agent-open'); ui.button.setAttribute('aria-expanded', 'true');
+  wire(); // le geste de l'appui autorise l'analyse du son : le beat de la révélation suivra l'extrait
+  duck(true);
+  openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0;
+  sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
   setState('ecoute', 'Parle ou fredonne, je m’occupe du reste.');
+  // Le rideau se découvre de bas en haut (clip-path) en montant un peu : il ne passe jamais sur le lecteur.
+  if (!reduced()) ui.panel.animate([{ clipPath: 'inset(100% 0 0 0 round 28px 28px 0 0)', transform: 'translateY(60px)' }, { clipPath: 'inset(0 0 0 0 round 28px 28px 0 0)', transform: 'translateY(-4px)', offset: 0.8 }, { clipPath: 'inset(0 0 0 0 round 28px 28px 0 0)', transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.2,.9,.3,1)' });
   if (listeners.open.size) listeners.open.forEach((fn) => fn());
   else demo();
 }
 function close() {
-  if (!ui || ui.panel.hidden) return;
-  clearTimers(); ui.panel.hidden = true; document.body.classList.remove('agent-open'); ui.button.setAttribute('aria-expanded', 'false');
-  if (ui.prevVolume != null) { dzRef.audio.volume = ui.prevVolume; ui.prevVolume = null; }
+  if (!ui || ui.panel.hidden || ui.panel.classList.contains('is-closing')) return;
+  clearTimers();
+  document.body.classList.remove('agent-open'); ui.button.setAttribute('aria-expanded', 'false');
+  duck(false);
+  const done = () => { ui.panel.hidden = true; ui.panel.classList.remove('is-closing'); };
+  if (reduced()) done();
+  else {
+    ui.panel.classList.add('is-closing');
+    ui.panel.animate([{ clipPath: 'inset(0 0 0 0 round 28px 28px 0 0)', transform: 'none' }, { clipPath: 'inset(100% 0 0 0 round 28px 28px 0 0)', transform: 'translateY(40px)' }], { duration: 320, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' })
+      .finished.then(() => { if (ui.panel.classList.contains('is-closing')) { done(); ui.panel.getAnimations().forEach((a) => a.cancel()); } }, () => {});
+  }
   setState('repos', ''); listeners.close.forEach((fn) => fn());
 }
 
-function showCandidates(list) {
-  candidates = list.slice(0, 3);
-  ui.cands.replaceChildren(...candidates.map((t, i) => {
-    const b = el('button', 'ag-cand'); b.type = 'button';
-    const im = el('img'); im.src = cover(t, 250); im.alt = '';
-    const tx = el('span', 'ag-cand__text'); tx.append(el('strong', '', t.title), el('span', '', t.artist?.name || ''));
-    b.append(el('span', 'ag-cand__n', String(i + 1)), im, tx);
-    b.addEventListener('click', () => choose(t));
-    return b;
-  }));
-  setState('candidats', candidates.length > 1 ? 'J’hésite entre trois sons :' : 'Je crois que c’est ça :');
-}
+// La musique baisse pendant que l'agent écoute (dz.duck : morceau complet du SDK ou extrait).
+function duck(on) { if (ui.ducked !== on) { ui.ducked = on; dzRef.duck(on, 0.2); } }
 
-// « Ah oui, c'est ce son » : la pochette en grand au centre, puis elle part se poser sur la carte.
-function choose(track) {
-  if (!track) return;
-  clearTimers(); listeners.choose.forEach((fn) => fn(track));
-  ui.revealImg.src = cover(track, 500); ui.revealTitle.textContent = track.title; ui.revealArtist.textContent = track.artist?.name || '';
-  setState('trouve', 'Ah oui, c’est ce son !');
-  ui.reveal.classList.remove('is-flying'); void ui.reveal.offsetWidth; ui.reveal.classList.add('is-in');
-  if (ui.prevVolume != null) { dzRef.audio.volume = ui.prevVolume; ui.prevVolume = null; }
-  dzRef.play(track);
-  later(2600, () => place(track));
+// Le son trouvé : le rideau descend, la fiche E apparaît et le premier candidat joue (found.js).
+// Appelé à nouveau pendant que la fiche est ouverte (après « Préciser »), il la met à jour sur place.
+function found(tracks) {
+  const list = (Array.isArray(tracks) ? tracks : [tracks]).filter(Boolean);
+  if (!list.length) return Promise.resolve(null);
+  clearTimers();
+  const wasOpen = ui && !ui.panel.hidden && !currentFound();
+  close(); // rend le volume et prévient les lots (la voix arrête d'écouter)
+  const opts = {
+    onChoose: (t) => listeners.choose.forEach((fn) => fn(t)),
+    onRefine: listeners.refine.size ? (t, cands) => Promise.all([...listeners.refine].map((fn) => fn(t, cands))) : null,
+    onReject: (t) => listeners.reject.forEach((fn) => fn(t)),
+  };
+  // Le rideau descend d'abord (320 ms), la fiche monte derrière lui : on ne voit pas les deux mêlés.
+  if (wasOpen && !reduced()) return new Promise((r) => setTimeout(() => r(showFound(list, opts)), 220));
+  return Promise.resolve(showFound(list, opts));
 }
-function place(track) {
-  // La pochette rétrécit et vole vers le centre de la galaxie ; le lot carte la pose en étoile (map.flyTo).
-  window.dispatchEvent(new CustomEvent('dz:agent-found', { detail: { track } }));
-  if (track.artist?.id && location.hash !== '#/galaxie') dzRef.navigate('#/galaxie');
-  ui.reveal.classList.add('is-flying');
-  later(700, async () => {
-    close();
-    const tryFly = async (n) => {
-      if (typeof window.map?.flyTo === 'function') return window.map.flyTo(Number(track.artist.id), { duration: 1600 });
-      if (n > 0) return new Promise((r) => setTimeout(() => r(tryFly(n - 1)), 300));
-      return false;
-    };
-    if (track.artist?.id) await tryFly(20);
-  });
+function choose(trackOrIndex) {
+  const f = currentFound();
+  if (f) return f.choose(trackOrIndex);
+  if (trackOrIndex && typeof trackOrIndex === 'object') return found([trackOrIndex]);
+  return Promise.resolve(null);
 }
 
 // Démo figée : la phrase, le fredonnement, la recherche, trois candidats. Utilisée tant qu'aucun lot n'écoute 'open'.
 async function demo() {
   const home = await dzRef.data.getHome().catch(() => null);
-  const pool = (home?.chart || []).filter((t) => t.preview || t.id).slice(0, 3);
+  const pool = (home?.chart || []).filter((t) => t.preview || t.id).slice(0, 3).map((t, i) => ({ ...t, confidence: [0.93, 0.71, 0.64][i] }));
   const words = 'Deezer, c’est quoi cette musique déjà ?'.split(' ');
-  later(800, () => { setState('parle', ''); words.forEach((w, i) => later(i * 230, () => say(words.slice(0, i + 1).join(' ')))); });
-  later(800 + words.length * 230 + 300, () => setState('fredonne', '♪ mmm-mm, mm-mmm…'));
-  later(800 + words.length * 230 + 3500, () => setState('cherche', 'Je compare ton air au catalogue…'));
-  later(800 + words.length * 230 + 4800, () => (pool.length ? showCandidates(pool) : setState('cherche', 'Aucun titre de démo chargé.')));
+  later(900, () => { setState('parle', ''); words.forEach((w, i) => later(i * 230, () => say(words.slice(0, i + 1).join(' ')))); });
+  const t1 = 900 + words.length * 230 + 500;
+  later(t1, () => setState('fredonne', '♪ mmm-mm, mm-mmm…'));
+  later(t1 + 3200, () => setState('cherche', 'Je compare ton air au catalogue…'));
+  later(t1 + 4800, () => (pool.length ? found(pool) : setState('cherche', 'Aucun titre de démo chargé.')));
 }
 
-function build(dz) {
+function build() {
   const button = el('button', 'ag-button'); button.type = 'button';
   button.setAttribute('aria-label', 'Parle à Deezer'); button.title = 'Parle à Deezer'; button.setAttribute('aria-expanded', 'false');
   const panel = el('section', 'ag-curtain'); panel.hidden = true; panel.setAttribute('aria-live', 'polite'); panel.setAttribute('aria-label', 'Agent Deezer');
+  const canvas = el('canvas', 'ag-wave');
   const head = el('header', 'ag-head');
   const x = el('button', 'ag-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Fermer');
   const stateEl = el('span', 'ag-state');
   head.append(heart('ag-heart--head'), el('span', 'ag-who', 'Deezer'), stateEl, x);
-  const canvas = el('canvas', 'ag-wave');
+  const stage = el('div', 'ag-stage');
+  const waveBox = el('div', 'ag-wavebox');
   const sayEl = el('p', 'ag-say');
-  const cands = el('div', 'ag-cands'); cands.hidden = true;
-  const reveal = el('div', 'ag-reveal'); reveal.hidden = true;
-  const revealImg = el('img'); revealImg.alt = '';
-  const rt = el('div', 'ag-reveal__text'); const revealTitle = el('strong'), revealArtist = el('span'); rt.append(revealTitle, revealArtist);
-  reveal.append(revealImg, rt);
-  panel.append(head, canvas, sayEl, cands, reveal);
+  stage.append(waveBox, sayEl);
+  panel.append(canvas, head, stage);
   document.body.append(button, panel);
-  ui = { button, panel, state: stateEl, say: sayEl, cands, reveal, revealImg, revealTitle, revealArtist, canvas, prevVolume: null };
+  ui = { button, panel, state: stateEl, say: sayEl, canvas, waveBox, ducked: false };
   setIcon(new URLSearchParams(location.search).get('agent-icon') || 'coeur');
 
-  button.addEventListener('click', () => (panel.hidden ? open() : close()));
+  button.addEventListener('click', () => (panel.hidden || panel.classList.contains('is-closing') ? open() : close()));
   x.addEventListener('click', close);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) close(); });
 
-  let amp = 0.08;
-  const frame = (now) => {
+  const loop = (now) => {
     if (!panel.hidden) {
       const live = fedLevel != null && now - fedAt < 400;
-      const target = live ? fedLevel : simLevel(state, now - since);
-      amp += (target - amp) * 0.12;
-      const r = canvas.getBoundingClientRect(), d = devicePixelRatio || 1;
-      if (r.width && (canvas.width !== Math.round(r.width * d) || canvas.height !== Math.round(r.height * d))) { canvas.width = Math.round(r.width * d); canvas.height = Math.round(r.height * d); }
-      const ctx = canvas.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
-      drawWave(ctx, r.width, r.height, now, state === 'candidats' || state === 'trouve' ? 0.1 : amp);
+      const goal = live ? fedLevel : simLevel(state, now - since);
+      wave.amp += (goal - wave.amp) * 0.12;
+      for (const k of ['cut', 'scan', 'alpha']) wave[k] += (target[k] - wave[k]) * 0.08;
+      wave.intro = reduced() ? 1 : Math.min(1, (now - openedAt) / 650);
+      const pr = panel.getBoundingClientRect(), br = waveBox.getBoundingClientRect(), d = devicePixelRatio || 1;
+      const ty = br.top - pr.top, th = br.height;
+      if (!wave.h) { wave.y = ty; wave.h = th; } else { wave.y += (ty - wave.y) * 0.18; wave.h += (th - wave.h) * 0.18; }
+      const cr = canvas.getBoundingClientRect();
+      if (cr.width && (canvas.width !== Math.round(cr.width * d) || canvas.height !== Math.round(cr.height * d))) { canvas.width = Math.round(cr.width * d); canvas.height = Math.round(cr.height * d); }
+      const ctx = canvas.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, cr.width, cr.height);
+      ctx.save(); ctx.translate(br.left - cr.left, 0);
+      drawWave(ctx, br.width, now);
+      ctx.restore();
     }
-    requestAnimationFrame(frame);
+    requestAnimationFrame(loop);
   };
-  requestAnimationFrame(frame);
+  requestAnimationFrame(loop);
 }
 
 function setIcon(name) {
@@ -184,12 +262,16 @@ export const agentApi = Object.freeze({
   say,
   /** Niveau du micro, 0 à 1, à chaque image ; sans lui, l'onde est simulée selon l'état. */
   level: (v) => { fedLevel = Math.max(0, Math.min(1, Number(v) || 0)); fedAt = performance.now(); },
-  /** Un titre : révélation directe. Une liste : trois candidats à choisir (clic, ou dz.agent.choose). */
-  found: (tracks) => (Array.isArray(tracks) ? (tracks.length > 1 ? showCandidates(tracks) : choose(tracks[0])) : choose(tracks)),
-  choose: (trackOrIndex) => choose(typeof trackOrIndex === 'number' ? candidates[trackOrIndex] : trackOrIndex),
-  /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre choisi). Renvoie le désabonnement. */
+  /** Un titre ou une liste de candidats (track.confidence facultatif, 0 à 1) : la fiche « son trouvé » s'ouvre,
+   *  le premier joue, les autres vont dans « Ou peut-être ». Rappelé fiche ouverte : elle se met à jour. */
+  found: (tracks) => found(tracks), // promesse de la fiche ({ update, choose, close, done })
+  /** Joue un autre candidat de la fiche (index ou titre). */
+  choose: (trackOrIndex) => choose(trackOrIndex),
+  /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre joué dans la fiche),
+   *  'refine' (micro « Préciser » : fn(track, candidates), peut renvoyer une promesse ; rappelle found() avec la
+   *  nouvelle liste), 'reject' (« Pas ça »). Renvoie le désabonnement. */
   on: (event, fn) => { listeners[event]?.add(fn); return () => listeners[event]?.delete(fn); },
   icon: (name) => setIcon(name),
 });
 
-export function initAgent(dz) { dzRef = dz; build(dz); }
+export function initAgent(dz) { dzRef = dz; build(); }

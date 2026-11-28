@@ -30,13 +30,21 @@ test('estimatePitch retrouve un la 220 Hz et ignore le silence', () => {
   assert.ok(Math.abs(A.estimatePitch(sine(440, 16000, 1024), 16000) - 440) < 6);
 });
 
-test('le détecteur coupe après 1,2 s de silence, seulement une fois la voix entendue', () => {
-  const d = A.createSilenceDetector({silenceMs: 1200});
-  for (let t = 0; t < 2000; t += 40) assert.equal(d.push(0.002, 40).stop, false); // silence avant la voix : on attend
-  assert.equal(d.push(0.1, 40).voiced, true);
-  let stop = false, waited = 0;
-  while (!stop && waited < 3000) { waited += 40; stop = d.push(0.002, 40).stop; }
-  assert.ok(stop && waited >= 1200 && waited <= 1240, `${waited}`);
+test('le détecteur ne coupe jamais avant 8 s, puis après 1,5 s de silence', () => {
+  const d = A.createSilenceDetector();
+  for (let t = 0; t < 1000; t += 40) assert.equal(d.push(0.002, 40).stop, false); // silence avant la voix : on attend
+  for (let t = 0; t < 1000; t += 40) d.push(0.1, 40);
+  let stop = false, t = 2000;
+  while (!stop && t < 8000) { t += 40; stop = d.push(0.002, 40).stop; } // long silence à 2 s : pas d'arrêt avant 8 s
+  assert.ok(stop && t >= 8000, `${t}`);
+  const e = A.createSilenceDetector();
+  for (let k = 0; k < 10; k++) e.push(0.002, 40); // calibrage du bruit
+  for (let k = 0; k < 250; k++) e.push(0.1, 40); // 10 s de voix
+  let waited = 0; stop = false;
+  while (!stop && waited < 3000) { waited += 40; stop = e.push(0.002, 40).stop; }
+  assert.ok(waited >= 1500 && waited <= 1540, `${waited}`);
+  assert.deepEqual(A.takeProgress(5000), {ratio: 0.625, label: 'encore 3 s…'});
+  assert.equal(A.takeProgress(9000).label, "tu peux t'arrêter");
 });
 
 test('normalizeResponse trie, filtre et déduit found', () => {
@@ -73,10 +81,43 @@ test('foundPhrase annonce le titre et l\'artiste ; preview gardé seulement sur 
   assert.equal(r.candidates[1].preview, undefined);
 });
 
+test('startMs gardé seulement s\'il est positif ; formatPosition', () => {
+  const r = A.normalizeResponse({candidates: [{trackId: 1, title: 'a', confidence: 0.9, startMs: 72400}, {trackId: 2, title: 'b', confidence: 0.5, startMs: -3}]});
+  assert.equal(r.candidates[0].startMs, 72400); assert.equal(r.candidates[1].startMs, undefined);
+  assert.equal(A.formatPosition(72400), '1:12'); assert.equal(A.formatPosition(5000), '0:05');
+});
+
 test('demo-response.json : Menina de Vermelho en tête, trois candidats Deezer', () => {
   const demo = JSON.parse(readFileSync(new URL('../public/hum/demo-response.json', import.meta.url), 'utf8'));
   const r = A.normalizeResponse(demo);
   assert.equal(r.found, true); assert.equal(r.candidates.length, 3);
   assert.deepEqual([r.candidates[0].trackId, r.candidates[0].artistId, r.candidates[0].confidence], ['3045191821', '286253401', 0.93]);
   assert.ok(r.candidates.every((c: any) => c.cover?.startsWith('https://cdn-images.dzcdn.net/')));
+});
+
+test('lecteur complet : saut au passage fredonné sur un faux Player du SDK', async () => {
+  const S: any = await import(new URL('../public/hum/sdk.js', import.meta.url).href);
+  class Id {type: any; id: string; constructor(type: any, id: string) {this.type = type; this.id = id;}}
+  class Ctx {id: string; type: string; constructor(id: string, type: string) {this.id = id; this.type = type;}}
+  const G = {Playable: {withDefault: (id: any, ctx: any, l: any) => ({id, ctx, l})}, PlayableIdentifier: Id, StreamContext: Ctx, PlayableType: {TRACK: {name: 'TRACK'}}, ListenType: {MOD: 'MOD'}};
+  const fake = (method: string | null, duration: number) => {
+    const calls: any[] = [];
+    const p: any = {queueList: {setQueue: (q: any) => calls.push(['queue', q[0].id.id])}, play: async () => calls.push(['play']),
+      subscribeOnPlaybackProgress: (fn: any) => setTimeout(() => fn({position: 0, duration}), 1)};
+    if (method) p[method] = async (v: number) => calls.push([method, v]);
+    return {p, calls};
+  };
+  let f = fake('seek', 215);
+  assert.deepEqual(await S.playFull(f.p, 3045191821, 72000, {G}), {jumped: true});
+  assert.deepEqual(f.calls, [['queue', '3045191821'], ['play'], ['seek', 72]]);
+  f = fake('seekTo', 215000);
+  await S.playFull(f.p, 1, 72000, {G});
+  assert.deepEqual(f.calls.at(-1), ['seekTo', 72000]);
+  f = fake(null, 215);
+  assert.deepEqual(await S.playFull(f.p, 1, 72000, {G}), {jumped: false});
+  f = fake('seek', 60);
+  assert.deepEqual(await S.playFull(f.p, 1, 72000, {G}), {jumped: false}); // passage au-delà de la fin
+  f = fake('seek', 215);
+  assert.deepEqual(await S.playFull(f.p, 1, 0, {G}), {jumped: false});
+  assert.equal(S.pickSeek({setPosition() {}}), 'setPosition');
 });

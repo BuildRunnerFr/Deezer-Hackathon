@@ -9,7 +9,7 @@ import { colors, alpha } from '/brand/kit/tokens.js';
 import { bucketFrames, midiToY } from './audio.js';
 export { bucketFrames, midiToY };
 
-export function createFil({ host = null, maxMs = 10000, reserveRight = 0, bucketMs = 140 } = {}) {
+export function createFil({ host = null, maxMs = 15000, reserveRight = 0, bucketMs = 140 } = {}) {
   host ??= document.querySelector('#map');
   const canvas = document.createElement('canvas');
   canvas.className = 'hum-fil'; canvas.setAttribute('aria-hidden', 'true');
