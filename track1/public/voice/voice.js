@@ -1,0 +1,223 @@
+// La voix dans le navigateur (lot « voix », ticket #15). Coutures exposées sur `window.voice` :
+//
+//   await voice.say(texte, { voice?, onWord? })   la voix lit le texte ; la musique baisse pendant la phrase (player.duck)
+//   await voice.listen({ maxMs?, onLevel? })       écoute le micro jusqu'à voice.stop() → { text, words: [{text, start, stop}] }
+//   voice.stop()                                   termine l'écoute en cours (ou coupe la phrase en cours)
+//   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
+//   await voice.openFiche(artistId, { why? })      lit la fiche à voix haute et émet `fiche:open` / `fiche:close`
+//   await voice.understand(texte, { tastes?, context? })  le modèle de langage choisit l'outil → { intent, say, model }, ou null s'il est indisponible
+//   voice.mount(zone)                              pose la barre de voix (bouton maintenu) et la transcription dans une zone
+//
+// Événements sur `document` : `voice:state` { state: 'idle' | 'listening' | 'thinking' | 'speaking' },
+// `voice:heard` { text, words }, `voice:word` { index, text, source: 'heard' | 'said' }, `fiche:open` { fiche }, `fiche:close`.
+
+const SAMPLE_RATE = 24000; // fréquence attendue par la transcription
+let state = 'idle';
+let recording = null; // { stop() }
+let speaking = null; // { audio, cancel() }
+
+const emit = (name, detail = {}) => document.dispatchEvent(new CustomEvent(name, { detail }));
+function setState(next) { if (state !== next) { state = next; emit('voice:state', { state }); } }
+const duck = (on) => { try { window.player?.duck?.(on); } catch { /* le lecteur n'est pas encore branché */ } };
+
+async function post(path, body, headers) {
+  const response = await fetch(path, { method: 'POST', headers, body, cache: 'no-store' });
+  if (!response.ok) {
+    let code = 'voice_failed';
+    try { code = (await response.json()).error || code; } catch { /* réponse sans JSON */ }
+    throw new Error(code);
+  }
+  return response;
+}
+
+/** Découpe un texte en mots et répartit la durée du son entre eux, au prorata de leur longueur. */
+export function spreadWords(text, duration) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const total = words.reduce((sum, w) => sum + w.length + 1, 0) || 1;
+  let t = 0;
+  return words.map((w) => {
+    const start = t;
+    t += (duration * (w.length + 1)) / total;
+    return { text: w, start, stop: t };
+  });
+}
+
+/** PCM flottant mono → fichier WAV 16 bits. */
+export function encodeWav(samples, sampleRate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const ascii = (offset, s) => { for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i)); };
+  ascii(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); ascii(8, 'WAVE');
+  ascii(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  ascii(36, 'data'); view.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+/** Ce que le micro a enregistré → WAV mono à la fréquence attendue. */
+async function toWav(blob) {
+  const context = new AudioContext();
+  try {
+    const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+    const frames = Math.max(1, Math.ceil(decoded.duration * SAMPLE_RATE));
+    const offline = new OfflineAudioContext(1, frames, SAMPLE_RATE);
+    const source = offline.createBufferSource();
+    source.buffer = decoded; source.connect(offline.destination); source.start();
+    const rendered = await offline.startRendering();
+    return encodeWav(rendered.getChannelData(0), SAMPLE_RATE);
+  } finally { context.close(); }
+}
+
+async function say(text, { voice, onWord } = {}) {
+  stop();
+  const response = await post('/api/voice/say', JSON.stringify({ text, ...(voice ? { voice } : {}) }), { 'Content-Type': 'application/json' });
+  const url = URL.createObjectURL(await response.blob());
+  const audio = new Audio(url);
+  let cancelled = false, frame = 0;
+  setState('speaking'); duck(true);
+  try {
+    await new Promise((resolve, reject) => {
+      speaking = { cancel() { cancelled = true; audio.pause(); resolve(); } };
+      audio.addEventListener('ended', resolve, { once: true });
+      audio.addEventListener('error', () => reject(new Error('voice_playback_failed')), { once: true });
+      audio.addEventListener('loadedmetadata', () => {
+        const words = spreadWords(text, Number.isFinite(audio.duration) ? audio.duration : text.length / 15);
+        let index = -1;
+        const tick = () => {
+          while (index + 1 < words.length && words[index + 1].start <= audio.currentTime) {
+            index++; onWord?.(index, words[index].text); emit('voice:word', { index, text: words[index].text, source: 'said' });
+          }
+          if (!audio.ended && !cancelled) frame = requestAnimationFrame(tick);
+        };
+        tick();
+      }, { once: true });
+      audio.play().catch(reject); // refusé si aucun clic n'a précédé : l'appelant le voit
+    });
+  } finally {
+    cancelAnimationFrame(frame); URL.revokeObjectURL(url); speaking = null;
+    duck(false); setState('idle');
+  }
+  return { cancelled };
+}
+
+async function listen({ maxMs = 12000, onLevel } = {}) {
+  stop();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const recorder = new MediaRecorder(stream);
+  const chunks = [];
+  recorder.addEventListener('dataavailable', (event) => { if (event.data.size) chunks.push(event.data); });
+  // Niveau du micro, pour animer le beat pendant qu'on parle.
+  const context = new AudioContext();
+  const analyser = context.createAnalyser(); analyser.fftSize = 256;
+  context.createMediaStreamSource(stream).connect(analyser);
+  const levels = new Uint8Array(analyser.frequencyBinCount);
+  let frame = 0;
+  const meter = () => { analyser.getByteFrequencyData(levels); onLevel?.(levels.reduce((a, b) => a + b, 0) / (levels.length * 255)); frame = requestAnimationFrame(meter); };
+  if (onLevel) meter();
+
+  setState('listening'); duck(true);
+  const stopped = new Promise((resolve) => recorder.addEventListener('stop', resolve, { once: true }));
+  const timer = setTimeout(() => recorder.state !== 'inactive' && recorder.stop(), maxMs);
+  recording = { stop() { if (recorder.state !== 'inactive') recorder.stop(); } };
+  recorder.start();
+  try {
+    await stopped;
+    setState('thinking');
+    const wav = await toWav(new Blob(chunks, { type: recorder.mimeType }));
+    const heard = await (await post('/api/voice/listen', wav, { 'Content-Type': 'audio/wav' })).json();
+    emit('voice:heard', heard);
+    return heard;
+  } finally {
+    clearTimeout(timer); cancelAnimationFrame(frame); recording = null;
+    stream.getTracks().forEach((track) => track.stop()); context.close();
+    duck(false); setState('idle');
+  }
+}
+
+function stop() { recording?.stop(); speaking?.cancel(); }
+
+async function fiche(artistId) {
+  const response = await fetch(`/api/fiche/${encodeURIComponent(artistId)}`, { cache: 'no-store' });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('fiche_failed');
+  return response.json();
+}
+
+async function openFiche(artistId, { why } = {}) {
+  const found = await fiche(artistId);
+  if (!found) return null;
+  emit('fiche:open', { fiche: found, why: why || null });
+  try { await say(why ? `${found.bio20s} ${why}` : found.bio20s); }
+  finally { emit('fiche:close', { artistId: String(artistId) }); }
+  return found;
+}
+
+/**
+ * Demande au modèle de langage ce que veut dire la phrase. Rend `{ intent, say, model }` (intention au format de l'agent du
+ * lot trajet), ou `null` si le modèle est absent ou ne répond pas : l'appelant garde alors son analyse locale.
+ * tastes = { artists: [noms], genres: [noms] } ; context = { current: { title, artist, artistId } }.
+ */
+async function understand(text, { tastes, context } = {}) {
+  try {
+    const response = await fetch('/api/voice/understand', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, tastes, context }) });
+    return response.ok ? await response.json() : null;
+  } catch { return null; }
+}
+
+const MIC = '<svg width="22" height="28" viewBox="0 0 24 30" aria-hidden="true"><rect x="6" y="1" width="12" height="19" rx="6" fill="#fff"/><path d="M2 14 a10 10 0 0 0 20 0 M12 24 v5" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>';
+const LABELS = { idle: 'Maintiens pour parler', listening: 'Je t’écoute', thinking: 'Je réfléchis…', speaking: 'Je te réponds' };
+
+/** Pose la barre de voix du kit dans `zone` : on maintient le bouton (ou la barre d'espace) pour parler. `onHeard(heard)` reçoit la phrase. */
+function mount(zone, { onHeard } = {}) {
+  const transcript = document.createElement('p');
+  transcript.className = 'dz-transcript'; transcript.setAttribute('aria-live', 'polite');
+  const bar = document.createElement('div');
+  bar.className = 'dz-voice'; bar.dataset.state = 'idle';
+  bar.innerHTML = `<button class="dz-voice__mic" type="button" aria-label="Maintenir pour parler">${MIC}</button><span class="dz-voice__label"></span>`;
+  const button = bar.querySelector('button'), label = bar.querySelector('.dz-voice__label');
+  label.textContent = LABELS.idle;
+  zone.append(transcript, bar);
+
+  const show = (words, now) => {
+    transcript.replaceChildren(...words.flatMap((w, i) => {
+      const span = document.createElement('span');
+      span.textContent = w; if (i === now) span.className = 'is-now'; if (i > now) span.style.opacity = '.35';
+      return i ? [' ', span] : [span];
+    }));
+  };
+  document.addEventListener('voice:state', (event) => { bar.dataset.state = event.detail.state; label.textContent = LABELS[event.detail.state] || ''; });
+
+  let held = false;
+  const press = async () => {
+    if (held || state === 'thinking') return;
+    held = true; transcript.textContent = '';
+    try {
+      const heard = await listen();
+      const words = heard.words.length ? heard.words.map((w) => w.text) : [];
+      // La phrase entendue s'écrit mot par mot, au rythme où elle a été dite (accéléré).
+      for (let i = 0; i < words.length; i++) { show(words, i); emit('voice:word', { index: i, text: words[i], source: 'heard' }); await new Promise((r) => setTimeout(r, 90)); }
+      show(words, words.length);
+      if (!heard.text) label.textContent = 'Je n’ai rien entendu';
+      else await onHeard?.(heard);
+    } catch (error) {
+      label.textContent = error?.name === 'NotAllowedError' ? 'Micro refusé : autorise-le dans le navigateur' : 'La voix est indisponible';
+    } finally { held = false; }
+  };
+  const release = () => { if (held) recording?.stop(); };
+  button.addEventListener('pointerdown', (event) => { event.preventDefault(); button.setPointerCapture?.(event.pointerId); press(); });
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+  // Barre d'espace maintenue, sauf quand on tape dans un champ.
+  const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+  document.addEventListener('keydown', (event) => { if (event.code === 'Space' && !event.repeat && !typing(event.target)) { event.preventDefault(); press(); } });
+  document.addEventListener('keyup', (event) => { if (event.code === 'Space' && !typing(event.target)) release(); });
+
+  return { transcript, bar, showSaid(text) { const words = text.split(/\s+/).filter(Boolean); return (index) => show(words, index); } };
+}
+
+export const voice = { say, listen, stop, fiche, openFiche, understand, mount, get state() { return state; } };
+window.voice = voice;

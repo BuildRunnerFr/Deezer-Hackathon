@@ -1,0 +1,204 @@
+// Les routes du lot « voix » (ticket #15) : parler, écouter, et la fiche « c'est qui ? ».
+// `handleRequest` rend `true` s'il a pris la requête ; src/voice/routes.ts le branche sur le chargeur de lots de src/app.ts.
+//
+//   POST /api/voice/say      {text, voice?}  → audio/wav   (chaque phrase est gardée sur disque : rejouable sans réseau)
+//   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
+//   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
+//   GET  /api/voice/status                   → {configured, brain, voice, voices}
+//   GET  /api/fiche/:artistId                → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
+//   GET  /voice/…                            → fichiers de public/voice/
+import type {IncomingMessage, ServerResponse} from 'node:http';
+import {createHash} from 'node:crypto';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+import type {Gradium} from './gradium.ts';
+import type {Fiche} from '../fiche/fiche.ts';
+import type {Understanding, Tastes, Context} from './brain.ts';
+
+const ORIGIN = 'http://localhost:3000';
+
+/** Voix françaises du catalogue Gradium retenues pour l'application. La première est la voix par défaut. */
+export const VOICES: Record<string, string> = {
+  clemence: 'm8gFF1h4OyN25fRO',
+  baptiste: 'rqqeErpASHVQXHDd',
+  armand: 'F7Iib4MAyHIRed0x',
+  apolline: '6oIkS98REoVZ1dEw',
+};
+export const DEFAULT_VOICE = 'clemence';
+export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes: 16 * 1024};
+
+export type VoiceOptions = {
+  gradium?: Gradium; // absent : pas de clé, seules les phrases déjà en cache se jouent
+  fiches?: {fiche(artistId: string): Promise<Fiche | null>};
+  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>}; // absent : pas de clé de modèle
+  cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
+  root?: string; // racine de track1/
+  log?: (message: string, error?: unknown) => void;
+};
+export type Voice = {handleRequest(req: IncomingMessage, res: ServerResponse): boolean};
+
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
+  "img-src 'self' data: https://*.dzcdn.net", "media-src 'self' blob:", "connect-src 'self'",
+  "frame-ancestors 'none'", "base-uri 'none'",
+].join('; ');
+
+// Fichiers de public/voice/ servis, et rien d'autre.
+const PAGES: Record<string, [string, string]> = {
+  '/voice/': ['public/voice/index.html', 'text/html; charset=utf-8'],
+  '/voice/voice.js': ['public/voice/voice.js', 'text/javascript; charset=utf-8'],
+  '/voice/demo.js': ['public/voice/demo.js', 'text/javascript; charset=utf-8'],
+  '/voice/voice.css': ['public/voice/voice.css', 'text/css; charset=utf-8'],
+};
+
+/** Le texte tel qu'il sert de clé de cache : espaces réduits, pour qu'une même phrase retombe sur le même fichier. */
+export const normalizeText = (text: string) => text.replace(/\s+/g, ' ').trim();
+export const cacheKey = (voiceId: string, text: string) => createHash('sha256').update(voiceId + '\n' + normalizeText(text)).digest('hex').slice(0, 32);
+
+class HttpError extends Error {status: number; constructor(status: number, code: string) {super(code); this.status = status;}}
+
+async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
+  if (Number(req.headers['content-length']) > max) throw new HttpError(413, 'body_too_large');
+  let size = 0; const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > max) throw new HttpError(413, 'body_too_large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+export function createVoice(options: VoiceOptions = {}): Voice {
+  const root = options.root || fileURLToPath(new URL('../../', import.meta.url));
+  const log = options.log || (() => {});
+  const pending = new Map<string, Promise<Buffer>>(); // une même phrase demandée deux fois ne coûte qu'un appel
+
+  async function speech(text: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
+    const key = cacheKey(voiceId, text);
+    const file = options.cacheDir ? join(options.cacheDir, `${key}.wav`) : null;
+    if (file) {
+      try { return {audio: await readFile(file), cached: true}; } catch { /* pas encore dite */ }
+    }
+    if (!options.gradium) throw new HttpError(503, 'voice_not_configured');
+    let job = pending.get(key);
+    if (!job) {
+      job = options.gradium.tts(normalizeText(text), voiceId).finally(() => pending.delete(key));
+      pending.set(key, job);
+    }
+    const audio = await job;
+    if (file) {
+      try { await mkdir(options.cacheDir!, {recursive: true}); await writeFile(file, audio); } catch (error) { log('cache voix non écrit', error); }
+    }
+    return {audio, cached: false};
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse, path: string) {
+    const send = (status: number, data: unknown) => {res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data));};
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', CSP);
+    try {
+      if (req.headers.host !== 'localhost:3000') throw new HttpError(403, 'forbidden');
+      if (req.method === 'GET') {
+        const page = PAGES[path];
+        if (page) {
+          res.setHeader('Content-Type', page[1]);
+          // Le micro n'est permis que pour notre propre origine.
+          res.setHeader('Permissions-Policy', 'microphone=(self)');
+          return res.end(await readFile(join(root, page[0])));
+        }
+        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: DEFAULT_VOICE, voices: Object.keys(VOICES)});
+        const match = /^\/api\/fiche\/(\d{1,12})$/.exec(path);
+        if (match) {
+          if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
+          const fiche = await options.fiches.fiche(match[1]);
+          return fiche ? send(200, fiche) : send(404, {error: 'not_verified'});
+        }
+        return send(404, {error: 'not_found'});
+      }
+      if (req.method !== 'POST') throw new HttpError(405, 'method_not_allowed');
+      // Une autre page web ne doit pas pouvoir dépenser nos crédits de voix.
+      if (req.headers.origin !== ORIGIN) throw new HttpError(403, 'forbidden');
+      const type = String(req.headers['content-type'] || '');
+      if (path === '/api/voice/say') {
+        if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
+        let body: any;
+        try { body = JSON.parse((await readBody(req, LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
+        if (!text || text.length > LIMITS.textLength) throw new HttpError(400, 'invalid_text');
+        const voiceName = body.voice === undefined ? DEFAULT_VOICE : body.voice;
+        const voiceId = typeof voiceName === 'string' && Object.hasOwn(VOICES, voiceName) ? VOICES[voiceName] : '';
+        if (!voiceId) throw new HttpError(400, 'invalid_voice');
+        const {audio, cached} = await speech(text, voiceId);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'audio/wav');
+        res.setHeader('Content-Length', String(audio.length));
+        res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss');
+        return res.end(audio);
+      }
+      if (path === '/api/voice/understand') {
+        if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
+        if (!options.brain) throw new HttpError(503, 'brain_not_configured');
+        let body: any;
+        try { body = JSON.parse((await readBody(req, LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
+        if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
+        const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
+        try { return send(200, await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined})); }
+        catch (error) { log('cerveau : aucun modèle ne répond', error); throw new HttpError(503, 'brain_unavailable'); } // l'appelant garde son analyse locale
+      }
+      if (path === '/api/voice/listen') {
+        if (!type.startsWith('audio/wav')) throw new HttpError(415, 'unsupported_content_type');
+        if (!options.gradium) throw new HttpError(503, 'voice_not_configured');
+        const wav = await readBody(req, LIMITS.audioBytes);
+        if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF' || wav.toString('latin1', 8, 12) !== 'WAVE') throw new HttpError(400, 'invalid_audio');
+        return send(200, await options.gradium.asr(wav, 'fr'));
+      }
+      return send(404, {error: 'not_found'});
+    } catch (error) {
+      // Source de fiches saturée (limite par adresse IP) : à réessayer, ce n'est pas une panne.
+      if (error instanceof Error && error.message === 'upstream_busy') return send(503, {error: 'upstream_busy'});
+      if (!(error instanceof HttpError)) log('voix : requête en échec', error);
+      // On ne renvoie jamais le détail d'une erreur amont (il pourrait contenir la clé ou une URL signée).
+      return send(error instanceof HttpError ? error.status : 502, {error: error instanceof HttpError ? error.message : 'upstream_failed'});
+    }
+  }
+
+  return {
+    handleRequest(req, res) {
+      const path = new URL(req.url || '/', ORIGIN).pathname;
+      if (!(path === '/voice' || path.startsWith('/voice/') || path.startsWith('/api/voice/') || path.startsWith('/api/fiche/'))) return false;
+      if (path === '/voice') { res.statusCode = 308; res.setHeader('Location', '/voice/'); res.end(); return true; }
+      void handle(req, res, path);
+      return true;
+    },
+  };
+}
+
+/** Assemble le lot avec la configuration du poste : clé dans GRADIUM_API_KEY, caches dans data/ (hors git). */
+export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): Promise<Voice> {
+  const {createGradium} = await import('./gradium.ts');
+  const {createFiches} = await import('../fiche/fiche.ts');
+  const data = fileURLToPath(new URL('../../../data/', import.meta.url));
+  const {createBrain} = await import('./brain.ts');
+  const key = (env.GRADIUM_API_KEY || '').trim();
+  const fiches = createFiches({cacheDir: join(data, 'fiches')});
+  const log = (message: string, error?: unknown) => console.error(message, error instanceof Error ? error.message : '');
+  // Clé Gemini dans GEMINI_API_KEY ; GEMINI_MODELS (noms séparés par des virgules) change l'ordre des modèles essayés.
+  const gemini = (env.GEMINI_API_KEY || '').trim();
+  const models = (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean);
+  return createVoice({
+    gradium: key ? createGradium(key) : undefined,
+    fiches,
+    brain: gemini ? createBrain({
+      apiKey: gemini, models, log,
+      ficheById: id => fiches.fiche(id),
+      lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? fiches.fiche(id) : null; },
+    }) : undefined,
+    cacheDir: join(data, 'voix'),
+    log,
+  });
+}
