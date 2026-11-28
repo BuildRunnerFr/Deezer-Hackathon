@@ -32,6 +32,9 @@ async function readCapped(response: Response, max: number): Promise<Buffer> {
 const HEARD_FIXES: [RegExp, string][] = [
   [/\bs[aã][on]\s+pa[ou]l[oa]\b/gi, 'São Paulo'],
   [/\bmenina\s+d[eé]\s+verm[eé]l[hi]?[ao]\b/gi, 'Menina de Vermelho'],
+  // Entendu en vrai (essai d'Ethan, 28 nov.) : « c'est quoi cet article » pour « c'est qui cet artiste ». Dans une appli de musique, on ne parle jamais d'article.
+  [/\bcet(te)? article\b/gi, 'cet artiste'],
+  [/\bc['’ ]?est quoi cet artiste\b/gi, "c'est qui cet artiste"],
 ];
 export const fixHeard = (text: string) => HEARD_FIXES.reduce((t, [pattern, right]) => t.replace(pattern, right), text);
 
