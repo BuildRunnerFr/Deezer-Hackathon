@@ -54,7 +54,9 @@ const mix = (a, b, k) => `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.rou
 function drawWave(ctx, w, now) {
   const { amp, cut, scan, alpha, y: top, h, intro, squeeze, size } = wave;
   if (h < 6) return;
-  const cols = Math.max(12, Math.round(w / 22)), cw = w / cols, rx0 = cw * 0.38, c = top + h / 2, pad = 3;
+  // Dans la carte (boîte basse), le motif en X à trois ovales n'a pas la place : une seule rangée de barres fines, qui suit le niveau.
+  const compact = h < 90;
+  const cols = Math.max(12, Math.round(w / (compact ? 11 : 22))), cw = w / cols, rx0 = cw * 0.38, c = top + h / 2, pad = 3;
   // squeeze (0 à 1) : les colonnes se resserrent vers le centre et s'égalisent en un carré plein de côté `size`.
   const e = squeeze * squeeze * (3 - 2 * squeeze), rxS = (size / cols) * 0.62, rx = rx0 + (rxS - rx0) * e;
   const scanPos = 0.5 + 0.5 * Math.sin(now / 520); // aller-retour de la bande claire
@@ -69,12 +71,14 @@ function drawWave(ctx, w, now) {
     // beat : un ovale par colonne, de hauteur douce et vivante
     const eq = 0.42 + 0.45 * smooth(now / 380 + i * 0.37, i % 7) * (0.6 + 0.4 * amp) + 0.15 * Math.sin(now / 260 + i * 0.6);
     const aB = (h / 2 - pad) * Math.min(1, eq);
-    const a0 = Math.min(h / 2 - pad, (aX * (1 - cut) + aB * cut) * (1 + lit * 0.5)) * grow + (1 - grow) * 2;
+    const aC = Math.max(rx, aB * (0.3 + 0.7 * Math.min(1, amp * 1.25 + 0.15))); // barre de la carte : jamais plus courte qu'un rond
+    const a0 = Math.min(h / 2 - pad, (compact ? aC : aX * (1 - cut) + aB * cut) * (1 + lit * 0.5)) * grow + (1 - grow) * 2;
     const a = a0 + (size / 2 + 3 - a0) * e;
     ctx.globalAlpha = alpha * (0.4 + 0.6 * grow);
     ctx.fillStyle = mix(VIOLET, LIGHT, Math.min(1, lit * 1.4 * (1 - e) + e * 0.35));
-    const segs = [[c - a + 3, c + a - 3, 1]];
-    if (cut < 0.99) segs.push([top + pad, c - a - 3, 1 - cut], [c + a + 3, top + h - pad, 1 - cut]);
+    const gap = compact ? 3 * e : 3;
+    const segs = [[c - a + gap, c + a - gap, 1]];
+    if (!compact && cut < 0.99) segs.push([top + pad, c - a - 3, 1 - cut], [c + a + 3, top + h - pad, 1 - cut]);
     for (const [y0, y1, o] of segs) {
       const ry = (y1 - y0) / 2; if (ry < rx * 0.9 || o <= 0.01) continue; // pas de petits ronds : un ovale ou rien
       ctx.globalAlpha = alpha * o * (0.4 + 0.6 * grow);
@@ -158,7 +162,7 @@ function open() {
   sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
   setState('ecoute', 'Parle ou fredonne, je m’occupe du reste.');
   // Le rideau se découvre de bas en haut (clip-path) en montant un peu : il ne passe jamais sur le lecteur.
-  if (!reduced()) ui.panel.animate([{ clipPath: 'inset(100% 0 0 0 round 28px 28px 0 0)', transform: 'translateY(60px)' }, { clipPath: 'inset(0 0 0 0 round 28px 28px 0 0)', transform: 'translateY(-4px)', offset: 0.8 }, { clipPath: 'inset(0 0 0 0 round 28px 28px 0 0)', transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.2,.9,.3,1)' });
+  if (!reduced()) ui.panel.animate([{ opacity: 0, transform: 'scale(.35)' }, { opacity: 1, transform: 'scale(1.02)', offset: 0.75 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1)' }); // la carte s'ouvre depuis le cœur (transform-origin : coin bas droit)
   if (listeners.open.size) listeners.open.forEach((fn) => fn());
   else demo();
 }
@@ -171,7 +175,7 @@ function close() {
   if (reduced()) done();
   else {
     ui.panel.classList.add('is-closing');
-    ui.panel.animate([{ clipPath: 'inset(0 0 0 0 round 28px 28px 0 0)', transform: 'none' }, { clipPath: 'inset(100% 0 0 0 round 28px 28px 0 0)', transform: 'translateY(40px)' }], { duration: 320, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' })
+    ui.panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.35)' }], { duration: 240, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' })
       .finished.then(() => { if (ui.panel.classList.contains('is-closing')) { done(); ui.panel.getAnimations().forEach((a) => a.cancel()); } }, () => {});
   }
   setState('repos', ''); listeners.close.forEach((fn) => fn());
