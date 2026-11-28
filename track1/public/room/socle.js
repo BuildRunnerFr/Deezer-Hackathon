@@ -1,25 +1,34 @@
-// La soirée dans la réplique Deezer (#/soiree) : tout se fait en direct. Le présentateur tape le son de chaque pote,
-// ou un mot (« cuivres »), la playlist se recompose et remplit la vraie file d'attente du socle.
-// La galaxie occupe la page ; en bas, une barre (le tour, la recherche) et la rangée des pochettes dans l'ordre d'écoute.
-// Contrat du socle : track1/public/socle/README.md. Le mix : /room/mix-client.js.
-import {createMap} from '/map/map.js';
+// La soirée dans la réplique Deezer (#/soiree) : la maquette 6 « L'alchimie » (kickoff/maquettes/remotion, Demo6.tsx),
+// reprise à l'identique et jouée en vrai, en groupe. Chaque pote, à son tour, cherche un son (il arrive sur l'étagère
+// avec sa pastille) et glisse sa pochette dans le creuset ; la case « − moins » retire un son ; un mot fait pencher.
+// Le mélange (POST /room/api/alchemy) remplit la vraie file du socle.
+//
+// La scène est dessinée sur la toile de la vidéo (1920 × 980 sous sa barre du haut, mêmes positions et tailles que
+// Demo6), puis mise à l'échelle dans la zone de page du socle.
 import {colors, genreColors} from '/room/brand/kit/tokens.js';
-import {mountBeat, levelsFake} from '/room/brand/kit/beat.js';
-import {createMixClient, loadWords, FALLBACK_WORDS} from '/room/mix-client.js';
+import {levelsFake} from '/room/brand/kit/beat.js';
+import {loadWords, FALLBACK_WORDS} from '/room/mix-client.js';
 
-const STORE_KEY = 'deezer-soiree-socle-v1';
+const STORE_KEY = 'deezer-soiree-alchimie-v2';
+const W = 1920, H = 980; // la toile de Demo6, sans sa barre du haut (100 px)
+const CX = 560, CY = 478; // le centre du creuset (Demo6 : 560, 578)
+const MS = [220, 852]; // la case « − moins » (Demo6 : 220, 952)
+const SHELF_SLOTS = 7;
+const MAX_SEEDS = 8;
 const MAX_FRIENDS = 12;
-const MAX_ITEMS = 5; // sons et mots par pote
-const MAX_NAME = 24;
+const SIZE = 6;
+const RED = '#FF3D3D';
+const DEMO_TRACKS = [3045191821, 70734536, 1824910267]; // MC Menor JP, Stan Getz, Central Cee
 const FRIEND_COLORS = [
-  colors.orange, colors.teal, colors.acid, genreColors.Pop, genreColors.Dance, genreColors.Afro,
-  genreColors.Rock, colors.purple300, genreColors.Latino, genreColors.Jazz, genreColors.Reggae, genreColors.Alternative,
+  colors.orange, colors.teal, genreColors.Pop, genreColors.Dance, genreColors.Afro, genreColors.Rock,
+  colors.acid, genreColors.Latino, genreColors.Jazz, genreColors.Reggae, genreColors.Alternative, colors.purple300,
 ];
 const DEFAULT_FRIENDS = [
   {id: 'moi', name: 'Moi', color: FRIEND_COLORS[0]},
   {id: 'bia', name: 'Bia', color: FRIEND_COLORS[1]},
   {id: 'caio', name: 'Caio', color: FRIEND_COLORS[2]},
 ];
+const SVG = 'http://www.w3.org/2000/svg';
 
 /** Petit constructeur d'éléments : jamais de HTML injecté, jamais d'attribut style (CSP). */
 function h(tag, props = {}, ...children) {
@@ -35,25 +44,41 @@ function h(tag, props = {}, ...children) {
   for (const child of children.flat()) if (child != null && child !== false) el.append(child);
   return el;
 }
+function s(tag, attrs = {}) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+const place = (el, x, y) => { el.style.setProperty('left', `${x}px`); el.style.setProperty('top', `${y}px`); return el; };
 
 const emptyState = () => ({
   friends: DEFAULT_FRIENDS.map((f) => ({...f})), turn: 'moi',
-  seeds: [], words: [], removed: [], // seeds : {track, memberId, addedAt} ; words : {word, label, memberId, addedAt}
-  playlist: [], summary: '', route: [], source: '', tuning: null,
+  shelf: [], // {track, memberId (null = suggestion), taken}
+  seeds: [], minus: [], words: [], // seeds/minus : {track, memberId} ; words : {word, label, memberId}
+  result: null, // AlchemyResponse
 });
 function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
-      const s = {...emptyState(), ...saved};
-      for (const k of ['words', 'removed', 'playlist', 'route']) if (!Array.isArray(s[k])) s[k] = [];
-      return s;
+      const st = {...emptyState(), ...saved};
+      for (const k of ['shelf', 'minus', 'words']) if (!Array.isArray(st[k])) st[k] = [];
+      return st;
     }
   } catch { /* stockage indisponible ou abîmé : on repart à zéro */ }
   return emptyState();
 }
 
-/** Un titre de la salle (pochette en URL) dans la forme du socle (album.md5). */
+const coverOf = (md5) => (md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : '');
+/** Un titre de l'API publique ou de l'accueil du socle, dans la forme de la salle. */
+function fromApi(t) {
+  if (!t?.id || !t.artist) return null;
+  return {
+    id: t.id, title: t.title_short || t.title, artist: {id: t.artist.id, name: t.artist.name}, preview: t.preview || '',
+    album: {id: t.album?.id, title: t.album?.title || '', cover: t.album?.cover_big || t.album?.cover || coverOf(t.album?.md5)}, duration: t.duration,
+  };
+}
+/** Un titre de la salle dans la forme du socle (album.md5). */
 function toDz(track) {
   const md5 = /\/cover\/([0-9a-f]{32})\//.exec(track.album?.cover || '')?.[1] || '';
   return {
@@ -61,6 +86,7 @@ function toDz(track) {
     album: {id: track.album?.id, title: track.album?.title || '', md5, cover: track.album?.cover || ''}, duration: track.duration,
   };
 }
+const fmtDur = (sec) => (Number.isFinite(sec) && sec > 0 ? `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}` : '');
 
 /** Le jeton Deezer de l'équipe passe au serveur, qui appelle trackMix lui-même ; la page n'en garde rien. */
 async function shareTeamToken() {
@@ -73,203 +99,182 @@ async function shareTeamToken() {
       method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({access_token: (await tokenResponse.json()).access_token}),
     });
-    if (handed.ok) return 'server';
-    // Le serveur ne sait pas encore le prendre : le navigateur demande trackMix avec sa session.
-    const {ensureSession} = await import('/room/player.js');
-    await ensureSession();
-    return 'browser';
+    return handed.ok ? 'server' : 'anonymous';
   } catch { return 'anonymous'; }
 }
+const warm = (trackId) => fetch('/room/api/alchemy/warm', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trackId})}).catch(() => {});
 
 export function mount(root, dz) {
-  const img = (url) => (url ? dz.data.img(url) : ''); // images par le relais du socle (CSP : localhost seulement)
+  const img = (url) => (url ? dz.data.img(url) : '');
   let state = loadState();
   const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* navigation privée */ } };
   const cleanups = [];
   let destroyed = false;
 
-  // ---- Styles du lot : un <link> posé au montage, retiré au démontage ----
-  const link = h('link', {rel: 'stylesheet', href: '/room/socle.css'});
-  link.dataset.roomSocle = '';
-  document.head.append(link);
-  cleanups.push(() => link.remove());
+  for (const href of ['/room/brand/kit/fonts.css', '/room/socle.css']) {
+    const link = h('link', {rel: 'stylesheet', href});
+    document.head.append(link);
+    cleanups.push(() => link.remove());
+  }
 
-  // ---- La page ----
-  const mapBox = h('div', {class: 'sx-map'});
-  const line = h('p', {class: 'sx-line', role: 'status'});
-  const lineBeat = h('span', {class: 'sx-line__beat'});
-  const lineText = h('span', {class: 'sx-line__text'});
-  line.append(lineBeat, lineText);
-  const beat = mountBeat(lineBeat, {bars: 4});
-  beat.stop();
-  const friendsBox = h('div', {class: 'sx-friends'});
-  const input = h('input', {class: 'sx-input', type: 'text', maxLength: 80, autocomplete: 'off', spellcheck: false, 'aria-label': 'Ajoute un son ou un mot'});
-  const pop = h('div', {class: 'sx-pop', hidden: true});
-  const bar = h('div', {class: 'sx-bar'}, friendsBox, h('div', {class: 'sx-field'}, searchIcon(), input), pop);
-  const row = h('div', {class: 'sx-row', 'aria-label': 'La playlist de la soirée, dans l’ordre d’écoute'});
-  const reset = h('button', {type: 'button', class: 'sx-reset'}, 'Nouvelle soirée');
-  const page = h('div', {class: 'sx-page'}, mapBox, reset, h('div', {class: 'sx-dock'}, line, bar, row));
+  // ---- La toile ----
+  const stage = h('div', {class: 'al-stage'});
+  const page = h('div', {class: 'sx-page al-page'}, stage);
   root.replaceChildren(page);
 
-  // La galaxie remplit toute la zone de page, entre la barre du haut et le lecteur.
+  // Étagère « Récemment écoutés » et son en-tête discret : le tour, la recherche.
+  const shelfLabel = place(h('div', {class: 'al-shelf-label'}, 'Récemment écoutés'), 90, 28);
+  const friendsBox = h('div', {class: 'al-friends'});
+  const input = h('input', {class: 'al-search', type: 'text', maxLength: 80, autocomplete: 'off', spellcheck: false, 'aria-label': 'Cherche un son'});
+  const menu = h('div', {class: 'al-menu', hidden: true});
+  const head = place(h('div', {class: 'al-head'}, friendsBox, input, menu), 380, 20);
+  const shelf = h('div', {class: 'al-shelf'});
+
+  // Le creuset (SVG : cercle en pointillés, anneau de barres, flèche du « moins »)
+  const svg = s('svg', {class: 'al-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true'});
+  const dashed = s('circle', {cx: CX, cy: CY, r: 250, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 2, 'stroke-dasharray': '4 10'});
+  const barsG = s('g');
+  const BARS = 48;
+  const barEls = Array.from({length: BARS}, (_, k) => {
+    const l = s('line', {stroke: k % 2 ? colors.purple : colors.purple300, 'stroke-width': 7, 'stroke-linecap': 'round', opacity: 0.9});
+    barsG.append(l);
+    return l;
+  });
+  const plusSign = s('text', {x: CX, y: CY + 6, 'text-anchor': 'middle', class: 'al-plus'});
+  plusSign.textContent = '+';
+  const arrow = s('path', {d: `M${MS[0] + 70} ${MS[1] - 40} Q ${CX - 260} ${CY + 210} ${CX - 150} ${CY + 130}`, stroke: RED, 'stroke-width': 3, 'stroke-dasharray': '6 8', fill: 'none', opacity: 0.8});
+  svg.append(dashed, barsG, plusSign, arrow);
+
+  const slots = [CX - 140, CX + 140].map((x) => place(h('div', {class: 'al-slot'}), x - 95, CY - 95));
+  const slotCover = h('img', {class: 'al-slot-cover', alt: '', draggable: false, hidden: true});
+  place(slotCover, CX - 140 - 90, CY - 90);
+  const disc = place(h('div', {class: 'al-disc'}), CX - 180, CY - 180);
+  const crucibleZone = place(h('div', {class: 'al-zone'}), CX - 250, CY - 250);
+  const wordTags = h('div', {class: 'al-wordtags'});
+  const recipe = place(h('div', {class: 'al-recipe'}), CX - 400, CY + 262);
+  const minusBox = place(h('div', {class: 'al-minus'}, h('span', {class: 'al-minus__label'}, '− moins')), MS[0] - 70, MS[1] - 70);
+  const minusItem = h('div', {class: 'al-minus-item', hidden: true});
+  place(minusItem, MS[0] - 66, MS[1] - 66);
+  const wordInput = h('input', {class: 'al-word__input', type: 'text', maxLength: 40, autocomplete: 'off', spellcheck: false, 'aria-label': 'Ajoute un mot'});
+  const wordField = place(h('label', {class: 'al-word'}, h('span', {class: 'al-word__plus'}, '+'), wordInput), 330, MS[1] - 36);
+  const wordMsg = place(h('p', {class: 'al-word__msg', role: 'status'}), 356, MS[1] + 42);
+
+  // Le panneau « Ton mélange » (Playlist.tsx)
+  const panelSub = h('div', {class: 'al-panel__sub'});
+  const panelTitle = h('div', {class: 'al-panel__title'});
+  const rowsBox = h('div', {class: 'al-rows'});
+  const summary = h('p', {class: 'al-summary'});
+  const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
+  const panel = h('aside', {class: 'al-panel'}, reset, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), summary);
+
+  stage.append(svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, panel, head);
+
+  // La toile garde les proportions de la vidéo : un seul facteur d'échelle, calculé sur la zone de page
+  // (entre la barre du haut et le lecteur du socle), collée en haut, centrée en largeur. Rien ne défile.
   function fit() {
     const parent = page.offsetParent;
     if (!parent) return;
-    const top = root.parentElement.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop;
-    page.style.setProperty('--sx-top', `${Math.max(0, top)}px`);
+    const top = Math.max(0, root.parentElement.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop);
+    page.style.setProperty('--sx-top', `${top}px`);
+    const w = parent.clientWidth, hgt = parent.clientHeight - top;
+    if (w <= 0 || hgt <= 0) return;
+    const k = Math.min(w / W, hgt / H);
+    stage.style.setProperty('transform', `translate(${((w - W * k) / 2).toFixed(1)}px, 0px) scale(${k.toFixed(4)})`);
   }
   fit();
+  requestAnimationFrame(fit);
   window.addEventListener('resize', fit);
-  cleanups.push(() => window.removeEventListener('resize', fit));
+  const observer = new ResizeObserver(() => fit());
+  observer.observe(document.documentElement);
+  if (page.offsetParent) observer.observe(page.offsetParent);
+  cleanups.push(() => { window.removeEventListener('resize', fit); observer.disconnect(); });
 
-  // ---- La carte ----
-  const map = createMap(mapBox, {dataUrl: '/map/data/map.json'});
-  const previousMap = window.map;
-  window.map = map;
-  cleanups.push(() => { try { map.destroy(); } catch { /* déjà détruite */ } if (window.map === map) window.map = previousMap; });
-  const onMap = (artistId) => { try { return Boolean(map.artist(artistId)); } catch { return false; } };
-  const flyIfThere = (artistId) => { if (onMap(artistId)) map.flyTo(artistId).catch(() => {}); };
-  // La carte joue ses extraits au survol : elle baisse le lecteur du socle pendant ce temps, et un clic passe par lui.
-  const hadPlayer = Object.prototype.hasOwnProperty.call(window, 'player');
-  const previousPlayer = hadPlayer ? window.player : undefined;
-  window.player = {
-    duck: (on) => { dz.audio.volume = on ? 0.2 : 1; },
-    play: async (trackId) => { const t = await dz.data.api(`track/${trackId}`); if (t?.id) { dz.playNext([t]); dz.next(); } },
-  };
-  cleanups.push(() => { if (hadPlayer) window.player = previousPlayer; else delete window.player; dz.audio.volume = 1; });
-
-  function feedMap(animate) {
-    for (const f of state.friends) {
-      try { map.setMine(state.seeds.filter((s) => s.memberId === f.id).map((s) => s.track.artist.id), f.color); } catch { /* carte pas prête */ }
+  // ---- L'animation : pointillés qui tournent, disque qui tourne doucement, barres qui battent pendant la lecture ----
+  // Le lecteur du socle ne donne pas ses échantillons : rythme régulier du kit (levelsFake), comme le conseille beat.js.
+  const fake = levelsFake(118);
+  let raf = 0;
+  let rot = 0;
+  let last = performance.now();
+  function frame(t) {
+    rot += ((t - last) / 1000) * 18; // Demo6 : 0,6° par image à 30 images/s
+    last = t;
+    dashed.setAttribute('transform', `rotate(${rot.toFixed(2)} ${CX} ${CY})`);
+    const fused = state.seeds.length >= 2;
+    const playing = fused && dz.isPlaying();
+    const bins = playing ? fake(t, 6) : [0, 0, 0, 0, 0, 0];
+    const amp = playing ? bins.reduce((a, b) => a + b, 0) / 6 : 0;
+    for (let k = 0; k < BARS; k += 1) {
+      const ang = (k / BARS) * Math.PI * 2 + rot * 0.01;
+      const v = (bins[k % 6] ?? 0) * 0.85;
+      const r0 = 196, r1 = r0 + 10 + 46 * v;
+      barEls[k].setAttribute('x1', (CX + Math.cos(ang) * r0).toFixed(1)); barEls[k].setAttribute('y1', (CY + Math.sin(ang) * r0).toFixed(1));
+      barEls[k].setAttribute('x2', (CX + Math.cos(ang) * r1).toFixed(1)); barEls[k].setAttribute('y2', (CY + Math.sin(ang) * r1).toFixed(1));
     }
-    const route = (state.route || []).filter(onMap);
-    map.showRoute(route, {animate, fit: animate}).catch(() => {});
+    disc.style.setProperty('transform', `scale(${(1 + 0.04 * amp).toFixed(3)}) rotate(${(rot * 0.3).toFixed(2)}deg)`);
+    disc.style.setProperty('box-shadow', `0 0 ${(60 + 40 * amp).toFixed(0)}px rgba(162,56,255,0.55)`);
+    arrow.setAttribute('stroke-dashoffset', String(-(t / 33) % 1000));
+    for (const eq of rowsBox.querySelectorAll('.al-eq i')) eq.style.setProperty('--h', String(Math.min(1, 0.22 + (bins[[...eq.parentNode.children].indexOf(eq)] ?? 0) * 1.2)));
+    raf = requestAnimationFrame(frame);
   }
-
-  // ---- La ligne : synthèse, raison du titre en cours ou état du mix, une seule à la fois ----
-  function setLine(text, kind = 'info') {
-    lineText.textContent = text || '';
-    line.dataset.kind = kind;
-    line.hidden = !text;
-    if (kind === 'mixing') beat.follow(levelsFake(140)); else beat.stop();
-  }
+  raf = requestAnimationFrame(frame);
+  cleanups.push(() => cancelAnimationFrame(raf));
 
   // ---- Le tour et les potes ----
   const friendById = (id) => state.friends.find((f) => f.id === id);
-  const itemsOf = (id) => state.seeds.filter((s) => s.memberId === id).length + state.words.filter((w) => w.memberId === id).length;
   const turnFriend = () => friendById(state.turn) || state.friends[0];
-  let naming = false; // le champ sert à taper le prénom d'un nouveau pote
-
+  let naming = false;
   function passTurn() {
     const i = state.friends.findIndex((f) => f.id === turnFriend().id);
     state.turn = state.friends[(i + 1) % state.friends.length].id;
   }
-
   function renderFriends() {
     const current = turnFriend();
     friendsBox.replaceChildren(
-      ...state.friends.map((f) => {
-        const on = f.id === current.id && !naming;
-        return h('button', {
-          type: 'button', class: `sx-friend${on ? ' is-turn' : ''}`, vars: {'--friend': f.color},
-          'aria-label': on ? `C’est le tour de ${f.name}` : `Donner le tour à ${f.name}`, title: f.name,
-          onclick: () => { naming = false; state.turn = f.id; save(); renderFriends(); input.focus(); },
-        }, h('span', {class: 'sx-friend__dot'}, f.name.charAt(0).toUpperCase()), on ? h('span', {class: 'sx-friend__name'}, f.name) : null);
-      }),
-      state.friends.length < MAX_FRIENDS
-        ? h('button', {type: 'button', class: `sx-add${naming ? ' is-on' : ''}`, 'aria-label': 'Ajouter un pote', title: 'Ajouter un pote', onclick: startNaming}, '+')
-        : null,
+      ...state.friends.map((f) => h('button', {
+        type: 'button', class: `al-friend${f.id === current.id && !naming ? ' is-turn' : ''}`, vars: {'--friend': f.color}, title: f.name,
+        'aria-label': `Donner le tour à ${f.name}`, onclick: () => { naming = false; state.turn = f.id; save(); renderFriends(); input.focus(); },
+      }, f.name.charAt(0).toUpperCase())),
+      state.friends.length < MAX_FRIENDS ? h('button', {type: 'button', class: 'al-friend al-friend--add', title: 'Ajouter un pote', 'aria-label': 'Ajouter un pote', onclick: () => { naming = true; input.value = ''; renderFriends(); input.focus(); }}, '+') : null,
     );
-    input.placeholder = naming ? 'Le prénom du nouveau pote' : `${current.name}, ajoute un son ou un mot`;
-    bar.style.setProperty('--friend', naming ? colors.white : current.color);
-  }
-
-  function startNaming() {
-    naming = true;
-    input.value = '';
-    closePop();
-    renderFriends();
-    input.focus();
+    input.placeholder = naming ? 'Prénom du nouveau pote, puis Entrée' : `Au tour de ${current.name} · cherche un son`;
+    head.style.setProperty('--friend', current.color);
   }
   function addFriend(raw) {
-    const name = String(raw || '').trim().replace(/\s+/g, ' ');
-    if (!name) return showPopMessage('Écris un prénom.');
-    if ([...name].length > MAX_NAME) return showPopMessage(`${MAX_NAME} caractères au plus.`);
+    const name = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 24);
+    if (!name) return;
     const existing = state.friends.find((f) => f.name.toLocaleLowerCase('fr') === name.toLocaleLowerCase('fr'));
-    if (existing) { state.turn = existing.id; }
-    else {
-      if (state.friends.length >= MAX_FRIENDS) return showPopMessage('La soirée est pleine.');
+    if (existing) state.turn = existing.id;
+    else if (state.friends.length < MAX_FRIENDS) {
       const used = new Set(state.friends.map((f) => f.color));
-      const color = FRIEND_COLORS.find((c) => !used.has(c)) || FRIEND_COLORS[state.friends.length % FRIEND_COLORS.length];
-      const friend = {id: `p-${Date.now().toString(36)}`, name, color};
+      const friend = {id: `p-${Date.now().toString(36)}`, name, color: FRIEND_COLORS.find((c) => !used.has(c)) || colors.purple300};
       state.friends.push(friend);
       state.turn = friend.id;
     }
     naming = false;
     input.value = '';
-    closePop();
     save();
     renderFriends();
   }
 
-  // ---- La recherche et les mots ----
-  let words = FALLBACK_WORDS;
-  loadWords().then((list) => { words = list; });
+  // ---- La recherche : un menu léger sous l'en-tête ; choisir un résultat le pose sur l'étagère ----
   let results = [];
-  let active = -1; // l'entrée choisie au clavier : un résultat, ou la dernière ligne « Utiliser comme mot »
-  let popMessage = '';
+  let menuMessage = '';
   let searchTimer = 0;
   let searchVersion = 0;
   let searchController = null;
-
-  function closePop() { pop.hidden = true; results = []; active = -1; popMessage = ''; }
-  function showPopMessage(text) { popMessage = text; renderPop(true); }
-
-  function renderPop(force = false) {
+  function renderMenu() {
     const q = input.value.trim();
-    if (naming) {
-      pop.hidden = !popMessage;
-      pop.replaceChildren(...(popMessage ? [h('p', {class: 'sx-pop__msg'}, popMessage)] : []));
-      return;
-    }
-    if (!force && document.activeElement !== input) { pop.hidden = true; return; }
-    const friend = turnFriend();
-    const full = itemsOf(friend.id) >= MAX_ITEMS;
-    const items = [];
-    results.slice(0, 6).forEach((t, i) => {
-      const there = state.seeds.some((s) => s.track.id === t.id);
-      items.push(h('button', {
-        type: 'button', class: `sx-result${i === active ? ' is-active' : ''}`, disabled: there || full,
-        onpointerdown: (e) => e.preventDefault(), onclick: () => addSeed(t),
-      },
-      h('img', {class: 'sx-result__cover', src: img(t.album?.cover), alt: ''}),
-      h('span', {class: 'sx-result__text'}, h('span', {class: 'sx-result__title'}, t.title), h('span', {class: 'sx-result__artist'}, t.artist?.name || '')),
-      h('span', {class: 'sx-result__add'}, there ? 'déjà là' : 'Ajouter')));
-    });
-    if (q) {
-      items.push(h('button', {
-        type: 'button', class: `sx-result sx-result--word${active === results.slice(0, 6).length ? ' is-active' : ''}`, disabled: full,
-        onpointerdown: (e) => e.preventDefault(), onclick: () => addFreeWord(q),
-      }, h('span', {class: 'sx-word-glyph', 'aria-hidden': 'true'}, 'Aa'), h('span', {class: 'sx-result__text'}, h('span', {class: 'sx-result__title'}, `Utiliser comme mot : « ${q} »`))));
-    }
-    const chips = h('div', {class: 'sx-chips'}, h('span', {class: 'sx-chips__label'}, 'Un mot'),
-      words.map((w) => h('button', {
-        type: 'button', class: 'sx-chip', disabled: full || state.words.some((x) => x.memberId === friend.id && x.word === w.id),
-        onpointerdown: (e) => e.preventDefault(), onclick: () => addWord(w),
-      }, w.label)));
-    pop.replaceChildren(...[
-      ...items,
-      popMessage ? h('p', {class: 'sx-pop__msg'}, popMessage) : null,
-      full ? h('p', {class: 'sx-pop__msg'}, `${friend.name} a déjà ${MAX_ITEMS} ajouts : passe à un autre pote.`) : null,
-      chips,
-    ].filter(Boolean));
-    pop.hidden = false;
+    if (naming || !q || document.activeElement !== input) { menu.hidden = true; return; }
+    menu.hidden = false;
+    menu.replaceChildren(...(results.length ? results.slice(0, 6).map((t) => h('button', {
+      type: 'button', class: 'al-menu__row', onpointerdown: (e) => e.preventDefault(), onclick: () => toShelf(t),
+    }, h('img', {src: img(t.album?.cover), alt: ''}), h('span', {class: 'al-menu__text'}, h('b', {}, t.title), h('span', {}, t.artist?.name || ''))))
+      : [h('p', {class: 'al-menu__msg'}, menuMessage || 'Je cherche…')]));
   }
-
   async function search(q) {
     const version = ++searchVersion;
     searchController?.abort();
-    if (!q) { results = []; renderPop(); return; }
+    if (!q) { results = []; renderMenu(); return; }
     const controller = new AbortController();
     searchController = controller;
     try {
@@ -277,153 +282,345 @@ export function mount(root, dz) {
       const data = await response.json().catch(() => ({}));
       if (version !== searchVersion || destroyed) return;
       results = response.ok && Array.isArray(data.tracks) ? data.tracks : [];
-      popMessage = response.ok ? (results.length ? '' : 'Aucun titre : Entrée pour l’utiliser comme mot.') : (data.error || 'La recherche n’a pas abouti.');
-      active = -1;
+      menuMessage = response.ok ? (results.length ? '' : `Aucun titre pour « ${q} ».`) : (data.error || 'La recherche n’a pas abouti.');
     } catch (error) {
       if (error?.name === 'AbortError' || version !== searchVersion) return;
       results = [];
-      popMessage = 'La recherche n’a pas abouti.';
+      menuMessage = 'La recherche n’a pas abouti.';
     }
-    renderPop();
+    renderMenu();
   }
-
   input.addEventListener('input', () => {
-    popMessage = '';
-    if (naming) { renderPop(); return; }
+    if (naming) return;
     clearTimeout(searchTimer);
+    results = [];
+    menuMessage = '';
+    renderMenu();
     const q = input.value.trim();
     searchTimer = setTimeout(() => search(q), 250);
-    if (!q) { results = []; renderPop(); }
   });
-  input.addEventListener('focus', () => { if (!naming) renderPop(); });
-  input.addEventListener('blur', () => { pop.hidden = true; });
+  input.addEventListener('focus', renderMenu);
+  input.addEventListener('blur', () => { menu.hidden = true; });
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') { if (naming) { naming = false; renderFriends(); } input.value = ''; closePop(); return; }
-    if (naming) { if (event.key === 'Enter') { event.preventDefault(); addFriend(input.value); } return; }
-    const count = results.slice(0, 6).length + (input.value.trim() ? 1 : 0);
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (!count) return;
-      active = event.key === 'ArrowDown' ? (active + 1) % count : (active <= 0 ? count - 1 : active - 1);
-      renderPop();
-      return;
-    }
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      const q = input.value.trim();
-      if (!q) return;
-      if (active >= 0 && active < results.slice(0, 6).length) addSeed(results[active]);
-      else addFreeWord(q); // Entrée sans résultat choisi : c'est un mot
-    }
+    if (event.key === 'Escape') { naming = false; input.value = ''; renderFriends(); renderMenu(); input.blur(); return; }
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    if (naming) addFriend(input.value);
+    else if (results[0]) toShelf(results[0]);
   });
 
-  function afterAdd(message) {
+  const inPot = (id) => state.seeds.some((x) => x.track.id === id) || state.minus.some((x) => x.track.id === id);
+  /** Le son cherché arrive sur l'étagère avec la pastille du pote : il prend la place d'une suggestion, sinon une place vide. */
+  function toShelf(track) {
+    const owner = turnFriend().id;
     clearTimeout(searchTimer);
     searchVersion += 1;
     input.value = '';
-    closePop();
+    results = [];
+    menu.hidden = true;
+    input.blur();
+    const same = (x) => x.track.id === track.id || (x.track.artist.id === track.artist.id && x.track.title.toLowerCase() === track.title.toLowerCase());
+    const there = state.shelf.find(same);
+    if (there && !there.taken && !inPot(there.track.id)) { there.memberId = there.memberId || owner; warm(there.track.id); }
+    else {
+      const slot = {track, memberId: owner, taken: false};
+      let i = state.shelf.length < SHELF_SLOTS ? -1 : state.shelf.findIndex((x) => !x.memberId && !x.taken);
+      if (i < 0 && state.shelf.length >= SHELF_SLOTS) i = state.shelf.findIndex((x) => x.taken);
+      if (i < 0 && state.shelf.length >= SHELF_SLOTS) i = 0;
+      if (i < 0) state.shelf.push(slot); else state.shelf[i] = slot;
+      warm(track.id);
+    }
+    save();
+    renderShelf();
+  }
+
+  function renderShelf() {
+    shelf.replaceChildren(...state.shelf.map((slot, i) => {
+      const x = 150 + i * 140 - 58, y = 150 - 58;
+      if (slot.taken || inPot(slot.track.id)) return place(h('div', {class: 'al-shelf-slot is-empty'}), x, y);
+      const owner = slot.memberId ? friendById(slot.memberId) : null;
+      const cover = h('img', {class: 'al-shelf-img', src: img(slot.track.album?.cover), alt: '', draggable: false});
+      const el = place(h('div', {class: 'al-shelf-slot', title: `${slot.track.title} · ${slot.track.artist?.name || ''}`},
+        cover,
+        owner ? h('span', {class: 'al-owner', vars: {'--friend': owner.color}}, owner.name.charAt(0).toUpperCase()) : h('span', {class: 'al-suggest'}, 'suggestion')), x, y);
+      draggable(el, cover, {kind: 'shelf', slot});
+      return el;
+    }));
+  }
+
+  // ---- Glisser-déposer (pointeurs). Un clic sans glisser met dans le creuset. ----
+  let drag = null;
+  function draggable(el, visual, payload) {
+    el.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      drag = {payload, visual, el, x0: event.clientX, y0: event.clientY, ghost: null};
+    });
+  }
+  function zoneAt(x, y) {
+    const c = crucibleZone.getBoundingClientRect();
+    if (Math.hypot(x - (c.left + c.width / 2), y - (c.top + c.height / 2)) <= c.width / 2) return 'crucible';
+    const m = minusBox.getBoundingClientRect();
+    if (x >= m.left - 20 && x <= m.right + 20 && y >= m.top - 20 && y <= m.bottom + 20) return 'minus';
+    return null;
+  }
+  const scale = () => stage.getBoundingClientRect().width / W;
+  const toStage = (x, y) => { const r = stage.getBoundingClientRect(), k = r.width / W; return [(x - r.left) / k, (y - r.top) / k]; };
+  function onMove(event) {
+    if (!drag) return;
+    if (!drag.ghost && Math.hypot(event.clientX - drag.x0, event.clientY - drag.y0) > 6) {
+      drag.ghost = h('img', {class: 'al-ghost', src: img(drag.payload.track?.album?.cover || drag.payload.slot?.track.album?.cover), alt: ''});
+      stage.append(drag.ghost);
+      drag.el.classList.add('is-dragging');
+    }
+    if (!drag.ghost) return;
+    const [x, y] = toStage(event.clientX, event.clientY);
+    drag.ghost.style.setProperty('--x', `${x}px`);
+    drag.ghost.style.setProperty('--y', `${y}px`);
+    const zone = zoneAt(event.clientX, event.clientY);
+    stage.classList.toggle('is-over-pot', zone === 'crucible' && drag.payload.kind === 'shelf');
+    stage.classList.toggle('is-over-minus', zone === 'minus');
+  }
+  function onUp(event) {
+    if (!drag) return;
+    const {payload, ghost, visual, el} = drag;
+    drag = null;
+    el.classList.remove('is-dragging');
+    stage.classList.remove('is-over-pot', 'is-over-minus');
+    const track = payload.kind === 'shelf' ? payload.slot.track : payload.track;
+    if (!ghost) { if (payload.kind === 'shelf') toPot(payload.slot, visual); return; }
+    const zone = zoneAt(event.clientX, event.clientY);
+    if (zone === 'crucible' && payload.kind === 'shelf') toPot(payload.slot, ghost);
+    else if (zone === 'minus') toMinus(track, payload.kind === 'shelf' ? payload.slot : null, ghost);
+    ghost.remove();
+  }
+  document.addEventListener('pointermove', onMove);
+  document.addEventListener('pointerup', onUp);
+  cleanups.push(() => { document.removeEventListener('pointermove', onMove); document.removeEventListener('pointerup', onUp); });
+
+  /** La pochette est aspirée vers la cible (Demo6 : glissée, puis aspirée vers le centre en tournant). */
+  function fly(fromEl, cover, [x1, y1], {to = 0.3, size = 180} = {}) {
+    if (!fromEl) return;
+    const a = fromEl.getBoundingClientRect();
+    const [x0, y0] = toStage(a.left + a.width / 2, a.top + a.height / 2);
+    const clone = h('img', {class: 'al-fly', src: img(cover), alt: ''});
+    clone.style.setProperty('--size', `${size}px`);
+    stage.append(clone);
+    clone.animate([
+      {transform: `translate(${x0}px, ${y0}px) translate(-50%, -50%) scale(${(a.width / scale() / size).toFixed(3)}) rotate(-4deg)`, opacity: 1},
+      {transform: `translate(${x1}px, ${y1}px) translate(-50%, -50%) scale(${to}) rotate(40deg)`, opacity: 0.15},
+    ], {duration: 640, easing: 'cubic-bezier(0.45, 0, 0.2, 1)'}).onfinish = () => clone.remove();
+  }
+
+  function gesture() {
     passTurn();
     save();
     renderFriends();
-    renderRow();
-    setLine(message);
-    remix(true);
-    input.focus();
+    renderAll();
+    mix();
+  }
+  function toPot(slot, fromEl) {
+    const track = slot.track;
+    if (inPot(track.id)) return;
+    if (state.seeds.length >= MAX_SEEDS) { wordMsg.textContent = `Le creuset est plein (${MAX_SEEDS} sons).`; return; }
+    const memberId = slot.memberId || turnFriend().id;
+    const target = state.seeds.length === 0 ? [CX - 140, CY] : [CX, CY];
+    fly(fromEl, track.album?.cover, target, {to: state.seeds.length === 0 ? 1 : 0.3});
+    slot.taken = true;
+    state.seeds.push({track, memberId});
+    if (state.seeds.length >= 2) { disc.classList.remove('is-fused'); void disc.offsetWidth; disc.classList.add('is-fused'); }
+    gesture();
+  }
+  function toMinus(track, slot, fromEl) {
+    if (state.minus.some((x) => x.track.id === track.id)) return;
+    fly(fromEl, track.album?.cover, MS, {to: 0.73, size: 180});
+    const was = state.seeds.find((x) => x.track.id === track.id);
+    state.seeds = state.seeds.filter((x) => x.track.id !== track.id);
+    if (slot) slot.taken = true;
+    state.minus.push({track, memberId: was?.memberId || slot?.memberId || turnFriend().id});
+    gesture();
   }
 
-  function addSeed(track) {
-    const friend = turnFriend();
-    if (!track?.id || state.seeds.some((s) => s.track.id === track.id)) return;
-    if (itemsOf(friend.id) >= MAX_ITEMS) return showPopMessage(`${friend.name} a déjà ${MAX_ITEMS} ajouts.`);
-    state.seeds.push({track, memberId: friend.id, addedAt: Date.now()});
-    try { map.setMine(state.seeds.filter((s) => s.memberId === friend.id).map((s) => s.track.artist.id), friend.color); } catch { /* carte pas prête */ }
-    flyIfThere(track.artist.id);
-    afterAdd(`${friend.name} met « ${track.title} »`);
+  // Un ingrédient se reprend depuis sa part du disque, pour le glisser dans « − moins ».
+  disc.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || state.seeds.length < 2) return;
+    const r = disc.getBoundingClientRect();
+    const n = state.seeds.length;
+    let a = Math.atan2(event.clientY - (r.top + r.height / 2), event.clientX - (r.left + r.width / 2)) - (rot * 0.3 * Math.PI) / 180;
+    const start = n === 2 ? -Math.PI / 4 : -Math.PI / 2;
+    a = ((((a - start) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
+    const seed = state.seeds[Math.min(n - 1, Math.floor(a / (Math.PI * 2 / n)))];
+    event.preventDefault();
+    drag = {payload: {kind: 'seed', track: seed.track}, visual: disc, el: disc, x0: event.clientX, y0: event.clientY, ghost: null};
+  });
+  slotCover.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || state.seeds.length !== 1) return;
+    event.preventDefault();
+    drag = {payload: {kind: 'seed', track: state.seeds[0].track}, visual: slotCover, el: slotCover, x0: event.clientX, y0: event.clientY, ghost: null};
+  });
+
+  // ---- Le creuset : deux pochettes en diagonale (Demo6), au-delà des parts de tarte ----
+  function slice(a0, a1) {
+    const pts = ['50% 50%'];
+    const steps = Math.max(2, Math.ceil((a1 - a0) / (Math.PI / 12)));
+    for (let k = 0; k <= steps; k += 1) {
+      const a = a0 + ((a1 - a0) * k) / steps;
+      pts.push(`${(50 + 75 * Math.cos(a)).toFixed(2)}% ${(50 + 75 * Math.sin(a)).toFixed(2)}%`);
+    }
+    return `polygon(${pts.join(', ')})`;
+  }
+  function renderPot() {
+    const n = state.seeds.length;
+    const fused = n >= 2;
+    stage.classList.toggle('is-fused', fused);
+    for (const sl of slots) sl.hidden = fused;
+    plusSign.style.setProperty('display', fused ? 'none' : '');
+    slotCover.hidden = n !== 1;
+    if (n === 1) slotCover.src = img(state.seeds[0].track.album?.cover);
+    disc.hidden = !fused;
+    barsG.style.setProperty('display', fused ? '' : 'none');
+    if (fused) {
+      const parts = [];
+      if (n === 2) {
+        const [a, b] = state.seeds;
+        parts.push(h('img', {class: 'al-part al-part--a', src: img(a.track.album?.cover), alt: '', draggable: false}));
+        parts.push(h('img', {class: 'al-part al-part--b', src: img(b.track.album?.cover), alt: '', draggable: false}));
+        parts.push(h('div', {class: 'al-diag'}));
+      } else {
+        const start = -Math.PI / 2;
+        state.seeds.forEach((seed, i) => {
+          const a0 = start + (i / n) * Math.PI * 2, a1 = start + ((i + 1) / n) * Math.PI * 2;
+          const p = h('img', {class: 'al-part', src: img(seed.track.album?.cover), alt: '', draggable: false});
+          p.style.setProperty('clip-path', slice(a0, a1));
+          parts.push(p);
+        });
+        state.seeds.forEach((_, i) => {
+          const cut = h('span', {class: 'al-cut'});
+          cut.style.setProperty('transform', `rotate(${(-90 + (i / n) * 360).toFixed(2)}deg)`);
+          parts.push(cut);
+        });
+      }
+      disc.replaceChildren(...parts);
+      disc.title = state.seeds.map((x) => `${x.track.artist.name} (${friendById(x.memberId)?.name || ''})`).join(' · ');
+    }
+    // La recette : estompée tant qu'il n'y a qu'un son (t2), blanche ensuite.
+    const text = state.result?.recipe ? state.result.recipe : localRecipe();
+    recipe.textContent = text;
+    recipe.classList.toggle('is-faint', n < 2);
+    // La case « moins »
+    const last = state.minus[state.minus.length - 1];
+    minusBox.classList.toggle('has-item', Boolean(last));
+    arrow.style.setProperty('display', last ? '' : 'none');
+    minusItem.hidden = !last;
+    if (last) {
+      minusItem.replaceChildren(
+        h('img', {class: 'al-minus-item__img', src: img(last.track.album?.cover), alt: ''}),
+        h('button', {type: 'button', class: 'al-minus-item__badge', title: 'Ne plus éviter ce son', 'aria-label': `Ne plus éviter ${last.track.artist.name}`, onclick: () => { state.minus = state.minus.filter((x) => x !== last); save(); renderAll(); mix(); }}, '−'),
+        h('div', {class: 'al-minus-item__name'}, state.minus.length > 1 ? `${last.track.artist.name} +${state.minus.length - 1}` : last.track.artist.name));
+    }
+    // Les mots : des étiquettes acides dans le creuset (t17)
+    wordTags.replaceChildren(...state.words.map((w, i) => place(h('button', {
+      type: 'button', class: 'al-wordtag', title: 'Retirer ce mot',
+      onclick: () => { state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
+    }, `+ ${w.label.toLocaleLowerCase('fr')}`), CX + 150 - i * 28, CY - 254 - i * 52)));
+    wordInput.placeholder = state.words.length ? 'un autre mot' : 'un mot : cuivres, voix, piano…';
+  }
+  function localRecipe() {
+    const plus = [...new Set(state.seeds.map((x) => x.track.artist.name))];
+    if (!plus.length) return '';
+    const minus = [...new Set(state.minus.map((x) => x.track.artist.name))];
+    return [plus.join(' + '), ...minus.map((m) => `− ${m}`), ...state.words.map((w) => `+ ${w.label.toLocaleLowerCase('fr')}`)].join(' ');
   }
 
+  // ---- Les mots : tapés, compris par le serveur (/room/api/word), puis lancés dans le creuset ----
+  let words = FALLBACK_WORDS;
+  loadWords().then((wl) => { words = wl; });
+  const fold = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
   function addWord(word) {
-    const friend = turnFriend();
-    if (state.words.some((w) => w.memberId === friend.id && w.word === word.id)) return;
-    if (itemsOf(friend.id) >= MAX_ITEMS) return showPopMessage(`${friend.name} a déjà ${MAX_ITEMS} ajouts.`);
-    state.words.push({word: word.id, label: word.label, memberId: friend.id, addedAt: Date.now()});
-    afterAdd(`${friend.name} veut « ${word.label.toLocaleLowerCase('fr')} »`);
+    if (state.words.some((w) => w.word === word.id)) { wordInput.value = ''; return; }
+    state.words.push({word: word.id, label: word.label, memberId: turnFriend().id});
+    wordMsg.textContent = '';
+    const a = wordField.getBoundingClientRect();
+    const [x0, y0] = toStage(a.left + 100, a.top + a.height / 2);
+    const pill = h('span', {class: 'al-flyword'}, `+ ${word.label.toLocaleLowerCase('fr')}`);
+    stage.append(pill);
+    const x1 = CX + 150, y1 = CY - 230 - (state.words.length - 1) * 52;
+    pill.animate([
+      {transform: `translate(${x0}px, ${y0}px) translate(0, -50%) rotate(-8deg)`},
+      {transform: `translate(${(x0 + x1) / 2}px, ${(y0 + y1) / 2 - 120}px) translate(0, -50%) rotate(-4deg)`, offset: 0.5},
+      {transform: `translate(${x1}px, ${y1}px) translate(0, -50%) rotate(0deg)`},
+    ], {duration: 860, easing: 'cubic-bezier(0.45, 0, 0.2, 1)'}).onfinish = () => pill.remove();
+    wordInput.value = '';
+    gesture();
   }
-
-  const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  /** Un mot tapé librement : le serveur le comprend (et le traduit) ou dit pourquoi non. */
   async function addFreeWord(q) {
     const chip = words.find((w) => fold(w.id) === fold(q) || fold(w.label) === fold(q));
-    showPopMessage(`« ${q} » : je cherche ce que ça veut dire…`);
+    if (chip) return addWord(chip);
+    wordMsg.textContent = `« ${q} » : je cherche ce que ça veut dire…`;
     try {
-      const response = await fetch(`/room/api/word?q=${encodeURIComponent(q.slice(0, 80))}`, {credentials: 'same-origin'});
+      const response = await fetch(`/room/api/word?q=${encodeURIComponent(q.slice(0, 40))}`, {credentials: 'same-origin'});
       const data = await response.json().catch(() => ({}));
       if (destroyed) return;
-      if (response.ok) {
-        const w = data.word && typeof data.word === 'object' ? data.word : data;
-        if (typeof w?.id === 'string' && w.id) return addWord({id: w.id, label: typeof w.label === 'string' && w.label ? w.label : q});
-      }
-      if (response.status === 400 && typeof data.error === 'string') return showPopMessage(data.error);
-      if (chip) return addWord(chip);
-      showPopMessage(typeof data.error === 'string' ? data.error : 'Ce mot n’est pas encore compris : choisis une puce.');
+      const w = data.word && typeof data.word === 'object' ? data.word : null;
+      if (response.ok && typeof w?.id === 'string' && w.id) return addWord({id: w.id, label: typeof w.label === 'string' && w.label ? w.label : q});
+      wordMsg.textContent = typeof data.error === 'string' ? data.error : 'Ce mot n’est pas compris.';
     } catch {
-      if (chip) return addWord(chip);
-      showPopMessage('Ce mot n’est pas encore compris : choisis une puce.');
+      wordMsg.textContent = 'Ce mot n’est pas compris.';
     }
   }
+  wordInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const q = wordInput.value.trim();
+    if (q) addFreeWord(q);
+  });
 
-  // ---- La rangée des pochettes ----
+  // ---- Le panneau « Ton mélange » : lignes au format de Playlist.tsx ----
   let currentId = dz.current()?.id ?? null;
-  function renderRow() {
-    const wordChips = state.words.map((w) => {
-      const f = friendById(w.memberId);
-      return h('span', {class: 'sx-wordtag', vars: {'--friend': f?.color || colors.purple}},
-        h('span', {class: 'sx-wordtag__label'}, w.label),
-        h('button', {type: 'button', class: 'sx-x', 'aria-label': `Retirer le mot ${w.label}`, title: 'Retirer', onclick: () => removeWord(w)}, '×'));
-    });
-    const covers = state.playlist.map((item, index) => {
-      const ids = (item.memberIds || []).map(friendById).filter(Boolean);
-      const c1 = ids[0]?.color || colors.purple;
-      const c2 = ids[1]?.color || c1;
-      const on = item.track.id === currentId;
-      return h('div', {class: `sx-cover${item.seed ? ' is-seed' : ' is-bridge'}${on ? ' is-current' : ''}`, vars: {'--c1': c1, '--c2': c2}},
-        h('button', {
-          type: 'button', class: 'sx-cover__btn', title: `${item.track.title} · ${item.track.artist?.name || ''}`,
-          'aria-label': `Lire ${item.track.title}`, onclick: () => playAt(index),
-        }, h('img', {src: img(item.track.album?.cover), alt: ''})),
-        item.seed ? null : h('button', {type: 'button', class: 'sx-x sx-cover__x', 'aria-label': `Retirer ${item.track.title}`, title: 'Retirer ce pont', onclick: () => removeBridge(item.track.id)}, '×'));
-    });
-    const empty = !covers.length && !wordChips.length
-      ? [h('p', {class: 'sx-row__empty'}, 'Chacun met un son : la playlist de la soirée se dessine ici.')]
-      : [];
-    row.replaceChildren(...wordChips, ...covers, ...empty);
-    row.querySelector('.is-current')?.scrollIntoView({block: 'nearest', inline: 'center', behavior: 'smooth'});
+  function tagText(tag) {
+    if (tag?.kind === 'word') return `${tag.label.toLocaleLowerCase('fr')} ${tag.level === 2 ? '++' : '+'}`;
+    if (tag?.kind === 'shares' && Array.isArray(tag.shares) && tag.shares.length) {
+      const top = [...tag.shares].sort((a, b) => b.pct - a.pct).find((x) => friendById(x.memberId));
+      return top ? `${Math.round(top.pct)} % ${friendById(top.memberId).name}` : '';
+    }
+    return '';
+  }
+  function renderPanel(flash = false) {
+    const items = state.result?.items || [];
+    panelSub.textContent = `Alchimie · ${items.length || SIZE} titres`;
+    panelTitle.textContent = items.length ? 'Ton mélange' : panel.classList.contains('is-mixing') ? 'Le mélange se prépare…' : 'Le résultat apparaît ici';
+    rowsBox.replaceChildren(...items.map((it, i) => {
+      const on = it.track.id === currentId;
+      const tag = tagText(it.tag);
+      return h('button', {
+        type: 'button', class: `al-row${on ? ' is-playing' : ''}${flash ? ' is-new' : ''}`, vars: {'--d': `${i * 300}ms`},
+        'aria-label': `Lire ${it.track.title}`, onclick: () => playAt(i),
+      },
+      h('img', {class: 'al-row__img', src: img(it.track.album?.cover), alt: ''}),
+      h('span', {class: 'al-row__text'},
+        h('span', {class: 'al-row__title'}, it.track.title),
+        h('span', {class: 'al-row__artist'}, it.track.artist?.name || '', tag ? h('span', {class: 'al-row__tag'}, `  ·  ${tag}`) : null)),
+      on ? h('span', {class: 'al-eq'}, h('i'), h('i'), h('i'), h('i')) : h('span', {class: 'al-row__dur'}, fmtDur(it.track.duration)));
+    }));
+    summary.textContent = items.length ? (state.result?.summary || '') : '';
+    summary.dataset.kind = '';
   }
 
-  function removeBridge(trackId) {
-    if (state.removed.includes(trackId)) return;
-    state.removed.push(trackId);
-    state.playlist = state.playlist.filter((item) => item.track.id !== trackId);
-    save();
-    renderRow();
-    remix(false);
-  }
-  function removeWord(word) {
-    state.words = state.words.filter((w) => w !== word);
-    save();
-    renderRow();
-    remix(false);
+  function renderAll(flash = false) {
+    renderShelf();
+    renderPot();
+    renderPanel(flash);
   }
 
   // ---- La file d'attente du socle ----
-  let queueOwned = false; // la file du socle porte la playlist de la soirée
-  const dzTracks = () => state.playlist.map((item) => toDz(item.track));
+  let queueOwned = false;
+  const dzTracks = () => (state.result?.items || []).map((it) => toDz(it.track));
   function playAt(index) {
     const tracks = dzTracks();
     if (!tracks[index]) return;
     dz.queue(tracks, {play: true, startIndex: index});
     queueOwned = true;
   }
-  /** Remplit la file : au premier mix elle joue ; ensuite le titre en cours reste et la suite est remplacée. */
   function fillQueue(start) {
     const tracks = dzTracks();
     if (!tracks.length) return;
@@ -433,88 +630,78 @@ export function mount(root, dz) {
       queueOwned = true;
       return;
     }
-    const at = tracks.findIndex((t) => t.id === current.id);
-    const rest = at >= 0 ? tracks.slice(at + 1) : tracks.filter((t) => t.id !== current.id);
-    dz.queue([current, ...rest], {startIndex: 0});
+    dz.queue([current, ...tracks.filter((t) => t.id !== current.id)], {startIndex: 0});
   }
 
-  // ---- Le mix ----
-  let tokenMode = 'anonymous';
-  const tokenReady = shareTeamToken().then((mode) => { tokenMode = mode; });
-  const mixClient = createMixClient({waitFor: () => tokenReady, browserMix: () => tokenMode === 'browser'});
-  cleanups.push(() => mixClient.cancel());
-
-  async function remix(fromUser) {
-    if (!state.seeds.length) {
-      mixClient.cancel();
-      Object.assign(state, {playlist: [], summary: '', route: [], source: '', tuning: null});
-      save();
-      renderRow();
-      feedMap(false);
-      setLine(state.words.length ? 'Il faut au moins un son pour composer la playlist.' : '');
+  // ---- Le mélange ----
+  const tokenReady = shareTeamToken();
+  let mixVersion = 0;
+  async function mix() {
+    const version = ++mixVersion;
+    if (state.seeds.length < 2) { // Demo6 : le mélange apparaît quand deux pochettes ont fusionné
+      state.result = null;
+      save(); renderAll();
       return;
     }
-    setLine('le mix se recompose…', 'mixing');
-    let data;
+    panel.classList.add('is-mixing');
+    if (!state.result) panelTitle.textContent = 'Le mélange se prépare…';
+    // La remise du jeton ne doit jamais bloquer le geste : on l'attend au plus 1,5 s.
+    await Promise.race([tokenReady, new Promise((resolve) => setTimeout(resolve, 1500))]);
+    if (version !== mixVersion || destroyed) return;
+    let result = null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      data = await mixClient.run({
-        members: state.friends,
-        seeds: state.seeds.map((s) => ({trackId: s.track.id, memberId: s.memberId})),
-        words: state.words.map((w) => ({word: w.word, memberId: w.memberId})),
-        removed: state.removed,
+      const response = await fetch('/room/api/alchemy', {
+        method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, signal: controller.signal,
+        body: JSON.stringify({
+          members: state.friends,
+          seeds: state.seeds.map((x) => ({trackId: x.track.id, memberId: x.memberId})),
+          minus: state.minus.map((x) => ({trackId: x.track.id, memberId: x.memberId})),
+          words: state.words.map((w) => ({word: w.word, memberId: w.memberId})),
+          size: SIZE,
+        }),
       });
-    } catch (error) {
-      if (!destroyed) setLine(`${error.message || 'Le mix n’a pas abouti.'} La playlist d’avant reste.`, 'error');
+      const data = await response.json().catch(() => ({}));
+      if (version !== mixVersion || destroyed) return;
+      if (response.ok && Array.isArray(data.items)) result = data;
+      else {
+        panel.classList.remove('is-mixing');
+        renderPanel(false);
+        summary.textContent = `${typeof data.error === 'string' ? data.error : 'Le mélange n’a pas abouti.'} Le mélange d’avant reste.`;
+        summary.dataset.kind = 'error';
+        return;
+      }
+    } catch {
+      if (version !== mixVersion || destroyed) return;
+      panel.classList.remove('is-mixing');
+      renderPanel(false);
+      summary.textContent = 'Le mélange n’a pas répondu. Refais un geste pour relancer.';
+      summary.dataset.kind = 'error';
       return;
     }
-    if (!data || destroyed) return; // un mix plus récent est parti
-    const removed = new Set(state.removed);
-    const kept = data.playlist.filter((item) => item.seed || !removed.has(item.track.id));
-    state.playlist = kept;
-    state.summary = typeof data.summary === 'string' ? data.summary : '';
-    state.route = kept.length === data.playlist.length && Array.isArray(data.route) ? data.route : kept.map((item) => item.track.artist.id);
-    state.source = typeof data.source === 'string' ? data.source : '';
-    state.tuning = data.tuning && typeof data.tuning === 'object' ? data.tuning : null;
+    clearTimeout(timer);
+    panel.classList.remove('is-mixing');
+    state.result = result;
     save();
-    renderRow();
-    feedMap(true);
-    fillQueue(fromUser);
-    // L'écoute (CLAP) peut manquer : on le dit plutôt que de laisser croire que le mot a joué.
-    const unheard = state.words.length > 0 && state.tuning?.applied !== true;
-    setLine(unheard ? `l’écoute n’est pas disponible : ${state.words.length > 1 ? 'les mots n’ont' : 'le mot n’a'} rien changé` : state.summary, 'summary');
+    renderAll(true);
+    fillQueue(true);
   }
 
-  // ---- Le titre en cours : il s'allume dans la rangée, la carte vole vers lui, sa raison s'affiche ----
-  cleanups.push(dz.on('track', (track) => {
-    currentId = track?.id ?? null;
-    for (const el of row.querySelectorAll('.sx-cover')) el.classList.remove('is-current');
-    const index = state.playlist.findIndex((item) => item.track.id === currentId);
-    if (index < 0) return;
-    row.querySelectorAll('.sx-cover')[index]?.classList.add('is-current');
-    row.querySelectorAll('.sx-cover')[index]?.scrollIntoView({block: 'nearest', inline: 'center', behavior: 'smooth'});
-    const item = state.playlist[index];
-    flyIfThere(item.track.artist.id);
-    if (item.reason && line.dataset.kind !== 'mixing') setLine(item.reason, 'reason');
-  }));
+  cleanups.push(dz.on('track', (track) => { currentId = track?.id ?? null; renderPanel(false); }));
 
-  // ---- Nouvelle soirée (deux clics, un faux geste ne casse rien) ----
+  // ---- Nouvelle soirée (deux clics) ----
   let resetArmed = 0;
   reset.addEventListener('click', () => {
     if (resetArmed) {
-      clearTimeout(resetArmed);
-      resetArmed = 0;
-      reset.textContent = 'Nouvelle soirée';
-      reset.classList.remove('is-armed');
-      mixClient.cancel();
+      clearTimeout(resetArmed); resetArmed = 0;
+      reset.textContent = 'Nouvelle soirée'; reset.classList.remove('is-armed');
+      mixVersion += 1;
+      const suggestions = state.shelf.filter((x) => !x.memberId).map((x) => ({...x, taken: false}));
       state = emptyState();
+      state.shelf = suggestions;
       naming = false;
-      save();
-      renderFriends();
-      renderRow();
-      feedMap(false);
-      setLine('');
-      input.value = '';
-      input.focus();
+      save(); renderFriends(); renderAll(); loadSuggestions();
       return;
     }
     reset.textContent = 'Tout effacer ?';
@@ -523,32 +710,34 @@ export function mount(root, dz) {
   });
   cleanups.push(() => { clearTimeout(resetArmed); clearTimeout(searchTimer); searchController?.abort(); });
 
-  // ---- Premier rendu ----
+  // ---- Suggestions de l'étagère : les trois sons de la démo, puis des titres de l'accueil du socle ----
+  async function loadSuggestions() {
+    if (state.shelf.length >= 5) return;
+    const found = [];
+    for (const id of DEMO_TRACKS) {
+      try { const t = fromApi(await dz.data.api(`track/${id}`)); if (t) found.push(t); } catch { /* titre indisponible */ }
+    }
+    try {
+      const home = await dz.data.getHome();
+      for (const a of home?.favoriteArtists || []) { const t = fromApi(a.top?.[0]); if (t) found.push(t); if (found.length >= 5) break; }
+    } catch { /* accueil indisponible */ }
+    if (destroyed) return;
+    for (const t of found) {
+      if (state.shelf.length >= 5) break;
+      if (!state.shelf.some((x) => x.track.id === t.id)) { state.shelf.push({track: t, memberId: null, taken: false}); warm(t.id); }
+    }
+    save();
+    renderShelf();
+  }
+
   renderFriends();
-  renderRow();
-  setLine(state.playlist.length ? state.summary : '');
-  map.ready.then(() => { if (!destroyed) feedMap(false); }).catch(() => {});
-  if (state.seeds.length) remix(false); // les extraits signés expirent : on recalcule au retour
-  input.focus();
+  renderAll();
+  loadSuggestions();
+  if (state.seeds.length >= 2) mix(); // les extraits signés expirent : on recalcule au retour
 
   return () => {
     destroyed = true;
     for (const fn of cleanups.reverse()) { try { fn?.(); } catch { /* démontage best effort */ } }
     root.replaceChildren();
   };
-}
-
-function searchIcon() {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('class', 'sx-field__icon');
-  svg.setAttribute('aria-hidden', 'true');
-  const c = document.createElementNS(ns, 'circle');
-  c.setAttribute('cx', '11'); c.setAttribute('cy', '11'); c.setAttribute('r', '7');
-  const l = document.createElementNS(ns, 'path');
-  l.setAttribute('d', 'M16.5 16.5 L21 21');
-  for (const el of [c, l]) { el.setAttribute('fill', 'none'); el.setAttribute('stroke', 'currentColor'); el.setAttribute('stroke-width', '2'); el.setAttribute('stroke-linecap', 'round'); }
-  svg.append(c, l);
-  return svg;
 }
