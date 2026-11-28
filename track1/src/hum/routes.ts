@@ -220,8 +220,10 @@ function parseCandidates(raw: unknown): Candidate[] {
   if (typeof raw === 'string') {try {list = JSON.parse(raw);} catch {throw new BadRequest('invalid_candidates');}}
   if (list === undefined || list === null || list === '') return [];
   if (!Array.isArray(list)) throw new BadRequest('invalid_candidates');
-  return list.slice(0, 20).filter(c => c && Number.isInteger(c.trackId) && c.trackId > 0).map(c => ({
-    trackId: c.trackId, title: String(c.title || ''), artist: String(c.artist || ''), artistId: Number.isInteger(c.artistId) ? c.artistId : undefined,
+  // Le front renvoie les identifiants en texte (« 83101876 ») : on accepte un entier ou un entier écrit en chiffres.
+  const id = (v: unknown) => {const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,15}$/.test(v.trim()) ? Number(v) : NaN; return Number.isSafeInteger(n) && n > 0 ? n : undefined;};
+  return list.slice(0, 20).filter(c => c && id(c.trackId)).map(c => ({
+    trackId: id(c.trackId)!, title: String(c.title || ''), artist: String(c.artist || ''), artistId: id(c.artistId),
     cover: typeof c.cover === 'string' ? c.cover : undefined, confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: c.source === 'local' ? 'local' : 'acr',
   }));
 }
@@ -283,7 +285,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: [], found: false};
         else if (lyrics) {
           const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
-          reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
+          reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, ...(r.ask ? {ask: r.ask} : {}), lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
         } else reply = {kind: 'hum', engine, candidates: top, found: false};
         writeCache(dir, key, withoutPreviews(reply as Reply));
         const out = await withPreviews(reply as Reply, deps.deezer);
@@ -313,7 +315,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
       if (!text && !lyrics) throw new BadRequest('empty_transcript');
       const result = await referenced(await refine(text, candidates, refineDepsOf(deps), lyrics), deps.deezer);
-      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(lyrics ? {lyrics} : {})};
+      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(result.ask ? {ask: result.ask} : {}), ...(lyrics ? {lyrics} : {})};
       writeCache(dir, key, withoutPreviews(reply as Reply));
       const out = await withPreviews(reply as Reply, deps.deezer);
       return keep(audio, out), send(200, out), true;

@@ -5,7 +5,10 @@
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
 
 export type Refined = Candidate & {why: string};
-export type RefineResult = {candidates: Refined[]; found: boolean; why: string; engine: 'gemini' | 'rules'};
+// ask : question courte que la voix pose quand la précision est vague (ni artiste, ni titre, ni paroles reconnaissables).
+export type RefineResult = {candidates: Refined[]; found: boolean; why: string; engine: 'gemini' | 'rules'; ask?: string};
+export const ASK_VAGUE = "Tu te souviens de l'artiste ou d'un mot des paroles ?";
+const askOf = (q: unknown) => typeof q === 'string' && q.trim().endsWith('?') && q.trim().length <= 120 ? q.trim() : ASK_VAGUE;
 export type RefineDeps = {deezer: Deezer; geminiKey?: string; models?: string[]; fetch?: typeof fetch; now?: () => Date; timeoutMs?: number};
 
 export const FOUND_THRESHOLD = 0.75; // même seuil que /api/hum : en dessous, on n'affirme pas avoir trouvé
@@ -31,7 +34,7 @@ export async function refine(text: string, candidates: Candidate[], deps: Refine
         refineWithGemini(text, pool, deps, lyrics, deadline),
         new Promise<never>((_, reject) => {timer = setTimeout(() => reject(new Error('gemini_timeout')), ms);}),
       ]);
-      if (result.candidates.length) return result;
+      if (result.candidates.length || result.ask) return result; // une question vaut mieux qu'un reclassement à l'aveugle
     } catch {} // jamais le détail de l'erreur : il pourrait contenir l'en-tête de la requête
     finally {clearTimeout(timer);}
   }
@@ -54,7 +57,8 @@ const ASK_RERANK = `Étape 1 :
 - "paroles_devinees" : si le texte ressemble à des paroles chantées ou rappées, ou cite un titre, les titres que tu reconnais [{"titre":"…","artiste":"…"}] (vide sinon) ;
 - reclasse les candidats selon la précision ; "match" vaut true si au moins un candidat correspond à la précision.
 Si aucun ne correspond, "queries" donne jusqu'à ${MAX_QUERIES} recherches Deezer d'ARTISTES (artist:"…") ou de mots-clés de style ; jamais le texte de la précision comme titre.
-Format : {"artistes":[],"paroles_devinees":[],"match":true,"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données (genre, date, artiste…)"}],"queries":[]} ; au plus ${TOP} titres, confidence entre 0 et 1.`;
+- si la précision ne décrit qu'une humeur ou un thème (ni artiste, ni titre, ni paroles reconnaissables), ne garde dans "top" que les candidats que tu peux justifier par cette humeur avec leurs données (sinon "top" vide), et donne dans "question" une question courte en français pour aider à retrouver le morceau (par exemple sur l'artiste ou un mot des paroles).
+Format : {"artistes":[],"paroles_devinees":[],"question":"","match":true,"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données (genre, date, artiste…)"}],"queries":[]} ; au plus ${TOP} titres, confidence entre 0 et 1.`;
 const ASK_TOP = `Étape 2 : voici les résultats des recherches Deezer. Choisis au plus ${TOP} titres parmi les candidats et ces résultats UNIQUEMENT (identifiants vus ici), du plus probable au moins probable,
 toujours sans jamais retenir un morceau parce que son titre contient les mots de la précision.
 Format : {"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données Deezer"}]} ; confidence entre 0 et 1.`;
@@ -125,11 +129,14 @@ async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDep
     const [named, verified] = await Promise.all([namedArtistTracks(artists, deps), verifyGuesses(guesses, deps)]);
     if (named.tracks.length || verified.length) return mergeNamed(named, verified, reranked.candidates, enriched, heard);
   }
-  if (step1?.match !== false && reranked.candidates.length) return reranked;
+  // Précision vague (ni artiste, ni titre, ni paroles) : pas de « trouvé » sans question, et pas de recherche à l'aveugle.
+  const vague = !artists.length && !guesses.length;
+  const withAsk = (r: RefineResult): RefineResult => (!r.found && vague ? {...r, ask: askOf(step1?.question)} : r);
+  if (step1?.match !== false && reranked.candidates.length) return withAsk(reranked);
 
   // Étape 2 : aucun candidat ne correspond → recherches d'artistes ou de style.
   const queries: string[] = (step1?.queries || []).filter((q: unknown) => typeof q === 'string' && q.trim()).map((q: string) => q.trim().slice(0, 120)).slice(0, MAX_QUERIES);
-  if (!queries.length) throw new Error('no_queries');
+  if (!queries.length) return withAsk({...reranked, found: false, why: reranked.why || 'Cette précision ne suffit pas à départager les pistes.'});
   const results: TrackInfo[] = [];
   for (const q of queries) {
     for (const t of await deps.deezer.search(q, 10).catch(() => [] as TrackInfo[])) {
@@ -146,7 +153,7 @@ async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDep
     ...picked.candidates.filter(c => heard.has(c.trackId)),
     ...picked.candidates.filter(c => !heard.has(c.trackId)).map(c => ({...c, confidence: Math.min(c.confidence, UNHEARD_MAX_CONFIDENCE)})),
   ];
-  return {candidates: ordered, found: (ordered[0]?.confidence ?? 0) >= FOUND_THRESHOLD && heard.has(ordered[0].trackId), why: ordered[0]?.why || '', engine: 'gemini'};
+  return withAsk({candidates: ordered, found: (ordered[0]?.confidence ?? 0) >= FOUND_THRESHOLD && heard.has(ordered[0].trackId), why: ordered[0]?.why || '', engine: 'gemini'});
 }
 
 // --- Artistes cités et paroles reconnues ---
@@ -278,13 +285,17 @@ export function parseHints(text: string): Hints {
   };
 }
 
+// Le texte ressemble-t-il à un nom propre cité (majuscule hors début de phrase) ? Alors on le cherche quand même.
+const isNamedLike = (text: string) => /\s[A-ZÀ-Ý][\wÀ-ÿ'-]+/.test(text.trim());
 const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 async function refineWithRules(text: string, pool: Candidate[], deps: RefineDeps, lyrics = ''): Promise<RefineResult> {
   const hints = parseHints(text);
   const year = (deps.now?.() || new Date()).getFullYear();
   // La recherche Deezer : genres et années dits, sinon le texte tel quel (aucune recherche sans précision).
-  const query = [...hints.genres, ...(hints.years.length && hints.years.length <= 2 ? hints.years : [])].join(' ') || text.slice(0, 80);
+  const vagueText = !hints.genres.length && !hints.years.length && !hints.recent && !hints.old && !hints.languages.length && !hints.voice && !isNamedLike(text);
+  // Texte vague (« un son mélancolique qui parle d'amour ») : pas de recherche du texte brut, qui ne ramène que du bruit.
+  const query = [...hints.genres, ...(hints.years.length && hints.years.length <= 2 ? hints.years : [])].join(' ') || (vagueText ? '' : text.slice(0, 80));
   const searched = query ? await deps.deezer.search(query, 10).catch(() => [] as TrackInfo[]) : [];
   const fromSearch = new Set(searched.map(t => t.trackId));
   // Paroles chantées : recherche Deezer libre avec les premiers mots.
@@ -322,7 +333,10 @@ async function refineWithRules(text: string, pool: Candidate[], deps: RefineDeps
   }
   scored.sort((a, b) => b.confidence - a.confidence);
   const top = scored.slice(0, TOP);
-  return {candidates: top, found: (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD, why: top[0]?.why || 'Rien chez Deezer ne correspond à cette précision.', engine: 'rules'};
+  const found = (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD;
+  // Sans indice exploitable (genre, époque, langue, voix) ni paroles : la voix pose une question plutôt que d'inventer.
+  const vague = !lyrics && vagueText;
+  return {candidates: top, found, why: top[0]?.why || 'Rien chez Deezer ne correspond à cette précision.', engine: 'rules', ...(!found && (vague || !top.length) ? {ask: ASK_VAGUE} : {})};
 }
 
 const clamp = (x: number) => Number.isFinite(x) ? Math.max(0, Math.min(1, Math.round(x * 100) / 100)) : 0;
