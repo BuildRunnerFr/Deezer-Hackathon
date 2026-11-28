@@ -42,7 +42,7 @@ def dossier_data(tmp_path, playlists):
     train = tmp_path / "playlists" / "train"
     for numero, partie in enumerate((playlists[:250], playlists[250:])):
         ecrire_parquet(
-            train / f"playlists_train-{numero:012d}.parquet",
+            train / f"playlists_train-part-{numero + 1:04d}.parquet",
             {
                 "playlist_id": [p.playlist_id for p in partie],
                 "title": [p.titre for p in partie],
