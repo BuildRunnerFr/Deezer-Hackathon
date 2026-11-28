@@ -27,7 +27,7 @@ const page = await browser.newPage({viewport: {width: 1440, height: 900}});
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !/dzcdn|ERR_|Failed to load resource/.test(m.text())) errors.push(m.text()); });
-const shot = async name => { await page.screenshot({path: join(out, `${name}.png`)}); console.log(`📸 ${name}`); };
+const shot = async name => { await page.screenshot({path: join(out, `${name}.jpg`), type: 'jpeg', quality: 70}); console.log(`📸 ${name}`); }; // jpg : /tmp est partagé
 const T = {timeout: 30_000};
 
 try {
@@ -78,6 +78,10 @@ try {
   // Dans la réplique Deezer (socle #10) : la tuile de la page Blind tests ouvre #/jeu, le son part dans le lecteur du bas.
   await page.setViewportSize({width: 1280, height: 800});
   await page.goto(`http://localhost:${PORT}/socle/#/blind-test`);
+  // La musique doit baisser par dz.duck (l'API du socle, valable pour le SDK comme pour l'extrait) quand l'animateur parle :
+  // window.dz est gelé, on observe donc son effet sur le volume du lecteur.
+  await page.waitForFunction(() => typeof window.dz?.duck === 'function', null, T);
+  await page.evaluate(() => { window.__volumes = []; window.dz.audio.addEventListener('volumechange', () => window.__volumes.push(window.dz.audio.volume)); });
   await page.click('[data-tile="jeu"]', T);
   await page.waitForSelector('#lot-root.game--socle #start', T);
   await shot('7-socle-accueil');
@@ -92,6 +96,9 @@ try {
   await page.click('#send-note');
   await page.waitForSelector('[data-testid="result"]', T);
   await shot('10-socle-revelation');
+  await page.waitForSelector('.host[data-speaking="false"]', T);
+  const volumes = await page.evaluate(() => window.__volumes);
+  assert.ok(volumes.includes(0.25) && volumes.lastIndexOf(1) > volumes.indexOf(0.25), `la musique baisse puis remonte pendant l'animateur : ${JSON.stringify(volumes)}`);
   await page.click('.nav__item[data-nav="accueil"]');
   await page.waitForFunction(() => !window.dz.isPlaying() && window.dz.audio.loop === false && !window.game, null, T);
   assert.deepEqual(errors, []);
