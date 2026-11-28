@@ -37,6 +37,15 @@ const GENRES = {
 const plain = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 const mapGenre = (names) => names.map((x) => GENRES[plain(x)]).find(Boolean) || '';
 
+/** Le son trouvé joue sur la galaxie : il continue s'il joue, reprend s'il est en pause, démarre si un autre titre est là. */
+function keepPlaying(dz, track) {
+  if (!track?.id || !dz) return;
+  try {
+    if (Number(dz.current?.()?.id) === Number(track.id)) { if (!dz.isPlaying?.()) dz.resume?.(); }
+    else dz.play?.(track);
+  } catch (e) { console.warn('Carte : lecture du son trouvé impossible.', e); }
+}
+
 /** Met l'artiste du son sur la carte s'il n'y est pas (invité). Résout true si l'artiste est sur la carte. */
 async function placeGuest(map, dz, track) {
   const id = Number(track?.artist?.id);
@@ -194,6 +203,7 @@ export async function mount(root, dz) {
     if (!id) return;
     pendingId = id; born = null; delete box.dataset.etoile;
     map.hide(); watch();
+    keepPlaying(dz, e.detail.track); // « Placer sur la galaxie » : le son trouvé joue pendant l'arrivée
     const ready = place(e.detail.track); // artiste absent de la carte : il y entre comme invité avant l'arrivée
     // la fiche a laissé sa pochette (handoff) : elle devient l'astéroïde qui file se poser sur l'étoile
     if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, ...tuning, signal, ready }));
