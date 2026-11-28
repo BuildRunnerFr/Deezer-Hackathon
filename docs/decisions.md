@@ -25,3 +25,6 @@
 
 ## 28 nov., 17h : la démo se joue dans la réplique Deezer
 La réplique de la web app Deezer connectée (lot socle #10) est sur main. Décision de Nicolas : chaque nouvelle fonction de track 1 se construit directement dedans, branchée par un module `socle.js` dans le dossier du lot (`mount(root, dz)`). Détail dans `track1/public/socle/README.md`.
+
+## 28 nov., soir : le jeu devient « Que t'évoque ce son ? »
+Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la question, la même à chaque tour ; seules les trois réponses changent selon le son. Sur scène, le présentateur ajoute Menina de Vermelho et enregistre son souvenir au micro, « Sans souvenir » en secours. Le jeu tourne dans la réplique (`#/jeu`, `/game/socle.js`), le son passe par le lecteur du bas. Prénoms des potes et place du jeu dans les 4 minutes : à revoir plus tard.

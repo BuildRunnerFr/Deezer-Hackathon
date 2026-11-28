@@ -1,0 +1,53 @@
+/* Page « Voyage » dans la réplique Deezer (#/voyage). Mise en page seulement : le panneau du voyage
+   vient de voyage.css, les couleurs et polices de brand/kit/tokens.css. */
+.voyage-page {
+  display: grid;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 0 32px 24px;
+  height: calc(100vh - var(--topbar-h, 80px) - var(--player-h, 81px) - 24px);
+  min-height: 560px;
+  color: var(--dz-white);
+}
+
+.voyage-page__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.voyage-page__eyebrow { margin: 0 0 4px; font-family: var(--dz-font-small); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dz-purple-300); }
+.voyage-page__title { margin: 0; font-family: var(--dz-font-title); font-weight: 800; font-size: 2rem; line-height: 1.05; }
+.voyage-page__voice { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.voyage-page__voicebar { display: flex; align-items: center; gap: 12px; }
+
+.voyage-page__form { display: flex; gap: 10px; }
+.voyage-page__input {
+  flex: 1; min-width: 0; height: 48px; padding: 0 20px;
+  border-radius: 999px; border: 1px solid var(--dz-line); background: var(--dz-surface-2);
+  color: var(--dz-white); font: 500 1rem var(--dz-font-ui);
+}
+.voyage-page__input::placeholder { color: var(--dz-mute); }
+.voyage-page__input:focus { outline: none; border-color: var(--dz-purple); }
+.voyage-page__send {
+  height: 48px; padding: 0 28px; border: 0; border-radius: 999px;
+  background: var(--dz-purple); color: var(--dz-white); font: 700 1rem var(--dz-font-ui); cursor: pointer;
+}
+.voyage-page__send:hover { background: #B055FF; }
+
+.voyage-page__phrases { display: flex; flex-wrap: wrap; gap: 8px; }
+.voyage-page__chip {
+  height: 34px; padding: 0 16px; border-radius: 999px; cursor: pointer;
+  border: 1.5px solid var(--dz-line); background: transparent; color: var(--dz-white); font: 600 0.875rem var(--dz-font-ui);
+}
+.voyage-page__chip:hover { border-color: var(--dz-purple); }
+#phrase-voyage { border-color: var(--dz-purple); }
+
+.voyage-page__said { margin: 0; min-height: 1.4em; font-size: 1.05rem; font-weight: 500; color: var(--dz-mute); }
+
+.voyage-page__stage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; min-height: 0; }
+.voyage-page__map { position: relative; min-height: 360px; border-radius: var(--dz-radius-card, 22px); overflow: hidden; background: var(--dz-black); box-shadow: inset 0 0 0 1px var(--dz-line); }
+.voyage-page__playlist { min-height: 0; overflow-y: auto; padding: 18px; border-radius: var(--dz-radius-card, 22px); background: var(--dz-surface); }
+.voyage-page__playlist:empty::before { content: "La file du voyage apparaîtra ici."; color: var(--dz-mute); font-size: 0.9rem; }
+.voyage-page__empty { margin: 0; padding: 24px; color: var(--dz-mute); }
+
+@media (max-width: 1100px) {
+  .voyage-page { height: auto; }
+  .voyage-page__stage { grid-template-columns: 1fr; }
+  .voyage-page__map { height: 420px; }
+}

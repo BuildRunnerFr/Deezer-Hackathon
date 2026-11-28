@@ -80,7 +80,7 @@ test('route /game/ : la CSP commune gagne les pochettes Deezer, sans rien perdre
   });
   const page = await get('/game/');
   assert.equal(page.statusCode, 200);
-  assert.match(page.body, /Dans quel cadre/);
+  assert.match(page.body, /Que t’évoque ce son/);
   const csp = page.headers['content-security-policy'];
   assert.match(csp, /img-src 'self' data: blob: https:\/\/cdn-images\.dzcdn\.net/);
   for (const kept of ["worker-src blob:", 'wss://live.deezer.com', "style-src 'self'"]) assert.ok(csp.includes(kept), kept);
