@@ -35,5 +35,11 @@ Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s 
 Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
 viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
 
+## Jamais de réponse vide
+Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
+la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde
+les cartes à l'écran pendant qu'elle écoute la réponse. Au bouton agent, `public/hum/socle.js` prend la main sur
+l'événement `agent:hum` du lot voix et ouvre la fiche « son trouvé » avec l'en-tête « Peut-être l'un de ceux-là ? ».
+
 ## Banc sur de vrais essais
 Serveur lancé, depuis `track1/` : `node scripts/hum/h2s-essais.ts` (ACRCloud est relu dans les `.json`, jamais rappelé).

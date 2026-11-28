@@ -112,7 +112,8 @@ test('bascule : la reconnaissance musicale d’abord ; une consigne n’est une 
   // Rien de sûr + consigne → précision.
   const weak = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.3, 'acr')]}));
   const speech = await call(weak, root, '/api/hum', body, {'content-type': type, ...consigne});
-  assert.deepEqual(speech.json, {kind: 'speech', engine: 'acr', transcript: 'plutôt un funk brésilien récent', candidates: [], found: false});
+  assert.deepEqual({...speech.json, candidates: speech.json.candidates.map((c: Candidate) => c.trackId)},
+    {kind: 'speech', engine: 'acr', transcript: 'plutôt un funk brésilien récent', candidates: [MENINA], found: false}); // les pistes restent proposées
   // Candidat sûr : c'est un chant, même avec des mots ; la transcription est gardée dans lyrics.
   const sure = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.9, 'acr')]}));
   const sung = await call(sure, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('menina de vermelho tu me deixa louco')});

@@ -2,7 +2,8 @@
 //   POST /api/hum         multipart, champ `audio` (WAV PCM 16 bits)
 //        La reconnaissance musicale passe toujours d'abord (en parallèle de la transcription) :
 //        - 1er candidat sûr (found) : { kind: 'hum', candidates (5 au plus), found: true, lyrics? } même si on a chanté des paroles ;
-//        - rien de sûr et la transcription est une consigne (« plutôt un funk récent ») : { kind: 'speech', transcript, candidates: [], found: false } ;
+//        - rien de sûr et la transcription est une consigne (« plutôt un funk récent ») : { kind: 'speech', transcript, candidates, found: false } ;
+//        Quand rien n'est sûr, la liste est complétée jusqu'à trois « peut-être » (atLeastThree) : jamais de réponse vide.
 //        - rien de sûr mais des paroles chantées : refine() avec ces paroles → { kind: 'hum', candidates, found, why, lyrics } ;
 //        - sinon { kind: 'hum', candidates, found: false }.
 //   POST /api/hum/refine  multipart `audio` + champs `candidates` (JSON) et `lyrics`, ou JSON { text, candidates, lyrics? }
@@ -319,6 +320,18 @@ export async function secondOpinion(ranked: Ranked, matches: Hum2songMatch[], de
   return {...ranked, engine: top[0]?.source === 'hum2song' ? 'hum2song' : ranked.engine, top, found};
 }
 
+// Jamais de réponse vide ni de liste tronquée quand rien n'est sûr : on complète jusqu'à trois « peut-être » avec les
+// titres de hum2song, même sous le plancher. Jamais avec le moteur local : il revenait toujours avec les mêmes titres.
+export const MAYBE_CONFIDENCE = 0.2;
+export async function atLeastThree(top: Candidate[], matches: Hum2songMatch[], deezer: Deezer): Promise<Candidate[]> {
+  if (top.length >= SHOWN) return top;
+  const cap = Math.min(MAYBE_CONFIDENCE, ...top.map(c => c.confidence));
+  const spare: Candidate[] = matches.map(({score: _score, ...m}) => ({...m, confidence: cap, source: 'hum2song' as const}));
+  const fresh: Candidate[] = [];
+  for (const c of spare) if (![...top, ...fresh].some(x => sameWork(x, c))) fresh.push(c);
+  return [...top, ...await complete(fresh.slice(0, SHOWN - top.length), deezer)];
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   if (Number(req.headers['content-length']) > MAX_BODY) throw new BadRequest('body_too_large', 413);
   const chunks: Buffer[] = []; let size = 0;
@@ -400,11 +413,13 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
           deps.transcribe(audio, demoTranscript).catch(() => ''),
           deps.identifyWithHum2song(audio, deps.env).catch(() => [] as Hum2songMatch[]), // 3 s au plus, [] sans serveur
         ]);
-        const {engine, top, found} = await secondOpinion(await rankHum(acr, local, demo, deps.deezer), hummed, deps.deezer);
+        const ranked = await secondOpinion(await rankHum(acr, local, demo, deps.deezer), hummed, deps.deezer);
+        const {engine, found} = ranked;
+        const top = found ? ranked.top : await atLeastThree(ranked.top, hummed, deps.deezer);
         const lyrics = isSpeech(transcript) ? transcript : '';
         let reply: Record<string, unknown>;
         if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
-        else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: [], found: false};
+        else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: top, found: false};
         else if (lyrics) {
           const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
           reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, ...(r.ask ? {ask: r.ask} : {}), lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
@@ -437,7 +452,10 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
       if (!text && !lyrics) throw new BadRequest('empty_transcript');
       const result = await referenced(await refine(text, candidates, refineDepsOf(deps), lyrics), deps.deezer);
-      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(result.ask ? {ask: result.ask} : {}), ...(lyrics ? {lyrics} : {})};
+      // Une précision qui ne mène à rien ne vide pas l'écran : les pistes d'avant restent proposées, sans être affirmées.
+      const shown = result.candidates.length ? result.candidates
+        : candidates.slice(0, SHOWN).map(c => ({...c, confidence: Math.min(c.confidence, 0.5)}));
+      const reply = {kind: 'refine', transcript: text, candidates: shown, found: result.candidates.length ? result.found : false, why: result.why, engine: result.engine, ...(result.ask ? {ask: result.ask} : {}), ...(lyrics ? {lyrics} : {})};
       writeCache(dir, key, withoutPreviews(reply as Reply));
       const out = await withPreviews(reply as Reply, deps.deezer);
       return keep(audio, out), send(200, out), true;

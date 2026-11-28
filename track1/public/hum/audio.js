@@ -152,6 +152,9 @@ export function verdict(confidence) {
   return 'Peut-être';
 }
 
+/** Ce que demande la voix quand rien n'est sûr : les pistes restent à l'écran. */
+export const ASK_CHOICE = 'C\'est l\'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l\'artiste.';
+
 /** Ce que dit la voix dès qu'un son est trouvé, juste avant que la musique parte. */
 export function foundPhrase(c) {
   const who = c.artist ? `, de ${c.artist}` : '';

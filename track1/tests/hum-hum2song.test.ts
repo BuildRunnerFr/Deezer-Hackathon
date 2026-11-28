@@ -117,4 +117,12 @@ test('route : serveur hum2song absent → même réponse que sans lui ; présent
   const second = await run({identifyWithHum2song: async () => [h2s(9, 0.7), h2s(8, 0.4)]});
   assert.equal(second.engine, 'hum2song'); assert.equal(second.found, true);
   assert.equal(second.candidates[0].trackId, 9); assert.equal(second.candidates[0].cover, 'c9'); assert.equal(second.candidates[0].artistId, 9);
+
+  // Jamais de réponse vide : même sous le plancher, hum2song donne trois « peut-être », jamais « trouvé ».
+  const faint = await run({identifyWithAcr: async () => [], identifyWithHum2song: async () => [h2s(9, 0.25), h2s(8, 0.2), h2s(7, 0.1), h2s(6, 0.05)]});
+  assert.deepEqual(ids(faint.candidates), [9, 8, 7]); assert.equal(faint.found, false);
+  assert.ok(faint.candidates.every((c: Candidate) => c.confidence <= 0.2 && c.cover));
+  // Un seul titre d'ACRCloud sous le seuil : complété à trois, sans doublon, ACRCloud en tête.
+  const short = await run({identifyWithAcr: async () => [acr(1, 0.74)], identifyWithHum2song: async () => [h2s(1, 0.2), h2s(8, 0.2), h2s(7, 0.1)]});
+  assert.deepEqual(ids(short.candidates), [1, 8, 7]); assert.ok(sorted(short.candidates));
 });
