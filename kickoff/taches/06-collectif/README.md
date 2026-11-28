@@ -33,7 +33,7 @@ Trois façons, à combiner :
 
 ## Plan d'attaque
 
-1. Salle WebSocket et page téléphone minimale (recherche, ajout).
-2. Affichage des membres et de leurs sons sur la carte.
-3. `mix()` par la carte et les embeddings, avec la phrase « pour plaire à tout le monde ».
-4. Répétition du parcours simulé de l'étape 4 (téléphones : bonus seulement).
+1. Page tour par tour (prénom, recherche, ajout) et `mix()`, avec la phrase « pour plaire à tout le monde ».
+2. Lecture de la playlist par le SDK Deezer, repli sur les extraits.
+3. Mix par le graphe de la carte (#6), puis par `trackMix` de GraphQL et les embeddings (#14) ; membres et playlist sur la carte.
+4. Répétition à trois sur une seule machine.

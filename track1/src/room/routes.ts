@@ -2,12 +2,10 @@
 // La salle est créée au premier appel, avec le catalogue Deezer et les sources de proximité dans l'ordre de préférence :
 // le graphe de la carte (data/map/map.json du lot carte, chemin modifiable par ROOM_MAP_GRAPH), sinon les similaires Deezer.
 import {join} from 'node:path';
-import type {IncomingMessage, ServerResponse} from 'node:http';
+import type {LotRequest} from '../app.ts';
 import {createRoom, type Room} from './room.ts';
 import {createDeezerCatalog} from './catalog.ts';
 import {mapGraphSource} from './sources.ts';
-
-type LotRequest = {path: string; url: URL; req: IncomingMessage; res: ServerResponse; root: string};
 
 let room: Room | null = null;
 
