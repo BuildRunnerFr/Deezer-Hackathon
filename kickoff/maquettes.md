@@ -4,7 +4,7 @@ Huit maquettes vidéo explorent les idées du track 1. Chacune montre un geste d
 
 Les vidéos ne sont pas dans ce dépôt. Elles contiennent des extraits audio et des pochettes Deezer, qui ne se redistribuent pas, et elles dépassent la limite de 2 Mo du crochet de commit. Nicolas les a sur sa machine.
 
-Cette fiche sert aux agents qui construisent `track1/` : elle décrit ce que chaque maquette montre et les techniques qui l'ont rendue possible, pour qu'on les réécrive dans l'application. Les noms de fichiers cités sont ceux du projet de maquettes, qui n'est pas dans ce dépôt.
+Cette fiche sert aux agents qui construisent `track1/` : elle décrit ce que chaque maquette montre et les techniques qui l'ont rendue possible, pour qu'on les réécrive dans l'application. Le code du projet de maquettes est dans [`kickoff/maquettes/remotion/`](maquettes/remotion/) : `scripts/` prépare les données (graphe, carte, extraits, énergie, CLAP, trajets), `src/map/` dessine la carte, `src/ui/` porte les composants, `src/demos/` contient une composition par maquette (`Demo1.tsx` à `Demo7.tsx`, `Final.tsx`). Les données qu'il produit (`public/`, `cache/`) restent hors du dépôt.
 
 ## Ce qui sert à toutes les maquettes
 

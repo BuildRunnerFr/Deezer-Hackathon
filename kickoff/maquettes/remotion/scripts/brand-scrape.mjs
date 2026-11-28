@@ -1,0 +1,22 @@
+// Explore deezerbrand.com (Frontify) en headless, relève liens, requêtes, textes.
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+import path from 'node:path';
+const OUT = process.argv[2];
+fs.mkdirSync(OUT, { recursive: true });
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await ctx.newPage();
+const reqs = [];
+page.on('response', r => { const u = r.url(); reqs.push({ u, ct: r.headers()['content-type'] || '', s: r.status() }); });
+await page.goto('https://deezerbrand.com', { waitUntil: 'networkidle', timeout: 60000 });
+await page.waitForTimeout(3000);
+await page.screenshot({ path: path.join(OUT, 'home.png'), fullPage: true });
+const links = await page.$$eval('a', as => as.map(a => ({ href: a.href, t: a.innerText.trim().slice(0, 80) })));
+const text = await page.evaluate(() => document.body.innerText);
+fs.writeFileSync(path.join(OUT, 'home.txt'), text);
+fs.writeFileSync(path.join(OUT, 'home-links.json'), JSON.stringify(links, null, 1));
+fs.writeFileSync(path.join(OUT, 'home-reqs.json'), JSON.stringify(reqs, null, 1));
+console.log(page.url());
+console.log(links.filter(l => l.href.includes('deezerbrand')).map(l => l.href + ' | ' + l.t).join('\n'));
+await browser.close();
