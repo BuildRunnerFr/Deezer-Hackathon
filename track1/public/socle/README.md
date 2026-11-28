@@ -177,7 +177,7 @@ dz.playlists.on('create', (p) => {});   // aussi 'update' et 'remove' ; renvoie 
 
 ### Enrichir une playlist à plusieurs : « Inviter des amis »
 
-La page d'une playlist créée ici porte le bouton « Inviter des amis », qui ouvre `#/soiree?playlist=<id>`. Le lot collectif (#7) y part des titres de cette playlist (`dz.playlists.get(id)`), laisse chacun ajouter ses sons, puis enregistre dans la MÊME playlist :
+La page de toute playlist porte le bouton « Inviter des amis », juste avant la recherche, qui ouvre `#/soiree?playlist=<id>` : une playlist créée ici (`local-<n>`), une playlist Deezer ouverte depuis l'accueil, la barre latérale, la bibliothèque ou la recherche (id numérique : la soirée la charge par `dz.data.api('playlist/<id>')` et en fait une copie collaborative à l'enregistrement), et « Coups de cœur » (`favorites`). Pas les pages album ni artiste. Pour une playlist créée ici : Le lot collectif (#7) y part des titres de cette playlist (`dz.playlists.get(id)`), laisse chacun ajouter ses sons, puis enregistre dans la MÊME playlist :
 
 ```js
 dz.playlists.update(id, { tracks, collaborative: true, members: ['Thiago', 'Inès', 'Sam'] }); // null si l'id est inconnu
