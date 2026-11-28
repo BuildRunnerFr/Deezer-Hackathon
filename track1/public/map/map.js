@@ -25,8 +25,8 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * @property {Promise<boolean>} ready résolue quand les données sont chargées et la première image dessinée
  * @property {(artistId: number, opts?: { duration?: number }) => Promise<boolean>} flyTo vol jusqu'à l'artiste ; true à l'arrivée, false si interrompu ou inconnu
  * @property {(artistIds: number[], opts?: { ghost?: boolean, animate?: boolean, fit?: boolean, duration?: number, camera?: 'A'|'B'|'C', focus?: number[] }) => Promise<boolean>} showRoute dessine un trajet ; [] efface. camera A : cadrer tout le voyage puis dessiner ; B : suivre la tête du trajet ; C : plan large puis plongée sur les escales (focus : ids des escales)
- * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, at?: { x: number, y: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
- * @property {(artistId: number, at?: { x: number, y: number } | 'fit') => Promise<{ x: number, y: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, ou 'fit' pour la vue d'ensemble), en pixels du canvas
+ * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
+ * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
  * @property {() => void} hide carte noire (comme hidden: true)
  * @property {() => void} show carte visible tout de suite, sans animation
  * @property {(trackId: number|null, info?: { title?: string, artist?: string }) => void} nowPlaying titre joué par l'hôte (anneau « en lecture »)
@@ -762,6 +762,11 @@ export function createMap(container, options = {}) {
   // la galaxie naît autour de l'étoile : la caméra finale est centrée sur elle (ou la pose au point at, en fractions du
   // canvas ; at = 'fit' : la vue d'ensemble, l'étoile reste où elle est), assez loin pour montrer toutes les îles (sans descendre sous 60 % du zoom de la vue d'ensemble)
   function revealCamera(n, at) {
+    if (at && typeof at === 'object' && at.zoom) {
+      // cadrage resserré : zoom × la vue d'ensemble, l'étoile posée au point (x, y) du canvas
+      const z = Math.min(limits.max, overview().z * at.zoom), ax = (at.x ?? 0.5) - 0.5, ay = (at.y ?? 0.5) - 0.5;
+      return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H);
+    }
     if (at === 'fit') {
       // la vue d'ensemble un peu reculée, l'étoile là où elle vit ; remontée si elle tombe trop près du bas (son nom dessous)
       const ov = overview(), z = ov.z * 0.9;

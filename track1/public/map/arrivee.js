@@ -14,8 +14,9 @@ const ACCENTS = ['#96F9F3', '#FCFF60', '#FF673D'];
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 
-/** La galaxie finale est la vue d'ensemble : l'étoile de l'artiste se pose là où elle vit sur la carte. */
-const SPOT = 'fit';
+/** Cadrage final : resserré sur le quartier où tombe l'étoile (zoom × la vue d'ensemble), l’étoile un peu à gauche et
+ * dans le bas de l'écran : son nom reste lisible, la galaxie s'étend au-dessus. */
+const SPOT = { x: 0.44, y: 0.7, zoom: 2.4 };
 const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, lead: 520 };
 
 /**
@@ -176,10 +177,8 @@ function buildPath(kind, S, T, W, H) {
   const low = T.y > H / 2; // l'étoile est en bas : on arrive d'en haut
   const fx = (f) => (side > 0 ? W * f : W * (1 - f));
   const fy = (f) => (low ? H * f : H * (1 - f));
-  if (kind === 'A') {
-    // la fronde : départ vers le coin opposé, grande boucle par le haut du ciel, redescente et freinage sur l'étoile
-    pts = [S, { x: fx(0.16), y: fy(0.2) }, { x: fx(0.55), y: fy(0.07) }, { x: fx(0.86), y: fy(0.3) }, { x: T.x + side * W * 0.14, y: T.y - (low ? 1 : -1) * H * 0.16 }, { x: T.x + side * W * 0.035, y: T.y - (low ? 1 : -1) * H * 0.03 }, T];
-  } else if (kind === 'B') {
+  if (kind === 'A') return pathFrom(sweep(S, T, W, H));
+  if (kind === 'B') {
     // l'orbite : traversée en diagonale, l'astéroïde dépasse l'étoile puis s'enroule en spirale (un tour un quart)
     const squash = 0.5, room = (low ? H - T.y : T.y) - 16;
     const r0 = Math.min(W * 0.2, room / squash);
@@ -190,7 +189,43 @@ function buildPath(kind, S, T, W, H) {
     // la plongée : il part au loin (rétrécit) vers le haut du ciel, puis revient vers nous en grossissant
     pts = [S, { x: fx(0.62), y: fy(0.12) }, { x: fx(0.82), y: fy(0.2) }, { x: fx(0.7), y: fy(0.45) }, { x: T.x + side * W * 0.06, y: T.y - (low ? 1 : -1) * H * 0.12 }, T];
   }
-  const poly = catmull(pts, 24);
+  return pathFrom(smooth(catmull(pts, 24), 4));
+}
+
+/**
+ * La fronde : une seule courbe polaire autour du centre de l'écran, sans point anguleux. L'angle tourne d'environ
+ * trois quarts de tour, le rayon (dans l'ellipse de l'écran) s'ouvre vers les bords puis se referme sur l'étoile.
+ */
+function sweep(S, T, W, H) {
+  const C = { x: W / 2, y: H / 2 }, rx = W / 2, ry = H / 2;
+  const polar = (p) => { const x = (p.x - C.x) / rx, y = (p.y - C.y) / ry; return { a: Math.atan2(y, x), r: Math.hypot(x, y) }; };
+  const ps = polar(S), pt = polar(T);
+  // le sens de rotation : celui qui fait tourner de 1,45 π (environ 260°), au plus près
+  let d = pt.a - ps.a, best = d;
+  for (let k = -2; k <= 2; k++) { const c = d + k * 2 * Math.PI; if (Math.abs(Math.abs(c) - 1.45 * Math.PI) < Math.abs(Math.abs(best) - 1.45 * Math.PI)) best = c; }
+  const bulge = Math.max(0.2, 0.86 - Math.max(ps.r, pt.r) * 0.55);
+  const out = [];
+  for (let i = 0; i <= 240; i++) {
+    const u = i / 240;
+    // l'angle avance avec un léger retard au départ et à l'arrivée : la courbe se resserre en douceur sur l'étoile
+    const ua = u - Math.sin(2 * Math.PI * u) * 0.06;
+    const a = ps.a + best * ua;
+    const r = ps.r + (pt.r - ps.r) * (u * u * (3 - 2 * u)) + bulge * Math.pow(Math.sin(Math.PI * u), 1.3);
+    out.push({ x: C.x + Math.cos(a) * r * rx, y: C.y + Math.sin(a) * r * ry });
+  }
+  out[0] = { ...S }; out[out.length - 1] = { ...T };
+  return out;
+}
+
+/** Lissage d'une polyligne dense (moyenne glissante, extrémités fixes). */
+function smooth(poly, passes) {
+  let p = poly;
+  for (let k = 0; k < passes; k++) p = p.map((q, i) => (i === 0 || i === p.length - 1 ? q : { x: (p[i - 1].x + 2 * q.x + p[i + 1].x) / 4, y: (p[i - 1].y + 2 * q.y + p[i + 1].y) / 4 }));
+  return p;
+}
+
+/** Chemin paramétré par la longueur parcourue (0 à 1). */
+function pathFrom(poly) {
   const cum = lengths(poly);
   const api = {
     total: cum[cum.length - 1],
