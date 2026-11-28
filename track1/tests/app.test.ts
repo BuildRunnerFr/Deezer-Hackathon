@@ -47,3 +47,16 @@ test('login form permits the complete Deezer redirect chain without wildcard des
   assert.deepEqual(directive!.split(/\s+/).slice(1),["'self'",'https://oauth.deezer.com','https://account.deezer.com']);
  }
 });
+
+test('login started from the replica returns there after the callback; any other target is ignored',async t=>{
+ const f=await fixture(t);await f.session();
+ const start=await f.req('/login','POST',{next:'/socle/'});assert.equal(start.status,303);
+ const back=await f.req('/callback?state='+new URL(start.headers.get('location')!).searchParams.get('state')+'&code=test-code');
+ assert.equal(back.status,303);assert.equal(back.headers.get('location'),'/socle/');
+ const g=await fixture(t);await g.session();
+ for(const next of ['https://evil.example/','//evil.example','/socle/../playground','/room/']){
+  const s2=await g.req('/login','POST',{next});
+  const b2=await g.req('/callback?state='+new URL(s2.headers.get('location')!).searchParams.get('state')+'&code=test-code');
+  assert.equal(b2.headers.get('location'),'/');await g.session();
+ }
+});
