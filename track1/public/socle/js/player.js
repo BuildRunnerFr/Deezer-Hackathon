@@ -130,9 +130,14 @@ audio.addEventListener('volumechange', applyVolume);
 
 let duckPrev = null;
 /** Baisse la musique (vrai) ou la remet (faux), quel que soit le moteur. `level` : volume pendant la baisse. */
-export function duck(on = true, level = 0.25) {
-  if (on && duckPrev === null) { duckPrev = audio.volume; audio.volume = Math.min(duckPrev, level); }
-  else if (!on && duckPrev !== null) { audio.volume = duckPrev; duckPrev = null; }
+// Chaque appelant (`who`) tient sa propre demande : le volume ne remonte que quand plus personne ne tient, et il suit
+// la demande la plus basse. Sans cela, l'agent qui se ferme rendait le plein volume pendant que la voix parlait encore.
+const duckHolds = new Map();
+export function duck(on = true, level = 0.25, who = 'socle') {
+  if (on) duckHolds.set(String(who), Math.max(0, Math.min(1, Number(level) || 0)));
+  else duckHolds.delete(String(who));
+  if (duckHolds.size) { if (duckPrev === null) duckPrev = audio.volume; audio.volume = Math.min(duckPrev, ...duckHolds.values()); }
+  else if (duckPrev !== null) { audio.volume = duckPrev; duckPrev = null; }
 }
 
 // ---------- Lecture ----------

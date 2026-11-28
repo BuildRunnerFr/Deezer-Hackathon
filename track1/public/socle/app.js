@@ -419,7 +419,7 @@ window.dz = Object.freeze({
   /** Position du titre en cours, en millisecondes (morceau complet du SDK ou extrait). */
   position: () => Math.round(P.position() * 1000),
   /** Baisse (true) ou remet (false) la musique, SDK ou extrait. level : volume pendant la baisse (0.25). */
-  duck: (on, level) => P.duck(on, level),
+  duck: (on, level, who) => P.duck(on, level, who),
   /** { full, connected, canLogin, reason } : morceau complet (SDK) ou extrait de 30 s. Événement « source ». */
   source: () => P.source(),
   /** Remplace la file d'attente ; sans argument, renvoie la file. Options : { play: true, startIndex, fx }.
