@@ -26,26 +26,39 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
   const timeoutMs = opts.timeoutMs ?? 8000;
   const quotaRetryMs = opts.quotaRetryMs ?? 5000;
 
-  // File d'attente partagée : chaque appel prend un créneau au moins `gap` ms après le précédent.
-  let chain: Promise<void> = Promise.resolve();
+  // File d'attente partagée, à deux voies : chaque appel prend un créneau au moins `gap` ms après le précédent, et
+  // la voie normale (les gestes de la salle) passe toujours avant la voie lente (le préchauffage). Une seule file
+  // faisait attendre un geste derrière les dizaines d'appels d'un préchauffage (bug du 28 nov. : 15 à 20 s).
+  type Lane = {low: boolean};
+  const waiting: {lane: Lane; go: () => void}[] = [];
   let last = -Infinity;
-  const slot = (): Promise<void> => {
-    const next = chain.then(async () => {
-      const wait = last + gap - Date.now();
-      if (wait > 0) await sleep(wait);
-      last = Date.now();
-    });
-    chain = next;
-    return next;
+  let pumping = false;
+  const pump = async () => {
+    if (pumping) return;
+    pumping = true;
+    try {
+      while (waiting.length) {
+        const wait = last + gap - Date.now();
+        if (wait > 0) await sleep(wait);
+        let i = waiting.findIndex((w) => !w.lane.low);
+        if (i < 0) i = 0;
+        const [w] = waiting.splice(i, 1);
+        last = Date.now();
+        w.go();
+      }
+    } finally {
+      pumping = false;
+    }
   };
+  const slot = (lane: Lane): Promise<void> => new Promise((go) => { waiting.push({lane, go}); void pump(); });
 
   const cache = new Map<string, Cached>();
-  const inflight = new Map<string, Promise<unknown>>();
+  const inflight = new Map<string, {p: Promise<unknown>; lane: Lane}>();
 
   /** Un appel brut : créneau, délai maximal, une relance sur l'erreur de quota. `null` si Deezer n'a pas la donnée. */
-  async function call(path: string): Promise<any> {
+  async function call(path: string, lane: Lane): Promise<any> {
     for (let attempt = 0; ; attempt++) {
-      await slot();
+      await slot(lane);
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       let body: any;
@@ -74,7 +87,7 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
    * Fusionne les requêtes identiques en cours et garde la réponse `ttl` ms (0 : pas de cache).
    * `storeFirst` : la réponse gardée sur disque est resservie avant tout appel (la première vraie réponse est figée).
    */
-  function get<T>(path: string, ttl: number, convert: (body: any) => T, storeFirst = false): Promise<T> {
+  function get<T>(low: boolean, path: string, ttl: number, convert: (body: any) => T, storeFirst = false): Promise<T> {
     const hit = cache.get(path);
     if (hit && hit.expires > now()) return Promise.resolve(hit.value as T);
     const stored = storeFirst ? opts.store?.get(path) : undefined;
@@ -84,8 +97,12 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
       return Promise.resolve(value);
     }
     const running = inflight.get(path);
-    if (running) return running as Promise<T>;
-    const p = call(path)
+    if (running) {
+      if (!low) running.lane.low = false; // un geste a besoin d'un appel du préchauffage : il passe sur la voie normale
+      return running.p as Promise<T>;
+    }
+    const lane: Lane = {low};
+    const p = call(path, lane)
       .then(body => {
         opts.store?.set(path, body);
         return body;
@@ -100,23 +117,25 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
         return value;
       })
       .finally(() => inflight.delete(path));
-    inflight.set(path, p);
+    inflight.set(path, {p, lane});
     return p;
   }
 
-  return {
+  const view = (low: boolean): Catalog => ({
     search: query =>
-      query.trim() ? get(`/search?q=${encodeURIComponent(query.trim())}&limit=10`, 0, b => toTracks(b).slice(0, 10)) : Promise.resolve([]),
-    track: id => get(`/track/${Number(id)}`, TRACK_TTL_MS, b => (b ? toTrack(b) : null)),
+      query.trim() ? get(low, `/search?q=${encodeURIComponent(query.trim())}&limit=10`, 0, b => toTracks(b).slice(0, 10)) : Promise.resolve([]),
+    track: id => get(low, `/track/${Number(id)}`, TRACK_TTL_MS, b => (b ? toTrack(b) : null)),
     relatedArtists: id =>
-      get(`/artist/${Number(id)}/related?limit=20`, Infinity, b =>
+      get(low, `/artist/${Number(id)}/related?limit=20`, Infinity, b =>
         (b?.data ?? []).filter((a: any) => a && typeof a.id === 'number').map((a: any): ArtistRef => ({id: a.id, name: String(a.name ?? '')})),
       ),
-    topTracks: id => get(`/artist/${Number(id)}/top?limit=5`, Infinity, toTracks),
+    topTracks: id => get(low, `/artist/${Number(id)}/top?limit=5`, Infinity, toTracks),
     // La radio change à chaque appel : la première vraie réponse est figée sur disque et resservie d'un redémarrage
     // à l'autre, pour que le vivier du creuset et la démo restent les mêmes.
-    artistRadio: id => get(`/artist/${Number(id)}/radio?limit=25`, Infinity, toTracks, true),
-  };
+    artistRadio: id => get(low, `/artist/${Number(id)}/radio?limit=25`, Infinity, toTracks, true),
+    background: () => view(true),
+  });
+  return view(false);
 }
 
 function toTracks(body: any): Track[] {
