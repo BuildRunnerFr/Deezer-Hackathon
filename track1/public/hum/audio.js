@@ -135,6 +135,7 @@ export function normalizeResponse(data) {
       cover: typeof c.cover === 'string' && /^https:\/\//.test(c.cover) ? c.cover : undefined,
       preview: typeof c.preview === 'string' && /^https:\/\/[a-z0-9-]+\.dzcdn\.net\//.test(c.preview) ? c.preview : undefined,
       why: typeof c.why === 'string' ? c.why : undefined,
+      startMs: Number.isFinite(Number(c.startMs)) && Number(c.startMs) > 0 ? Math.round(Number(c.startMs)) : undefined,
       confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: typeof c.source === 'string' ? c.source : '',
     }))
     .sort((a, b) => b.confidence - a.confidence)
@@ -154,4 +155,10 @@ export function verdict(confidence) {
 export function foundPhrase(c) {
   const who = c.artist ? `, de ${c.artist}` : '';
   return `OK, je crois que j'ai trouvé ton son : ${c.title}${who}. Place à la musique !`;
+}
+
+/** 72000 → '1:12' (position dans le morceau complet). */
+export function formatPosition(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }

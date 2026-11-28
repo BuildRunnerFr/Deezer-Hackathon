@@ -128,11 +128,27 @@ export function previewSources(c, fresh) {
 }
 
 /** Lance le titre. Ne lève jamais. */
+// Démarrer au passage fredonné (`startMs`, position dans le morceau COMPLET d'après ACRCloud) n'a de sens qu'avec
+// un lecteur complet. Coutures reconnues : window.player.seek(secondes) (lecteur SDK) ou dz.seekMs(ms) si la
+// réplique l'expose un jour. Un extrait de 30 s part du début : on ne connaît pas sa place dans le morceau.
+const fullSeek = (dz) => (typeof window.player?.play === 'function' && typeof window.player.seek === 'function') ? 'player'
+  : (typeof dz?.seekMs === 'function' ? 'dz' : null);
+
 export async function playCandidate(c, speaker, { dz } = {}) {
+  const jump = c.startMs > 0 ? fullSeek(dz) : null;
+  if (jump === 'player') { // lecteur complet du SDK : titre entier, au passage fredonné
+    try {
+      await window.player.play(c.trackId);
+      await window.player.seek(c.startMs / 1000);
+      return { source: 'player', startMs: c.startMs, levels: levelsFake(), stop() { try { window.player?.pause?.(); } catch {} }, toggle() { try { window.player?.pause?.(); } catch {} } };
+    } catch (e) { console.warn('player.seek', e); }
+  }
   if (dz?.play) {
     try {
       await dz.play(await socleTrack(c, dz)); // lecteur du bas de la réplique Deezer
-      return { source: 'socle', levels: levelsFake(), stop() { dz.pause(); }, toggle() { dz.toggle(); }, get paused() { return !dz.isPlaying(); } };
+      let startMs;
+      if (jump === 'dz') { try { await dz.seekMs(c.startMs); startMs = c.startMs; } catch (e) { console.warn('dz.seekMs', e); } }
+      return { source: 'socle', startMs, levels: levelsFake(), stop() { dz.pause(); }, toggle() { dz.toggle(); }, get paused() { return !dz.isPlaying(); } };
     } catch (e) { console.warn('dz.play', e); }
   }
   try {

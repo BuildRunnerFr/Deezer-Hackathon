@@ -73,6 +73,12 @@ test('foundPhrase annonce le titre et l\'artiste ; preview gardé seulement sur 
   assert.equal(r.candidates[1].preview, undefined);
 });
 
+test('startMs gardé seulement s\'il est positif ; formatPosition', () => {
+  const r = A.normalizeResponse({candidates: [{trackId: 1, title: 'a', confidence: 0.9, startMs: 72400}, {trackId: 2, title: 'b', confidence: 0.5, startMs: -3}]});
+  assert.equal(r.candidates[0].startMs, 72400); assert.equal(r.candidates[1].startMs, undefined);
+  assert.equal(A.formatPosition(72400), '1:12'); assert.equal(A.formatPosition(5000), '0:05');
+});
+
 test('demo-response.json : Menina de Vermelho en tête, trois candidats Deezer', () => {
   const demo = JSON.parse(readFileSync(new URL('../public/hum/demo-response.json', import.meta.url), 'utf8'));
   const r = A.normalizeResponse(demo);
