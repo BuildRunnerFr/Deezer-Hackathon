@@ -11,3 +11,10 @@
 - 28 nov., 13h00 (Adem) : les dossiers s'appellent `track1/` et `track2/` (avant : `app/` et `ml/`), pour qu'on lise le dépôt d'un coup d'œil.
 - 28 nov., 13h00 (Adem, « un truc bien propre ») : un `README.md` d'accueil à la racine, le mode d'emploi de l'équipe dans `docs/equipe.md`, les clés de l'application dans `track1/.env` et celles de l'outillage dans `.env`.
 - 28 nov., 13h15 (Adem) : tous les sous-agents tournent en Opus. Le garde-fou, qui imposait Sonnet ou Haiku, est inversé.
+
+## 28 nov., 15h40 : track 2 sur trois machines
+- Le dépôt GitHub est passé en privé (Adem). La règle « aucune donnée dans git » reste en vigueur.
+- Les Mac de Titouan et d'Ethan (24 Go de mémoire) calculent pour le track 2. Chacun fait tourner un agent qui lit son ticket toutes les 5 minutes : ticket 20 (Titouan : œuvres, artistes, second passage), ticket 21 (Ethan : vecteurs Deezer, modèle à deux tours). La session principale d'Adem écrit des commentaires `ORDRE`, l'agent répond par `ÉTAT`.
+- Chaque Mac retélécharge le dataset et reconstruit cache et découpe ; l'empreinte de la découpe (dans le ticket) doit être identique avant tout calcul.
+- Les fichiers de candidats (entiers internes du cache) s'échangent par la publication privée `echanges` du dépôt, jamais par git. Les fichiers de soumission ne quittent pas le PC d'Adem, seul à déposer.
+- Deux questions posées à la mentor Clémence Vast en message privé : droit d'appeler l'API Deezer pour le track 2, et quelle soumission compte à la fin.
