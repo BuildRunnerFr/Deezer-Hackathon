@@ -27,18 +27,18 @@ export async function composeStory(map, o) {
   return cv;
 }
 
-const MAP_Y = 560, MAP_H = 1000;
+const MAP_Y = 540, MAP_H = 1100;
 /** Polices et logo de la story, chargés une fois. */
 async function storyAssets() {
   await Promise.all([
-    document.fonts.load(`800 80px ${fonts.title}`), document.fonts.load(`500 34px ${fonts.ui}`),
+    document.fonts.load(`800 80px ${fonts.title}`), document.fonts.load(`700 48px ${fonts.ui}`),
   ].map((p) => p.catch(() => {})));
   let logo = null;
   try { logo = await loadImage('/brand/logo-horizontal-blanc.png'); } catch { /* sans logo, la story reste lisible */ }
   return { logo };
 }
 
-/** Peint la story entière ; mapImg (1080 × 1000) est la carte, image fixe ou image courante de la boucle. */
+/** Peint la story entière ; mapImg (1080 × 1100) est la carte, image fixe ou image courante de la boucle. */
 function paintStory(c, title, assets, mapImg) {
   const M = SAFE.margin, top = SAFE.safeTop, bottom = STORY_H - SAFE.safeBottom;
   const mapY = MAP_Y, mapH = MAP_H;
@@ -58,7 +58,7 @@ function paintStory(c, title, assets, mapImg) {
   const lines = wrapText((t) => c.measureText(t).width, title, STORY_W - 2 * M, 2);
   lines.forEach((l, k) => c.fillText(l, M, top + 104 + k * 84));
   // mention du récap, en bas de la zone sûre
-  c.font = `500 34px ${fonts.ui}`; c.fillStyle = colors.purple300; c.textBaseline = 'alphabetic';
+  c.font = `700 48px ${fonts.ui}`; c.fillStyle = colors.purple300; c.textBaseline = 'alphabetic';
   c.fillText(STORY_NOTE, M, bottom - 8);
 }
 

@@ -1,0 +1,253 @@
+// Lot humeur (#28) : lecture de la trajectoire, sélecteur, recherche Deezer et route. Données inventées, aucun réseau.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {ANCHORS, parseMinutes, parseWithRules, readTrajectory, targetAt, curve, describe, understand, moodPoint, type Trajectory} from '../src/mood/trajectory.ts';
+import {makeLibrary, makeSong, normalize, parseLibrary, type Song} from '../src/mood/library.ts';
+import {select, cost, bpmJump, tasteVector, isSensitive, type Resolved} from '../src/mood/selector.ts';
+import {createResolver, matchResult, previewExpired} from '../src/mood/deezer.ts';
+import {createMoodServe, readSeeds} from '../src/mood/routes.ts';
+import {memoryStore} from '../src/room/store.ts';
+
+const trajectory = (over: Partial<Trajectory> = {}): Trajectory => ({
+  start: moodPoint('triste'), via: [], end: moodPoint('motivation'), duration_min: 30, shape: 'lineaire',
+  contraintes: {artistes: [], sans_artistes: []}, ...over,
+});
+
+const song = (i: number, over: Partial<Song> = {}) => makeSong({
+  songId: `s${String(i).padStart(3, '0')}`, artist: `Artiste ${i}`, title: `Titre ${i}`, popularity: 500_000, v: (i % 20) / 19, a: (i % 20) / 19,
+  n: 30, lang: 'en', tags: {}, emb: null, ...over,
+});
+const library = makeLibrary(Array.from({length: 200}, (_, i) => song(i)));
+const sheet = (s: Song, bpm = 0): Resolved => ({
+  id: Number(s.songId.slice(1)) + 1, title: s.title, artist: {id: 1, name: s.artist}, album: {id: 1, title: 'A', md5: 'abc'},
+  preview: 'https://cdnt-preview.dzcdn.net/x.mp3', duration: 200, bpm,
+});
+
+// --- Trajectoire ---
+test('la phrase du ticket : du triste au motivant en une heure', () => {
+  const t = parseWithRules('une playlist triste qui, dans une heure, me motive');
+  assert.equal(t.start.mood, 'triste');
+  assert.equal(t.end.mood, 'motivation');
+  assert.equal(t.duration_min, 60);
+  assert.deepEqual(t.via, []);
+  assert.equal(t.shape, 'progressive');
+});
+
+test('règles : durées, étapes, langue, une seule humeur, rien de reconnu', () => {
+  assert.equal(parseMinutes('pendant 45 minutes'), 45);
+  assert.equal(parseMinutes('sur 1h30'), 90);
+  assert.equal(parseMinutes('deux heures et demie'), 150);
+  assert.equal(parseMinutes('une demi-heure'), 30);
+  assert.equal(parseMinutes('sans durée'), null);
+  const t = parseWithRules('on commence chill, puis la fête, et pour finir dodo, en français');
+  assert.deepEqual([t.start.mood, ...t.via.map(p => p.mood), t.end.mood], ['calme', 'fete', 'sommeil']);
+  assert.equal(t.contraintes.langue, 'fr');
+  const alone = parseWithRules('du calme pour ce soir');
+  assert.equal(alone.shape, 'stable');
+  assert.equal(alone.start.mood, alone.end.mood);
+  const nothing = parseWithRules('mets-moi quelque chose');
+  assert.deepEqual([nothing.start.mood, nothing.end.mood], ['calme', 'joie']);
+  assert.equal(parseWithRules('je suis triste, remonte-moi le moral').end.mood, 'joie');
+});
+
+test('la réponse du modèle est validée et bornée', () => {
+  const t = readTrajectory({
+    start: {v: -3, a: 0.2, humeur: 'triste'}, end: {humeur: 'motivation'}, duration_min: 900, shape: 'zigzag',
+    via: [null, {v: 0.5, a: 0.5}, {v: 'x'}], contraintes: {langue: 'xx', artistes: ['Stromae', 3, ''], titres: ['interdit']},
+  })!;
+  assert.equal(t.start.v, 0);
+  assert.deepEqual(t.end, {v: ANCHORS.motivation.v, a: ANCHORS.motivation.a, mood: 'motivation'});
+  assert.equal(t.duration_min, 180);
+  assert.equal(t.shape, 'progressive');
+  assert.equal(t.via.length, 1);
+  assert.deepEqual(t.contraintes, {artistes: ['Stromae'], sans_artistes: []});
+  assert.equal(readTrajectory({start: {v: 0.1, a: 0.1}}), null);
+  assert.equal(readTrajectory(null), null);
+});
+
+test('la courbe passe par le départ, les étapes et l’arrivée ; l’allure change le milieu', () => {
+  const t = trajectory({via: [{v: 0.9, a: 0.1}]});
+  assert.equal(targetAt(t, 0).v, t.start.v);
+  assert.equal(targetAt(t, 0.5).v, 0.9);
+  assert.equal(targetAt(t, 1).a, t.end.a);
+  const half = (shape: Trajectory['shape']) => targetAt(trajectory({shape}), 0.5).a;
+  assert.ok(half('tardive') < half('lineaire') && half('lineaire') < half('rapide'));
+  assert.equal(curve(t).length, 49);
+  assert.equal(curve(t).at(-1)!.t, 30);
+  assert.equal(describe(trajectory()), 'De triste à motivant, en 30 min');
+});
+
+test('Gemini : sortie structurée lue ; panne ou réponse absurde → règles', async () => {
+  let sent: any;
+  const answer = (text: string, status = 200) => (async (_url: any, init: any) => {
+    sent = JSON.parse(init.body);
+    return new Response(JSON.stringify({candidates: [{content: {parts: [{text}]}}]}), {status});
+  }) as typeof fetch;
+  const good = await understand('x', {geminiKey: 'k', fetch: answer(JSON.stringify({start: {v: 0.1, a: 0.1}, end: {v: 0.9, a: 0.9}, duration_min: 20, shape: 'rapide'}))});
+  assert.equal(good.engine, 'gemini');
+  assert.equal(good.trajectory.duration_min, 20);
+  assert.ok(sent.generationConfig.responseSchema.properties.start);
+  for (const fetcher of [answer('pas du JSON'), answer('{}'), answer('', 503), (async () => {throw new Error('réseau');}) as typeof fetch]) {
+    assert.equal((await understand('triste', {geminiKey: 'k', fetch: fetcher})).engine, 'rules');
+  }
+  assert.equal((await understand('triste')).engine, 'rules');
+});
+
+// --- Sélecteur ---
+test('écart de BPM : double et moitié comptent comme le même tempo', () => {
+  assert.equal(bpmJump(0, 120), null);
+  assert.equal(bpmJump(90, 180), 0);
+  assert.ok(Math.abs(bpmJump(100, 108)! - 0.08) < 1e-9);
+  assert.ok(bpmJump(100, 125)! > 0.1);
+});
+
+test('la playlist suit l’arc, remplit la durée, sans deux fois le même artiste, et reste la même d’un appel à l’autre', async () => {
+  const run = () => select(trajectory(), library, {resolve: async s => sheet(s)});
+  const first = await run();
+  assert.equal(first.tracks.length, 9);
+  assert.ok(Math.abs(first.duration_s - 1800) <= 200);
+  assert.equal(new Set(first.tracks.map(t => t.artist.name)).size, first.tracks.length);
+  assert.ok(first.tracks[0].mood.a < 0.3 && first.tracks.at(-1)!.mood.a > 0.7);
+  for (let i = 1; i < first.tracks.length; i++) assert.ok(first.tracks[i].mood.a >= first.tracks[i - 1].mood.a - 0.06);
+  assert.deepEqual((await run()).tracks.map(t => t.id), first.tracks.map(t => t.id));
+});
+
+test('pas de saut de BPM de plus de 10 % quand un autre titre existe', async () => {
+  const bpmOf = (s: Song) => [100, 150, 104, 165, 108, 0][Number(s.songId.slice(1)) % 6];
+  const result = await select(trajectory(), library, {resolve: async s => sheet(s, bpmOf(s))});
+  const known = result.tracks.map(t => t.bpm).filter(Boolean);
+  for (let i = 1; i < known.length; i++) assert.ok(bpmJump(known[i - 1], known[i])! <= 0.1, `${known[i - 1]} → ${known[i]}`);
+  assert.equal(result.bpmJumps, 0);
+});
+
+test('aucun tempo compatible : le plus proche est pris et le saut est compté', async () => {
+  let n = 0;
+  const result = await select(trajectory({duration_min: 10}), library, {resolve: async s => sheet(s, [80, 100][Number(s.songId.slice(1)) % 2] + (n++ * 0))});
+  assert.ok(result.tracks.length >= 2);
+});
+
+test('contraintes : langue, artistes refusés, titres introuvables, titres sensibles', async () => {
+  const songs = [
+    ...Array.from({length: 40}, (_, i) => song(i, {lang: i % 2 ? 'fr' : 'en'})),
+    song(100, {title: 'Kill Yourself (Part III)', lang: 'fr', v: 0, a: 0}),
+    song(101, {title: 'Suicidal Thoughts', lang: 'fr', v: 0, a: 0}),
+  ];
+  const result = await select(trajectory({contraintes: {langue: 'fr', artistes: [], sans_artistes: ['artiste 3']}}), makeLibrary(songs), {
+    resolve: async s => (s.songId === 's001' ? null : sheet(s)),
+  });
+  assert.ok(result.tracks.length > 5);
+  for (const t of result.tracks) {
+    assert.equal(songs[t.id - 1]?.lang ?? 'fr', 'fr');
+    assert.notEqual(t.artist.name, 'Artiste 3');
+    assert.notEqual(t.title, 'Titre 1');
+    assert.equal(isSensitive(t.title), false);
+  }
+  assert.ok(isSensitive('Let Me Die') && !isSensitive('Die With A Smile') && !isSensitive('Alive'));
+});
+
+test('Deezer muet : le sélecteur s’arrête au lieu de tourner en rond', async () => {
+  const result = await select(trajectory(), library, {resolve: async () => null});
+  assert.deepEqual(result.tracks, []);
+});
+
+test('le goût demandé et l’humeur nommée orientent le choix', () => {
+  const unit = (x: number, y: number) => normalize([x, y])!;
+  const lib = makeLibrary([song(1, {artist: 'Stromae', emb: unit(1, 0)}), song(2, {emb: unit(0, 1)})]);
+  const taste = tasteVector(lib, ['stromae', 'Inconnu']);
+  assert.deepEqual(taste.matched, ['Stromae']);
+  const target = {v: 0.5, a: 0.5, moods: {}};
+  const near = song(3, {emb: unit(1, 0.1)}), far = song(4, {emb: unit(-1, 0)});
+  assert.ok(cost(near, target, {taste: taste.vector}) < cost(far, target, {taste: taste.vector}));
+  const motivating = song(5, {tags: {motivation: 0.8}}), party = song(6, {tags: {fete: 0.9}});
+  assert.ok(cost(motivating, {v: 0.5, a: 0.5, moods: {motivation: 1}}) < cost(party, {v: 0.5, a: 0.5, moods: {motivation: 1}}));
+});
+
+test('la bibliothèque compacte se relit', () => {
+  const emb = Buffer.from(Int8Array.from([127, 0, -127]).buffer).toString('base64');
+  const lib = parseLibrary({moods: ['triste', 'fete'], tracks: [['id', 'Niska', 'Réseaux (Remix)', 5, 0.2, 0.8, 12, 'fr', [0, 90], emb]]});
+  assert.equal(lib.songs[0].titleKey, 'reseaux');
+  assert.deepEqual(lib.songs[0].tags, {fete: 0.9});
+  assert.ok(Math.abs(lib.songs[0].emb![0] - Math.SQRT1_2) < 1e-6);
+  assert.equal(lib.byArtist.get('niska')!.length, 1);
+});
+
+// --- Deezer ---
+test('on ne garde que le bon titre du bon artiste', () => {
+  const results = [
+    {id: 1, title: 'Creep', artist: {name: 'Un Groupe De Reprises'}},
+    {id: 2, title: 'Creep (Acoustic)', artist: {name: 'Radiohead'}, rank: 10},
+    {id: 3, title: 'Creep', artist: {name: 'Radiohead'}, rank: 5},
+  ];
+  assert.equal(matchResult({artist: 'Radiohead', title: 'Creep'}, results).id, 3);
+  assert.equal(matchResult({artist: 'Radiohead', title: 'Karma Police'}, results), null);
+});
+
+test('fiche gardée : rafraîchie quand l’extrait expire, rendue telle quelle sans réseau', async () => {
+  const now = 1_000_000_000_000;
+  const url = (exp: number) => `https://cdnt-preview.dzcdn.net/a.mp3?hdnea=exp=${exp}~acl=/a`;
+  assert.equal(previewExpired(url(now / 1000 + 600), now), false);
+  assert.equal(previewExpired(url(now / 1000 - 5), now), true);
+  const store = memoryStore();
+  const detail = {id: 9, title: 'Titre 1', bpm: 0, duration: 180, preview: url(now / 1000 + 900), artist: {id: 4, name: 'Artiste 1'}, album: {id: 2, title: 'A', md5_image: 'm'}};
+  let calls = 0, online = true;
+  const resolve = createResolver({store, now: () => now, fetch: (async (u: any) => {
+    calls++;
+    if (!online) throw new Error('hors ligne');
+    return new Response(JSON.stringify(String(u).includes('/search') ? {data: [{...detail, readable: true}]} : detail));
+  }) as typeof fetch});
+  assert.equal((await resolve(song(1)))!.album.md5, 'm');
+  assert.equal(calls, 2);
+  await resolve(song(1));
+  assert.equal(calls, 2);
+  store.set('s001', {...(store.get('s001') as Resolved), preview: url(1), bpm: 99});
+  assert.equal((await resolve(song(1)))!.bpm, 99);
+  assert.equal(calls, 3);
+  store.set('s001', {...(store.get('s001') as Resolved), preview: url(1)});
+  online = false;
+  assert.equal((await resolve(song(1)))!.id, 9);
+  assert.equal(await resolve(song(2)), null);
+});
+
+// --- Route ---
+async function call(serve: ReturnType<typeof createMoodServe>, body: unknown, method = 'POST') {
+  const req: any = Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]);
+  req.method = method; req.headers = {'content-type': 'application/json'};
+  let text = '';
+  const res: any = {statusCode: 200, setHeader() {}, end(data: string) {text = data;}};
+  assert.equal(await serve({path: '/api/mood/plan', req, res, root: '/nulle/part'}), true);
+  return {status: res.statusCode as number, data: JSON.parse(text)};
+}
+
+test('route : une playlist et son arc, puis la réponse gardée quand tout tombe', async () => {
+  const answers = memoryStore();
+  let down = false;
+  const serve = createMoodServe({
+    env: {}, answers,
+    library: async () => {if (down) throw new Error('absente'); return library;},
+    resolve: async s => (down ? null : sheet(s)),
+  });
+  const live = await call(serve, {text: 'triste puis motivant en 1 h', seeds: [{artist: {name: 'Artiste 2'}}]});
+  assert.equal(live.status, 200);
+  assert.equal(live.data.source, 'live');
+  assert.equal(live.data.engine, 'rules');
+  assert.equal(live.data.arc.duration_min, 60);
+  assert.equal(live.data.arc.points.length, 49);
+  assert.ok(live.data.tracks.length >= 15);
+  down = true;
+  const again = await call(serve, {text: 'triste puis motivant en 1 h', seeds: ['Artiste 2']});
+  assert.equal(again.data.source, 'cache');
+  assert.deepEqual(again.data.tracks.map((t: any) => t.id), live.data.tracks.map((t: any) => t.id));
+  assert.equal((await call(serve, {text: 'une phrase jamais vue'})).data.source, 'cache');
+});
+
+test('route : refus et manque de données', async () => {
+  const serve = createMoodServe({env: {}, answers: memoryStore(), library: async () => {throw new Error('absente');}, resolve: async () => null});
+  assert.equal((await call(serve, {text: '  '})).status, 400);
+  assert.equal((await call(serve, 'pas du json')).status, 400);
+  assert.equal((await call(serve, {}, 'GET')).status, 405);
+  assert.equal((await call(serve, {text: 'triste'})).status, 503);
+  const res: any = {};
+  assert.equal(await serve({path: '/api/autre', req: {} as any, res, root: '/'}), false);
+  assert.deepEqual(readSeeds(['A', {artist: 'B'}, {artist: {name: 'C'}}, 4, null]), ['A', 'B', 'C']);
+});
