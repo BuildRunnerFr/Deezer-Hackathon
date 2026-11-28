@@ -5,7 +5,7 @@ import { colors, genreColors, fonts, fontsReady } from '/brand/kit/tokens.js';
 import {
   prepareData, buildGrid, fitCamera, zoomLimits, districtZoom, clampCamera, zoomAt, toWorld, wheelFactor,
   flight, hitTest, hoverSize, buildRoute, nearestNeighbourOrder, coreBounds, focusNeighbours, FrameStats, clamp, clamp01, COVER_CAP,
-  pointAt, REVEAL, revealPhase, continentOrder, diveStops,
+  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant,
 } from './core.js';
 import { createRenderer, makeCanvas } from './draw.js';
 import { createDeezer } from './deezer.js';
@@ -25,8 +25,8 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * @property {Promise<boolean>} ready résolue quand les données sont chargées et la première image dessinée
  * @property {(artistId: number, opts?: { duration?: number }) => Promise<boolean>} flyTo vol jusqu'à l'artiste ; true à l'arrivée, false si interrompu ou inconnu
  * @property {(artistIds: number[], opts?: { ghost?: boolean, animate?: boolean, fit?: boolean, duration?: number, camera?: 'A'|'B'|'C', focus?: number[] }) => Promise<boolean>} showRoute dessine un trajet ; [] efface. camera A : cadrer tout le voyage puis dessiner ; B : suivre la tête du trajet ; C : plan large puis plongée sur les escales (focus : ids des escales)
- * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
- * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, z: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
+ * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, cover?: number, at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
+ * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, z: number, cover: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
  * @property {() => void} hide carte noire (comme hidden: true)
  * @property {() => void} show carte visible tout de suite, sans animation
  * @property {(trackId: number|null, info?: { title?: string, artist?: string }) => void} nowPlaying titre joué par l'hôte (anneau « en lecture »)
@@ -159,7 +159,7 @@ export function createMap(container, options = {}) {
     if (scene.highlight >= 0) { lit.add(scene.highlight); prio.add(scene.highlight); }
     if (scene.playing) prio.add(scene.playing.idx);
     const F = scene.focus;
-    if (scene.star) lit.add(scene.star.idx);
+    if (scene.star) { lit.add(scene.star.idx); prio.add(scene.star.idx); } // l'étoile du son garde sa pochette
     if (F && !F.leaving) { lit.add(F.idx); prio.add(F.idx); for (const i of F.nb) lit.add(i); for (const i of F.mix) lit.add(i); }
     scene.lit = lit; scene.priority = prio;
     scene.layers = [...layers.values()];
@@ -792,7 +792,8 @@ export function createMap(container, options = {}) {
     const idx = data.byId.get(Number(artistId));
     if (idx === undefined) return null;
     const n = data.nodes[idx], c = revealCamera(n, at);
-    return { x: W / 2 + (n.x - c.x) * c.z, y: H / 2 + (n.y - c.y) * c.z, z: c.z, width: W, height: H };
+    // cover : taille naturelle de la pochette de l'artiste à ce zoom (celle que la carte lui donne, pochette forcée)
+    return { x: W / 2 + (n.x - c.x) * c.z, y: H / 2 + (n.y - c.y) * c.z, z: c.z, cover: Math.max(28, coverWant(n.pop, c.z)), width: W, height: H };
   }
 
   async function reveal(artistId, opts = {}) {
@@ -810,7 +811,7 @@ export function createMap(container, options = {}) {
     const over = revealCamera(n, opts.at);
     cam = kind === 'C' ? clampCamera({ x: n.x, y: n.y, z: Math.min(limits.max, districtZoom(W, H) * 1.6) }, data.bounds, limits, W, H) : over;
     scene.hidden = false;
-    scene.star = { idx, a: 0 };
+    scene.star = { idx, a: 0, cover: opts.cover || 0 }; // cover : l'étoile entoure la pochette de l'artiste (arrivée)
     scene.highlight = -1; scene.marker = null;
     let done;
     const finished = new Promise((r) => { done = r; });

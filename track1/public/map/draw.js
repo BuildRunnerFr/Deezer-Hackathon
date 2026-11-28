@@ -639,22 +639,33 @@ export function createRenderer(o) {
     if (x < -80 || x > W + 80 || y < -80 || y > H + 80) { c.globalAlpha = 1; return; }
     const tw = 0.85 + 0.15 * Math.sin(now * 0.006), a = S0.a;
     const g = glowSprite(colors.purple), Rg = 70 * tw;
-    c.globalAlpha = a; c.drawImage(g, x - Rg, y - Rg, 2 * Rg, 2 * Rg);
-    const L = 15 * tw, w = 3.2;
-    c.fillStyle = '#FFFFFF'; c.beginPath();
-    c.moveTo(x, y - L); c.quadraticCurveTo(x + w * 0.4, y - w * 0.4, x + L, y); c.quadraticCurveTo(x + w * 0.4, y + w * 0.4, x, y + L);
-    c.quadraticCurveTo(x - w * 0.4, y + w * 0.4, x - L, y); c.quadraticCurveTo(x - w * 0.4, y - w * 0.4, x, y - L); c.fill();
-    c.beginPath(); c.arc(x, y, 3.5, 0, 6.2832); c.fill();
+    c.globalAlpha = a;
+    if (!S0.cover) c.drawImage(g, x - Rg, y - Rg, 2 * Rg, 2 * Rg); // sur une pochette, le halo la délaverait
+    // arrivée : la pochette de l'artiste est dessous (pochette forcée) ; l'étoile devient un contour lumineux autour
+    const off = S0.cover ? S0.cover / 2 - 18 : 0; // le nom descend sous la pochette
+    if (S0.cover) {
+      const h = S0.cover / 2 + 3;
+      c.save(); c.shadowColor = colors.purple; c.shadowBlur = 14 + 8 * tw;
+      c.strokeStyle = colors.purple300; c.lineWidth = 2.5; c.beginPath();
+      if (c.roundRect) c.roundRect(x - h, y - h, 2 * h, 2 * h, S0.cover * 0.12 + 3); else c.rect(x - h, y - h, 2 * h, 2 * h);
+      c.stroke(); c.restore();
+    } else {
+      const L = 15 * tw, w = 3.2;
+      c.fillStyle = '#FFFFFF'; c.beginPath();
+      c.moveTo(x, y - L); c.quadraticCurveTo(x + w * 0.4, y - w * 0.4, x + L, y); c.quadraticCurveTo(x + w * 0.4, y + w * 0.4, x, y + L);
+      c.quadraticCurveTo(x - w * 0.4, y + w * 0.4, x - L, y); c.quadraticCurveTo(x - w * 0.4, y - w * 0.4, x, y - L); c.fill();
+      c.beginPath(); c.arc(x, y, 3.5, 0, 6.2832); c.fill();
+    }
     const n1 = textSprite(N[S0.idx].n, `700 18px ${UI}`, '#FFFFFF', 8, view.dpr);
     const n2 = N[S0.idx].t ? textSprite(N[S0.idx].t, `500 14px ${UI}`, colors.purple300, 8, view.dpr) : null;
     // pastille sombre sous le nom : il reste lisible par-dessus les pochettes d'un cadrage serré
     const bw = Math.max(n1.textW, n2 ? n2.textW : 0) + 24, bh = n2 ? 50 : 30;
     c.globalAlpha = a * 0.72; c.fillStyle = '#000000'; c.beginPath();
-    if (c.roundRect) c.roundRect(x - bw / 2, y + 22, bw, bh, 10); else c.rect(x - bw / 2, y + 22, bw, bh);
+    if (c.roundRect) c.roundRect(x - bw / 2, y + off + 22, bw, bh, 10); else c.rect(x - bw / 2, y + off + 22, bw, bh);
     c.fill();
     c.globalAlpha = a;
-    c.drawImage(n1.cv, x - n1.cx, y + 26 - n1.pad, n1.w, n1.h);
-    if (n2) c.drawImage(n2.cv, x - n2.cx, y + 48 - n2.pad, n2.w, n2.h);
+    c.drawImage(n1.cv, x - n1.cx, y + off + 26 - n1.pad, n1.w, n1.h);
+    if (n2) c.drawImage(n2.cv, x - n2.cx, y + off + 48 - n2.pad, n2.w, n2.h);
     c.globalAlpha = 1;
   }
 

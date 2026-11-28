@@ -18,11 +18,10 @@ const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) 
 
 /** Cadrage final : resserré sur le quartier où tombe l'étoile (zoom × la vue d'ensemble), l’étoile un peu à gauche et
  * dans le bas de l'écran : son nom reste lisible, la galaxie s'étend au-dessus. */
-const SPOT = { x: 0.46, y: 0.62, zoom: 5 };
+const SPOT = { x: 0.46, y: 0.6, zoom: 12 };
 // hold : pause après l'impact avant la plongée ; zoom : durée de la plongée ; lead : l'étoile seule avant l'onde ;
-// keep : la pochette reste posée ce temps après la naissance (ou jusqu'au premier geste sur la carte)
-const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380, zoom: 1300, lead: 150, keep: 2500 };
-const COVER = 104; // côté de la pochette du son, en px, au bout de la plongée
+// keep : notre pochette reste ce temps après la naissance, le temps que celle de la carte apparaisse dessous
+const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380, zoom: 1300, lead: 150, keep: 900 };
 
 /**
  * Prend le clone de la pochette en charge (à appeler tout de suite dans le gestionnaire de dz:agent-found).
@@ -30,7 +29,7 @@ const COVER = 104; // côté de la pochette du son, en px, au bout de la plongé
  * @param {HTMLElement} box conteneur de la carte (le canvas de l'astéroïde s'y pose par-dessus)
  * @param {{ track: any, cover?: string, from?: { x: number, y: number, width: number, height: number }, handoff?: HTMLElement }} detail
  * @param {{ trajet?: string, signal?: { gone: boolean } }} [opts]
- * @returns {Promise<{ at: { x: number, y: number }, lead: number } | null>} options de reveal à l'impact, null si abandon
+ * @returns {Promise<{ at: { x: number, y: number, zoom: number }, lead: number, cover?: number } | null>} options de reveal à l'impact, null si abandon
  */
 export async function arrive(map, box, detail, opts = {}) {
   const clone = detail.handoff;
@@ -59,6 +58,7 @@ export async function arrive(map, box, detail, opts = {}) {
   const start = { x: a.left + a.width / 2 - rect.left, y: a.top + a.height / 2 - rect.top };
   const L = { x: wide.x, y: wide.y }, Z = { x: close.x, y: close.y };
   const K = close.z / wide.z; // facteur de la plongée
+  const CV = Math.min(150, Math.max(36, close.cover || 48)); // taille naturelle de la pochette au cadrage serré
   const W = rect.width, H = rect.height;
   const path = buildPath(kind, start, L, W, H);
 
@@ -78,13 +78,12 @@ export async function arrive(map, box, detail, opts = {}) {
   const glow = glowSprite();
   const dur = TIMING.flight[kind];
   const t0 = performance.now();
-  let impactAt = 0, zoomStart = null, zoomed = 0, revealEnd = 0, leaving = 0, resolveImpact, last = t0, prev = path.at(0);
+  let impactAt = 0, zoomStart = null, zoomed = 0, leaving = 0, resolveImpact, last = t0, prev = path.at(0);
   const impact = new Promise((r) => { resolveImpact = r; });
-  // la pochette s'efface (elle rentre dans l'étoile) dès qu'on touche la carte, ou quelques secondes après la naissance
+  // notre pochette s'efface dès qu'on touche la carte, ou peu après la naissance
   const leave = () => { if (!leaving && zoomed) leaving = performance.now(); };
   box.addEventListener('pointerdown', leave, { once: true });
   box.addEventListener('wheel', leave, { once: true, passive: true });
-  let cam0 = null;
 
   const frame = (now) => {
     if (signal.gone) { cv.remove(); resolveImpact(null); return; }
@@ -168,34 +167,25 @@ export async function arrive(map, box, detail, opts = {}) {
       }
       // 4. le point devient la pochette du son pendant la plongée (rond lumineux → carré aux coins arrondis)
       const grow = easeInOut(clamp01((after - TIMING.hold - TIMING.zoom * 0.25) / (TIMING.zoom * 0.75)));
-      const out = leaving ? easeInOut(clamp01((now - leaving) / 380)) : 0;
-      const size = (12 + (COVER - 12) * grow) * (1 - out);
-      const lift = (COVER / 2 - 12) * grow; // la pochette monte un peu : le nom de l'étoile reste lisible dessous
-      const cx = P.x, cy = P.y - lift * (1 - out);
+      const out = leaving ? easeInOut(clamp01((now - leaving) / 420)) : 0;
+      // la pochette finit à sa taille naturelle sur la carte, à la place exacte de celle de l'artiste : elle s'y fond
+      const size = 12 + (CV - 12) * grow;
+      const cx = P.x, cy = P.y;
       const Rg = (40 + size * 0.9) * (1 + 0.25 * Math.sin(Math.PI * clamp01(after / 380)));
       c.globalAlpha = (1 - out) * (0.55 + 0.45 * (1 - grow)); c.drawImage(glow, cx - Rg, cy - Rg, 2 * Rg, 2 * Rg);
       c.globalCompositeOperation = 'source-over';
-      if (size > 0.5) {
-        const r = size / 2, rad = r - (r - 12 * (size / COVER)) * grow;
+      if (size > 0.5 && out < 1) {
+        const r = size / 2, rad = r - (r - size * 0.12) * grow; // coins de la carte : 12 % du côté
         c.save(); c.translate(cx, cy); c.rotate((1 - grow) * -0.6);
         c.beginPath(); roundRect(c, -r, -r, size, size, Math.max(2, rad)); c.clip();
-        c.globalAlpha = 1; c.fillStyle = '#FFFFFF'; c.fillRect(-r, -r, size, size);
-        if (img) { c.globalAlpha = clamp01(grow * 1.6); c.drawImage(img, -r, -r, size, size); }
+        c.globalAlpha = 1 - out; c.fillStyle = '#FFFFFF'; c.fillRect(-r, -r, size, size);
+        if (img) { c.globalAlpha = clamp01(grow * 1.6) * (1 - out); c.drawImage(img, -r, -r, size, size); }
         c.restore();
-        if (grow > 0.5) {
-          c.globalAlpha = (grow - 0.5) * 2 * (1 - out); c.strokeStyle = LILAC; c.lineWidth = 2;
-          c.beginPath(); roundRect(c, cx - r, cy - r, size, size, 12 * (size / COVER)); c.stroke();
-        }
       }
       c.globalAlpha = 1;
-      // 5. plongée finie : la carte fait naître l'étoile et révèle les pochettes autour
-      if (e >= 1 && !zoomed) { zoomed = now; resolveImpact({ at, lead: TIMING.lead }); }
-      if (zoomed && !leaving) {
-        if (!revealEnd && !map.revealing && now - zoomed > 600) { revealEnd = now; cam0 = map.camera?.(); }
-        const cm = map.camera?.();
-        const panned = cam0 && cm && (Math.abs(cm.x - cam0.x) * cm.z > 2 || Math.abs(cm.y - cam0.y) * cm.z > 2 || Math.abs(cm.z / cam0.z - 1) > 0.01);
-        if (panned || (revealEnd && now - revealEnd > TIMING.keep)) leave();
-      }
+      // 5. plongée finie : la carte fait naître l'étoile et révèle les pochettes autour ; la nôtre s'efface peu après
+      if (e >= 1 && !zoomed) { zoomed = now; resolveImpact({ at, lead: TIMING.lead, cover: CV }); }
+      if (zoomed && !leaving && now - zoomed > TIMING.keep) leave();
       if (leaving && now - leaving > 420 && !sparks.length) { cv.remove(); return; }
     }
     c.globalCompositeOperation = 'source-over';
