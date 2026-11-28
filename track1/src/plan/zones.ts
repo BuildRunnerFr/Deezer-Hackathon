@@ -19,6 +19,9 @@ const ALIASES: Record<string, string[]> = {
   'drill uk': DRILL, 'uk drill': DRILL, 'drill': DRILL, 'drill anglaise': DRILL, 'la drill uk': DRILL, 'la drill': DRILL,
   'londres': ['Drill UK', 'UK Drill', 'Grime', 'Rap UK'],
   'samba': SAMBA, 'la samba': SAMBA, 'bresil': SAMBA, 'rio': SAMBA,
+  'sao paulo': ['Funk brésilien', 'Samba'], 'funk bresilien': ['Funk brésilien'], 'baile funk': ['Funk brésilien'],
+  'lagos': ['Afro'], 'afrobeats': ['Afro'], 'afrobeat': ['Afro'], 'afro': ['Afro'],
+  'kingston': ['Reggae'], 'jamaique': ['Reggae'],
   'annees 80': ['Années 80'], 'pop des annees 80': ['Années 80'], 'la pop des annees 80': ['Années 80'],
   'house': ['Deep House'],
 };
