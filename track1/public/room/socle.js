@@ -157,9 +157,11 @@ export function mount(root, dz) {
   const slotCover = h('img', {class: 'al-slot-cover', alt: '', draggable: false, hidden: true});
   const disc = h('div', {class: 'al-disc'});
   const crucibleZone = h('div', {class: 'al-zone'});
+  const glow = h('div', {class: 'al-glow'}); // halo violet du survol
   const wordTags = h('div', {class: 'al-wordtags'});
   const recipe = h('div', {class: 'al-recipe'});
-  const minusBox = h('div', {class: 'al-minus'}, h('span', {class: 'al-minus__label'}, '− moins'));
+  const minusLabel = h('span', {class: 'al-minus__label'}, '− moins');
+  const minusBox = h('div', {class: 'al-minus'}, minusLabel);
   const minusItem = h('div', {class: 'al-minus-item', hidden: true});
   const wordInput = h('input', {class: 'al-word__input', type: 'text', maxLength: 40, autocomplete: 'off', spellcheck: false, 'aria-label': 'Ajoute un mot'});
   const wordField = h('label', {class: 'al-word'}, h('span', {class: 'al-word__plus'}, '+'), wordInput);
@@ -173,7 +175,7 @@ export function mount(root, dz) {
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
   const panel = h('aside', {class: 'al-panel'}, reset, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), summary);
 
-  stage.append(svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
+  stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
   page.append(panel);
 
   /** Répartit la hauteur de la toile : l'étagère en haut, la rangée « moins / mot » calée en bas, le creuset et sa
@@ -198,6 +200,7 @@ export function mount(root, dz) {
     place(slotCover, CX - 140 - 90, CY - 90);
     place(disc, CX - 180, CY - 180);
     place(crucibleZone, CX - 250, CY - 250);
+    place(glow, CX - 300, CY - 300);
     place(recipe, CX - 340, CY + 262);
     place(minusBox, MS[0] - 70, MS[1] - 70);
     place(minusItem, MS[0] - 66, MS[1] - 66);
@@ -244,23 +247,29 @@ export function mount(root, dz) {
   let raf = 0;
   let rot = 0;
   let last = performance.now();
+  let hover = 0;
   function frame(t) {
-    rot += ((t - last) / 1000) * 18; // Demo6 : 0,6° par image à 30 images/s
+    hover += (hoverTarget - hover) * 0.14; // survol du creuset, lissé
+    rot += ((t - last) / 1000) * 18 * (1 + 3 * hover); // Demo6 : 0,6° par image ; le survol accélère
     last = t;
     dashed.setAttribute('transform', `rotate(${rot.toFixed(2)} ${CX} ${CY})`);
-    const fused = state.seeds.length >= 2;
+    dashed.setAttribute('r', (250 + 12 * hover).toFixed(1));
+    dashed.setAttribute('stroke', `rgba(255,255,255,${(0.12 + 0.4 * hover).toFixed(2)})`);
+    const fused = state.seeds.length >= 2 || (ghostTrack && state.seeds.length >= 1);
     const playing = fused && dz.isPlaying();
     const bins = playing ? fake(t, 6) : [0, 0, 0, 0, 0, 0];
     const amp = playing ? bins.reduce((a, b) => a + b, 0) / 6 : 0;
     for (let k = 0; k < BARS; k += 1) {
       const ang = (k / BARS) * Math.PI * 2 + rot * 0.01;
       const v = (bins[k % 6] ?? 0) * 0.85;
-      const r0 = 196, r1 = r0 + 10 + 46 * v;
+      const r0 = 196 + 18 * hover, r1 = r0 + 10 + 46 * v + 22 * hover; // l'anneau s'ouvre pour aspirer
       barEls[k].setAttribute('x1', (CX + Math.cos(ang) * r0).toFixed(1)); barEls[k].setAttribute('y1', (CY + Math.sin(ang) * r0).toFixed(1));
       barEls[k].setAttribute('x2', (CX + Math.cos(ang) * r1).toFixed(1)); barEls[k].setAttribute('y2', (CY + Math.sin(ang) * r1).toFixed(1));
     }
-    disc.style.setProperty('transform', `scale(${(1 + 0.04 * amp).toFixed(3)}) rotate(${(rot * 0.3).toFixed(2)}deg)`);
-    disc.style.setProperty('box-shadow', `0 0 ${(60 + 40 * amp).toFixed(0)}px rgba(162,56,255,0.55)`);
+    disc.style.setProperty('transform', `scale(${(1 + 0.04 * amp + 0.06 * hover).toFixed(3)}) rotate(${(rot * 0.3).toFixed(2)}deg)`);
+    disc.style.setProperty('box-shadow', `0 0 ${(60 + 40 * amp + 70 * hover).toFixed(0)}px rgba(162,56,255,${(0.55 + 0.35 * hover).toFixed(2)})`);
+    glow.style.setProperty('opacity', hover.toFixed(3));
+    for (const sl of slots) sl.style.setProperty('transform', `scale(${(1 + 0.05 * hover).toFixed(3)})`);
     arrow.setAttribute('stroke-dashoffset', String(-(t / 33) % 1000));
     for (const eq of rowsBox.querySelectorAll('.al-eq i')) eq.style.setProperty('--h', String(Math.min(1, 0.22 + (bins[[...eq.parentNode.children].indexOf(eq)] ?? 0) * 1.2)));
     raf = requestAnimationFrame(frame);
@@ -427,15 +436,29 @@ export function mount(root, dz) {
     drag.ghost.style.setProperty('--x', `${x}px`);
     drag.ghost.style.setProperty('--y', `${y}px`);
     const zone = zoneAt(event.clientX, event.clientY);
-    stage.classList.toggle('is-over-pot', zone === 'crucible' && drag.payload.kind === 'shelf');
+    setHover(zone === 'crucible' && drag.payload.kind === 'shelf' ? 'pot' : zone === 'minus' ? 'minus' : null, drag.payload);
+  }
+  /** Le survol d'une zone de dépôt réagit avant le lâcher : creuset qui aspire, ou case moins qui rougit. */
+  let hoverZone = null;
+  let ghostTrack = null;
+  let hoverTarget = 0; // 0 → 1 : l'animation du creuset suit en douceur (frame)
+  function setHover(zone, payload) {
+    if (zone === hoverZone) return;
+    hoverZone = zone;
+    stage.classList.toggle('is-over-pot', zone === 'pot');
     stage.classList.toggle('is-over-minus', zone === 'minus');
+    drag?.ghost?.classList.toggle('is-over', Boolean(zone));
+    hoverTarget = zone === 'pot' ? 1 : 0;
+    minusLabel.textContent = zone === 'minus' ? 'retirer' : '− moins';
+    const next = zone === 'pot' && payload?.kind === 'shelf' && state.seeds.length < MAX_SEEDS ? payload.slot.track : null;
+    if (next !== ghostTrack) { ghostTrack = next; renderPot(); }
   }
   function onUp(event) {
     if (!drag) return;
     const {payload, ghost, visual, el} = drag;
     drag = null;
     el.classList.remove('is-dragging');
-    stage.classList.remove('is-over-pot', 'is-over-minus');
+    setHover(null);
     const track = payload.kind === 'shelf' ? payload.slot.track : payload.track;
     if (!ghost) { if (payload.kind === 'shelf') toPot(payload.slot, visual); return; }
     const zone = zoneAt(event.clientX, event.clientY);
@@ -520,33 +543,38 @@ export function mount(root, dz) {
     return `polygon(${pts.join(', ')})`;
   }
   function renderPot() {
+    // Pendant un glisser au-dessus du creuset, la pochette se dessine déjà en part (silhouette) dans le disque.
+    const list = ghostTrack ? [...state.seeds, {track: ghostTrack, ghost: true}] : state.seeds;
     const n = state.seeds.length;
-    const fused = n >= 2;
-    stage.classList.toggle('is-fused', fused);
+    const shown = list.length;
+    const fused = shown >= 2;
+    stage.classList.toggle('is-fused', n >= 2);
     for (const sl of slots) sl.hidden = fused;
     plusSign.style.setProperty('display', fused ? 'none' : '');
-    slotCover.hidden = n !== 1;
-    if (n === 1) slotCover.src = img(state.seeds[0].track.album?.cover);
+    slotCover.hidden = shown !== 1;
+    slotCover.classList.toggle('is-ghost', shown === 1 && Boolean(list[0].ghost));
+    if (shown === 1) slotCover.src = img(list[0].track.album?.cover);
     disc.hidden = !fused;
     barsG.style.setProperty('display', fused ? '' : 'none');
     if (fused) {
       const parts = [];
-      if (n === 2) {
-        const [a, b] = state.seeds;
-        parts.push(h('img', {class: 'al-part al-part--a', src: img(a.track.album?.cover), alt: '', draggable: false}));
-        parts.push(h('img', {class: 'al-part al-part--b', src: img(b.track.album?.cover), alt: '', draggable: false}));
+      const cls = (x, extra = '') => `al-part${extra}${x.ghost ? ' is-ghost' : ''}`;
+      if (shown === 2) {
+        const [a, b] = list;
+        parts.push(h('img', {class: cls(a, ' al-part--a'), src: img(a.track.album?.cover), alt: '', draggable: false}));
+        parts.push(h('img', {class: cls(b, ' al-part--b'), src: img(b.track.album?.cover), alt: '', draggable: false}));
         parts.push(h('div', {class: 'al-diag'}));
       } else {
         const start = -Math.PI / 2;
-        state.seeds.forEach((seed, i) => {
-          const a0 = start + (i / n) * Math.PI * 2, a1 = start + ((i + 1) / n) * Math.PI * 2;
-          const p = h('img', {class: 'al-part', src: img(seed.track.album?.cover), alt: '', draggable: false});
+        list.forEach((seed, i) => {
+          const a0 = start + (i / shown) * Math.PI * 2, a1 = start + ((i + 1) / shown) * Math.PI * 2;
+          const p = h('img', {class: cls(seed), src: img(seed.track.album?.cover), alt: '', draggable: false});
           p.style.setProperty('clip-path', slice(a0, a1));
           parts.push(p);
         });
-        state.seeds.forEach((_, i) => {
+        list.forEach((_, i) => {
           const cut = h('span', {class: 'al-cut'});
-          cut.style.setProperty('transform', `rotate(${(-90 + (i / n) * 360).toFixed(2)}deg)`);
+          cut.style.setProperty('transform', `rotate(${(-90 + (i / shown) * 360).toFixed(2)}deg)`);
           parts.push(cut);
         });
       }
@@ -690,17 +718,16 @@ export function mount(root, dz) {
     });
   }
   async function startPreview(track) {
-    const tok = {id: track.id, timer: 0, startedAt: Date.now()};
+    const tok = {id: track.id, startedAt: Date.now()};
     const previous = preview;
     preview = tok;
-    if (previous) clearTimeout(previous.timer);
-    else if (dz.audio.volume > 0.05) baseVolume = dz.audio.volume;
+    if (!previous && dz.audio.volume > 0.05) baseVolume = dz.audio.volume;
     if (dz.isPlaying()) await fadeVolume(0, 350);
     if (preview !== tok || destroyed) return;
     dz.audio.volume = 0; // recopié sur le lecteur du SDK quand le morceau complet joue
     if (typeof dz.seek === 'function') {
       // Socle avec le SDK : le morceau complet démarre à 8 s ; un extrait de 30 s part du début, on l'avance ensuite.
-      dz.play(toDz(track), null, null, {startMs: 8000});
+      dz.play(toDz(track), [toDz(track)], 0, {startMs: 8000}); // seul dans la file : à la fin, rien d'autre ne part
       // Position par l'événement « time » (dz.audio reste immobile quand le SDK joue).
       const off = dz.on('time', ({currentTime, duration} = {}) => {
         if (preview !== tok) { off(); return; }
@@ -718,49 +745,47 @@ export function mount(root, dz) {
       };
       dz.audio.addEventListener('loadedmetadata', seek, {once: true});
       dz.audio.addEventListener('playing', seek, {once: true});
-      dz.play(toDz(track));
+      dz.play(toDz(track), [toDz(track)], 0);
       if (dz.audio.readyState >= 1) seek();
     }
-    fadeVolume(baseVolume, 700);
-    tok.timer = setTimeout(() => stopPreview(1200), 11000);
-  }
-  /** Éteint l'extrait en fondu puis met le lecteur en pause, au volume d'avant. */
-  async function stopPreview(ms = 900) {
-    const tok = preview;
-    if (!tok) return;
-    clearTimeout(tok.timer);
-    await fadeVolume(0, ms);
-    if (preview !== tok) return; // un autre son est tombé entre-temps
-    preview = null;
-    dz.pause();
-    dz.audio.volume = baseVolume;
+    fadeVolume(baseVolume, 700); // puis l'extrait joue jusqu'au bout (en morceau complet, le titre continue)
   }
   function cancelPreview() {
     if (!preview) return;
-    clearTimeout(preview.timer);
     preview = null;
     cancelAnimationFrame(fadeRaf);
     dz.audio.volume = baseVolume;
   }
-  cleanups.push(() => { if (preview) { clearTimeout(preview.timer); preview = null; dz.pause(); } cancelAnimationFrame(fadeRaf); dz.audio.volume = baseVolume; });
+  cleanups.push(() => { if (preview) { preview = null; dz.pause(); } cancelAnimationFrame(fadeRaf); dz.audio.volume = baseVolume; });
 
   // ---- La file d'attente du socle ----
   // Le mélange prépare la file sans lancer la lecture ; un clic sur une ligne la joue. Une fois un titre du mélange
   // en cours, un geste qui recompose le garde et remplace ce qui suit.
   let queueOwned = false;
   const dzTracks = () => (state.result?.items || []).map((it) => toDz(it.track));
-  function playAt(index) {
+  async function playAt(index) {
     const tracks = dzTracks();
     if (!tracks[index]) return;
-    cancelPreview();
-    dz.queue(tracks, {play: true, startIndex: index});
+    if (preview) { // fondu court de l'extrait vers le titre choisi
+      const tok = preview;
+      if (dz.isPlaying()) await fadeVolume(0, 300);
+      if (preview !== tok) return;
+      preview = null;
+      dz.queue(tracks, {play: true, startIndex: index});
+      fadeVolume(baseVolume, 250);
+    } else {
+      dz.queue(tracks, {play: true, startIndex: index});
+    }
     queueOwned = true;
   }
   function fillQueue() {
     const tracks = dzTracks();
     if (!tracks.length) return;
+    // L'extrait du son glissé continue : la file du mélange ne se remplit qu'au clic sur une ligne.
+    if (preview && dz.isPlaying()) return;
+    if (preview) cancelPreview();
     const current = dz.current();
-    if (queueOwned && current && dz.isPlaying() && !preview) {
+    if (queueOwned && current && dz.isPlaying()) {
       dz.queue([current, ...tracks.filter((t) => t.id !== current.id)], {startIndex: 0});
       return;
     }
@@ -816,17 +841,11 @@ export function mount(root, dz) {
       return;
     }
     clearTimeout(timer);
-    // Demo6 : le son qui vient de tomber s'entend environ 1,8 s avant que le mélange apparaisse.
-    const wait = preview ? Math.max(0, preview.startedAt + 1800 - Date.now()) : 0;
-    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
-    if (version !== mixVersion || destroyed) return;
     panel.classList.remove('is-mixing');
     state.result = result;
     save();
     renderAll(true);
-    await stopPreview(900); // l'extrait s'éteint en fondu, la lecture ne démarre pas toute seule
-    if (version !== mixVersion || destroyed) return;
-    fillQueue();
+    fillQueue(); // sans couper ce qui joue, et sans lancer la lecture
   }
 
   cleanups.push(dz.on('track', (track) => { currentId = track?.id ?? null; renderPanel(false); }));
