@@ -70,10 +70,19 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
     }
   }
 
-  /** Fusionne les requêtes identiques en cours et garde la réponse `ttl` ms (0 : pas de cache). */
-  function get<T>(path: string, ttl: number, convert: (body: any) => T): Promise<T> {
+  /**
+   * Fusionne les requêtes identiques en cours et garde la réponse `ttl` ms (0 : pas de cache).
+   * `storeFirst` : la réponse gardée sur disque est resservie avant tout appel (la première vraie réponse est figée).
+   */
+  function get<T>(path: string, ttl: number, convert: (body: any) => T, storeFirst = false): Promise<T> {
     const hit = cache.get(path);
     if (hit && hit.expires > now()) return Promise.resolve(hit.value as T);
+    const stored = storeFirst ? opts.store?.get(path) : undefined;
+    if (stored !== undefined && stored !== null) {
+      const value = convert(stored);
+      if (ttl > 0) cache.set(path, {value, expires: now() + ttl});
+      return Promise.resolve(value);
+    }
     const running = inflight.get(path);
     if (running) return running as Promise<T>;
     const p = call(path)
@@ -104,8 +113,9 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
         (b?.data ?? []).filter((a: any) => a && typeof a.id === 'number').map((a: any): ArtistRef => ({id: a.id, name: String(a.name ?? '')})),
       ),
     topTracks: id => get(`/artist/${Number(id)}/top?limit=5`, Infinity, toTracks),
-    // La radio change à chaque appel : gardée telle quelle pour que le vivier reste le même pendant la soirée.
-    artistRadio: id => get(`/artist/${Number(id)}/radio?limit=25`, Infinity, toTracks),
+    // La radio change à chaque appel : la première vraie réponse est figée sur disque et resservie d'un redémarrage
+    // à l'autre, pour que le vivier du creuset et la démo restent les mêmes.
+    artistRadio: id => get(`/artist/${Number(id)}/radio?limit=25`, Infinity, toTracks, true),
   };
 }
 

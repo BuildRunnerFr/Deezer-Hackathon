@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createDeezerCatalog} from '../src/room/catalog.ts';
+import {memoryStore} from '../src/room/store.ts';
 
 const deezerTrack = (id: number, artistId = 1) => ({
   id,
@@ -152,4 +153,24 @@ test('les requêtes identiques simultanées ne font qu’un appel', async () => 
   const [a, b] = await all;
   assert.deepEqual(a, b);
   assert.equal(f.urls.length, 2);
+});
+
+test('la radio d’un artiste est figée : la première vraie réponse est resservie après un redémarrage, le reste du catalogue rappelle Deezer', async () => {
+  const store = memoryStore();
+  const first = fakeFetch(() => ({data: [deezerTrack(1, 5), deezerTrack(2, 6)]}));
+  const before = createDeezerCatalog({fetch: first.fetch, store, minIntervalMs: 0});
+  assert.deepEqual((await before.artistRadio!(9)).map(t => t.id), [1, 2]);
+  assert.equal(first.urls.length, 1);
+  // Nouveau processus, même magasin : Deezer tirerait une autre radio, on garde la première.
+  const second = fakeFetch(() => ({data: [deezerTrack(3, 7)]}));
+  const after = createDeezerCatalog({fetch: second.fetch, store, minIntervalMs: 0});
+  assert.deepEqual((await after.artistRadio!(9)).map(t => t.id), [1, 2]);
+  assert.equal(second.urls.length, 0);
+  // Les titres phares, eux, gardent le comportement d'avant : appel d'abord, magasin seulement en cas d'erreur.
+  await before.topTracks(9);
+  assert.deepEqual((await after.topTracks(9)).map(t => t.id), [3]);
+  assert.equal(second.urls.length, 1);
+  // Une radio jamais obtenue n'est pas inventée : l'erreur remonte.
+  const down = createDeezerCatalog({fetch: (async () => {throw new Error('hors ligne');}) as typeof fetch, store, minIntervalMs: 0});
+  await assert.rejects(down.artistRadio!(10));
 });
