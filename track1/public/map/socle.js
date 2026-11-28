@@ -75,6 +75,13 @@ function arrivingArtist(dz) {
  * @param {HTMLElement} root conteneur #lot-root du socle
  * @param {any} dz API de l'appli (window.dz)
  */
+// Chemin d'une playlist : le socle émet 'dz:playlist-on-map' (detail { id, title, tracks }) depuis une page playlist,
+// parfois avant que la carte soit montée : on le garde jusqu'au montage suivant.
+let pendingPlaylist = null, playlistSink = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('dz:playlist-on-map', (e) => { pendingPlaylist = e.detail || null; if (playlistSink && pendingPlaylist) playlistSink(pendingPlaylist); });
+}
+
 export async function mount(root, dz) {
   if (!document.querySelector('link[href="/map/socle.css"]')) {
     const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/map/socle.css'; document.head.append(link);
@@ -99,7 +106,7 @@ export async function mount(root, dz) {
   // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
   const tuning = { zoom: Number(params.get('zoom')) || 0, plongee: Number(params.get('plongee')) || 0, nom: params.get('nom') || '' };
   // arrivée de l'agent sans paramètre : il vient de trouver un son
-  let pendingId = !revealId && !essai && !replay ? arrivingArtist(dz) : null;
+  let pendingId = !revealId && !essai && !replay && !params.get('perso') ? arrivingArtist(dz) : null;
   const arrivingTrack = !pendingId ? null : lastFound?.id === pendingId ? lastFound.track : dz?.current?.() || null;
   lastFound = null;
 
@@ -216,6 +223,21 @@ export async function mount(root, dz) {
     window.dispatchEvent(new CustomEvent('map:ready', { detail: { ok } }));
   });
 
+  // galaxie personnelle à l'essai : #/galaxie?perso=A|B|C (sélecteur des trois propositions, voir essai-perso.js)
+  let persoOff = null;
+  if (params.get('perso')) {
+    import('./essai-perso.js')
+      .then(async ({ mountEssaiPerso }) => { await map.ready; if (gone) return; persoOff = (await mountEssaiPerso(map, { parent: box, kind: params.get('perso') })).unmount; })
+      .catch((e) => console.warn('carte : essai de la galaxie personnelle indisponible', e));
+  }
+  // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
+  const showPlaylist = (p) => {
+    const ids = (p?.tracks || []).map((t) => Number(t?.artist?.id ?? t?.artistId ?? t?.ART_ID)).filter((id) => id && map.artist(id));
+    if (ids.length) map.showRoute(ids, { camera: 'A', ghost: false, title: p.title ? `Playlist : ${p.title}` : undefined });
+  };
+  map.ready.then((ok) => { if (ok && !gone && pendingPlaylist) { const p = pendingPlaylist; pendingPlaylist = null; showPlaylist(p); } });
+  playlistSink = (p) => { pendingPlaylist = null; map.ready.then((ok) => { if (ok && !gone) showPlaylist(p); }); };
+
   let essaiOff = null;
   if (essai) {
     import('./essai.js')
@@ -228,7 +250,7 @@ export async function mount(root, dz) {
     clearTimeout(fallback); clearTimeout(guard);
     window.removeEventListener('dz:agent-found', onAgentFound);
     for (const off of offs) { try { off?.(); } catch {} }
-    essaiOff?.();
+    essaiOff?.(); persoOff?.(); playlistSink = null;
     cancelAnimationFrame(fade);
     if (ducked) { if (typeof dz?.duck === 'function') dz.duck(false); else if (dz?.audio) dz.audio.volume = before; }
     map.destroy();

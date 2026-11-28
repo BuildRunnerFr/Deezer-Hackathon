@@ -511,3 +511,27 @@ test('story : le titre tient sur deux lignes au plus, la dernière finie par « 
   assert.equal(out.length, 2);
   assert.ok(out[1].endsWith('…') && m(out[1]) <= 90);
 });
+
+test('galaxie personnelle : arbre couvrant, sommets regroupés, titres, part explorée', async () => {
+  const { spanningTree, buildPerso, persoTitle, exploredShare, persoKind } = await import('../public/map/perso.js');
+  const { likedArtists } = await import('../scripts/map/build-perso.mjs');
+  const nodes = [{ x: 0, y: 0, g: 0 }, { x: 10, y: 0, g: 0 }, { x: 0, y: 10, g: 1 }, { x: 500, y: 500, g: 1 }];
+  const tree = spanningTree(nodes, [0, 1, 2, 3]);
+  assert.equal(tree.length, 3);
+  assert.deepEqual(tree.slice(0, 2).map((e) => e.sort().join('-')).sort(), ['0-1', '0-2']);
+  const data = {
+    nodes, byId: new Map([[11, 0], [12, 1], [13, 2], [14, 3]]), genres: ['Rap', 'Jazz'],
+    bounds: { minX: 0, minY: 0, maxX: 1000, maxY: 1000 },
+    districts: [{ name: 'Rap', x: 0, y: 0 }, { name: 'Rap français', x: 20, y: 0 }, { name: 'Jazz', x: 500, y: 500 }],
+  };
+  const M = buildPerso(data, [{ id: 11, w: 3 }, { id: 12 }, { id: 13 }, { id: 14, w: 2 }, { id: 99 }]);
+  assert.equal(M.idxs.length, 4); // l'artiste absent de la carte est ignoré
+  assert.deepEqual(M.peaks.map((p) => p.name), ['Rap', 'Jazz']); // « Rap français » se fond dans le sommet « Rap »
+  assert.equal(persoTitle('A', M), 'Ta galaxie · 4 artistes · 2 quartiers');
+  assert.equal(persoTitle('C', M), 'Mes montagnes : Rap · Jazz');
+  assert.equal(persoTitle('B', M, 0.394), 'J’ai exploré 39 % de la galaxie');
+  assert.equal(exploredShare(nodes, [[0, 0, 15]]), 0.75);
+  assert.equal(persoKind('b'), 'B'); assert.equal(persoKind('Z'), null);
+  const etat = { recherches: { a: { statut: 'trouve', artisteId: 1, artiste: 'X' }, b: { statut: 'trouve', artisteId: 1, artiste: 'X' }, c: { statut: 'trouve', artisteId: 2, artiste: 'Refus' }, d: { statut: 'douteux', artisteId: 3, artiste: 'Y' } }, suivis: { 1: true } };
+  assert.deepEqual(likedArtists(etat, { negatifs: [{ artiste: 'refus' }] }), [{ id: 1, n: 'X', w: 3 }]);
+});
