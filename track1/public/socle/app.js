@@ -4,6 +4,7 @@ import * as P from './js/player.js';
 import * as V from './js/views.js';
 import { esc, icon, mmss, hydrateIcons, toast } from './js/util.js';
 import { initMenu, openMenu, menuApi, close as closeMenu } from './js/menu.js';
+import { agentApi, initAgent } from './js/agent.js';
 import { initFullPlayer, openQueue, closeQueue, toggleQueue, queueOpen } from './js/fullplayer.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -364,6 +365,7 @@ window.dz = Object.freeze({
   closeQueue: () => closeQueue(),
   navigate: (hash) => { location.hash = hash.startsWith('#') ? hash : `#${hash}`; },
   menu: menuApi,
+  agent: agentApi,
   data: D,
   audio: P.player.audio,
 });
@@ -381,6 +383,7 @@ initFullPlayer();
   } catch (e) { console.error('[replique] démarrage', e); }
   await renderSidebar();
   await render();
+  initAgent(window.dz);
   window.dispatchEvent(new CustomEvent('dz:ready'));
   // Lots toujours présents (micro, « C'est qui ? », fredonnement) : leur socle.js exporte setup(dz), idempotent.
   // Un module absent ne casse rien.
