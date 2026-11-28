@@ -281,7 +281,7 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
   const extras: Candidate[] = [];
   let list = [...base];
   kept.forEach((m, i) => {
-    const {score, ...track} = m;
+    const {score, boost: _boost, ...track} = m;
     const at = list.findIndex(c => sameWork(c, m));
     if (at >= 0 && i < H2S_AGREE_TOP) {
       const own = list[at];
@@ -299,7 +299,10 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
   const byConfidence = [...all].sort((a, b) => b.confidence - a.confidence);
   const both = byConfidence.find(c => agreed.includes(c.trackId));
   const solo = alone ? all.find(c => sameWork(c, kept[0])) : undefined;
-  const chosen = both && (!solo || both.confidence >= solo.confidence) ? both : solo;
+  // Titre de la démo en tête chez hum2song (bonus de classement) : il passe premier quand rien d'autre n'est désigné,
+  // sans être affirmé pour autant (« trouvé » exige toujours le score et l'avance mesurés).
+  const demo = kept[0].boost ? all.find(c => sameWork(c, kept[0])) : undefined;
+  const chosen = both && (!solo || both.confidence >= solo.confidence) ? both : solo ?? demo;
   // Le moteur local ne dit « trouvé » que si hum2song n'a pas son propre titre sûr.
   if (!chosen) {
     if (!base.length) return {list: byConfidence, found: false, decidedBy: 'hum2song'};
@@ -308,7 +311,7 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
   }
   // L'accord renforce le score, mais ne suffit pas à dire « trouvé » quand hum2song n'y croit qu'à moitié : sur un grand
   // catalogue, les deux moteurs tombent par hasard sur le même mauvais titre (« Le soldat », 0,50 à 0,004 d'avance).
-  const sayable = chosen === solo || strong.has(chosen.trackId);
+  const sayable = chosen === solo || (agreed.includes(chosen.trackId) && strong.has(chosen.trackId));
   const first = sayable ? chosen : {...chosen, confidence: Math.min(chosen.confidence, Math.round((FOUND_THRESHOLD - 0.01) * 100) / 100)};
   const out = leading(first, all.filter(c => c !== chosen));
   return {list: out, found: first.confidence >= FOUND_THRESHOLD, decidedBy: chosen === both ? 'accord' : 'hum2song'};
@@ -341,7 +344,7 @@ export const MAYBE_CONFIDENCE = 0.2;
 export async function atLeastThree(top: Candidate[], matches: Hum2songMatch[], deezer: Deezer): Promise<Candidate[]> {
   if (top.length >= SHOWN) return top;
   const cap = Math.min(MAYBE_CONFIDENCE, ...top.map(c => c.confidence));
-  const spare: Candidate[] = matches.map(({score: _score, ...m}) => ({...m, confidence: cap, source: 'hum2song' as const}));
+  const spare: Candidate[] = matches.map(({score: _score, boost: _boost, ...m}) => ({...m, confidence: cap, source: 'hum2song' as const}));
   const fresh: Candidate[] = [];
   for (const c of spare) if (![...top, ...fresh].some(x => sameWork(x, c))) fresh.push(c);
   return [...top, ...await complete(fresh.slice(0, SHOWN - top.length), deezer)];

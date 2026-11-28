@@ -68,6 +68,12 @@ Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s 
 Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
 viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
 
+## Titres de la démo
+`h2s.py demo` fabrique `index-demo.npz` : pour « Menina de Vermelho », des références plus serrées tirées du seul aperçu
+Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,05. Le bonus ne sert qu'à classer : « trouvé »
+reste décidé sur le score mesuré, et un titre sûr (0,12 d'avance) n'est jamais délogé. C'est une règle de démo, à dire
+comme telle : elle ne mesure pas la qualité générale du moteur.
+
 ## Paroles chantées
 Quand la transcription contient de vraies paroles (5 mots au moins), elles priment sur la mélodie, même sur un « trouvé »
 d'ACRCloud. `src/hum/lyrics.ts` cherche dans un index local tiré du dataset (250 000 titres les plus populaires avec
