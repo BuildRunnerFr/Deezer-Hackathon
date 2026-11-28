@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deezer</title>
+  <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/DeezerCondensed-800.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar" aria-label="Navigation">
+      <div class="sidebar__head">
+        <a class="logo" href="#/accueil" aria-label="Deezer, accueil"><img src="img/logo-horizontal-blanc.png" alt=""></a>
+        <button class="icon-btn sidebar__collapse" type="button" data-action="collapse" aria-label="Replier la barre latérale" data-icon="collapse"></button>
+      </div>
+      <ul class="nav nav--main">
+        <li><a class="nav__item" href="#/accueil" data-nav="accueil"><i class="ic-off" data-icon="home"></i><i class="ic-on" data-icon="homeFill"></i><span>Accueil</span></a></li>
+        <li><a class="nav__item" href="#/explorer" data-nav="explorer"><i class="ic-off" data-icon="explore"></i><i class="ic-on" data-icon="exploreFill"></i><span>Explorer</span></a></li>
+      </ul>
+      <div class="side-label side-label--lib"><span>Bibliothèque</span><button class="icon-btn" type="button" data-action="shuffle-library" aria-label="Lecture aléatoire de ta bibliothèque" data-icon="shuffle"></button></div>
+      <ul class="nav">
+        <li><a class="nav__item" href="#/coups-de-coeur" data-nav="coups-de-coeur"><i class="ic-off" data-icon="heart"></i><i class="ic-on" data-icon="heartFill"></i><span>Coups de cœur</span></a></li>
+        <li><a class="nav__item" href="#/bibliotheque/playlists" data-nav="bibliotheque/playlists"><i class="ic-off" data-icon="grid"></i><i class="ic-on" data-icon="gridFill"></i><span>Playlists</span></a></li>
+        <li><a class="nav__item" href="#/bibliotheque/albums" data-nav="bibliotheque/albums"><i class="ic-off" data-icon="album"></i><i class="ic-on" data-icon="albumFill"></i><span>Albums</span></a></li>
+        <li><a class="nav__item" href="#/bibliotheque/artistes" data-nav="bibliotheque/artistes"><i class="ic-off" data-icon="artist"></i><i class="ic-on" data-icon="artistFill"></i><span>Artistes</span></a></li>
+        <li><a class="nav__item" href="#/bibliotheque/podcasts" data-nav="bibliotheque/podcasts"><i class="ic-off" data-icon="podcast"></i><i class="ic-on" data-icon="podcast"></i><span>Podcasts</span></a></li>
+      </ul>
+      <div class="side-label"><span>Raccourcis</span><button class="icon-btn" type="button" aria-label="Ajouter un raccourci" data-icon="plusThin"></button></div>
+      <div class="side-label"><span>Playlists</span><button class="icon-btn" type="button" data-action="create-playlist" aria-label="Créer une playlist" data-icon="plusThin"></button></div>
+      <ul class="side-pl" id="side-playlists"></ul>
+    </aside>
+
+    <main class="main" id="main">
+      <header class="topbar">
+        <form class="searchbox" id="searchbox" role="search" action="#">
+          <span class="searchbox__icon" data-icon="search"></span>
+          <label class="sr-only" for="search-input">Rechercher</label>
+          <input id="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Artistes, titres, podcasts...">
+          <button class="icon-btn searchbox__clear" type="button" data-action="search-clear" aria-label="Effacer la recherche" data-icon="close"></button>
+        </form>
+        <div class="topbar__right">
+          <button class="icon-btn topbar__bell" type="button" aria-label="Notifications" data-icon="bell"></button>
+          <button class="avatar" type="button" aria-label="Mon compte">U</button>
+        </div>
+      </header>
+      <div class="view" id="view" tabindex="-1"></div>
+    </main>
+
+    <footer class="player" id="player" aria-label="Lecteur">
+      <div class="player__track">
+        <div class="player__cover" data-action="open-queue"><img id="pl-cover" alt=""></div>
+        <div class="player__text">
+          <a class="player__title ellipsis" id="pl-title" href="#/accueil"></a>
+          <a class="player__artist ellipsis" id="pl-artist" href="#/accueil"></a>
+        </div>
+        <button class="icon-btn" type="button" id="pl-like" data-action="like-current" aria-label="Ajouter aux coups de cœur" data-icon="heart"></button>
+        <button class="icon-btn" type="button" data-action="add-current" aria-label="Ajouter à une playlist" data-icon="plus"></button>
+      </div>
+      <div class="player__center">
+        <div class="player__controls">
+          <button class="icon-btn" type="button" id="pl-shuffle" data-action="shuffle" aria-label="Lecture aléatoire" data-icon="shuffle"></button>
+          <button class="icon-btn is-dim" type="button" id="pl-prev" data-action="prev" aria-label="Précédent" data-icon="prev"></button>
+          <button class="player__play" type="button" id="pl-play" data-action="toggle" aria-label="Lecture"><i class="ic-play" data-icon="play"></i><i class="ic-pause" data-icon="pause"></i></button>
+          <button class="icon-btn" type="button" id="pl-next" data-action="next" aria-label="Suivant" data-icon="next"></button>
+          <button class="icon-btn" type="button" id="pl-repeat" data-action="repeat" aria-label="Répéter" data-icon="repeat"></button>
+        </div>
+        <div class="player__progress">
+          <span class="player__time" id="pl-elapsed">00:00</span>
+          <div class="bar" id="pl-bar" role="slider" aria-label="Progression" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0"><div class="bar__track"><div class="bar__fill" id="pl-fill"></div></div></div>
+          <span class="player__time" id="pl-duration">00:00</span>
+        </div>
+      </div>
+      <div class="player__right">
+        <button class="icon-btn" type="button" aria-label="Paroles" data-icon="mic"></button>
+        <button class="icon-btn" type="button" id="pl-queue" data-action="open-queue" aria-label="File d'attente" data-icon="queue"></button>
+        <button class="icon-btn" type="button" aria-label="Écouter sur un appareil" data-icon="cast"></button>
+        <button class="icon-btn" type="button" id="pl-mute" data-action="mute" aria-label="Volume" data-icon="volume"></button>
+        <button class="icon-btn" type="button" aria-label="Réglages audio" data-icon="sliders"></button>
+      </div>
+    </footer>
+  </div>
+
+  <section class="fullplayer" id="fullplayer" aria-label="Lecteur en grand et file d'attente" hidden></section>
+  <div class="menu" id="menu" role="menu"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
