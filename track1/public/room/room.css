@@ -152,3 +152,54 @@ p { margin: 0; }
 .summary.is-long { font-size: 2.3rem; line-height: 1.04; }
 /* La liste qui déborde s'estompe au lieu d'être coupée net */
 .playlist, .results, .members { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); padding-bottom: 24px; }
+
+/* ================= La soirée scénarisée (/room/soiree) ================= */
+body.soiree { height: 100vh; overflow: hidden; background: var(--dz-bg); }
+/* La galaxie remplit l'écran ; elle ne prend pas la souris (pas d'extrait au survol pendant le pitch) */
+.soiree__galaxy { position: fixed; inset: 0; pointer-events: none; }
+.soiree__logo { position: fixed; top: 32px; left: 40px; width: 130px; z-index: 2; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.9)); }
+
+.soiree-card { position: fixed; left: 40px; bottom: 40px; z-index: 3; width: min(560px, calc(100vw - 32px)); display: grid; gap: 16px; padding: 26px 28px 22px; border-radius: var(--dz-radius-card); background: rgba(10, 9, 13, 0.82); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 0 0 1px var(--dz-line), var(--dz-shadow); }
+.soiree-card.is-in { animation: dz-enter-up var(--dz-dur) var(--dz-ease-out) both; }
+.soiree-card p { margin: 0; }
+.card-title { font-size: 3.4rem; }
+.card-text { font-size: 1.2rem; color: rgba(255, 255, 255, 0.82); max-width: 34ch; }
+
+.card-who { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.card-name { font-size: 2.6rem; }
+.card-taste { font-family: var(--dz-font-small); font-size: 1rem; color: var(--dz-mute); }
+.card-module { box-shadow: 0 0 0 1.5px var(--member), var(--dz-shadow); padding: 10px 24px 10px 10px; }
+.card-module .dz-cover { width: 72px; }
+.card-module .dz-module__text { flex: 1; }
+.card-module .dz-module__title { font-size: 1.3rem; }
+.card-module .dz-module__artist { font-size: 1.05rem; }
+.card-beat.dz-beat { height: 32px; gap: 4px; flex-shrink: 0; }
+.card-beat.dz-beat i { width: 5px; }
+
+.card-friends { display: flex; flex-wrap: wrap; gap: 8px; }
+.card-friend { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 10px; border-radius: var(--dz-radius-pill); background: var(--dz-surface-2); font-weight: 700; font-size: 0.95rem; opacity: 0.35; }
+.card-friend.is-on { opacity: 1; box-shadow: inset 0 0 0 1.5px var(--member); }
+.card-mode { font-size: 0.8rem; }
+
+.card-summary { font-size: 2.2rem; line-height: 1.04; }
+.card-summary.is-long { font-size: 1.8rem; }
+.card-mixing { display: flex; align-items: center; gap: 12px; font-family: var(--dz-font-small); font-size: 1.15rem; color: var(--dz-purple-300); }
+.card-error { color: var(--dz-orange); font-weight: 700; font-size: 1.2rem; }
+
+.card-now { display: flex; align-items: center; gap: 18px; }
+.card-cover.dz-cover { width: 112px; box-shadow: var(--dz-shadow); }
+.card-now__text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.card-now__title { font-family: var(--dz-font-title); font-weight: 800; font-size: 2.2rem; line-height: 1; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.card-now .dz-module__artist { font-size: 1.15rem; }
+.card-now .card-beat { margin-top: 6px; }
+.card-reason { font-size: 1.1rem; color: var(--dz-purple-100); }
+
+.soiree-next { position: fixed; right: 32px; bottom: 32px; z-index: 3; width: 48px; height: 48px; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.06); color: var(--dz-mute); cursor: pointer; transition: background var(--dz-dur-fast), color var(--dz-dur-fast); }
+.soiree-next:hover, .soiree-next:focus-visible { background: var(--dz-purple); color: var(--dz-white); }
+.soiree-next svg { width: 20px; height: 20px; }
+
+@media (max-width: 520px) {
+  .soiree-card { left: 16px; bottom: 16px; padding: 18px; }
+  .card-title { font-size: 2.4rem; }
+}
+@media (prefers-reduced-motion: reduce) { .soiree-card.is-in { animation: none; } }

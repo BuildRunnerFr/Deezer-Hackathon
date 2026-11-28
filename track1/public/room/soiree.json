@@ -1,0 +1,9 @@
+{
+  "title": "La soirée à São Paulo",
+  "story": "J'ai rejoint mes potes au Brésil. On a tous des goûts différents : chacun met un son, l'agent fait le pont.",
+  "friends": [
+    {"name": "Moi", "trackId": 3045191821, "taste": "le son retrouvé en fredonnant", "query": "MC Menor JP Menina de Vermelho"},
+    {"name": "Bia", "trackId": 70734536, "taste": "elle écoute du jazz", "query": "Stan Getz Ipanema Gilberto"},
+    {"name": "Caio", "trackId": 1824910267, "taste": "il écoute de la drill UK", "query": "Central Cee Doja"}
+  ]
+}

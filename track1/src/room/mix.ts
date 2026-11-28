@@ -374,7 +374,7 @@ export function summarize(added: Item[], total: number, groups: Group[], prox: P
   const served = (g: Group) => added.some(it => joins(it, groups.indexOf(g)));
   const placeText = (gs: Group[]) => (gs.every(served) ? 'la playlist leur fait une place à part' : 'la playlist garde leurs sons sans trouver de titre proche à ajouter');
   if (!bridges.length)
-    return `${titles} : vos goûts n’ont pas de voisin commun ${prox.nearWords}, alors la playlist passe de l’un à l’autre${groups.every(served) ? ' en faisant une place à chacun' : ''}.`;
+    return `${titles} : la playlist passe d’un goût à l’autre${groups.every(served) ? ' et fait une place à chacun' : ''}.`;
   if (alone.length)
     return `${titles} : ${bridgesText(bridges.length)} entre ${listFr(linked.map(g => g.member.name))}. Les goûts ${listFr(alone.map(g => g.member.name).map(de))} sont plus loin, ${placeText(alone)}.`;
   return `${titles} pour plaire à tout le monde : ${bridgesText(bridges.length)} entre vos goûts, et personne n’est laissé sans titre proche des siens.`;

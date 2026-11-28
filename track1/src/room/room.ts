@@ -47,6 +47,10 @@ const TYPES: Record<string, string> = {
 // Fichiers de public/room/ servis, et rien d'autre.
 const PAGES: Record<string, string> = {
   '/room/': 'public/room/index.html',
+  '/room/soiree': 'public/room/soiree.html', // la soirée scénarisée de la démo (étape 4 du fil rouge)
+  '/room/soiree.json': 'public/room/soiree.json',
+  '/room/soiree.js': 'public/room/soiree.js',
+  '/room/mix-client.js': 'public/room/mix-client.js',
   '/room/room.js': 'public/room/room.js',
   '/room/player.js': 'public/room/player.js',
   '/room/room.css': 'public/room/room.css',
