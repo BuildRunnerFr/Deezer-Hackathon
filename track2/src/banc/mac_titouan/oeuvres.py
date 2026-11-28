@@ -9,7 +9,9 @@ Règle (mesurée sur le train par la session principale) : deux morceaux sont da
 s'ils sont reliés par « même vecteur collaboratif » (deux identifiants du même enregistrement
 portent exactement les mêmes 128 entiers ; un vecteur absent ne regroupe jamais) ou par « même
 titre normalisé + même NOM d'artiste normalisé » (composantes connexes de l'union). Une
-composante de plus de `TAILLE_MAX` morceaux est recoupée par titre normalisé. Normaliser, ici :
+composante de plus de `TAILLE_MAX` morceaux est recoupée par la clé « artiste + titre
+normalisés » (les membres sans clé, par vecteur), et un sous-groupe encore trop gros par
+vecteur (même enregistrement ; sans vecteur : seul). Normaliser, ici :
 - écriture Unicode décomposée (NFKD), accents retirés, minuscules, « œ » -> « oe », tirets
   longs -> « - » ;
 - retrait de l'invité : « (feat. X) », « [ft. X] », « (featuring X) », « (with X) », et
@@ -135,7 +137,7 @@ def normaliser_artiste(expr: pl.Expr) -> pl.Expr:
 # Numéroter les œuvres : union de « même vecteur » et « même titre + même nom d'artiste »
 # --------------------------------------------------------------------------------------
 
-TAILLE_MAX = 64  # au-delà, une composante est recoupée par titre nettoyé (garde-fou)
+TAILLE_MAX = 64  # au-delà, une composante est recoupée (garde-fou, voir `numeroter`)
 
 
 def textes_normalises(textes: pl.DataFrame) -> pl.DataFrame:
@@ -209,9 +211,13 @@ def numeroter(
 
     Deux morceaux sont dans la même œuvre s'ils sont reliés par une chaîne de « même vecteur
     collaboratif » ou « même titre nettoyé et même nom d'artiste nettoyé » (composantes
-    connexes). Garde-fou : une composante de plus de `taille_max` morceaux est recoupée par
-    titre nettoyé seul. Les œuvres sont numérotées dans l'ordre de leur plus petit morceau
-    (l'œuvre 0 contient le morceau 0). Morceaux sans ligne de texte ni vecteur : seuls.
+    connexes). Garde-fou contre les chaînes qui relient plusieurs artistes (« White
+    Christmas » : Crosby, Sinatra, Bublé reliés par des compilations) : une composante de
+    plus de `taille_max` morceaux est recoupée par la clé « artiste + titre nettoyés » ; ses
+    membres sans clé sont regroupés par vecteur (seuls sans vecteur) ; un sous-groupe qui
+    dépasse encore `taille_max` est recoupé par vecteur (même enregistrement ; seul sans
+    vecteur). Les œuvres sont numérotées dans l'ordre de leur plus petit morceau (l'œuvre 0
+    contient le morceau 0). Morceaux sans ligne de texte ni vecteur : seuls.
     """
     from scipy import sparse
     from scipy.sparse.csgraph import connected_components
@@ -226,6 +232,7 @@ def numeroter(
     normes = normes.head(n)
     t = np.arange(n, dtype=np.int64)
     aretes = [_representants(normes["cle"])]
+    empreinte = np.full(n, -1, dtype=np.int64)
     if embeddings is not None:
         empreinte = cles_vecteur(embeddings, echelles, n)
         cle_vecteur = pl.Series("cle", empreinte).set(pl.Series(empreinte < 0), None)
@@ -242,9 +249,17 @@ def numeroter(
     taille = np.bincount(composante)[composante]
     geants = taille > taille_max
     if geants.any():
-        recoupe = pl.Series(composante.astype(np.int64)).cast(pl.String)
-        cle_recoupe = (recoupe + SEPARATEUR + normes["titre"]).set(pl.Series(~geants), None)
-        representant = np.where(geants, _representants(cle_recoupe), representant)
+        prefixe = pl.Series(composante.astype(np.int64)).cast(pl.String) + SEPARATEUR
+        par_vecteur = (prefixe + "v" + pl.Series(empreinte).cast(pl.String)).set(
+            pl.Series(empreinte < 0), None
+        )
+        par_texte = pl.Series(prefixe + "t" + normes["cle"])
+        par_texte = par_texte.fill_null(par_vecteur).set(pl.Series(~geants), None)
+        sous = _representants(par_texte)
+        trop = geants & (np.bincount(sous, minlength=n)[sous] > taille_max)
+        if trop.any():
+            sous = np.where(trop, _representants(par_vecteur.set(pl.Series(~trop), None)), sous)
+        representant = np.where(geants, sous, representant)
     rang = pl.Series(representant).rank("dense") - 1
     return rang.cast(pl.Int32).to_numpy().astype(np.int32)
 

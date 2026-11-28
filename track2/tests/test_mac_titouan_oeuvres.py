@@ -106,14 +106,35 @@ def test_union_vecteur_et_titre():
 
 
 def test_garde_fou_du_groupe_geant():
-    # 6 morceaux reliés par un même vecteur mais portant 3 titres : au-delà de 4, on recoupe.
-    lignes = [("A", "x"), ("A", "y"), ("B", "x"), ("B", "z"), ("C", "x"), ("C", "w")]
+    # 6 morceaux reliés par un même vecteur (compilation) : au-delà de 4, on recoupe par
+    # artiste + titre, jamais par titre seul (deux artistes du même titre restent séparés).
+    lignes = [
+        ("A", "x"),
+        ("A - Remastered", "x"),
+        ("A", "y"),  # même titre, autre artiste : séparé
+        ("B", "x"),
+        ("B (Radio Edit)", "x"),
+        (None, "z"),  # sans clé texte : regroupé par vecteur (seul ici)
+    ]
     emb = np.ones((6, 3), dtype=np.int8)
     ech = np.ones(6, dtype=np.float32)
     assert len(set(numeros(lignes, embeddings=emb, echelles=ech).tolist())) == 1
     o = numeros(lignes, embeddings=emb, echelles=ech, taille_max=4)
-    assert meme(o, 0, 1) and meme(o, 2, 3) and meme(o, 4, 5)
-    assert len(set(o.tolist())) == 3
+    assert meme(o, 0, 1) and meme(o, 3, 4)
+    assert o[2] != o[0] and o[5] not in (o[0], o[2], o[3])
+    assert len(set(o.tolist())) == 4
+
+
+def test_garde_fou_sous_groupe_encore_trop_gros_recoupe_par_vecteur():
+    # 5 identifiants « x — A » : un sous-groupe artiste + titre de 5 > 3 -> recoupé par
+    # vecteur (deux enregistrements), le morceau sans vecteur reste seul.
+    lignes = [("A", "x")] * 5
+    emb = np.array([[1, 1], [1, 1], [2, 2], [2, 2], [0, 0]], dtype=np.int8)
+    ech = np.array([1, 1, 1, 1, 0], dtype=np.float32)
+    assert len(set(numeros(lignes, embeddings=emb, echelles=ech).tolist())) == 1
+    o = numeros(lignes, embeddings=emb, echelles=ech, taille_max=3)
+    assert meme(o, 0, 1) and meme(o, 2, 3) and o[0] != o[2]
+    assert o[4] not in (o[0], o[2])
 
 
 def test_parts_de_version_somment_a_un():
