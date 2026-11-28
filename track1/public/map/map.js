@@ -24,7 +24,7 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * @typedef {object} MapApi
  * @property {Promise<boolean>} ready résolue quand les données sont chargées et la première image dessinée
  * @property {(artistId: number, opts?: { duration?: number }) => Promise<boolean>} flyTo vol jusqu'à l'artiste ; true à l'arrivée, false si interrompu ou inconnu
- * @property {(artistIds: number[], opts?: { ghost?: boolean, animate?: boolean, fit?: boolean, duration?: number, camera?: 'A'|'B'|'C', focus?: number[] }) => Promise<boolean>} showRoute dessine un trajet ; [] efface. camera A : cadrer tout le voyage puis dessiner ; B : suivre la tête du trajet ; C : plan large puis plongée sur les escales (focus : ids des escales)
+ * @property {(artistIds: number[], opts?: { ghost?: boolean, animate?: boolean, fit?: boolean, duration?: number, camera?: 'A'|'B'|'C'|null, focus?: number[] }) => Promise<boolean>} showRoute dessine un trajet ; [] efface. camera A (par défaut si animate) : cadrer tout le voyage puis dessiner ; null : caméra immobile ; B : suivre la tête du trajet ; C : plan large puis plongée sur les escales (focus : ids des escales)
  * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, cover?: number, label?: 'below'|'right'|'auto', at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
  * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, z: number, cover: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
  * @property {() => void} hide carte noire (comme hidden: true)
@@ -708,7 +708,10 @@ export function createMap(container, options = {}) {
   }
 
   async function showRoute(artistIds, opts = {}) {
-    const { ghost = true, animate = true, camera = null } = opts;
+    // caméra par défaut d'un trajet animé : A, cadrer tout le voyage puis dessiner (lisible au projecteur) ;
+    // camera: null garde la caméra en place
+    const { ghost = true, animate = true } = opts;
+    const camera = opts.camera === undefined ? (animate ? 'A' : null) : opts.camera;
     if (!(await loading)) return false;
     if (routeState) { const r = routeState; routeState = null; r.resolve(false); }
     const my = ++routeSeq;
