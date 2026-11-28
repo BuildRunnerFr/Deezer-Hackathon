@@ -370,14 +370,14 @@ export function summarize(added: Item[], total: number, groups: Group[], prox: P
   const bridges = added.filter(it => groups.filter((_, gi) => joins(it, gi)).length >= 2);
   const linked = groups.filter((_, gi) => bridges.some(it => joins(it, gi)));
   const alone = groups.filter(g => !linked.includes(g));
-  const pont = (n: number) => `${n} titre${n > 1 ? 's' : ''} ${n > 1 ? 'font' : 'fait'} le pont`;
+  const bridgesText = (n: number) => `${n} titre${n > 1 ? 's' : ''} ${n > 1 ? 'font' : 'fait'} le pont`;
   const served = (g: Group) => added.some(it => joins(it, groups.indexOf(g)));
-  const place = (gs: Group[]) => (gs.every(served) ? 'la playlist leur fait une place à part' : 'la playlist garde leurs sons sans trouver de titre proche à ajouter');
+  const placeText = (gs: Group[]) => (gs.every(served) ? 'la playlist leur fait une place à part' : 'la playlist garde leurs sons sans trouver de titre proche à ajouter');
   if (!bridges.length)
     return `${titles} : vos goûts n’ont pas de voisin commun ${prox.nearWords}, alors la playlist passe de l’un à l’autre${groups.every(served) ? ' en faisant une place à chacun' : ''}.`;
   if (alone.length)
-    return `${titles} : ${pont(bridges.length)} entre ${listFr(linked.map(g => g.member.name))}. Les goûts ${listFr(alone.map(g => g.member.name).map(de))} sont plus loin, ${place(alone)}.`;
-  return `${titles} pour plaire à tout le monde : ${pont(bridges.length)} entre vos goûts, et personne n’est laissé sans titre proche des siens.`;
+    return `${titles} : ${bridgesText(bridges.length)} entre ${listFr(linked.map(g => g.member.name))}. Les goûts ${listFr(alone.map(g => g.member.name).map(de))} sont plus loin, ${placeText(alone)}.`;
+  return `${titles} pour plaire à tout le monde : ${bridgesText(bridges.length)} entre vos goûts, et personne n’est laissé sans titre proche des siens.`;
 }
 
 function emptyMix(): MixResult {
