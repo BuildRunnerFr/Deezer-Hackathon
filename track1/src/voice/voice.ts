@@ -16,7 +16,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {forSpeech, tightenPauses, type Gradium} from './gradium.ts';
+import {forSpeech, tightenPauses, createTightener, type Gradium} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 
@@ -93,6 +93,53 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   // Le rythme fait partie de la clé de cache : une phrase gardée à l'ancien rythme n'est pas resservie.
   const paceTag = bonus || maxPause ? `|${bonus}|${maxPause}` : '';
 
+  /**
+   * Dit une phrase neuve au fil de l'eau : chaque morceau reçu de Gradium part aussitôt vers la page, silences déjà
+   * raccourcis, puis le tout est gardé en cache tel qu'il a été entendu. Rend `false` sans rien envoyer quand le chemin
+   * habituel s'applique (phrase déjà en cache ou en cours de synthèse, pas de synthèse au fil de l'eau).
+   */
+  async function sayStream(shown: string, voiceId: string, res: ServerResponse): Promise<boolean> {
+    if (!options.gradium?.ttsStream) return false;
+    const text = normalizeText(forSpeech(normalizeText(shown)));
+    const key = cacheKey(voiceId + paceTag, text);
+    const file = options.cacheDir ? join(options.cacheDir, `${key}.wav`) : null;
+    if (pending.has(key)) return false;
+    if (file) { try { await readFile(file); return false; } catch { /* pas encore dite */ } }
+    let finish!: (audio: Buffer) => void, fail!: (error: unknown) => void;
+    const job = new Promise<Buffer>((resolve, reject) => { finish = resolve; fail = reject; });
+    job.catch(() => {}); // une demande parallèle de la même phrase attend ce résultat ; seule, l'erreur ne doit pas rester sans suite
+    pending.set(key, job);
+    try {
+      const stream = await (bonus ? options.gradium.ttsStream(text, voiceId, bonus) : options.gradium.ttsStream(text, voiceId));
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('X-Voice-Cache', 'miss');
+      res.setHeader('X-Voice-Stream', '1');
+      const tightener = createTightener(maxPause);
+      let size = 0;
+      for await (const chunk of stream) {
+        size += chunk.length;
+        if (size > LIMITS.audioBytes * 3) throw new Error('upstream_too_large');
+        const out = tightener.push(Buffer.from(chunk));
+        // La page a pu fermer la connexion (phrase coupée) : on continue de lire pour garder la phrase en cache.
+        if (out.length && !res.destroyed && !res.writableEnded) res.write(out);
+      }
+      const audio = tightener.file();
+      if (!audio) throw new Error('tts_invalid_audio');
+      if (file) {
+        try { await mkdir(options.cacheDir!, {recursive: true}); await writeFile(file, audio); } catch (error) { log('cache voix non écrit', error); }
+      }
+      finish(audio);
+      if (!res.writableEnded) res.end();
+    } catch (error) {
+      fail(error);
+      if (!res.headersSent) throw error; // rien n'est parti : l'erreur habituelle est rendue
+      log("voix au fil de l'eau interrompue", error);
+      res.destroy(); // le son était en route : on coupe, la page le voit comme une lecture ratée
+    } finally { pending.delete(key); }
+    return true;
+  }
+
   async function speech(shown: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
     // La clé de cache est bâtie sur le texte DIT (après forSpeech), pas sur le texte affiché :
     // - un texte que forSpeech ne change pas (presque toutes les phrases) garde exactement sa clé d'avant : les voix déjà
@@ -162,6 +209,9 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         const voiceName = body.voice === undefined ? defaultVoice : body.voice;
         const voiceId = typeof voiceName === 'string' && Object.hasOwn(voices, voiceName) ? voices[voiceName] : '';
         if (!voiceId) throw new HttpError(400, 'invalid_voice');
+        // Phrase neuve : le son part vers la page à mesure que Gradium le produit (la voix commence en moins d'une seconde
+        // au lieu d'attendre la phrase entière, 5 à 7 s). Phrase déjà dite : le fichier gardé, d'un bloc.
+        if (await sayStream(text, voiceId, res)) return;
         const {audio, cached} = await speech(text, voiceId);
         res.statusCode = 200;
         res.setHeader('Content-Type', 'audio/wav');
