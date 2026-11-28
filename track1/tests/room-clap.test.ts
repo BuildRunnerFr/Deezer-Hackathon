@@ -101,6 +101,7 @@ test('client CLAP : un service trop lent ne bloque pas le mix au-delà de waitMs
   const space = createClapSpace({store, fetch, waitMs: 20});
   assert.equal((await space.tracks([track(1)])).size, 0);
   release();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.ok((await space.tracks([track(1)])).has(1));
+  let got = false;
+  for (let i = 0; i < 50 && !got; i++) got = (await space.tracks([track(1)])).has(1); // le vecteur arrive en arrière-plan
+  assert.ok(got);
 });
