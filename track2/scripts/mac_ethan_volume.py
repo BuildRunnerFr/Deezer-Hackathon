@@ -22,11 +22,22 @@ from banc import candidats, comparer, journal
 from banc.arbitre import reclasseur, suivi, table
 from banc.mac_ethan import pic_memoire_mo
 
-SOURCES = ["voisins", "cooc", "suites", "jumeaux", "artiste", "album", "titre",
+SOURCES = [__import__("os").environ.get("MAC_ETHAN_VOISINS", "voisins"), "cooc", "suites", "jumeaux", "artiste", "album", "titre",
            "vecteurs_propages", "deuxtours_b2"]  # fmt: skip
 PART_NEGATIFS = 0.10
-NOM = "mac_vol"
+NOM = __import__("os").environ.get("MAC_ETHAN_TABLE", "mac_vol")
 TOURS = 300
+
+
+N_MAX_UNION = int(__import__("os").environ.get("MAC_ETHAN_NMAX", "300"))
+if N_MAX_UNION != 300:
+    # Liste longue (`voisins_1000`) : `banc.arbitre.union.unir` coupe chaque source à 300 par
+    # défaut ; on relève ce plafond dans CE processus seulement, sans modifier le module.
+    import functools
+
+    from banc.arbitre import union as _union
+
+    _union.unir = functools.partial(_union.unir, n_max=N_MAX_UNION)
 
 
 def dire(message: str) -> None:
@@ -49,11 +60,13 @@ def tables(decoupes: list[str]) -> None:
 
 
 def colonnes() -> list[str]:
-    return [c for c in table.noms_variables("V", NOM) if not c.startswith("m_")]
+    # sans `m_*` (décalage V / test) ni `s_dur` (ajoutée à part aux tables de V et B, ORDRE 31)
+    return [c for c in table.noms_variables("V", NOM) if not c.startswith("m_") and c != "s_dur"]
 
 
 def essai(nom: str, decoupes: list[str]) -> None:
-    params = dict(reclasseur.PARAMETRES) | {"lambdarank_truncation_level": 300}
+    tronc = int(__import__("os").environ.get("MAC_ETHAN_TRONC", "300"))
+    params = dict(reclasseur.PARAMETRES) | {"lambdarank_truncation_level": tronc}
     cols = colonnes()
     lots = [chemin for d in decoupes for chemin in table.lots(d, NOM)]
     with journal.Chrono() as c:
