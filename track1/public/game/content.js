@@ -30,14 +30,16 @@ export const PLAYERS = [
 /**
  * Un tour par entrée, dans l'ordre. La question est toujours la même (MODE_TITLE) ; seules changent les trois
  * réponses, propres au son. Pour chacune : ce que joue un pote simulé s'il a la main (son, vraie réponse, souvenir dit)
- * et ce que devinent les potes simulés. Au premier tour, c'est le présentateur qui répond : `bot` ne sert qu'en secours.
+ * et ce que devinent les potes simulés. Quand c'est le présentateur qui a la main, il écrit sa phrase : elle remplace
+ * la réponse d'index `bot.answer`, les deux autres servent de leurres, et les devinettes des potes restent valables.
  */
 export const PROMPTS = [
   {
     text: MODE_TITLE,
-    choices: ['Mes potes de São Paulo', 'Un été à Paris', 'Mon premier festival'],
-    bot: { track: T.menina, answer: 0, note: 'Mes potes de São Paulo. Thiago me l’a envoyée en vidéo, et depuis, c’est le son du voyage.' },
-    guesses: { thiago: 0, ines: 1, sam: 0 },
+    // Tour du présentateur : sa phrase écrite prend la place de la vraie réponse (index `answer`), entre les deux leurres.
+    choices: ['Un été à Paris', 'Mes potes de São Paulo', 'Mon premier festival'],
+    bot: { track: T.menina, answer: 1, note: 'Mes potes de São Paulo. Thiago me l’a envoyée en vidéo, et depuis, c’est le son du voyage.' },
+    guesses: { thiago: 1, ines: 0, sam: 1 },
   },
   {
     text: MODE_TITLE,
