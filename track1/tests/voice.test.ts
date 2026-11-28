@@ -419,3 +419,22 @@ test('transcription : « cet article » redevient « cet artiste »', async () =
   assert.equal(fixHeard('Parle-moi de cet article'), 'Parle-moi de cet artiste');
   assert.equal(fixHeard('Je pars de Paris'), 'Je pars de Paris');
 });
+
+test('route /api/fiche/:id/facts : fiche « catalogue » depuis les chiffres lus par le compte connecté, bornés', async t => {
+  const {createFiches} = await import('../src/fiche/fiche.ts');
+  const offline = (async () => { throw new Error('aucun appel réseau attendu'); }) as typeof fetch;
+  const fiches = createFiches({fetcher: offline, retryMs: 0});
+  const {json} = await serve(createVoice({fiches}), t);
+  const facts = {fans: 85912, genres: [], topTracks: [{id: 0, title: 'Rappelle-Toi'}, {id: 0, title: 'Reste Avec Moi'}, {title: 'x'}, {title: 'de trop'}], related: [{name: 'RIDSA'}], firstRelease: 'hier', lastRelease: null, intrus: '<script>'};
+  const ok = await json('/api/fiche/4346637/facts', {name: 'MA2X', facts});
+  assert.equal(ok.status, 200);
+  const fiche = JSON.parse(ok.body.toString());
+  assert.equal(fiche.catalog, true); assert.equal(fiche.human, false);
+  assert.equal(fiche.bio20s, "MA2X est sur Deezer, avec plus de 85 000 fans. Ses titres les plus écoutés : Rappelle-Toi et Reste Avec Moi. Si tu aimes RIDSA, ça devrait te parler. Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
+  assert.equal(fiche.facts.topTracks.length, 3); assert.equal(fiche.facts.firstRelease, null); assert.equal(fiche.facts.intrus, undefined);
+  // Gardée : la question suivante sur cet artiste n'appelle pas l'API publique (le fetcher lèverait une erreur).
+  assert.equal((await fiches.catalog('4346637'))?.name, 'MA2X');
+  assert.equal((await json('/api/fiche/4346637/facts', {name: '', facts})).status, 400);
+  assert.equal((await json('/api/fiche/4346637/facts', {name: 'MA2X'})).status, 400);
+  assert.equal((await json('/api/fiche/4346637/facts', {name: 'MA2X', facts}, {origin: 'https://ailleurs.example'})).status, 403);
+});
