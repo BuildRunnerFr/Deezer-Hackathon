@@ -68,14 +68,19 @@ export function prepareData(raw, genreColors = {}) {
 /** Taille de police d'une étiquette de continent (pixels CSS). */
 export const continentFontSize = (t) => Math.round(40 + Math.sqrt(t.n || 0) * 0.9);
 
-/** Écarte verticalement les étiquettes de continents qui se chevauchent (boîtes estimées), comme les maquettes. */
+/** Zoom de la vue d'ensemble pour lequel les étiquettes de continents ne doivent pas se chevaucher. */
+export const LABEL_ZOOM = 0.65;
+/** Écarte les étiquettes de continents qui se chevauchent à la vue d'ensemble (boîtes estimées, converties en unités
+ * monde au zoom LABEL_ZOOM), en poussant chaque paire selon l'axe où le chevauchement est le plus petit. */
 export function spreadContinentLabels(list) {
-  const box = (t) => { const fs = continentFontSize(t); return [t.name.length * fs * 0.42, fs * 0.9]; };
-  for (let it = 0; it < 60; it++) for (const a of list) for (const b of list) {
+  const box = (t) => { const fs = continentFontSize(t) / LABEL_ZOOM; return [t.name.length * fs * 0.45 * 1.2, fs * 1.25]; };
+  for (let it = 0; it < 600; it++) for (const a of list) for (const b of list) {
     if (a === b) continue;
     const [wa, ha] = box(a), [wb, hb] = box(b);
-    const ox = (wa + wb) / 2 / 0.9 - Math.abs(a.x - b.x), oy = (ha + hb) / 2 / 0.9 - Math.abs(a.y - b.y);
-    if (ox > 0 && oy > 0) a.y += (a.y < b.y ? -1 : 1) * Math.min(oy, 6) * 0.5;
+    const ox = (wa + wb) / 2 - Math.abs(a.x - b.x), oy = (ha + hb) / 2 - Math.abs(a.y - b.y);
+    if (ox <= 0 || oy <= 0) continue;
+    if (oy / hb < ox / wb) a.y += (a.y < b.y || (a.y === b.y && a.x < b.x) ? -1 : 1) * Math.min(oy, 8) * 0.5;
+    else a.x += (a.x < b.x || (a.x === b.x && a.y < b.y) ? -1 : 1) * Math.min(ox, 8) * 0.5;
   }
 }
 

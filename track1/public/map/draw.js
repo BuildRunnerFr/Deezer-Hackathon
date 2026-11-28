@@ -32,6 +32,7 @@ export function createRenderer(o) {
   const UI = font('ui'), TITLE = font('title');
   const S = new Float32Array(N.length * 2);
   let terrain = null;
+  const continentsBySize = [...data.continents].sort((a, b) => (b.n || 0) - (a.n || 0));
   let destroyed = false;
 
   // poussière de fond, parallaxe lente (déterministe)
@@ -129,11 +130,12 @@ export function createRenderer(o) {
     const x0 = b.minX - 220, y0 = b.minY - 220, x1 = b.maxX + 220, y1 = b.maxY + 220;
     const s = 0.9, w = Math.ceil((x1 - x0) * s), h = Math.ceil((y1 - y0) * s);
     const a = makeCanvas(w, h), c = a.getContext('2d');
-    c.globalCompositeOperation = 'lighter';
+    // Mélange normal et non additif : plusieurs couleurs de genre du kit sont des pastels presque blancs, et
+    // additionnées sur 4 000 artistes elles viraient au blanc. Ici, une zone dense prend la teinte de son genre.
     for (const n of N) {
       const x = (n.x - x0) * s, y = (n.y - y0) * s, r = (34 + n.pop * 30) * s;
       const g = c.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, hexA(n.col, 0.085)); g.addColorStop(1, hexA(n.col, 0));
+      g.addColorStop(0, hexA(n.col, 0.10)); g.addColorStop(1, hexA(n.col, 0));
       c.fillStyle = g; c.fillRect(x - r, y - r, 2 * r, 2 * r);
     }
     const out = makeCanvas(w, h), cb = out.getContext('2d');
@@ -202,7 +204,7 @@ export function createRenderer(o) {
     // terrain : on ne lit que la partie visible de l'image
     {
       const T = terrain;
-      const a = (0.95 - 0.6 * clamp01((z - 1.4) / 3)) * (1 - dim * 0.55);
+      const a = (0.7 - 0.45 * clamp01((z - 1.4) / 3)) * (1 - dim * 0.55);
       const wx0 = cam.x - W / 2 / z, wy0 = cam.y - H / 2 / z;
       let sx0 = (wx0 - T.x0) * T.s, sy0 = (wy0 - T.y0) * T.s, sw = (W / z) * T.s, sh = (H / z) * T.s;
       let dx = 0, dy = 0, dw = W, dh = H;
@@ -297,11 +299,18 @@ export function createRenderer(o) {
     // étiquettes de continents, puis de quartiers quand on zoome
     const ls = scene.labelScale ?? 1;
     const ca = (1 - clamp01((z - 1.25) / 1.0)) * (1 - dim * 0.8) * (1 - mineA * 0.6) * ls;
-    if (ca > 0.01) for (const t of data.continents) {
-      const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
-      const s = textSprite(t.name, `800 ${continentFontSize(t)}px ${TITLE}`, '#FFFFFF', 18, dpr);
-      if (x + s.w < 0 || x - s.w > W || y + s.h < 0 || y - s.h > H) continue;
-      c.globalAlpha = ca; c.drawImage(s.cv, x - s.cx, y - s.cy, s.w, s.h);
+    if (ca > 0.01) {
+      // du plus gros continent au plus petit ; une étiquette qui en chevaucherait une déjà posée est sautée
+      const taken = [];
+      for (const t of continentsBySize) {
+        const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
+        const s = textSprite(t.name, `800 ${continentFontSize(t)}px ${TITLE}`, '#FFFFFF', 18, dpr);
+        if (x + s.w < 0 || x - s.w > W || y + s.h < 0 || y - s.h > H) continue;
+        const bx = [x - s.textW / 2 - 6, y - s.cy + s.pad - 2, x + s.textW / 2 + 6, y - s.cy + s.h - s.pad + 2];
+        if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
+        taken.push(bx);
+        c.globalAlpha = ca; c.drawImage(s.cv, x - s.cx, y - s.cy, s.w, s.h);
+      }
     }
     const da = clamp01((z - 1.2) / 0.7) * (1 - clamp01((z - 5.5) / 2.5)) * (1 - dim * 0.8) * ls;
     if (da > 0.01) {

@@ -278,3 +278,18 @@ test('préparation des données, constellation, mesures et cache', () => {
   lru.set('a', 1); lru.set('b', 2); lru.get('a'); lru.set('c', 3);
   assert.deepEqual(gone, [2]); assert.ok(lru.has('a') && lru.has('c'));
 });
+
+test('les étiquettes de continents ne se chevauchent plus à la vue d’ensemble', async () => {
+  const { spreadContinentLabels, continentFontSize, LABEL_ZOOM } = await import('../public/map/core.js');
+  const list = [
+    { name: 'Metal', x: -300, y: -60, n: 108 }, { name: 'Chanson française', x: -200, y: -55, n: 372 },
+    { name: 'K-pop', x: -260, y: -40, n: 40 }, { name: 'Alternative', x: -200, y: 200, n: 161 }, { name: 'Folk', x: -170, y: 215, n: 134 },
+  ];
+  spreadContinentLabels(list);
+  const box = (t) => { const fs = continentFontSize(t) / LABEL_ZOOM; return [t.name.length * fs * 0.45 * 1.2, fs * 1.25]; };
+  for (const a of list) for (const b of list) {
+    if (a === b) continue;
+    const [wa, ha] = box(a), [wb, hb] = box(b);
+    assert.ok(Math.abs(a.x - b.x) >= (wa + wb) / 2 - 1 || Math.abs(a.y - b.y) >= (ha + hb) / 2 - 1, `${a.name} / ${b.name}`);
+  }
+});
