@@ -10,7 +10,7 @@ Familles (noms entre parenthèses, pour mesurer le gain de chacune) :
                 `a_x` (absent), `m_x` (log du meilleur score de la liste), `c_x` (taille de la
                 liste) ; `nb_sources`, `rrf` (somme des rangs réciproques) ;
 - `playlist`  : `scenario`, `nb_visibles`, `titre_present`, `rang_relatif` ;
-- `morceau`   : `freq` (log de la fréquence par 100 millions d'occurrences), `pop`
+- `morceau`   : `freq` (log de 1 + nombre de playlists de la vue qui le contiennent), `pop`
                 (`popularity_rank`), `a_vecteur`, `freq_ecart` (écart à la moyenne des visibles) ;
 - `artiste`   : `part_artiste`, `part_album` (part des visibles du même artiste / album),
                 `artiste_dernier`, `album_dernier`, `conc_artistes`, `conc_albums` ;
@@ -91,14 +91,16 @@ class Contexte:
 
 
 def _frequences(decoupe: str, socle) -> np.ndarray:
-    """Log de la fréquence de chaque morceau dans ce que les sources voient pour ce jeu."""
+    """log(1 + nombre de playlists de la vue qui contiennent le morceau), pour ce jeu."""
     if decoupe in ("test", "controles"):
         compte = np.bincount(socle.train_indices, minlength=socle.n_morceaux)
         compte += np.bincount(socle.test_indices, minlength=socle.n_morceaux)
     else:
         compte = cache.charger_generateurs().nb_playlists_par_morceau()
-    total = max(int(compte.sum()), 1)
-    return np.log1p(compte.astype(np.float64) * (1e8 / total)).astype(np.float32)
+    # log1p du compte BRUT : même grille de valeurs en validation et au test. Rapporter le compte
+    # au total (ancienne version) décalait toutes les valeurs d'un jeu à l'autre, et un
+    # classifieur distinguait les deux tables par `freq` seule (validation adverse, 28 nov.).
+    return np.log1p(compte.astype(np.float64)).astype(np.float32)
 
 
 def contexte(decoupe: str, dossier_memo: Path | None = None) -> Contexte:
@@ -106,7 +108,7 @@ def contexte(decoupe: str, dossier_memo: Path | None = None) -> Contexte:
     gardées dans `dossier_memo` pour ne les compter qu'une fois."""
     socle = cache.charger()
     vue = "test" if decoupe in ("test", "controles") else "validation"
-    memo = Path(dossier_memo) / f"freq_{vue}.npy" if dossier_memo else None
+    memo = Path(dossier_memo) / f"freq_brute_{vue}.npy" if dossier_memo else None
     if memo is not None and memo.exists():
         freq = np.load(memo)
     else:
@@ -283,6 +285,8 @@ def famille_de(colonne: str) -> str:
         return "paires"
     if colonne.startswith("t_"):
         return "titres"
+    if colonne.startswith("g_"):
+        return "signaux"
     if colonne in ("version_part", "version_nb", "oeuvre_visible"):
         return "oeuvres"
     return "sources"

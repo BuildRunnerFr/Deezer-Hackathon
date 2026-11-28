@@ -48,7 +48,7 @@ PARAMETRES_BINAIRE = PARAMETRES | {
 for _cle in ("eval_at", "lambdarank_truncation_level"):
     PARAMETRES_BINAIRE.pop(_cle)
 
-CATEGORIES = ("scenario", "t_forme", "t_marche_famille", "t_marche_visible")
+CATEGORIES = ("scenario", "t_forme", "t_marche_famille", "t_marche_visible", "g_type")
 _MEMO: OrderedDict = OrderedDict()
 _MEMO_MAX = 2
 
@@ -101,8 +101,19 @@ def etiquettes_et_groupes(chemins) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(etiquettes), np.concatenate(groupes)
 
 
-def jeu(chemins, colonnes, parametres: dict, reference=None) -> lgb.Dataset:
-    """Jeu LightGBM lu lot par lot. La somme des groupes égale le nombre de lignes (vérifié)."""
+def poids_idcg(etiquettes: np.ndarray, groupes: np.ndarray) -> np.ndarray:
+    """Poids de chaque ligne = IDCG(min(m, 50)) de sa playlist, m = nombre de morceaux cachés
+    parmi ses candidats (rapport X7 : +0,0016 avec la troncature au nombre de candidats).
+    Une playlist sans caché parmi ses candidats pèse 0 (elle n'apprend rien)."""
+    debuts = np.concatenate([[0], np.cumsum(groupes)[:-1]]).astype(np.int64)
+    m = np.add.reduceat(etiquettes, debuts) if len(groupes) else np.zeros(0)
+    idcg = np.concatenate([[0.0], np.cumsum(1.0 / np.log2(np.arange(2, 52)))])
+    return np.repeat(idcg[np.minimum(m.astype(np.int64), 50)], groupes).astype(np.float32)
+
+
+def jeu(chemins, colonnes, parametres: dict, reference=None, poids: bool = False):
+    """Jeu LightGBM lu lot par lot. La somme des groupes égale le nombre de lignes (vérifié).
+    `poids` : poids de groupe IDCG(min(m, 50)) (voir `poids_idcg`)."""
     chemins = list(chemins)
     etiquettes, groupes = etiquettes_et_groupes(chemins)
     if int(groupes.sum()) != len(etiquettes):
@@ -112,6 +123,7 @@ def jeu(chemins, colonnes, parametres: dict, reference=None) -> lgb.Dataset:
         [Lot(c, colonnes) for c in chemins],
         label=etiquettes,
         group=groupes,
+        weight=poids_idcg(etiquettes, groupes) if poids else None,
         feature_name=list(colonnes),
         categorical_feature=categories,
         params={k: parametres[k] for k in ("max_bin", "min_data_in_leaf") if k in parametres},
@@ -128,14 +140,15 @@ def entrainer(
     chemins_temoin=None,
     arret: int = 40,
     dire=print,
+    poids: bool = False,
 ) -> lgb.Booster:
     """Entraîne le reclasseur. Avec `chemins_temoin`, arrêt anticipé sur la métrique de
     LightGBM (qui n'est PAS notre score : elle ignore les morceaux cachés non candidats)."""
     parametres = dict(parametres or PARAMETRES)
-    donnees = jeu(chemins, colonnes, parametres)
+    donnees = jeu(chemins, colonnes, parametres, poids=poids)
     temoins, rappels = [], [lgb.log_evaluation(50)]
     if chemins_temoin:
-        temoins = [jeu(chemins_temoin, colonnes, parametres, reference=donnees)]
+        temoins = [jeu(chemins_temoin, colonnes, parametres, reference=donnees, poids=poids)]
         rappels.append(lgb.early_stopping(arret, verbose=False))
     booster = lgb.train(
         parametres, donnees, num_boost_round=n_tours, valid_sets=temoins, callbacks=rappels
@@ -144,16 +157,46 @@ def entrainer(
     return booster
 
 
-def predire(booster: lgb.Booster, chemins, colonnes, n_tours: int | None = None) -> pl.DataFrame:
-    """Classement des candidats par le reclasseur, au format commun (rang 1 = meilleur)."""
+def predire(booster, chemins, colonnes=None, n_tours: int | None = None) -> pl.DataFrame:
+    """Classement des candidats par le reclasseur, au format commun (rang 1 = meilleur).
+
+    `booster` : un modèle (avec `colonnes`), ou une liste de couples `(modèle, colonnes)` dont
+    on fait la moyenne. Dans ce cas chaque modèle est d'abord centré-réduit à l'intérieur de
+    chaque playlist, pour que tous pèsent autant."""
+    modeles = booster if isinstance(booster, list) else [(booster, colonnes)]
     parts = []
     for chemin in chemins:
         cles = pl.read_parquet(chemin, columns=["playlist_idx", "track_idx"])
-        x = _lire_lot(Path(chemin), tuple(colonnes))
-        score = booster.predict(x, num_iteration=n_tours, num_threads=FILS)
-        parts.append(cles.with_columns(pl.Series("score", score.astype(np.float32))))
+        total = np.zeros(len(cles), dtype=np.float64)
+        for modele, cols in modeles:
+            x = _lire_lot(Path(chemin), tuple(cols))
+            score = modele.predict(x, num_iteration=n_tours, num_threads=FILS)
+            if len(modeles) > 1:
+                score = _centrer_par_playlist(cles["playlist_idx"].to_numpy(), score)
+            total += score
+        total /= len(modeles)
+        parts.append(cles.with_columns(pl.Series("score", total.astype(np.float32))))
     t = pl.concat(parts)
     return candidats.normaliser(t["playlist_idx"], t["track_idx"], t["score"], n_max=None)
+
+
+def _centrer_par_playlist(playlists: np.ndarray, score: np.ndarray) -> np.ndarray:
+    """(score − moyenne) / écart-type, calculés dans chaque playlist (lignes contiguës)."""
+    coupes = np.flatnonzero(np.diff(playlists)) + 1
+    debuts = np.concatenate([[0], coupes])
+    tailles = np.diff(np.concatenate([debuts, [len(score)]]))
+    moyenne = np.add.reduceat(score, debuts) / tailles
+    centre = score - np.repeat(moyenne, tailles)
+    ecart = np.sqrt(np.add.reduceat(centre**2, debuts) / tailles)
+    return centre / np.repeat(np.where(ecart > 0, ecart, 1.0), tailles)
+
+
+def charger_modele(nom: str, dossier: Path):
+    """`(modèle, colonnes)` d'un modèle enregistré par la chaîne (`<nom>.txt` + `<nom>.json`)."""
+    import json
+
+    infos = json.loads((Path(dossier) / f"{nom}.json").read_text(encoding="utf-8"))
+    return lgb.Booster(model_file=str(Path(dossier) / f"{nom}.txt")), infos["colonnes"]
 
 
 def propositions(classement: pl.DataFrame, e, secours=(), repli=None, k: int = 50) -> np.ndarray:

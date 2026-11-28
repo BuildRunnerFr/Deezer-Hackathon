@@ -305,3 +305,62 @@ def test_variables_oeuvres(cas):
     assert v["oeuvre_visible"][cles.index((0, 3))] == 1
     assert v["version_part"][0] == pytest.approx(0.25)
     assert variables.famille_de("version_nb") == "oeuvres"
+
+
+def test_candidats_jamais_vus_retires(cas):
+    """Fuite du 28 nov. : un candidat absent de la vue des sources ne doit pas entrer en table."""
+    _, tables = cas
+    freq = np.ones(40, dtype=np.float32)
+    freq[[3, 21]] = 0.0  # morceaux jamais vus par les sources
+    propres = table.retirer_jamais_vus(tables, freq)
+    a, b = propres["a"], propres["b"]
+    assert 3 not in a["track_idx"].to_list() and 21 not in b["track_idx"].to_list()
+    assert a.filter(pl.col("playlist_idx") == 0)["rang"].to_list() == [1, 2]  # 4 puis 9
+    assert a.filter(pl.col("playlist_idx") == 0)["track_idx"].to_list() == [4, 9]
+    assert b.filter(pl.col("playlist_idx") == 2)["track_idx"].to_list() == [22]
+    assert len(a) == len(tables["a"]) - 1 and len(b) == len(tables["b"]) - 1
+    assert table.retirer_jamais_vus(tables, np.ones(40, dtype=np.float32))["a"] is tables["a"]
+
+
+def test_signaux_recence_annee_et_votes():
+    from banc.arbitre import signaux_table
+
+    rec = np.array([0.1, 0.5, 0.9, 0.3, np.nan], dtype=np.float32)
+    annee = np.array([2000, 2010, np.nan, 2015, 1990], dtype=np.float32)
+    vis = np.full((2, 25), -1)
+    vis[0, :3] = [0, 1, 2]  # playlist 0 : récences 0,1 / 0,5 / 0,9 ; années 2000, 2010, inconnue
+    p_local, t = np.array([0, 0, 1]), np.array([3, 4, 3])
+    v = signaux_table.par_morceau(rec, annee, vis, p_local, t)
+    assert v["g_rec_ecart"][0] == pytest.approx(0.2)  # |0,3 − médiane 0,5|
+    assert v["g_annee_ecart"].tolist()[:2] == [5.0, -20.0]  # 2015 et 1990 face à 2010
+    # candidat sans récence, puis playlist sans morceau visible
+    assert np.isnan(v["g_rec_ecart"][1]) and np.isnan(v["g_rec_ecart"][2])
+    assert np.isnan(v["g_annee_ecart"][2])
+    votes = pl.DataFrame(
+        {
+            "playlist_idx": [0, 0], "artiste": [7, 8],
+            "g_vote": [1.0, 0.5], "g_vote_rang": [1.0, 2.0],
+        },
+        schema_overrides={"playlist_idx": pl.Int32, "artiste": pl.Int32},
+    )  # fmt: skip
+    par_playlist = pl.DataFrame(
+        {
+            "playlist_idx": [0, 1], "artiste_titre_egal": [-1, 9],
+            "artiste_titre_contient": [8, -1],
+            "g_type": [3, 0], "g_audio_homog": [0.7, None],
+        },
+        schema_overrides={"playlist_idx": pl.Int32, "g_type": pl.Int8},
+    )  # fmt: skip
+    a = signaux_table.par_artiste([0, 0, 1, 1], [8, 5, 9, -1], votes, par_playlist)
+    assert a["g_vote"][0] == 0.5 and a["g_vote_rang"][0] == 2.0 and np.isnan(a["g_vote"][1])
+    assert a["g_artiste_titre"].tolist() == [1, 0, 1, 0]  # un artiste inconnu (-1) ne compte pas
+    assert a["g_type"].tolist() == [3, 3, 0, 0] and np.isnan(a["g_audio_homog"][2])
+    assert variables.famille_de("g_vote") == "signaux"
+
+
+def test_poids_idcg_par_playlist():
+    etiquettes = np.array([1, 0, 1, 0, 0, 0, 1], dtype=np.float32)
+    groupes = np.array([4, 2, 1])  # 2 cachés, aucun, 1
+    w = reclasseur.poids_idcg(etiquettes, groupes)
+    deux = 1.0 + 1.0 / np.log2(3)
+    np.testing.assert_allclose(w, [deux] * 4 + [0.0, 0.0] + [1.0], rtol=1e-6)

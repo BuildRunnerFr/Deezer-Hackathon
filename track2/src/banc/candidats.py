@@ -105,6 +105,10 @@ class Vue:
     titres: np.ndarray
     n_morceaux: int
 
+    def comptes(self) -> np.ndarray:
+        """Nombre de playlists de la vue qui contiennent chaque morceau."""
+        return np.bincount(self.indices, minlength=self.n_morceaux)
+
     def populaires(self, n: int = 400) -> np.ndarray:
         """Les `n` morceaux présents dans le plus de playlists de la vue (repli des listes)."""
         compte = np.bincount(self.indices, minlength=self.n_morceaux)
@@ -218,15 +222,23 @@ def ecrire(
     visibles=None,
     parametres: dict | None = None,
     dossier: Path | None = None,
+    n_max: int = N_MAX,
+    compte_vue: np.ndarray | None = None,
 ) -> Path:
     """Écrit les candidats d'une source au format commun et renvoie le chemin du fichier.
 
     `visibles` : `(indptr, indices)` des morceaux fournis ; par défaut ceux de la découpe.
+    `compte_vue` : comptes de la vue (`Vue.comptes()`) ; s'il est donné, l'écriture est
+    refusée (`HorsVue`) quand un candidat est absent de la vue.
+    `n_max` : 300 pour une source du format commun ; une liste longue s'écrit sous un autre nom
+    de source (`voisins_1000`) avec `n_max=1000`.
     À côté du parquet, un `<source>.json` garde les réglages, l'heure et les tailles.
     """
     if visibles is None:
         visibles = entree(decoupe).visibles
-    table = normaliser(playlist_idx, track_idx, score, visibles)
+    table = normaliser(playlist_idx, track_idx, score, visibles, n_max)
+    if compte_vue is not None:
+        controler_vue(table, compte_vue, f"{source}/{decoupe}")
     n_playlists = len(visibles[0]) - 1
     if len(table) and table["playlist_idx"].max() >= n_playlists:
         raise ValueError(f"playlist_idx hors de la découpe {decoupe} ({n_playlists} playlists).")
@@ -248,6 +260,31 @@ def ecrire(
         json.dumps(infos, indent=1, ensure_ascii=False), encoding="utf-8"
     )
     return sortie
+
+
+class HorsVue(ValueError):
+    """Une source propose des morceaux que la vue ne contient pas : fuite en validation."""
+
+
+def hors_vue(table: pl.DataFrame, compte_vue: np.ndarray) -> int:
+    """Nombre de candidats dont le morceau n'apparaît dans aucune playlist de la vue.
+
+    `compte_vue[t]` = nombre de playlists de la vue qui contiennent t (`Vue.comptes()`).
+    En validation, un morceau de compte 0 n'existe que parce qu'il est caché dans une
+    playlist masquée : le proposer est une fuite.
+    """
+    pistes = table["track_idx"].to_numpy()
+    if len(pistes) == 0:
+        return 0
+    trop_loin = pistes >= len(compte_vue)
+    return int(trop_loin.sum() + (compte_vue[pistes[~trop_loin]] == 0).sum())
+
+
+def controler_vue(table: pl.DataFrame, compte_vue: np.ndarray, nom: str = "") -> None:
+    """Lève `HorsVue` si la table propose un morceau absent de la vue."""
+    n = hors_vue(table, compte_vue)
+    if n:
+        raise HorsVue(f"{nom} : {n} candidats hors de la vue (morceaux de compte 0).")
 
 
 def lire(source: str, decoupe: str, dossier: Path | None = None) -> pl.DataFrame:

@@ -16,12 +16,14 @@ source. Rien n'est envoyé.
 """
 
 import argparse
+import json
 
 import numpy as np
 import polars as pl
 
 from banc import candidats, comparer, journal
-from banc.arbitre import depot, reclasseur, suivi, table
+from banc.arbitre import depot, reclasseur, signaux_table, suivi, table, union, variables
+from banc.arbitre import melange as melange_mod
 
 REFERENCE = "voisins"
 SILENCE = {"dire": lambda _: None}
@@ -39,7 +41,10 @@ def moities(notes_a, notes_b, masque) -> str:
 def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
     """Écrit la table si elle manque, et lui ajoute la famille « paires » si demandée."""
     if a.refaire or not table.lots(decoupe, nom):
-        r = table.ecrire(decoupe, a.sources, playlists, nom, plafonds=a.plafonds, **SILENCE)
+        part = a.part_negatifs if decoupe == "B" else 1.0
+        r = table.ecrire(
+            decoupe, a.sources, playlists, nom, plafonds=a.plafonds, part_negatifs=part, **SILENCE
+        )
         print(
             f"table {decoupe}/{nom} : {r['playlists']} playlists, {r['lignes']} lignes, "
             f"{r['duree_s']} s, pic {r['memoire_max_mo']} Mo"
@@ -51,6 +56,10 @@ def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
     if a.oeuvres and "version_part" not in table.noms_variables(decoupe, nom):
         table.ajouter_oeuvres(decoupe, nom, **SILENCE)
         print(f"  variables d'œuvre ajoutées à {decoupe}/{nom}")
+    if a.signaux and "g_rec" not in table.noms_variables(decoupe, nom):
+        with journal.Chrono() as c:
+            signaux_table.ajouter(decoupe, nom, **SILENCE)
+        print(f"  signaux ajoutés à {decoupe}/{nom} en {c.duree_s:.0f} s")
     if a.titres and "t_etage" not in table.noms_variables(decoupe, nom):
         with journal.Chrono() as c:
             table.ajouter_titres(decoupe, nom, **SILENCE)
@@ -73,8 +82,15 @@ def noter(decoupe: str, classement, e, a, melange: str | None, garder: list[str]
     par["reclasseur"] = notes.par_scenario(e.scenario)
     chemin_melange = suivi.dossier() / f"pred_{decoupe}_{melange}_croise.npy"
     pred_m = None
-    if melange and chemin_melange.exists():
-        pred_m = np.load(chemin_melange)
+    if melange and not chemin_melange.exists():
+        # Mélange jamais noté sur cette découpe (V2) : on applique les poids réglés sur V.
+        reglages = json.loads((suivi.dossier() / f"{melange}_poids.json").read_text("utf-8"))
+        tables_m = union.lire_sources(reglages["sources"], decoupe)
+        classement_m = melange_mod.appliquer(tables_m, e, reglages["poids"])
+        pred_m = reclasseur.propositions(classement_m, e, secours=[ref], repli=repli)
+        np.save(chemin_melange.with_name(f"pred_{decoupe}_{melange}_applique.npy"), pred_m)
+    if melange and (pred_m is not None or chemin_melange.exists()):
+        pred_m = np.load(chemin_melange) if pred_m is None else pred_m
         notes_m = comparer.noter(pred_m, e.masques_indptr, e.masques_indices)
         par["melange"] = notes_m.par_scenario(e.scenario)
         if garder is None:  # choix fait une seule fois, sur V
@@ -93,10 +109,19 @@ def noter(decoupe: str, classement, e, a, melange: str | None, garder: list[str]
         f"reclasseur_{a.nom}",
         {"sources": a.sources, "tours": a.tours, "objectif": a.objectif, "paires": a.paires,
          "troncature": a.troncature, "train": f"B/{a.train_b}" if a.train_b else "V croisé",
-         "plafonds": a.plafonds},
+         "plafonds": a.plafonds, "part_negatifs": a.part_negatifs, "poids_idcg": a.poids_idcg},
         decoupe, notes, e.scenario,
     )  # fmt: skip
     np.save(suivi.dossier() / f"pred_{decoupe}_{a.nom}.npy", pred)
+    classement.filter(pl.col("rang") <= 200).write_parquet(
+        suivi.dossier() / f"classement_{decoupe}_{a.nom}.parquet", compression="zstd"
+    )
+    chemin_base = suivi.dossier() / f"pred_{decoupe}_{a.base}.npy"
+    if a.base and chemin_base.exists():
+        notes_b = comparer.noter(np.load(chemin_base), e.masques_indptr, e.masques_indices)
+        print(f"=== {a.nom} (B) contre {a.base} (A), {decoupe} ===")
+        print(comparer.afficher(comparer.comparer(notes_b, notes, scenarios=e.scenario)))
+        print(" ", moities(notes_b, notes, pair))
     if garder and pred_m is not None:
         pred = np.where(np.isin(e.scenario, garder)[:, None], pred_m, pred)
         notes = comparer.noter(pred, e.masques_indptr, e.masques_indices)
@@ -122,6 +147,7 @@ def main() -> None:
     p.add_argument("--paires", action="store_true")
     p.add_argument("--titres", action="store_true", help="variables de la session Titres")
     p.add_argument("--oeuvres", action="store_true", help="variables de la table des œuvres")
+    p.add_argument("--signaux", action="store_true", help="récence, année, audio, votes")
     p.add_argument("--refaire", action="store_true")
     p.add_argument("--train-b", type=int, default=0, help="apprendre sur une playlist de B sur N")
     p.add_argument("--v2", action="store_true", help="contrôle unique sur V2")
@@ -129,6 +155,17 @@ def main() -> None:
     p.add_argument("--melange")
     p.add_argument("--melange-test")
     p.add_argument("--sans-colonnes", nargs="*", default=[])
+    p.add_argument("--sans", nargs="*", default=[], help="familles de variables retirées")
+    p.add_argument("--decalage", type=int, default=0, help="première playlist de B prise")
+    p.add_argument("--moyenne", nargs="*", default=[], help="modèles enregistrés à moyenner")
+    p.add_argument("--base", help="essai déjà noté auquel se comparer (pred_<découpe>_<base>)")
+    p.add_argument(
+        "--scenarios", nargs="*", default=[], help="n'apprendre que sur ces scénarios de B"
+    )
+    p.add_argument("--etiquette", default="groupe", help="nom court du groupe de scénarios")
+    p.add_argument("--classements", action="store_true", help="écrire V2 et test sans les noter")
+    p.add_argument("--part-negatifs", type=float, default=1.0, help="négatifs gardés dans B")
+    p.add_argument("--poids-idcg", action="store_true", help="poids de groupe IDCG(min(m, 50))")
     p.add_argument("--attendu", default="non précisé")
     p.add_argument("--memoire", type=float, default=2.0)
     a = p.parse_args()
@@ -145,21 +182,36 @@ def main() -> None:
         for m in (0, 1):
             preparer("V", noms[m], a, tout[tout % 2 == m])
         lots_v = table.lots("V", noms[0]) + table.lots("V", noms[1])
-        colonnes = [c for c in table.noms_variables("V", noms[0]) if c not in a.sans_colonnes]
+        colonnes = [
+            c
+            for c in table.noms_variables("V", noms[0])
+            if c not in a.sans_colonnes and variables.famille_de(c) not in a.sans
+        ]
+        dossier_modeles = suivi.dossier() / "modeles"
+        dossier_modeles.mkdir(exist_ok=True)
+        autres = [reclasseur.charger_modele(m, dossier_modeles) for m in a.moyenne]
         print(f"{len(colonnes)} variables : {colonnes}")
         suivi.attendu(f"reclasseur_{a.nom}", a.attendu)
         with journal.Chrono() as chrono:
             if a.train_b:
-                nb = f"{a.prefixe}_pas{a.train_b}"
-                n_b = len(candidats.entree("B"))
-                preparer("B", nb, a, np.arange(0, n_b, a.train_b))
-                final = reclasseur.entrainer(table.lots("B", nb), colonnes, params, a.tours)
-                classement = reclasseur.predire(final, lots_v, colonnes)
+                nb = f"{a.prefixe}_pas{a.train_b}" + (f"d{a.decalage}" if a.decalage else "")
+                nb += f"_n{int(100 * a.part_negatifs)}" if a.part_negatifs < 1 else ""
+                scenarios_b = candidats.entree("B").scenario
+                choisies = np.arange(len(scenarios_b))
+                if a.scenarios:  # modèle d'un groupe de scénarios : seulement ses playlists
+                    nb = f"{a.prefixe}_{a.etiquette}_pas{a.train_b}"
+                    choisies = np.flatnonzero(np.isin(scenarios_b, a.scenarios))
+                preparer("B", nb, a, choisies[a.decalage :: a.train_b])
+                final = reclasseur.entrainer(
+                    table.lots("B", nb), colonnes, params, a.tours, poids=a.poids_idcg
+                )
+                final.save_model(str(dossier_modeles / f"{a.nom}.txt"))
+                classement = reclasseur.predire([(final, colonnes), *autres], lots_v)
             else:
                 parts, final = [], None
                 for m in (0, 1):
                     booster = reclasseur.entrainer(
-                        table.lots("V", noms[m]), colonnes, params, a.tours
+                        table.lots("V", noms[m]), colonnes, params, a.tours, poids=a.poids_idcg
                     )
                     parts.append(
                         reclasseur.predire(booster, table.lots("V", noms[1 - m]), colonnes)
@@ -168,16 +220,14 @@ def main() -> None:
         print(f"entraînement et classement de V : {chrono.duree_s:.0f} s")
         _, _, garder = noter("V", classement, e, a, a.melange, None)
         if a.depot and final is None:  # mode croisé : le modèle déposé est appris sur tout V
-            final = reclasseur.entrainer(lots_v, colonnes, params, a.tours)
+            final = reclasseur.entrainer(lots_v, colonnes, params, a.tours, poids=a.poids_idcg)
         if final is not None:
-            dossier = suivi.dossier() / "modeles"
-            dossier.mkdir(exist_ok=True)
-            final.save_model(str(dossier / f"{a.nom}.txt"))
+            final.save_model(str(dossier_modeles / f"{a.nom}.txt"))
             suivi.ecrire_json(
-                dossier / f"{a.nom}.json",
+                dossier_modeles / f"{a.nom}.json",
                 {"colonnes": colonnes, "sources": a.sources, "plafonds": a.plafonds,
-                 "train": f"B une sur {a.train_b}" if a.train_b else "V entier",
-                 "melange_pour": garder},
+                 "train": f"B une sur {a.train_b}, à partir de {a.decalage}" if a.train_b else "V entier",
+                 "melange_pour": garder, "moyenne_avec": a.moyenne},
             )  # fmt: skip
             print(
                 "importance (gain, %) :",
@@ -186,14 +236,30 @@ def main() -> None:
         if a.v2 and final is not None:
             preparer("V2", a.prefixe, a)
             e2 = candidats.entree("V2")
-            classement2 = reclasseur.predire(final, table.lots("V2", a.prefixe), colonnes)
+            classement2 = reclasseur.predire(
+                [(final, colonnes), *autres], table.lots("V2", a.prefixe)
+            )
             print("\n##### CONTRÔLE V2 (à ne regarder qu'une fois par modèle candidat au dépôt)")
             noter("V2", classement2, e2, a, a.melange, garder)
+        if a.classements and final is not None:
+            # Classements de V2 et du test écrits SANS être notés : l'assembleur les notera.
+            for decoupe in ("V2", "test"):
+                preparer(decoupe, a.prefixe, a)
+                c = reclasseur.predire([(final, colonnes), *autres], table.lots(decoupe, a.prefixe))
+                c.filter(pl.col("rang") <= 200).write_parquet(
+                    suivi.dossier() / f"classement_{decoupe}_{a.nom}.parquet", compression="zstd"
+                )
+            print("classements de V2 et du test écrits (non notés)")
         if not a.depot:
             return
         preparer("test", a.prefixe, a)
         t = candidats.entree("test")
-        classement_t = reclasseur.predire(final, table.lots("test", a.prefixe), colonnes)
+        classement_t = reclasseur.predire(
+            [(final, colonnes), *autres], table.lots("test", a.prefixe)
+        )
+        classement_t.filter(pl.col("rang") <= 200).write_parquet(
+            suivi.dossier() / f"classement_test_{a.nom}.parquet", compression="zstd"
+        )
         secours = [candidats.lire(s, "test") for s in a.sources]
         courtes = int((candidats.predictions(classement_t, len(t)) < 0).any(axis=1).sum())
         pred_t = reclasseur.propositions(
