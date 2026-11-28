@@ -73,7 +73,36 @@ def familles_g(d: str) -> list:
             return paires(lot["playlist_idx"].to_numpy(), lot["track_idx"].to_numpy())
 
         calculs = [calcul_paires, *calculs]  # avant `contexte`, qui classe sur co_moy
+    if __import__("os").environ.get("MAC_ETHAN_DOT") == "1":  # ORDRE 46 : deux tours dense
+        calculs.append(calcul_dot(d))
     return calculs
+
+
+def calcul_dot(d: str):
+    """`dot_deuxtours_b2` (produit scalaire exact du deux tours B2tous, pour 100 % des couples)
+    et `dot_deuxtours_b2_rang` (son rang dans la liste de la playlist, 1 = meilleur)."""
+    from banc import cache
+
+    dossier = cache.dossier_derive("mac_ethan") / "export_vecteurs"
+    morceaux = np.load(dossier / "mac_ethan-vecteurs_morceaux.npy", mmap_mode="r")
+    playlists = np.load(dossier / f"mac_ethan-vecteurs_playlists_{d}.npy").astype(np.float32)
+
+    def calcul(lot):
+        p = lot["playlist_idx"].to_numpy()
+        t = lot["track_idx"].to_numpy()
+        dot = np.empty(len(p), dtype=np.float32)
+        for a in range(0, len(p), 500_000):
+            vt = np.asarray(morceaux[t[a : a + 500_000]], dtype=np.float32)
+            dot[a : a + 500_000] = (playlists[p[a : a + 500_000]] * vt).sum(axis=1)
+        rang = (
+            pl.DataFrame({"p": p, "s": dot})
+            .select(pl.col("s").rank("ordinal", descending=True).over("p"))["s"]
+            .to_numpy()
+            .astype(np.float32)
+        )
+        return {"dot_deuxtours_b2": dot, "dot_deuxtours_b2_rang": rang}
+
+    return calcul
 
 
 def tables(decoupes: list[str]) -> None:
@@ -100,10 +129,14 @@ def colonnes() -> list[str]:
 def essai(nom: str, decoupes: list[str]) -> None:
     tronc = int(__import__("os").environ.get("MAC_ETHAN_TRONC", "300"))
     params = dict(reclasseur.PARAMETRES) | {"lambdarank_truncation_level": tronc}
+    env = __import__("os").environ
+    params["num_leaves"] = int(env.get("MAC_ETHAN_FEUILLES", params["num_leaves"]))
+    params["min_data_in_leaf"] = int(env.get("MAC_ETHAN_MINDATA", params["min_data_in_leaf"]))
+    tours = int(env.get("MAC_ETHAN_ARBRES", TOURS))
     cols = colonnes()
     lots = [chemin for d in decoupes for chemin in table.lots(d, NOM)]
     with journal.Chrono() as c:
-        booster = reclasseur.entrainer(lots, cols, params, TOURS, poids=True)
+        booster = reclasseur.entrainer(lots, cols, params, tours, poids=True)
     booster.save_model(str(suivi.dossier() / f"mac_vol_{nom}.txt"))
     classement = reclasseur.predire(booster, table.lots("V", NOM), cols)
     e = candidats.entree("V")
