@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {composePairMix} from '../src/room/pairs.ts';
 import {buildListening, rerank} from '../src/room/tuning.ts';
-import {resolveWord, wordChips, ROOM_WORDS} from '../src/room/words.ts';
+import {resolveWord, wordChips, ROOM_WORDS, type WordDef} from '../src/room/words.ts';
 import type {AudioSpace, Catalog, Track} from '../src/room/types.ts';
 
 const track = (id: number): Track => ({id, title: `T${id}`, artist: {id, name: `A${id}`}, album: {id: 1, title: '', cover: ''}, preview: 'https://cdnt-preview.dzcdn.net/x.mp3', duration: 30});
@@ -22,8 +22,10 @@ const V: Record<number, number[]> = {
 const W: Record<string, number[]> = {cuivres: [0, 0, 0, 1]};
 const space = (vectors = V, words = W): AudioSpace => ({
   tracks: async (ts) => new Map(ts.filter((t) => vectors[t.id]).map((t) => [t.id, vectors[t.id]])),
-  word: async (id) => words[id] ?? null,
+  word: async (w) => words[w.id] ?? null,
 });
+const BRASS = resolveWord('cuivres')!;
+const w = (def: WordDef, memberId: string) => ({def, memberId});
 const mixes = () => new Map([['1,2', [10, 11, 12, 13, 14]]]);
 const bridges = (r: {playlist: {seed: boolean; track: Track}[]}) => r.playlist.filter((p) => !p.seed).map((p) => p.track.id);
 
@@ -34,7 +36,7 @@ test('sans réglage, les ponts suivent l’ordre de Deezer et la réponse ne par
 });
 
 test('un mot fait monter le titre visé, le dit dans sa phrase et dans la synthèse', async () => {
-  const r = (await composePairMix(seeds, M, mixes(), catalog, undefined, {space: space(), words: [{word: 'cuivres', memberId: 'bia'}], removed: []}))!;
+  const r = (await composePairMix(seeds, M, mixes(), catalog, undefined, {space: space(), words: [w(BRASS, 'bia')], removed: []}))!;
   assert.equal(bridges(r)[0], 12, 'le pont cuivré passe devant');
   assert.deepEqual(r.tuning, {words: ['cuivres'], removed: 0, applied: true});
   const brass = r.playlist.find((p) => p.track.id === 12)!;
@@ -55,7 +57,7 @@ test('un titre retiré disparaît, son sosie recule, et il ne revient pas', asyn
 
 test('sans écoute : l’ordre de Deezer, applied = false, aucune phrase ne prétend le mot ; les retirés restent retirés', async () => {
   for (const s of [undefined, space({}, {}), space(V, {})]) {
-    const r = (await composePairMix(seeds, M, mixes(), catalog, undefined, {space: s, words: [{word: 'cuivres', memberId: 'bia'}], removed: [11]}))!;
+    const r = (await composePairMix(seeds, M, mixes(), catalog, undefined, {space: s, words: [w(BRASS, 'bia')], removed: [11]}))!;
     assert.deepEqual(bridges(r), [10, 12, 13, 14]);
     assert.equal(r.tuning?.applied, false);
     assert.ok(r.playlist.every((p) => !/cuivres/.test(p.reason)));
@@ -64,7 +66,7 @@ test('sans écoute : l’ordre de Deezer, applied = false, aucune phrase ne pré
 });
 
 test('un membre qui n’a mis qu’un mot n’a pas de paire, mais son mot compte pour toute la playlist', async () => {
-  const r = (await composePairMix(seeds, M, mixes(), catalog, undefined, {space: space(), words: [{word: 'cuivres', memberId: 'caio'}], removed: []}))!;
+  const r = (await composePairMix(seeds, M, mixes(), catalog, undefined, {space: space(), words: [w(BRASS, 'caio')], removed: []}))!;
   assert.equal(r.playlist.length, 7);
   assert.equal(bridges(r)[0], 12);
   assert.match(r.summary, /Caio a demandé des cuivres/);
@@ -89,4 +91,13 @@ test('dictionnaire des mots : une seule porte, tolérante, et des puces testées
   assert.ok(chips.length >= 4 && chips.length <= 6);
   assert.ok(chips.some((c) => c.id === 'cuivres'));
   assert.deepEqual(Object.keys(chips[0]).sort(), ['id', 'label']);
+});
+
+test('un mot libre (traduit par Claude) se dit entre guillemets', async () => {
+  const sunset: WordDef = {id: 'coucher de soleil', label: 'Coucher de soleil', prompt: 'warm mellow guitar, sunset mood', free: true};
+  const r = (await composePairMix(seeds, M, mixes(), catalog, undefined, {space: space(V, {'coucher de soleil': [0, 0, 0, 1]}), words: [w(sunset, 'bia')], removed: []}))!;
+  assert.equal(bridges(r)[0], 12);
+  assert.match(r.playlist.find((p) => p.track.id === 12)!.reason, /côté « Coucher de soleil », comme l’a demandé Bia$/);
+  assert.match(r.summary, /Bia a demandé « Coucher de soleil » : la playlist penche de ce côté\.$/);
+  assert.deepEqual(r.tuning, {words: ['coucher de soleil'], removed: 0, applied: true});
 });

@@ -27,3 +27,4 @@
 
 ## 28 nov., 17h : la démo se joue dans la réplique Deezer
 La réplique de la web app Deezer connectée (lot socle #10) est sur main. Décision de Nicolas : chaque nouvelle fonction de track 1 se construit directement dedans, branchée par un module `socle.js` dans le dossier du lot (`mount(root, dz)`). Détail dans `track1/public/socle/README.md`.
+- 28 nov., soir (Nicolas) : la soirée vit dans la réplique de la web app Deezer (socle #10), page `/socle/#/soiree` montée par `/room/socle.js`. Écran unique : la galaxie, une rangée de pochettes qui montre les transitions, une barre « Ajoute un son ou un mot », tout tapé en direct pendant le pitch (rien de scénarisé). L'écran `/room/soiree` disparaît. Mots libres traduits pour CLAP par Claude (dictionnaire sans clé). `trackMix` appelé par le serveur avec le jeton du compte de l'équipe, pour que l'app soit déjà connectée.

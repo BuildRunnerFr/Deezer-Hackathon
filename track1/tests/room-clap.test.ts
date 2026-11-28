@@ -61,7 +61,7 @@ test('client CLAP : service coupé → le cache seul, et on ne réessaie qu’au
   assert.equal(space.online(), false);
   assert.match(logs[0], /injoignable/);
   await space.tracks([track(2)]);
-  assert.equal(await space.word('cuivres'), null);
+  assert.equal(await space.word(ROOM_WORDS[0]), null);
   assert.equal(svc.calls.length, 2, 'pas de nouvel appel pendant la pause');
   now += 31_000;
   svc.state.online = true;
@@ -69,16 +69,20 @@ test('client CLAP : service coupé → le cache seul, et on ne réessaie qu’au
   assert.equal(space.online(), true);
 });
 
-test('client CLAP : tous les mots en un appel, puis le cache ; un mot hors dictionnaire ne part pas', async () => {
+test('client CLAP : un mot et tous ceux du dictionnaire en un appel, puis le cache par description', async () => {
   const store = memoryStore();
   const svc = fakeService();
   const space = createClapSpace({store, fetch: svc.fetch});
-  assert.deepEqual(await space.word('cuivres'), [0, 7]);
-  assert.deepEqual(Object.keys(svc.calls[0].body.words).sort(), ROOM_WORDS.map((w) => w.id).sort());
-  assert.equal(svc.calls[0].body.words.cuivres, 'funky horn section');
-  assert.deepEqual(await space.word('Piano'), [0, 5], 'les autres mots sont déjà là');
-  assert.equal(await space.word('reggae'), null);
+  const brass = ROOM_WORDS.find((w) => w.id === 'cuivres')!;
+  assert.ok(await space.word(brass));
+  const sent = Object.values(svc.calls[0].body.words);
+  assert.deepEqual([...sent].sort(), ROOM_WORDS.map((w) => w.prompt).sort());
+  assert.ok(await space.word(ROOM_WORDS.find((w) => w.id === 'piano')!), 'les autres mots sont déjà là');
   assert.equal(svc.calls.length, 1);
+  assert.ok(await space.word({id: 'coucher de soleil', prompt: 'warm mellow guitar, sunset mood'}));
+  assert.deepEqual(Object.values(svc.calls[1].body.words), ['warm mellow guitar, sunset mood'], 'un mot libre seul, le dictionnaire est déjà en cache');
+  assert.equal(await space.word({id: 'x', prompt: ''}), null);
+  assert.equal(svc.calls.length, 2);
 });
 
 test('client CLAP : un service trop lent ne bloque pas le mix au-delà de waitMs, et le calcul finit en cache', async () => {

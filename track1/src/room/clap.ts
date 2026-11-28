@@ -4,13 +4,13 @@
 // Service injoignable : on ne rend que ce qui est en cache, et on réessaie 30 s plus tard.
 import type {AudioSpace, Track} from './types.ts';
 import type {JsonStore} from './store.ts';
-import {ROOM_WORDS, findWord} from './words.ts';
+import {ROOM_WORDS} from './words.ts';
 
 export const DEFAULT_CLAP_URL = 'http://127.0.0.1:3297';
 
 export type ClapOptions = {
   url?: string; // adresse du service, http://127.0.0.1:3297 par défaut
-  store: JsonStore; // vecteurs gardés : `t:<id>` pour un titre, `w:<id>:<prompt>` pour un mot
+  store: JsonStore; // vecteurs gardés : `t:<id>` pour un titre, `w:<prompt>` pour un mot
   log?: (message: string, error?: unknown) => void;
   fetch?: typeof fetch;
   waitMs?: number; // attente maximale d'un appel à tracks() ; au-delà, on rend le cache et le calcul continue, 12 s par défaut
@@ -42,10 +42,10 @@ export function createClapSpace(opts: ClapOptions): ClapSpace {
   let downUntil = 0;
   const inflight = new Map<number, Promise<void>>();
   const failedUntil = new Map<number, number>();
-  let wordsJob: Promise<void> | null = null;
+  const wordJobs = new Map<string, Promise<void>>();
 
   const trackKey = (id: number) => `t:${id}`;
-  const wordKey = (id: string, prompt: string) => `w:${id}:${prompt}`;
+  const wordKey = (prompt: string) => `w:${prompt}`;
   const cached = (key: string): number[] | null => {
     const v = store.get(key);
     return isVector(v) ? v : null;
@@ -105,21 +105,26 @@ export function createClapSpace(opts: ClapOptions): ClapSpace {
     return out;
   }
 
-  async function word(id: string): Promise<number[] | null> {
-    const def = findWord(id);
-    if (!def) return null;
-    const hit = cached(wordKey(def.id, def.prompt));
+  async function word(w: {id: string; prompt: string}): Promise<number[] | null> {
+    const prompt = typeof w?.prompt === 'string' ? w.prompt.slice(0, 200) : '';
+    if (!prompt) return null;
+    const hit = cached(wordKey(prompt));
     if (hit) return hit;
-    // Tous les mots d'un coup : un seul appel, et les autres puces seront instantanées.
-    wordsJob ??= (async () => {
-      const r = await post('/words', {words: Object.fromEntries(ROOM_WORDS.map((w) => [w.id, w.prompt]))}, wordTimeoutMs);
-      for (const w of ROOM_WORDS) {
-        const v = r?.vectors?.[w.id];
-        if (isVector(v)) store.set(wordKey(w.id, w.prompt), v);
-      }
-    })().finally(() => {wordsJob = null;});
-    await wordsJob;
-    return cached(wordKey(def.id, def.prompt));
+    // Ce mot, plus tous les mots du dictionnaire pas encore calculés : un seul appel, et les puces seront instantanées.
+    let job = wordJobs.get(prompt);
+    if (!job) {
+      const prompts = [...new Set([prompt, ...ROOM_WORDS.map((d) => d.prompt).filter((p) => !cached(wordKey(p)))])];
+      job = (async () => {
+        const r = await post('/words', {words: Object.fromEntries(prompts.map((p, i) => [String(i), p]))}, wordTimeoutMs);
+        prompts.forEach((p, i) => {
+          const v = r?.vectors?.[String(i)];
+          if (isVector(v)) store.set(wordKey(p), v);
+        });
+      })().finally(() => {for (const p of prompts) wordJobs.delete(p);});
+      for (const p of prompts) wordJobs.set(p, job);
+    }
+    await job;
+    return cached(wordKey(prompt));
   }
 
   return {tracks, word, online: () => now() >= downUntil};

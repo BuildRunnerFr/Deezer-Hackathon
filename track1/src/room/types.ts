@@ -31,6 +31,12 @@ export type PlaylistItem = {
 // POST /room/api/pairs         {members, seeds} → PairsResponse : les paires dont le navigateur doit demander trackMix
 // POST /room/api/mix           MixRequest → MixResponse (Content-Type: application/json obligatoire)
 // GET  /room/api/words         → WordsResponse : les mots proposés en puces (testés d'avance avec CLAP)
+// GET  /room/api/word?q=...    → WordResponse : un mot tapé (40 caractères au plus), compris par le dictionnaire,
+//                                le cache ou Claude ; 400 {error} lisible s'il ne l'est pas. À appeler avant le mix.
+// POST /room/api/team-token    {access_token, expiresAt?} → {ok, expiresAt} : le jeton du compte de l'équipe, remis par
+//                                une page connectée (/api/token du kit) ; le serveur appelle alors trackMix lui-même.
+// GET  /room/api/team-token    → {connected, expiresAt} : sans jamais rendre le jeton.
+// GET  /room/socle.js          le module de la page Soirée du socle (/socle/#/soiree), et les modules de la liste blanche
 // GET  /room/brand/...         kit de marque en lecture seule
 
 export type SearchResponse = {tracks: Track[]};
@@ -47,13 +53,15 @@ export type PairMix = {key: string; trackIds: number[]};
 
 /**
  * Un mot ajouté par un membre à la place (ou en plus) d'un son, par exemple « cuivres » (maquette 6, l'alchimie).
- * `word` est l'identifiant d'une puce de WordsResponse : aucun texte libre ne part vers le modèle.
+ * `word` : l'identifiant d'une puce de WordsResponse, ou le texte tapé (40 caractères au plus) déjà compris par
+ * GET /room/api/word. Le serveur le relit dans son lexique (src/room/lexicon.ts) ; un mot inconnu est refusé (400).
  */
 export type WordRef = {word: string; memberId: string};
 
-/** Une puce de mot : `id` (« cuivres »), `label` affiché (« Cuivres »). */
+/** Un mot compris : `id` (« cuivres », ou le texte tapé), `label` affiché (« Cuivres », « Coucher de soleil »). */
 export type RoomWord = {id: string; label: string};
 export type WordsResponse = {words: RoomWord[]};
+export type WordResponse = {word: RoomWord};
 
 /**
  * `words` : la playlist penche vers ce que décrivent ces mots. `removed` : titres retirés par la salle ;
@@ -111,6 +119,6 @@ export type MixFn = (seeds: Seed[], members: Member[], catalog: Catalog) => Prom
 export interface AudioSpace {
   /** Les vecteurs des titres connus ou calculables ; un titre sans vecteur est absent de la Map. */
   tracks(tracks: Track[]): Promise<Map<number, number[]>>;
-  /** Le vecteur d'un mot de la liste des puces, ou null si l'écoute n'est pas disponible. */
-  word(id: string): Promise<number[] | null>;
+  /** Le vecteur d'un mot compris (sa description anglaise `prompt`), ou null si l'écoute n'est pas disponible. */
+  word(word: {id: string; prompt: string}): Promise<number[] | null>;
 }

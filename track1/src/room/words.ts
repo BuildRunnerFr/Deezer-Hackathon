@@ -1,8 +1,7 @@
 // Les mots de la soirée (maquette 6, « l'alchimie ») : un pote ajoute « cuivres » au lieu d'un son, et la playlist
 // penche vers des titres cuivrés. Un dictionnaire français → court texte anglais (le « prompt ») envoyé à l'encodeur
-// de texte de CLAP. Toute entrée de la page passe par `resolveWord`, la seule porte : aujourd'hui elle n'accepte que
-// les mots du dictionnaire (et leurs variantes) ; demain elle pourra traduire du texte libre en prompt, sans toucher
-// au reste (room.ts valide avec elle, clap.ts lui demande le prompt, pairs.ts les phrases).
+// de texte de CLAP. `resolveWord` lit le dictionnaire (et ses variantes) ; un mot qui n'y est pas passe ensuite par
+// lexicon.ts (Claude le traduit, le résultat est gardé dans data/room/words.json). room.ts ne valide qu'avec le lexique.
 //
 // CLAP ne comprend pas tous les mots (la maquette : bien « cuivres », mal « piano ballad »). Chaque mot a été testé
 // le 28 nov. sur un vivier réel de 149 extraits publics d'api.deezer.com (les deux titres phares de 75 artistes de
@@ -53,10 +52,11 @@
 // latino (Lana Del Rey en tête), afrobeat (du rap), r&b (Erik Satie en tête).
 
 /**
- * Un mot du dictionnaire. `some` : le mot avec son article, pour les phrases (« des cuivres ») ; `them` : le pronom
- * qui le reprend (« la playlist penche vers eux ») ; `aliases` : d'autres façons de le taper.
+ * Un mot compris. `some` : le mot avec son article, pour les phrases (« des cuivres ») ; `them` : le pronom qui le
+ * reprend (« la playlist penche vers eux ») ; `aliases` : d'autres façons de le taper. Un mot libre (traduit par
+ * Claude, `free: true`) n'a ni `some` ni `them` : les phrases le citent entre guillemets.
  */
-export type WordDef = {id: string; label: string; prompt: string; some: string; them: string; chip?: boolean; aliases?: string[]};
+export type WordDef = {id: string; label: string; prompt: string; some?: string; them?: string; chip?: boolean; aliases?: string[]; free?: boolean};
 
 export const ROOM_WORDS: readonly WordDef[] = [
   // Instruments
@@ -90,7 +90,7 @@ export const ROOM_WORDS: readonly WordDef[] = [
 ];
 
 /** Minuscules, sans accents ni ponctuation, espaces simples : « Guitare  Électrique ! » → « guitare electrique ». */
-function normalize(s: string): string {
+export function normalize(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -98,9 +98,8 @@ const INDEX = new Map<string, WordDef>();
 for (const w of ROOM_WORDS) for (const form of [w.id, w.label, ...(w.aliases ?? [])]) INDEX.set(normalize(form), w);
 
 /**
- * La seule porte d'entrée des mots : ce que la page envoie (un identifiant de puce ou un mot tapé) → le mot du
- * dictionnaire, ou null s'il n'y est pas. Tolère majuscules, accents et pluriel (« Cuivre », « violons »).
- * Pour accepter du texte libre plus tard, c'est ici qu'il faudra le traduire en un WordDef (id « libre:… », prompt).
+ * Le dictionnaire : ce que la page envoie (un identifiant de puce ou un mot tapé) → le mot du dictionnaire, ou null
+ * s'il n'y est pas. Tolère majuscules, accents et pluriel (« Cuivre », « violons »). Les mots libres : lexicon.ts.
  */
 export function resolveWord(input: unknown): WordDef | null {
   if (typeof input !== 'string' || input.length > 40) return null;
@@ -109,9 +108,19 @@ export function resolveWord(input: unknown): WordDef | null {
   return INDEX.get(n) ?? INDEX.get(n.replace(/s$/, '')) ?? INDEX.get(n + 's') ?? null;
 }
 
-/** Le mot d'un identifiant déjà validé. */
-export function findWord(id: string): WordDef | undefined {
-  return resolveWord(id) ?? undefined;
+/** Le pont : « , avec des cuivres, comme l'a demandé Bia » ; un mot libre : « , côté « soleil couchant », comme… ». */
+export function bridgeClause(def: WordDef, names: string[]): string {
+  return `, ${def.some ? `avec ${def.some}` : `côté « ${def.label} »`}, comme ${names.length > 1 ? 'l’ont' : 'l’a'} demandé ${listNames(names)}`;
+}
+
+/** La synthèse : « Bia a demandé des cuivres : la playlist penche vers eux. » */
+export function askedSentence(def: WordDef, names: string[]): string {
+  const who = `${listNames(names)} ${names.length > 1 ? 'ont' : 'a'} demandé`;
+  return def.some && def.them ? `${who} ${def.some} : la playlist penche vers ${def.them}.` : `${who} « ${def.label} » : la playlist penche de ce côté.`;
+}
+
+function listNames(xs: string[]): string {
+  return xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} et ${xs[xs.length - 1]}`;
 }
 
 /** Les puces affichées par la page (GET /room/api/words). */

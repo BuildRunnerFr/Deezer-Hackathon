@@ -5,18 +5,22 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join as joinPath, extname} from 'node:path';
-import type {AudioSpace, Catalog, Member, MixRequest, MixResponse, MixResult, PairMix, PairsResponse, Seed, Track, WordRef, WordsResponse} from './types.ts';
+import type {AudioSpace, Catalog, Member, MixRequest, MixResponse, MixResult, PairMix, PairsResponse, Seed, Track, WordRef, WordResponse, WordsResponse} from './types.ts';
 import {pickSource, type MixSource} from './sources.ts';
-import {composePairMix, roomPairs, type RoomPair} from './pairs.ts';
+import {composePairMix, roomPairs, type RoomPair, type TunedWord} from './pairs.ts';
 import {memoryStore, type JsonStore} from './store.ts';
 import {PAIR_CANDIDATES} from './tuning.ts';
-import {ROOM_WORDS, resolveWord, wordChips} from './words.ts';
+import {ROOM_WORDS, resolveWord, wordChips, type WordDef} from './words.ts';
+import {MAX_INPUT, NOT_UNDERSTOOD, cleanInput, createLexicon, type Lexicon} from './lexicon.ts';
+import {createTeam, type Team} from './team.ts';
 
 export type RoomOptions = {
   catalog: Catalog;
   sources?: MixSource[]; // repli quand trackMix manque, dans l'ordre de préférence ; les similaires Deezer en dernier
   pairMixes?: JsonStore; // trackMix par paire, gardés pour rejouer la démo sans réseau ni session (data/room/)
   space?: AudioSpace; // l'écoute (CLAP, clap.ts) : sans elle, les mots ne changent rien et le disent (tuning.applied = false)
+  lexicon?: Lexicon; // les mots compris (lexicon.ts) ; par défaut le dictionnaire seul
+  team?: Team; // le jeton du compte de l'équipe, pour appeler trackMix côté serveur (team.ts) ; par défaut en mémoire
   root?: string; // racine de track1/ (par défaut, déduite de ce fichier)
   log?: (message: string, error?: unknown) => void;
 };
@@ -47,16 +51,16 @@ const TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-// Fichiers de public/room/ servis, et rien d'autre.
+// Fichiers de public/room/ servis, et rien d'autre : la page tour par tour, puis les modules et les styles de la
+// liste blanche (/room/<nom>.js, /room/<nom>.css). La page Soirée du socle (/socle/#/soiree) charge /room/socle.js ;
+// c'est alors la CSP de la page du socle (src/app.ts) qui s'applique, pas celle de ces réponses.
+// Pour un nouveau module de la page : ajouter son nom ici.
+export const PAGE_MODULES = ['socle', 'room', 'mix-client', 'player'];
+export const PAGE_STYLES = ['socle', 'room'];
 const PAGES: Record<string, string> = {
   '/room/': 'public/room/index.html',
-  '/room/soiree': 'public/room/soiree.html', // la soirée scénarisée de la démo (étape 4 du fil rouge)
-  '/room/soiree.json': 'public/room/soiree.json',
-  '/room/soiree.js': 'public/room/soiree.js',
-  '/room/mix-client.js': 'public/room/mix-client.js',
-  '/room/room.js': 'public/room/room.js',
-  '/room/player.js': 'public/room/player.js',
-  '/room/room.css': 'public/room/room.css',
+  ...Object.fromEntries(PAGE_MODULES.map((n) => [`/room/${n}.js`, `public/room/${n}.js`])),
+  ...Object.fromEntries(PAGE_STYLES.map((n) => [`/room/${n}.css`, `public/room/${n}.css`])),
 };
 
 // brand/ en lecture seule : un dossier, la profondeur permise et les extensions permises.
@@ -80,8 +84,11 @@ export function brandPath(rest: string): string | null {
   return parts.join('/');
 }
 
-/** Valide le corps d'un POST /room/api/mix. Renvoie la requête nettoyée ou un message d'erreur en français. */
-export function parseMixRequest(body: unknown): MixRequest | string {
+/**
+ * Valide le corps d'un POST /room/api/mix. Renvoie la requête nettoyée ou un message d'erreur en français.
+ * `known` : la porte des mots (le lexique : dictionnaire, puis mots déjà traduits) ; par défaut le dictionnaire seul.
+ */
+export function parseMixRequest(body: unknown, known: (word: unknown) => WordDef | null = resolveWord): MixRequest | string {
   const b = body as {members?: unknown; seeds?: unknown};
   if (!b || !Array.isArray(b.members) || !Array.isArray(b.seeds)) return 'Requête de mix illisible.';
   if (b.members.length > LIMITS.members) return `La salle tient ${LIMITS.members} personnes au plus.`;
@@ -109,14 +116,14 @@ export function parseMixRequest(body: unknown): MixRequest | string {
     if (trackIds.length) deezerMix.push({key: p.key, trackIds});
   }
   const request: MixRequest = deezerMix.length ? {members, seeds, deezerMix} : {members, seeds};
-  // Les mots (maquette 6) : chacun passe par resolveWord, la seule porte du dictionnaire.
+  // Les mots (maquette 6) : chacun passe par le lexique ; WordRef.word devient l'identifiant du mot compris.
   const rawWords = (b as {words?: unknown}).words;
   if (rawWords !== undefined) {
     if (!Array.isArray(rawWords) || rawWords.length > LIMITS.words) return `La salle tient ${LIMITS.words} mots au plus.`;
     const words: WordRef[] = [];
     for (const w of rawWords as {word?: unknown; memberId?: unknown}[]) {
-      const def = resolveWord(w?.word);
-      if (!def) return 'Ce mot n’est pas encore compris par l’écoute : essaie une des puces.';
+      const def = known(w?.word);
+      if (!def) return NOT_UNDERSTOOD;
       if (!members.some((m) => m.id === w.memberId)) return 'Un mot appartient à une personne absente.';
       if (!words.some((x) => x.word === def.id && x.memberId === w.memberId)) words.push({word: def.id, memberId: w.memberId as string});
     }
@@ -164,6 +171,26 @@ export function createRoom(options: RoomOptions): Room {
   const brandRoot = joinPath(root, '..', 'brand');
   const log = options.log || ((message, error) => console.error(`[salle] ${message}`, error ?? ''));
   const {space} = options;
+  const lexicon = options.lexicon ?? createLexicon();
+  const team = options.team ?? createTeam({log});
+
+  /** Les mots de la requête, avec leur définition (déjà validés par parseMixRequest). */
+  const tunedWords = (words: WordRef[]): TunedWord[] => words.flatMap((w) => {
+    const def = lexicon.known(w.word);
+    return def ? [{def, memberId: w.memberId}] : [];
+  });
+
+  /**
+   * Les paires sans trackMix en cache : le serveur le demande lui-même avec le jeton de l'équipe, s'il en a un valide,
+   * et le garde (data/room/trackmix.json). Sans jeton : rien, la salle repassera au cache puis à la carte.
+   */
+  async function fetchTeamMixes(pairs: RoomPair[]) {
+    if (!team.status().connected) return;
+    await Promise.all(pairs.filter((p) => !cachedMix(p.key)).map(async (p) => {
+      const ids = await team.trackMix(p.seedIds);
+      if (ids?.length) pairMixes.set(p.key, ids.slice(0, LIMITS.pairMixTracks));
+    }));
+  }
 
   /**
    * Après un mix trackMix, calcule en arrière-plan les vecteurs du vivier (sons + 20 premiers titres de chaque paire)
@@ -175,7 +202,7 @@ export function createRoom(options: RoomOptions): Room {
     void (async () => {
       const ids = [...new Set(pairs.flatMap((p) => (mixes.get(p.key) ?? []).filter((id) => !seedIds.has(id) && !removed.has(id)).slice(0, PAIR_CANDIDATES)))];
       const tracks = (await Promise.all(ids.map((id) => catalog.track(id).catch(() => null)))).filter((t): t is Track => t !== null);
-      await Promise.all([space.tracks([...seeds.map((s) => s.track), ...tracks]), space.word(ROOM_WORDS[0].id)]);
+      await Promise.all([space.tracks([...seeds.map((s) => s.track), ...tracks]), space.word(ROOM_WORDS[0])]);
     })().catch((error) => log('préchauffage de l’écoute impossible', error));
   }
 
@@ -234,7 +261,12 @@ export function createRoom(options: RoomOptions): Room {
     if (text === null) { json(res, 413, {error: 'Requête trop grosse.'}); return null; }
     let body: unknown;
     try { body = JSON.parse(text); } catch { json(res, 400, {error: 'Requête de mix illisible.'}); return null; }
-    const request = parseMixRequest(body);
+    // Un mot tapé pas encore vu passe d'abord par le lexique (Claude), au plus 12 : il sera ensuite connu.
+    const rawWords = (body as {words?: unknown})?.words;
+    if (Array.isArray(rawWords) && rawWords.length <= LIMITS.words) {
+      await Promise.all(rawWords.map((w) => (lexicon.known((w as {word?: unknown})?.word) ? null : lexicon.resolve((w as {word?: unknown})?.word))));
+    }
+    const request = parseMixRequest(body, lexicon.known);
     if (typeof request === 'string') { json(res, 400, {error: request}); return null; }
     return request;
   }
@@ -243,7 +275,9 @@ export function createRoom(options: RoomOptions): Room {
   async function pairsRoute(req: IncomingMessage, res: ServerResponse) {
     const request = await readMixRequest(req, res);
     if (!request) return;
-    const response: PairsResponse = {pairs: roomPairs(request.members, request.seeds).map((p) => ({key: p.key, seedIds: p.seedIds, cached: Boolean(cachedMix(p.key))}))};
+    const pairs = roomPairs(request.members, request.seeds);
+    await fetchTeamMixes(pairs);
+    const response: PairsResponse = {pairs: pairs.map((p) => ({key: p.key, seedIds: p.seedIds, cached: Boolean(cachedMix(p.key))}))};
     json(res, 200, response);
   }
 
@@ -262,6 +296,7 @@ export function createRoom(options: RoomOptions): Room {
       for (const p of request.deezerMix ?? []) pairMixes.set(p.key, p.trackIds);
       const mixes = new Map<string, number[]>();
       const pairs = roomPairs(request.members, request.seeds);
+      await fetchTeamMixes(pairs.filter((p) => !request.deezerMix?.some((x) => x.key === p.key)));
       for (const p of pairs) {
         const ids = request.deezerMix?.find((x) => x.key === p.key)?.trackIds ?? cachedMix(p.key);
         if (ids) mixes.set(p.key, ids);
@@ -269,7 +304,7 @@ export function createRoom(options: RoomOptions): Room {
       const ready = (await Promise.all(sources.map(async (s) => ((await s.ready().catch(() => false)) ? s : null)))).filter((s) => s !== null);
       const prox = (await ready.find((s) => s.proximity)?.proximity?.()) ?? undefined;
       const removed = new Set(request.removed ?? []);
-      const words = request.words ?? [];
+      const words = tunedWords(request.words ?? []);
       const byPairs = await composePairMix(seeds, request.members, mixes, catalog, prox, {space, words, removed: [...removed]});
       if (byPairs) {
         json(res, 200, {...byPairs, source: 'deezer-mix'} satisfies MixResponse);
@@ -282,7 +317,7 @@ export function createRoom(options: RoomOptions): Room {
       const source = await pickSource(sources);
       const {source: used, ...result} = await source.mix(seeds, request.members, hidingRemoved(catalog, removed));
       const response: MixResponse = {...withoutRemoved(result, removed), source: used};
-      if (words.length || removed.size) response.tuning = {words: [...new Set(words.map((w) => w.word))], removed: removed.size, applied: false};
+      if (words.length || removed.size) response.tuning = {words: [...new Set(words.map((w) => w.def.id))], removed: removed.size, applied: false};
       json(res, 200, response);
     } catch (error) {
       log('le mix a échoué', error);
@@ -290,11 +325,40 @@ export function createRoom(options: RoomOptions): Room {
     }
   }
 
+  // GET /room/api/word?q= : le libellé d'un mot tapé, avant le mix (le dictionnaire, le cache, puis Claude).
+  async function wordRoute(res: ServerResponse, url: URL) {
+    const all = url.searchParams.getAll('q');
+    const text = all.length === 1 ? cleanInput(all[0]) : null;
+    if (!text) return json(res, 400, {error: `Un mot de 1 à ${MAX_INPUT} caractères.`});
+    const def = await lexicon.resolve(text);
+    if (!def) return json(res, 400, {error: NOT_UNDERSTOOD});
+    json(res, 200, {word: {id: def.id, label: def.label}} satisfies WordResponse);
+  }
+
+  // POST /room/api/team-token : le jeton du compte de l'équipe, remis par une page connectée de la même origine.
+  async function teamTokenRoute(req: IncomingMessage, res: ServerResponse) {
+    if (!req.headers.origin || req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, {error: 'Origine refusée.'});
+    if (!(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, {error: 'JSON attendu.'});
+    const text = await readBody(req);
+    if (text === null) return json(res, 413, {error: 'Requête trop grosse.'});
+    let body: {access_token?: unknown; expiresAt?: unknown} | null = null;
+    try { body = JSON.parse(text); } catch {}
+    const saved = team.save(body?.access_token, body?.expiresAt);
+    if (!saved.ok) return json(res, 400, {error: 'Jeton illisible ou expiré.'});
+    json(res, 200, {ok: true, expiresAt: saved.expiresAt});
+  }
+
   function handleRequest(req: IncomingMessage, res: ServerResponse): boolean {
     const raw = req.url || '';
     if (raw !== '/room' && !raw.startsWith('/room/') && !raw.startsWith('/room?')) return false;
     const method = req.method || 'GET';
     const path = raw.split('?')[0];
+    if (path === '/room/api/team-token') {
+      if (method === 'POST') void teamTokenRoute(req, res);
+      else if (method === 'GET') json(res, 200, team.status());
+      else reply(res, 405, 'Méthode refusée', 'text/plain; charset=utf-8');
+      return true;
+    }
     if (path === '/room/api/mix' || path === '/room/api/pairs') {
       if (method !== 'POST') reply(res, 405, 'Méthode refusée', 'text/plain; charset=utf-8');
       else void (path === '/room/api/mix' ? mixRoute(req, res) : pairsRoute(req, res));
@@ -311,6 +375,10 @@ export function createRoom(options: RoomOptions): Room {
     }
     if (path === '/room/api/words') {
       json(res, 200, {words: wordChips()} satisfies WordsResponse);
+      return true;
+    }
+    if (path === '/room/api/word') {
+      void wordRoute(res, new URL(raw, 'http://room.local'));
       return true;
     }
     if (path === '/room/api/search') {
