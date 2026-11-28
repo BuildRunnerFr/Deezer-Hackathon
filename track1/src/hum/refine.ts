@@ -1,95 +1,114 @@
 // Précision dite à voix haute (« plutôt un funk brésilien récent ») : on resserre la recherche, seulement parmi des titres Deezer.
-// Avec ANTHROPIC_API_KEY : Claude Haiku et trois outils Deezer (3 appels au plus) choisit le top 3, chaque choix justifié par une ligne
-// fondée sur ces données. Sans clé, ou si l'appel échoue : reclassement déterministe à partir des mots du texte et d'une recherche Deezer.
+// Avec GEMINI_API_KEY : Gemini en 2 appels au plus (1. il propose jusqu'à 3 recherches Deezer ; 2. il choisit le top 3 parmi les
+// résultats et les candidats, avec une ligne `why` fondée sur ces données), le tout en 4 s au plus.
+// Sans clé, après 4 s, ou si l'appel échoue : reclassement déterministe à partir des mots du texte et d'une recherche Deezer.
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
 
 export type Refined = Candidate & {why: string};
-export type RefineResult = {candidates: Refined[]; found: boolean; why: string; engine: 'claude' | 'rules'};
-export type RefineDeps = {deezer: Deezer; apiKey?: string; fetch?: typeof fetch; now?: () => Date};
+export type RefineResult = {candidates: Refined[]; found: boolean; why: string; engine: 'gemini' | 'rules'};
+export type RefineDeps = {deezer: Deezer; geminiKey?: string; models?: string[]; fetch?: typeof fetch; now?: () => Date; timeoutMs?: number};
 
 export const FOUND_THRESHOLD = 0.75; // même seuil que /api/hum : en dessous, on n'affirme pas avoir trouvé
-export const MODEL = 'claude-haiku-5-5';
-const MAX_TOOL_CALLS = 3;
+// Modèle par défaut : le seul fiable en offre gratuite (comme le cerveau du lot voix). GEMINI_MODELS (noms séparés par des virgules) le remplace.
+export const DEFAULT_MODELS = ['gemini-3.5-flash-lite'];
+export const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/';
+export const GEMINI_TIMEOUT_MS = 4000;
+const MAX_QUERIES = 3;
 const TOP = 3;
 
-// lyrics : paroles chantées (transcription approximative) quand la personne a chanté au lieu de fredonner. Avec une clé, Claude
+export const modelsFromEnv = (value?: string) => (value || '').split(',').map(m => m.trim()).filter(Boolean);
+
+// lyrics : paroles chantées (transcription approximative) quand la personne a chanté au lieu de fredonner. Avec une clé, Gemini
 // devine le titre à partir des paroles ; sans clé, recherche Deezer libre avec ces mots.
 export async function refine(text: string, candidates: Candidate[], deps: RefineDeps, lyrics = ''): Promise<RefineResult> {
   const pool = candidates.filter(c => Number.isInteger(c.trackId) && c.trackId > 0);
-  if (deps.apiKey) {
+  if (deps.geminiKey) {
+    const ms = deps.timeoutMs ?? GEMINI_TIMEOUT_MS;
+    const deadline = Date.now() + ms;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = await refineWithClaude(text, pool, deps, lyrics);
+      const result = await Promise.race([
+        refineWithGemini(text, pool, deps, lyrics, deadline),
+        new Promise<never>((_, reject) => {timer = setTimeout(() => reject(new Error('gemini_timeout')), ms);}),
+      ]);
       if (result.candidates.length) return result;
     } catch {} // jamais le détail de l'erreur : il pourrait contenir l'en-tête de la requête
+    finally {clearTimeout(timer);}
   }
   return refineWithRules(text, pool, deps, lyrics);
 }
 
-// --- Avec Claude ---
-const TOOLS = [
-  {name: 'deezer_search', description: "Recherche de titres dans le catalogue Deezer (texte libre : titre, artiste, genre, année). Renvoie jusqu'à 10 titres avec leur identifiant Deezer.",
-    input_schema: {type: 'object', properties: {query: {type: 'string'}}, required: ['query']}},
-  {name: 'deezer_track', description: "Fiche d'un titre Deezer : date de sortie, artiste, contributeurs, nombre de fans de l'artiste, genre de l'album.",
-    input_schema: {type: 'object', properties: {id: {type: 'integer'}}, required: ['id']}},
-  {name: 'deezer_related', description: "Artistes proches d'un artiste Deezer (identifiant d'artiste), avec leur nombre de fans.",
-    input_schema: {type: 'object', properties: {artistId: {type: 'integer'}}, required: ['artistId']}},
-];
+// --- Avec Gemini ---
+const SYSTEM = `Tu aides à retrouver un titre qu'une personne a fredonné ou chanté. Tu reçois des candidats (titres Deezer avec date de sortie et rang d'écoute),
+la précision qu'elle a dite à voix haute et parfois des paroles chantées (transcription approximative).
+Attention : Deezer classe mal certains genres (un funk brésilien peut être rangé en « Rap/Hip Hop »). Fie-toi d'abord à la date de sortie, à l'artiste et à la langue, ensuite au genre.
+Réponds uniquement par un objet JSON, sans autre texte.`;
+const ASK_QUERIES = `Étape 1 : propose jusqu'à ${MAX_QUERIES} recherches dans le catalogue Deezer pour retrouver le titre (syntaxe Deezer possible : artist:"…" track:"…", ou des mots-clés ; tu peux deviner un titre à partir des paroles).
+Format : {"queries":["…"]}`;
+const ASK_TOP = `Étape 2 : voici les résultats des recherches Deezer. Choisis au plus ${TOP} titres parmi les candidats et ces résultats UNIQUEMENT (identifiants vus ici), du plus probable au moins probable.
+Format : {"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur ces données Deezer (date, artiste, rang…)"}]} ; confidence entre 0 et 1.`;
 
-const SYSTEM = `Tu aides à retrouver un titre qu'une personne a fredonné. Tu reçois des candidats (titres Deezer) et la précision qu'elle a dite à voix haute.
-Tu peux aussi recevoir des paroles chantées (transcription approximative, parfois sans précision) : devine le titre à partir de ces paroles et vérifie-le avec deezer_search avant de le proposer.
-Tu peux appeler au plus ${MAX_TOOL_CALLS} outils Deezer. Ne propose QUE des identifiants de titres vus dans les candidats ou renvoyés par les outils.
-Attention : Deezer classe mal certains genres (un funk brésilien peut être rangé en « Rap/Hip Hop »). Fie-toi d'abord à la date de sortie, à l'artiste et à la langue du titre, ensuite au genre.
-Réponds pour finir par un seul objet JSON, sans autre texte : {"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur les données Deezer (date, artiste, genre…)"}]} avec au plus ${TOP} titres, du plus probable au moins probable. confidence entre 0 et 1.`;
+type Part = {text?: string};
+type Content = {role: 'user' | 'model'; parts: Part[]};
 
-type Message = {role: 'user' | 'assistant'; content: any};
-
-async function refineWithClaude(text: string, pool: Candidate[], deps: RefineDeps, lyrics: string): Promise<RefineResult> {
-  const seen = new Map<number, TrackInfo | Candidate>(pool.map(c => [c.trackId, c]));
-  const remember = (t: TrackInfo | null) => {if (t && Number.isInteger(t.trackId) && t.trackId > 0) seen.set(t.trackId, {...seen.get(t.trackId), ...t});};
-  const messages: Message[] = [{role: 'user', content: JSON.stringify({precision: text, ...(lyrics ? {paroles: lyrics} : {}), candidats: pool.map(({trackId, title, artist, confidence}) => ({trackId, title, artist, confidence}))})}];
-  let calls = 0;
-  for (let turn = 0; turn <= MAX_TOOL_CALLS; turn++) {
-    const exhausted = calls >= MAX_TOOL_CALLS;
-    const reply = await callClaude(deps, {model: MODEL, max_tokens: 1024, system: SYSTEM, tools: TOOLS, tool_choice: exhausted ? {type: 'none'} : {type: 'auto'}, messages});
-    const content: any[] = Array.isArray(reply?.content) ? reply.content : [];
-    const uses = content.filter(b => b.type === 'tool_use');
-    if (!uses.length) return fromAnswer(content.filter(b => b.type === 'text').map(b => b.text).join('\n'), seen, deps);
-    messages.push({role: 'assistant', content});
-    const results = [];
-    for (const use of uses) {
-      let output: unknown;
-      if (calls >= MAX_TOOL_CALLS) output = {error: 'limite de 3 appels atteinte, réponds maintenant'};
-      else {
-        calls++;
-        try {
-          if (use.name === 'deezer_search') {const r = await deps.deezer.search(String(use.input?.query || '')); r.forEach(remember); output = r;}
-          else if (use.name === 'deezer_track') {const r = await deps.deezer.trackDetails(Number(use.input?.id)); remember(r); output = r || {error: 'titre inconnu chez Deezer'};}
-          else if (use.name === 'deezer_related') output = await deps.deezer.related(Number(use.input?.artistId));
-          else output = {error: 'outil inconnu'};
-        } catch {output = {error: 'Deezer ne répond pas'};}
-      }
-      results.push({type: 'tool_result', tool_use_id: use.id, content: JSON.stringify(output)});
-    }
-    messages.push({role: 'user', content: results});
+// Un appel avec le premier modèle qui répond : HTTP en erreur (503 saturé, 429 quota, modèle retiré) ou réponse vide → modèle suivant.
+async function generate(deps: RefineDeps, contents: Content[], deadline: number): Promise<{text: string; contents: Content[]}> {
+  const models = deps.models?.length ? deps.models : DEFAULT_MODELS;
+  let last: unknown = new Error('no_model');
+  for (const model of models) {
+    if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    try {
+      const response = await (deps.fetch || fetch)(`${GEMINI_URL}${model}:generateContent`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(remaining),
+        headers: {'x-goog-api-key': deps.geminiKey!, 'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          systemInstruction: {parts: [{text: SYSTEM}]}, contents,
+          generationConfig: {temperature: 0.2, maxOutputTokens: 500, responseMimeType: 'application/json'},
+        }),
+      });
+      if (!response.ok) {last = new Error(`model_${response.status}`); continue;}
+      const data: any = await response.json();
+      const content = data?.candidates?.[0]?.content;
+      const text = Array.isArray(content?.parts) ? content.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
+      if (!text.trim()) {last = new Error('model_empty'); continue;}
+      return {text, contents: [...contents, {role: 'model', parts: content.parts}]}; // renvoyé tel quel au tour suivant
+    } catch (error) {last = error;}
   }
-  throw new Error('no_answer');
+  throw last;
 }
 
-async function callClaude(deps: RefineDeps, body: unknown): Promise<any> {
-  const response = await (deps.fetch || fetch)('https://api.anthropic.com/v1/messages', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20_000),
-    headers: {'content-type': 'application/json', 'x-api-key': deps.apiKey!, 'anthropic-version': '2023-06-01'},
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error('claude_http_' + response.status);
-  return response.json();
+function parseJson(text: string): any {
+  const match = /\{[\s\S]*\}/.exec(text);
+  if (!match) throw new Error('no_json');
+  return JSON.parse(match[0]);
 }
 
-async function fromAnswer(answer: string, seen: Map<number, TrackInfo | Candidate>, deps: RefineDeps): Promise<RefineResult> {
-  const match = /\{[\s\S]*\}/.exec(answer);
-  const top: any[] = match ? JSON.parse(match[0])?.top || [] : [];
+const describeTrack = (t: Partial<TrackInfo> & {trackId: number}) => ({trackId: t.trackId, titre: t.title, artiste: t.artist, date: t.releaseDate ?? null, rang: t.rank ?? null});
+
+async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDeps, lyrics: string, deadline: number): Promise<RefineResult> {
+  const seen = new Map<number, Partial<TrackInfo> & Partial<Candidate>>();
+  for (const c of pool) seen.set(c.trackId, {...c, ...(await deps.deezer.track(c.trackId).catch(() => null)), source: c.source});
+  const first: Content = {role: 'user', parts: [{text: `${JSON.stringify({precision: text, ...(lyrics ? {paroles: lyrics} : {}), candidats: [...seen.values()].map(t => describeTrack(t as TrackInfo))})}\n${ASK_QUERIES}`}]};
+  const one = await generate(deps, [first], deadline);
+  const queries: string[] = (parseJson(one.text)?.queries || []).filter((q: unknown) => typeof q === 'string' && q.trim()).map((q: string) => q.trim().slice(0, 120)).slice(0, MAX_QUERIES);
+  const results: TrackInfo[] = [];
+  for (const q of queries) {
+    for (const t of await deps.deezer.search(q, 10).catch(() => [] as TrackInfo[])) {
+      if (!Number.isInteger(t.trackId) || t.trackId <= 0) continue; // sons Deezer seulement
+      results.push(t);
+      if (!seen.has(t.trackId)) seen.set(t.trackId, {...t, source: 'acr'});
+    }
+  }
+  const second: Content = {role: 'user', parts: [{text: `${JSON.stringify({recherches: queries, resultats: results.map(describeTrack)})}\n${ASK_TOP}`}]};
+  const two = await generate(deps, [...one.contents, second], deadline);
+  return fromAnswer(parseJson(two.text)?.top || [], seen, deps);
+}
+
+async function fromAnswer(top: any[], seen: Map<number, Partial<TrackInfo> & Partial<Candidate>>, deps: RefineDeps): Promise<RefineResult> {
   const out: Refined[] = [];
-  for (const item of top) {
+  for (const item of Array.isArray(top) ? top : []) {
     const id = Number(item?.trackId);
     const known = seen.get(id);
     if (!known || out.some(c => c.trackId === id)) continue; // identifiant inventé ou en double : écarté
@@ -98,11 +117,11 @@ async function fromAnswer(answer: string, seen: Map<number, TrackInfo | Candidat
     if (!info.title) continue;
     out.push({
       trackId: id, title: info.title!, artist: info.artist || '', artistId: info.artistId, cover: info.cover,
-      confidence: clamp(Number(item.confidence)), source: (known as Candidate).source || 'acr', why: String(item.why || '').slice(0, 240),
+      confidence: clamp(Number(item.confidence)), source: known.source || 'acr', why: String(item.why || '').slice(0, 240),
     });
     if (out.length === TOP) break;
   }
-  return {candidates: out, found: (out[0]?.confidence ?? 0) >= FOUND_THRESHOLD, why: out[0]?.why || '', engine: 'claude'};
+  return {candidates: out, found: (out[0]?.confidence ?? 0) >= FOUND_THRESHOLD, why: out[0]?.why || '', engine: 'gemini'};
 }
 
 // --- Sans clé : règles déterministes ---

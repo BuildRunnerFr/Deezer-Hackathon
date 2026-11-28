@@ -6,10 +6,10 @@ import {Readable} from 'node:stream';
 import {mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHumServe, isSpeech, isInstruction, mergeCandidates, workKey, type HumDeps} from '../src/hum/routes.ts';
+import {createHumServe, isSpeech, isInstruction, mergeCandidates, preferReference, workKey, type HumDeps} from '../src/hum/routes.ts';
 import {parseHints} from '../src/hum/refine.ts';
 import {decodeWav, encodeWav} from '../src/hum/wav.ts';
-import {createDeezer, DEEZER_MEMO_MS, type Candidate, type Deezer, type TrackInfo} from '../src/hum/contracts.ts';
+import {createDeezer, DEEZER_MEMO_MS, transcribe, parseAsrNdjson, type Candidate, type Deezer, type TrackInfo} from '../src/hum/contracts.ts';
 
 const MENINA = 3045191821;
 const TRACKS: Record<number, TrackInfo> = {
@@ -137,20 +137,6 @@ test('paroles chantées sans candidat sûr : refine avec les paroles (sans clé,
   assert.equal(rr.json.kind, 'refine'); assert.equal(rr.json.candidates[0].trackId, MENINA); assert.equal(rr.json.lyrics, 'menina de vermelho');
 });
 
-test('paroles avec clé : Claude reçoit les paroles', async t => {
-  const {root} = fakeRoot(t);
-  const bodies: any[] = [];
-  const fakeFetch = (async (_u: string, init: any) => {
-    bodies.push(JSON.parse(init.body));
-    return new Response(JSON.stringify({content: [{type: 'text', text: `{"top":[{"trackId":${MENINA},"confidence":0.8,"why":"Les paroles « menina de vermelho » sont le titre de MC Menor JP."}]}`}]}), {status: 200});
-  }) as unknown as typeof fetch;
-  const serve = createHumServe(deps({env: {ANTHROPIC_API_KEY: 'k'}, fetch: fakeFetch, identifyWithAcr: async () => [cand(MENINA, 0.3, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
-  const {body, type} = await multipart({audio: wav(32)});
-  const r = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('menina de vermelho tu me deixa louco')});
-  assert.equal(JSON.parse(bodies[0].messages[0].content).paroles, 'menina de vermelho tu me deixa louco');
-  assert.equal(r.json.kind, 'hum'); assert.equal(r.json.found, true); assert.equal(r.json.candidates[0].trackId, MENINA);
-});
-
 test('précision sans clé : reclassement déterministe (récent, funk brésilien) parmi des titres Deezer', async t => {
   const {root} = fakeRoot(t);
   const calls: string[] = [];
@@ -164,35 +150,6 @@ test('précision sans clé : reclassement déterministe (récent, funk brésilie
   assert.match(r.json.why, /2024/); assert.match(r.json.candidates[0].why, /récent/);
   assert.ok(calls.includes('search:funk brasileiro'));
   assert.deepEqual(parseHints('un son des années 90 avec une voix de femme').years.slice(0, 2), [1990, 1991]);
-});
-
-test('précision avec clé : Claude et ses outils Deezer, identifiants inventés écartés, 3 appels au plus', async t => {
-  const {root} = fakeRoot(t);
-  const bodies: any[] = [];
-  const replies = [
-    {content: [{type: 'tool_use', id: 'u1', name: 'deezer_track', input: {id: MENINA}}]},
-    {content: [{type: 'text', text: `{"top":[{"trackId":123456,"confidence":0.99,"why":"inventé"},{"trackId":${MENINA},"confidence":0.9,"why":"Sorti en 2024, MC Menor JP, funk brésilien."}]}`}]},
-  ];
-  const fakeFetch = (async (_url: string, init: any) => {
-    assert.equal(init.headers['x-api-key'], 'cle-de-test');
-    bodies.push(JSON.parse(init.body));
-    return new Response(JSON.stringify(replies.shift()), {status: 200});
-  }) as unknown as typeof fetch;
-  const serve = createHumServe(deps({env: {ANTHROPIC_API_KEY: 'cle-de-test'}, fetch: fakeFetch}));
-  const {body, type} = await multipart({audio: wav(), candidates: JSON.stringify([cand(MENINA, 0.4, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})])});
-  const r = await call(serve, root, '/api/hum/refine', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('plutôt un funk brésilien récent')});
-  assert.equal(r.status, 200); assert.equal(r.json.engine, 'claude');
-  assert.equal(bodies[0].model, 'claude-haiku-5-5');
-  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA]);
-  assert.equal(r.json.found, true); assert.match(r.json.why, /2024/);
-  assert.equal(bodies[1].messages.at(-1).content[0].type, 'tool_result');
-});
-
-test('précision avec clé mais Claude en panne : repli déterministe', async t => {
-  const {root} = fakeRoot(t);
-  const serve = createHumServe(deps({env: {ANTHROPIC_API_KEY: 'k'}, fetch: (async () => new Response('{}', {status: 500})) as unknown as typeof fetch}));
-  const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify({text: 'récent', candidates: [cand(MENINA, 0.5, 'acr')]})), {'content-type': 'application/json'});
-  assert.equal(r.json.engine, 'rules'); assert.equal(r.json.candidates[0].trackId, MENINA);
 });
 
 test('cache : réponse enregistrée, puis servie en mode démo sans rappeler ACRCloud', async t => {
@@ -292,4 +249,127 @@ test('preview : URL d’extrait fraîche dans chaque réponse, jamais écrite da
   assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/1.mp3');
   clock = DEEZER_MEMO_MS - 1; assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/1.mp3');
   clock = DEEZER_MEMO_MS; assert.equal((await client.track(1))?.preview, 'https://cdnt-preview.dzcdn.net/2.mp3');
+});
+
+test('version de référence : une reprise peu écoutée est remplacée par l’original (Papaoutai, Stromae), avec garde-fous', async t => {
+  const {root} = fakeRoot(t);
+  const STROMAE = 69879250, COVER = 900001; // 69879250 = « Papaoutai » de Stromae chez Deezer (vérifié le 28 nov.)
+  const catalog: Record<number, TrackInfo> = {
+    [COVER]: {trackId: COVER, title: 'Papaoutai', artist: 'Popin Seal', artistId: 50, cover: 'pc', rank: 20_000, isrc: 'XX0000000001'},
+    [STROMAE]: {trackId: STROMAE, title: 'Papaoutai', artist: 'Stromae', artistId: 5, cover: 'sc', preview: 'https://cdnt-preview.dzcdn.net/papaoutai.mp3', rank: 861_563},
+    3837950551: {trackId: 3837950551, title: 'Papaoutai (Afro Soul)', artist: 'mikeeysmind', rank: 990_000},
+    1878414337: {trackId: 1878414337, title: 'Papaoutai', artist: 'The Lullabeats', rank: 571_828},
+    801: {trackId: 801, title: 'Hello', artist: 'Petit Groupe', rank: 200_000},
+    802: {trackId: 802, title: 'Hello', artist: 'Adele', rank: 900_000},
+  };
+  const searches: string[] = [];
+  const deezer: Deezer = {
+    ...fakeDeezer(),
+    async track(id) {return catalog[id] || null;},
+    async search(q) {searches.push(q); const k = workKey(q.replace(/^track:"(.*)"$/, '$1')); return Object.values(catalog).filter(x => workKey(x.title) === k);},
+  };
+  const cover = cand(COVER, 0.9, 'acr', {title: 'Papaoutai', artist: 'Popin Seal', artistId: 50, cover: 'pc'});
+  const serve = createHumServe(deps({deezer, identifyWithAcr: async () => [cover], env: {HUM_SAVE: '0'}}));
+  const {body, type} = await multipart({audio: wav(41)});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type});
+  const top = r.json.candidates[0];
+  assert.deepEqual([top.trackId, top.artist, top.artistId, top.cover, top.originalOf, top.confidence], [STROMAE, 'Stromae', 5, 'sc', COVER, 0.9]);
+  assert.ok(searches.includes('track:"papaoutai"') && searches.includes('papaoutai'));
+  // Garde-fous : ISRC confirmé, moteur local, artiste déjà le plus écouté, titre générique sans écart énorme.
+  assert.equal((await preferReference([{...cover, isrc: 'xx0000000001'}], deezer))[0].trackId, COVER);
+  assert.equal((await preferReference([{...cover, source: 'local'}], deezer))[0].trackId, COVER);
+  assert.equal((await preferReference([cand(STROMAE, 0.8, 'acr', {title: 'Papaoutai', artist: 'Stromae'})], deezer))[0].originalOf, undefined);
+  assert.equal((await preferReference([cand(801, 0.8, 'acr', {title: 'Hello', artist: 'Petit Groupe'})], deezer))[0].trackId, 801);
+  // Écart trop faible (Lullabeats 571 828 contre Stromae 861 563) : on ne touche pas.
+  assert.equal((await preferReference([cand(1878414337, 0.8, 'acr', {title: 'Papaoutai', artist: 'The Lullabeats'})], deezer))[0].trackId, 1878414337);
+});
+
+test('client Deezer : au moins 120 ms entre deux appels', async () => {
+  const at: number[] = [];
+  const client = createDeezer(async () => {at.push(Date.now()); return {data: []};});
+  await Promise.all([client.search('a'), client.search('b'), client.search('c')]);
+  assert.ok(at[1] - at[0] >= 115 && at[2] - at[1] >= 115, String(at));
+});
+
+test('transcription : en-tête démo, puis client Gradium du lot voix, puis REST Gradium (NDJSON), sinon chaîne vide', async () => {
+  const audio = wav(51);
+  const ndjson = '{"type":"text","text":"c\'était plutôt","start_s":0.1,"stream_id":0}\n{"type":"end_text","stop_s":0.9,"stream_id":0}\n{"type":"text","text":"du funk brésilien","start_s":1,"stream_id":0}\n';
+  const seen: {url: string; headers: any; size: number}[] = [];
+  const fakeFetch = (async (url: string, init: any) => {seen.push({url, headers: init.headers, size: init.body.length}); return new Response(ndjson, {status: 200});}) as unknown as typeof fetch;
+  assert.equal(await transcribe(audio, encodeURIComponent('plutôt samba'), {env: {}}), 'plutôt samba');
+  assert.equal(await transcribe(audio, undefined, {env: {}, fetch: fakeFetch}), ''); // pas de clé : rien
+  assert.equal(seen.length, 0);
+  // 1. le lot voix, s'il exporte createGradium
+  const fromVoice = await transcribe(audio, undefined, {env: {GRADIUM_API_KEY: 'k'}, fetch: fakeFetch, loadVoice: async () => ({createGradium: () => ({asr: async () => ({text: ' via le lot voix '})})})});
+  assert.equal(fromVoice, 'via le lot voix');
+  // 2. lot voix absent ou en panne → REST direct
+  for (const loadVoice of [async () => null, async () => ({createGradium: () => ({asr: async () => {throw new Error('down');}})})]) {
+    assert.equal(await transcribe(audio, undefined, {env: {GRADIUM_API_KEY: 'k'}, fetch: fakeFetch, loadVoice}), 'c\'était plutôt du funk brésilien');
+  }
+  assert.equal(seen[0].url, 'https://api.gradium.ai/api/speech/asr?json_config=' + encodeURIComponent('{"language":"fr"}'));
+  assert.deepEqual(seen[0].headers, {'x-api-key': 'k', 'Content-Type': 'audio/wav'}); assert.equal(seen[0].size, audio.length);
+  // 3. Gradium en erreur → ''
+  const failing = (async () => new Response('error from server 1008', {status: 500})) as unknown as typeof fetch;
+  assert.equal(await transcribe(audio, undefined, {env: {GRADIUM_API_KEY: 'k'}, fetch: failing, loadVoice: async () => null}), '');
+  assert.throws(() => parseAsrNdjson('{"type":"text","text":"a"}\n{"type":"error","message":"x"}'), /asr_error/);
+});
+
+// Faux Gemini : répond à chaque appel par le JSON suivant de la liste ; garde les corps reçus.
+function fakeGemini(replies: (unknown | number)[], seen: {url: string; headers: any; body: any}[] = []) {
+  return (async (url: string, init: any) => {
+    seen.push({url, headers: init.headers, body: JSON.parse(init.body)});
+    const next = replies.shift();
+    if (typeof next === 'number') return new Response('saturé', {status: next});
+    return new Response(JSON.stringify({candidates: [{content: {role: 'model', parts: [{text: JSON.stringify(next)}]}}]}), {status: 200});
+  }) as unknown as typeof fetch;
+}
+
+test('précision avec Gemini : 2 appels (recherches Deezer puis top 3), identifiants inventés écartés, 503 → modèle suivant', async t => {
+  const {root} = fakeRoot(t);
+  const seen: {url: string; headers: any; body: any}[] = [];
+  const searches: string[] = [];
+  const deezer: Deezer = {...fakeDeezer(), async search(q) {searches.push(q); return q.includes('Menina') ? [TRACKS[MENINA]] : [];}};
+  const gemini = fakeGemini([
+    503, // premier modèle saturé
+    {queries: ['artist:"MC Menor JP" track:"Menina de Vermelho"', 'funk brasileiro 2024']},
+    {top: [{trackId: 123456, confidence: 0.99, why: 'inventé'}, {trackId: MENINA, confidence: 0.9, why: 'Sorti en 2024, MC Menor JP, funk brésilien.'}]},
+  ], seen);
+  const serve = createHumServe(deps({deezer, fetch: gemini, env: {GEMINI_API_KEY: 'cle-de-test', GEMINI_MODELS: 'modele-sature, gemini-3.5-flash-lite', HUM_SAVE: '0'}}));
+  const payload = {text: 'plutôt un funk brésilien récent', candidates: [cand(7, 0.5, 'local', {title: 'Vieux Tube', artist: 'Quelqu’un'})]};
+  const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify(payload)), {'content-type': 'application/json'});
+  assert.equal(r.status, 200); assert.equal(r.json.engine, 'gemini');
+  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA]);
+  assert.equal(r.json.found, true); assert.match(r.json.why, /2024/);
+  assert.equal(seen.length, 3);
+  assert.match(seen[0].url, /models\/modele-sature:generateContent$/); assert.match(seen[1].url, /models\/gemini-3\.5-flash-lite:generateContent$/);
+  assert.equal(seen[1].headers['x-goog-api-key'], 'cle-de-test');
+  assert.match(seen[1].body.contents[0].parts[0].text, /Vieux Tube/);
+  assert.equal(seen[2].body.contents.length, 3); // question, réponse du modèle, résultats
+  assert.deepEqual(searches.slice(0, 2), ['artist:"MC Menor JP" track:"Menina de Vermelho"', 'funk brasileiro 2024']); // puis la version de référence
+});
+
+test('paroles avec Gemini : les paroles partent dans le premier appel', async t => {
+  const {root} = fakeRoot(t);
+  const seen: {url: string; headers: any; body: any}[] = [];
+  const deezer: Deezer = {...fakeDeezer(), async search() {return [TRACKS[MENINA]];}};
+  const gemini = fakeGemini([{queries: ['menina de vermelho']}, {top: [{trackId: MENINA, confidence: 0.8, why: 'Les paroles donnent le titre.'}]}], seen);
+  const serve = createHumServe(deps({deezer, fetch: gemini, env: {GEMINI_API_KEY: 'k', HUM_SAVE: '0'}, identifyWithAcr: async () => [cand(7, 0.3, 'acr', {title: 'Vieux Tube', artist: 'Quelqu’un'})]}));
+  const {body, type} = await multipart({audio: wav(32)});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('menina de vermelho tu me deixa louco')});
+  assert.match(seen[0].body.contents[0].parts[0].text, /"paroles":"menina de vermelho tu me deixa louco"/);
+  assert.match(seen[0].url, /gemini-3\.5-flash-lite/);
+  assert.equal(r.json.kind, 'hum'); assert.equal(r.json.found, true); assert.equal(r.json.candidates[0].trackId, MENINA);
+});
+
+test('Gemini en panne ou trop lent (4 s) : repli sur le reclassement simple', async t => {
+  const {root} = fakeRoot(t);
+  const payload = Buffer.from(JSON.stringify({text: 'récent', candidates: [cand(MENINA, 0.5, 'acr')]}));
+  const down = createHumServe(deps({fetch: fakeGemini([500, 503]), env: {GEMINI_API_KEY: 'k', GEMINI_MODELS: 'a-un,b-deux'}}));
+  const r1 = await call(down, root, '/api/hum/refine', payload, {'content-type': 'application/json'});
+  assert.equal(r1.json.engine, 'rules'); assert.equal(r1.json.candidates[0].trackId, MENINA);
+  const {refine} = await import('../src/hum/refine.ts');
+  const never = (() => new Promise(() => {})) as unknown as typeof fetch;
+  const started = Date.now();
+  const r2 = await refine('récent', [cand(MENINA, 0.5, 'acr')], {deezer: fakeDeezer(), geminiKey: 'k', fetch: never, timeoutMs: 50, now: () => new Date('2026-11-28')});
+  assert.equal(r2.engine, 'rules'); assert.ok(Date.now() - started < 1000);
 });
