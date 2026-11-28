@@ -25,7 +25,7 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * @property {Promise<boolean>} ready résolue quand les données sont chargées et la première image dessinée
  * @property {(artistId: number, opts?: { duration?: number }) => Promise<boolean>} flyTo vol jusqu'à l'artiste ; true à l'arrivée, false si interrompu ou inconnu
  * @property {(artistIds: number[], opts?: { ghost?: boolean, animate?: boolean, fit?: boolean, duration?: number, camera?: 'A'|'B'|'C', focus?: number[] }) => Promise<boolean>} showRoute dessine un trajet ; [] efface. camera A : cadrer tout le voyage puis dessiner ; B : suivre la tête du trajet ; C : plan large puis plongée sur les escales (focus : ids des escales)
- * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, cover?: number, at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
+ * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, cover?: number, label?: 'below'|'right', at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
  * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, z: number, cover: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
  * @property {() => void} hide carte noire (comme hidden: true)
  * @property {() => void} show carte visible tout de suite, sans animation
@@ -811,7 +811,8 @@ export function createMap(container, options = {}) {
     const over = revealCamera(n, opts.at);
     cam = kind === 'C' ? clampCamera({ x: n.x, y: n.y, z: Math.min(limits.max, districtZoom(W, H) * 1.6) }, data.bounds, limits, W, H) : over;
     scene.hidden = false;
-    scene.star = { idx, a: 0, cover: opts.cover || 0 }; // cover : l'étoile entoure la pochette de l'artiste (arrivée)
+    // cover : l'étoile entoure la pochette de l'artiste (arrivée) ; label : nom dessous ('below') ou à droite ('right')
+    scene.star = { idx, a: 0, cover: opts.cover || 0, label: opts.label === 'right' ? 'right' : 'below' };
     scene.highlight = -1; scene.marker = null;
     let done;
     const finished = new Promise((r) => { done = r; });

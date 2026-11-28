@@ -2,7 +2,8 @@
 //   #/galaxie                  la galaxie s'affiche directement
 //   #/galaxie?reveal=<id>      étape 1 : carte noire, l'étoile du son se pose, puis la galaxie apparaît (&variant=A|B|C)
 //   #/galaxie?essai=1          page d'essai : six boutons (apparitions et caméras du trajet) et « Recommencer »
-//   #/galaxie?arrivee=1        rejoue l'arrivée du son trouvé (l'astéroïde, arrivee.js) sans refaire le parcours (&trajet=A|B|C)
+//   #/galaxie?arrivee=1        rejoue l'arrivée du son trouvé (l'astéroïde, arrivee.js) sans refaire le parcours (&trajet=A|B|C,
+//                              &zoom=12 zoom final, &plongee=1300 durée de la plongée en ms, &nom=droite|dessous)
 // Arrivée de l'agent (socle, js/agent.js) : il joue le son trouvé, envoie dz:agent-found, ouvre #/galaxie puis appelle
 // map.flyTo(artistId). Si l'agent vient de trouver un son à l'ouverture (ou si dz:agent-found arrive page ouverte), la carte
 // attend noire et ce flyTo devient la naissance de l'étoile (map.reveal) ; sans flyTo dans les 3 s, elle naît quand même.
@@ -57,6 +58,8 @@ export async function mount(root, dz) {
   const essai = params.get('essai') === '1';
   const replay = params.get('arrivee') === '1';
   const trajet = (params.get('trajet') || 'A').toUpperCase();
+  // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
+  const tuning = { zoom: Number(params.get('zoom')) || 0, plongee: Number(params.get('plongee')) || 0, nom: params.get('nom') || '' };
   // arrivée de l'agent sans paramètre : il vient de trouver un son
   let pendingId = !revealId && !essai && !replay ? arrivingArtist(dz) : null;
   lastFound = null;
@@ -125,7 +128,7 @@ export async function mount(root, dz) {
     pendingId = id; born = null;
     map.hide();
     // la fiche a laissé sa pochette (handoff) : elle devient l'astéroïde qui file se poser sur l'étoile
-    if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, signal }));
+    if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, ...tuning, signal }));
     else armFallback();
   };
   window.addEventListener('dz:agent-found', onAgentFound);

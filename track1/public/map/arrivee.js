@@ -28,13 +28,16 @@ const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380,
  * @param {any} map API de la carte (createMap)
  * @param {HTMLElement} box conteneur de la carte (le canvas de l'astéroïde s'y pose par-dessus)
  * @param {{ track: any, cover?: string, from?: { x: number, y: number, width: number, height: number }, handoff?: HTMLElement }} detail
- * @param {{ trajet?: string, signal?: { gone: boolean } }} [opts]
+ * @param {{ trajet?: string, zoom?: number, plongee?: number, nom?: string, signal?: { gone: boolean } }} [opts]
  * @returns {Promise<{ at: { x: number, y: number, zoom: number }, lead: number, cover?: number } | null>} options de reveal à l'impact, null si abandon
  */
 export async function arrive(map, box, detail, opts = {}) {
   const clone = detail.handoff;
   const kind = ['A', 'B', 'C'].includes(opts.trajet) ? opts.trajet : 'A';
-  const at = SPOT;
+  // réglages de rejeu (#/galaxie?arrivee=1&zoom=8&plongee=1600&nom=droite) : zoom final, durée de la plongée, place du nom
+  const at = opts.zoom > 0 ? { ...SPOT, zoom: opts.zoom } : SPOT;
+  const dive = opts.plongee > 0 ? opts.plongee : TIMING.zoom;
+  const label = opts.nom === 'droite' ? 'right' : 'below';
   if (clone) clone.dataset.taken = '1';
   const id = Number(detail.track?.artist?.id);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -51,7 +54,7 @@ export async function arrive(map, box, detail, opts = {}) {
   const [wide, close] = await Promise.all([map.revealSpot(id, 'fit'), map.revealSpot(id, at), sq?.finished.catch(() => {})]);
   if (!wide || !close || signal.gone || reduced || !clone) {
     if (clone) clone.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced ? 200 : 400, fill: 'forwards' }).onfinish = () => clone.remove();
-    return close && !signal.gone ? { at, lead: 300 } : null;
+    return close && !signal.gone ? { at, lead: 300, label } : null;
   }
 
   const rect = box.getBoundingClientRect();
@@ -98,7 +101,7 @@ export async function arrive(map, box, detail, opts = {}) {
     c.clearRect(0, 0, W, H);
     const after = impactAt ? now - impactAt : 0;
     // plongée : 0 avant, 1 au cadrage serré. P = où est l'étoile à l'écran, k = grossissement depuis le plan large
-    const e = impactAt ? easeInOut(clamp01((after - TIMING.hold) / TIMING.zoom)) : 0;
+    const e = impactAt ? easeInOut(clamp01((after - TIMING.hold) / dive)) : 0;
     const k = Math.pow(K, e), P = { x: L.x + (Z.x - L.x) * e, y: L.y + (Z.y - L.y) * e };
 
     // ciel : pendant le vol, les étoiles filent à contre-sens (parallaxe) ; pendant la plongée, elles s'écartent
@@ -166,7 +169,7 @@ export async function arrive(map, box, detail, opts = {}) {
         c.beginPath(); c.arc(P.x, P.y, (8 + max * easeOut(g)) * k, 0, 6.2832); c.stroke();
       }
       // 4. le point devient la pochette du son pendant la plongée (rond lumineux → carré aux coins arrondis)
-      const grow = easeInOut(clamp01((after - TIMING.hold - TIMING.zoom * 0.25) / (TIMING.zoom * 0.75)));
+      const grow = easeInOut(clamp01((after - TIMING.hold - dive * 0.25) / (dive * 0.75)));
       const out = leaving ? easeInOut(clamp01((now - leaving) / 420)) : 0;
       // la pochette finit à sa taille naturelle sur la carte, à la place exacte de celle de l'artiste : elle s'y fond
       const size = 12 + (CV - 12) * grow;
@@ -184,7 +187,7 @@ export async function arrive(map, box, detail, opts = {}) {
       }
       c.globalAlpha = 1;
       // 5. plongée finie : la carte fait naître l'étoile et révèle les pochettes autour ; la nôtre s'efface peu après
-      if (e >= 1 && !zoomed) { zoomed = now; resolveImpact({ at, lead: TIMING.lead, cover: CV }); }
+      if (e >= 1 && !zoomed) { zoomed = now; resolveImpact({ at, lead: TIMING.lead, cover: CV, label }); }
       if (zoomed && !leaving && now - zoomed > TIMING.keep) leave();
       if (leaving && now - leaving > 420 && !sparks.length) { cv.remove(); return; }
     }

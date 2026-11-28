@@ -660,12 +660,16 @@ export function createRenderer(o) {
     const n2 = N[S0.idx].t ? textSprite(N[S0.idx].t, `500 14px ${UI}`, colors.purple300, 8, view.dpr) : null;
     // pastille sombre sous le nom : il reste lisible par-dessus les pochettes d'un cadrage serré
     const bw = Math.max(n1.textW, n2 ? n2.textW : 0) + 24, bh = n2 ? 50 : 30;
+    // nom à droite de la pochette (aligné à gauche, centré en hauteur) ou dessous (centré)
+    const right = S0.cover && S0.label === 'right';
+    const bx = right ? x + S0.cover / 2 + 10 : x - bw / 2, by = right ? y - bh / 2 : y + off + 22;
     c.globalAlpha = a * 0.72; c.fillStyle = '#000000'; c.beginPath();
-    if (c.roundRect) c.roundRect(x - bw / 2, y + off + 22, bw, bh, 10); else c.rect(x - bw / 2, y + off + 22, bw, bh);
+    if (c.roundRect) c.roundRect(bx, by, bw, bh, 10); else c.rect(bx, by, bw, bh);
     c.fill();
     c.globalAlpha = a;
-    c.drawImage(n1.cv, x - n1.cx, y + off + 26 - n1.pad, n1.w, n1.h);
-    if (n2) c.drawImage(n2.cv, x - n2.cx, y + off + 48 - n2.pad, n2.w, n2.h);
+    const tx = (sp) => (right ? bx + 12 - sp.pad : x - sp.cx);
+    c.drawImage(n1.cv, tx(n1), by + 4 - n1.pad, n1.w, n1.h);
+    if (n2) c.drawImage(n2.cv, tx(n2), by + 26 - n2.pad, n2.w, n2.h);
     c.globalAlpha = 1;
   }
 
