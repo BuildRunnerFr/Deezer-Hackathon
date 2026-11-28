@@ -6,7 +6,7 @@
 // Une question libre sur un artiste est traitée ici de bout en bout : le modèle demande la fiche,
 // le serveur la lui donne (faits vérifiés), et il répond à partir de ces faits seulement.
 // La clé reste sur le serveur. Sans clé, ou si aucun modèle ne répond, l'appelant garde son `parse` local.
-import type {Fiche} from '../fiche/fiche.ts';
+import type {Fiche, Catalog} from '../fiche/fiche.ts';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
 /** Du plus rapide au plus capable : la voix ne doit pas attendre, et un modèle saturé (503) passe la main au suivant. */
@@ -33,9 +33,9 @@ export type BrainOptions = {
   fetcher?: typeof fetch;
   timeoutMs?: number;
   /** Cherche un artiste par son nom et rend sa fiche (faits vérifiés), ou `null`. */
-  lookupArtist?: (name: string) => Promise<Fiche | null>;
+  lookupArtist?: (name: string) => Promise<Fiche | Catalog | null>;
   /** Fiche d'un artiste par identifiant Deezer (l'artiste en cours d'écoute). */
-  ficheById?: (artistId: string) => Promise<Fiche | null>;
+  ficheById?: (artistId: string) => Promise<Fiche | Catalog | null>;
   /** Table lieu → styles emblématiques (data/styles/styles-par-pays.json), ajoutée à la consigne quand elle existe. */
   places?: Place[];
   log?: (message: string, error?: unknown) => void;
@@ -69,6 +69,8 @@ Règles :
 - "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
 - "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
 - Ne confonds pas : "pourquoi_ce_titre" répond à POURQUOI un titre est là ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre"
+
+Dans "question_artiste", recopie le nom EXACTEMENT comme il a été dit, mot pour mot, même s'il te semble bizarre ou mal transcrit (« ma deux x » reste « ma deux x ») : ne le corrige pas et ne le remplace jamais par un artiste plus connu. C'est la recherche du catalogue qui retrouve le bon artiste.
 
 Quand tu réponds après "question_artiste" : deux phrases au plus, à dire à voix haute, uniquement à partir des faits reçus. Si les faits ne répondent pas à la question, dis-le simplement. N'invente jamais un fait, un chiffre ou une date.
 Ton : direct, chaleureux, tutoiement, sans emoji ni liste.`;
@@ -118,9 +120,12 @@ export function describe(text: string, tastes?: Tastes, context?: Context): stri
 }
 
 /** Les faits d'une fiche, tels qu'on les donne au modèle. */
-export function factsOf(fiche: Fiche): Record<string, unknown> {
+export function factsOf(fiche: Fiche | Catalog): Record<string, unknown> {
+  // Sans fiche vérifiée, on n'a que le catalogue : ni bio ni pays, et on le dit au modèle.
+  const verified = 'bio20s' in fiche;
   return {
-    nom: fiche.name, pays: fiche.country, bio: fiche.bio20s,
+    nom: fiche.name, pays: verified ? fiche.country : null, bio: verified ? fiche.bio20s : null,
+    ...(verified ? {} : {note: "Pas de biographie vérifiée pour cet artiste : dis ce que montre le catalogue Deezer (style, titres, fans, artistes proches), sans rien affirmer sur sa vie ni son origine."}),
     fans: fiche.facts?.fans ?? null, genres: fiche.facts?.genres ?? [],
     titres_phares: (fiche.facts?.topTracks ?? []).map(t => t.title),
     artistes_proches: (fiche.facts?.related ?? []).map(a => a.name),
@@ -196,7 +201,7 @@ export function createBrain(options: BrainOptions) {
       // Le modèle demande des faits : on les lui donne, il rédige la réponse au tour suivant.
       const name = clean(args.artiste, 80);
       const currentId = input.context?.current?.artistId;
-      let fiche: Fiche | null = null;
+      let fiche: Fiche | Catalog | null = null;
       try {
         if (name && options.lookupArtist) fiche = await options.lookupArtist(name);
         else if (currentId != null && options.ficheById) fiche = await options.ficheById(String(currentId));

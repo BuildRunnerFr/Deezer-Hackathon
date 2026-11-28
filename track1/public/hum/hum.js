@@ -107,7 +107,10 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
   function stopPlaying() { playToken++; playing?.ctl.stop(); playing = null; hushAll(); ui.nowPlaying(null); }
 
   async function launch(c, res) {
-    stopPlaying();
+    // La fiche « son trouvé » du socle joue déjà ce titre (dz.agent.found) : on ne coupe pas la musique, sinon le
+    // titre repartirait de zéro et le fondu d'entrée serait perdu ; playCandidate reprend alors la lecture en cours.
+    const keep = dz?.isPlaying?.() && String(dz.current?.()?.id) === String(c.trackId);
+    if (keep) playToken++; else stopPlaying();
     const token = ++playToken;
     ui.nowPlaying(c, { loading: true });
     const ctl = await playCandidate(c, speaker, { dz });

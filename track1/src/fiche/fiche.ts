@@ -39,6 +39,22 @@ const USER_AGENT = 'hackathon-music-app/0.1 (local dev)';
 const HOSTS = new Set(['www.wikidata.org', 'fr.wikipedia.org', 'musicbrainz.org', 'api.deezer.com']);
 export const BIO_MAX = 350;
 
+/** Un artiste connu du catalogue mais sans identité vérifiée (ni Wikidata, ni MusicBrainz). */
+export type Catalog = {artistId: string; name: string; facts: Facts};
+
+const NUMBERS: Record<string, string> = {zero: '0', un: '1', deux: '2', trois: '3', quatre: '4', cinq: '5', six: '6', sept: '7', huit: '8', neuf: '9', dix: '10'};
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** « ma deux x » → « ma2x » : nombres en chiffres, mots collés. Sans nombre dicté, rend le texte tel quel. */
+export function spokenDigits(text: string): string {
+  const words = fold(text).split(' ');
+  return words.some(w => w in NUMBERS) ? words.map(w => NUMBERS[w] ?? w).join('') : text;
+}
+/** Deux noms désignent le même artiste : identiques une fois sans accents, sans casse et sans espaces. */
+export function sameName(a: string, b: string): boolean {
+  const x = fold(a).replace(/ /g, ''), y = fold(b).replace(/ /g, '');
+  return Boolean(x) && x === y;
+}
+
 /** Coupe un texte à la dernière phrase entière qui tient dans `max` caractères, sans les parenthèses (illisibles à voix haute). */
 export function spokenBio(extract: string, max = BIO_MAX): string {
   let text = extract.replace(/\s+/g, ' ').trim();
@@ -174,14 +190,33 @@ export function createFiches(options: FicheOptions = {}) {
     return found;
   }
 
-  /** L'identifiant Deezer de l'artiste qui porte ce nom (premier résultat de la recherche du catalogue), ou `null`. */
+  /**
+   * L'identifiant Deezer de l'artiste qui porte ce nom, ou `null`. On ne garde un résultat que si son nom ressemble
+   * vraiment à ce qui a été demandé : le premier résultat de la recherche peut être un tout autre artiste.
+   * Un nom dicté arrive souvent en toutes lettres (« ma deux x » pour MA2X) : on essaie aussi la forme avec chiffres.
+   */
   async function findArtist(name: string): Promise<string | null> {
     const query = name.replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!query) return null;
-    const found = await getJson('https://api.deezer.com/search/artist?limit=1&q=' + encodeURIComponent(query)).catch(() => null);
-    const id = found?.data?.[0]?.id;
-    return Number.isInteger(id) && id > 0 ? String(id) : null;
+    for (const variant of new Set([query, spokenDigits(query)])) {
+      const found = await getJson('https://api.deezer.com/search/artist?limit=5&q=' + encodeURIComponent(variant)).catch(() => null);
+      const hit = (Array.isArray(found?.data) ? found.data : []).find((a: any) => Number.isInteger(a?.id) && a.id > 0 && sameName(String(a?.name || ''), variant));
+      if (hit) return String(hit.id);
+    }
+    return null;
   }
 
-  return {fiche, findArtist};
+  /**
+   * Ce que le catalogue Deezer dit d'un artiste sans fiche vérifiée : son nom et ses faits (fans, genres, titres, proches).
+   * Pas de bio, pas de pays : on ne raconte pas qui il est, on dit seulement ce que le catalogue montre.
+   */
+  async function catalog(artistId: string): Promise<Catalog | null> {
+    if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
+    const artist = await getJson(`https://api.deezer.com/artist/${artistId}`).catch(() => null);
+    if (!artist || artist.error || typeof artist.name !== 'string' || !artist.name) return null;
+    const facts = await deezerFacts(artistId).catch(() => null);
+    return facts ? {artistId, name: artist.name, facts} : null;
+  }
+
+  return {fiche, findArtist, catalog};
 }
