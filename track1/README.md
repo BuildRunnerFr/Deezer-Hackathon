@@ -1,25 +1,26 @@
 # Unaite × Deezer — sample app TypeScript
 
-Une base locale pour connecter un compte Deezer, chercher des titres avec Pipe / GraphQL et écouter avec le SDK Web. Backend TypeScript / Node.js, interface HTML/CSS/JavaScript sans framework. Les deux sample apps proposent le même parcours ; choisissez Python **ou** TypeScript, car elles utilisent le même port.
+Ce dossier part du kit officiel `PaulCailly/unaite-deezer-sample-typescript` (version 1.1.1, licence MIT).
+
+Une base locale pour connecter un compte Deezer, chercher des titres avec Pipe / GraphQL et écouter avec le SDK Web. Backend TypeScript / Node.js, interface HTML/CSS/JavaScript sans framework.
 
 ## Démarrer
 
-Prérequis : **Node.js 22.18 ou plus récent**, npm, un client OAuth **Authorization Code `acNN`**, et son callback enregistré exactement sur **http://localhost:3000/callback**. Récupérez vos identifiants dans [Mes accès équipe](https://unaite.deezer.events/redeem) avec le code privé remis par le staff. Vous pouvez télécharger un `.env` prêt à placer à la racine du kit ; ne l’écrasez pas avec `.env.example`. Le compte du portail de documentation est distinct du compte Deezer.
+Prérequis : **Node.js 22.18 ou plus récent**, npm, un client OAuth **Authorization Code `acNN`**, et son callback enregistré exactement sur **http://localhost:3000/callback**. Récupérez vos identifiants dans [Mes accès équipe](https://unaite.deezer.events/redeem) avec le code privé remis par le staff. Vous pouvez télécharger un `.env` prêt à placer dans `track1/`. Le compte du portail de documentation est distinct du compte Deezer.
+
+`node tools/preparer.mjs`, lancé depuis la racine du dépôt, a déjà créé `track1/.env`. Remplissez-le, ou remplacez-le par le `.env` téléchargé depuis « Mes accès équipe ». Ne l’écrasez pas avec `.env.example`.
 
 ```sh
 npm ci
-cp .env.example .env
 ```
 
-Renseignez `DEEZER_CLIENT_ID` et `DEEZER_APP_ID` dans `.env`, puis :
+Renseignez `DEEZER_CLIENT_ID` et `DEEZER_APP_ID` dans `track1/.env`, puis :
 
 ```sh
 npm start
 ```
 
 Ouvrez **http://localhost:3000** (pas `127.0.0.1`). Cliquez sur **Se connecter à Deezer**, connectez votre compte, puis recherchez un artiste ou un titre. Aucun `client_secret` n’est nécessaire. Le serveur lit `.env` au démarrage : redémarrez après toute modification.
-
-Sous Windows PowerShell, utilisez `Copy-Item .env.example .env` à la place de `cp`.
 
 ## Activer la lecture SDK
 
