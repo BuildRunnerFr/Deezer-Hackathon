@@ -13,7 +13,7 @@ import { constellation } from './perso-g.js';
 const W = 1080, H = 1920;
 const SAFE_TOP = 250, SAFE_BOTTOM = H - 340;
 const BG = '#0f0d13';
-const SCENE = { x0: 100, x1: 980, y0: 1020, y1: 1210 }; // où tombent les pieds des pochettes debout (sous le titre)
+const SCENE = { x0: 60, x1: 1020, y0: 1020, y1: 1210 }; // où tombent les pieds des pochettes debout (sous le titre)
 const TILT = (58 * Math.PI) / 180; // inclinaison du plan (0 = vu de dessus)
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
@@ -45,7 +45,10 @@ function scene(R) {
   const spread = Math.max(60, xs[Math.floor(xs.length * 0.9)] - xs[Math.floor(xs.length * 0.1)]);
   const D = 900, f = 1100, k = (1.1 * W * D) / (f * spread);
   const cam = { cx, cz, k, D, f, sx: W / 2, sy: (SCENE.y0 + SCENE.y1) / 2 };
-  return (R._final = { s, top3, wmax, stars, edges, cam });
+  // mes deux genres les plus écoutés, avec leur part de mon écoute (lisible par quelqu'un qui ne connaît pas l'appli)
+  const gtot = (R.model.genres || []).reduce((a, g) => a + g.v, 0) || 1;
+  const genres = (R.model.genres || []).slice(0, 2).map((g) => ({ name: g.name, pct: Math.round((100 * g.v) / gtot) }));
+  return (R._final = { s, top3, wmax, stars, edges, cam, genres });
 }
 
 /** Point du plan (x, y de la carte) vers l'écran : profondeur zc (plus grand = plus loin). */
@@ -77,15 +80,6 @@ function drawGround(c, R, h, cam, F, tops) {
     if (k !== undefined) ctx.drawImage(A.img, (k % A.cols) * A.tile, Math.floor(k / A.cols) * A.tile, A.tile, A.tile, p.x - w / 2, top.y, w, hh);
     else { ctx.fillStyle = '#2a2633'; ctx.fillRect(p.x - w / 2, top.y, w, hh); }
   }
-  // la constellation, tracée au sol (dans le calque net)
-  const g0 = g[0]; g0.globalAlpha = 1; g0.lineCap = 'round';
-  for (const [a, b] of F.edges) {
-    const pa = at(a), pb = at(b);
-    for (const [lw, col] of [[10, hexA(h.colors.purple, 0.28)], [3, hexA(h.colors.purple300, 0.85)]]) {
-      g0.strokeStyle = col; g0.lineWidth = lw; g0.beginPath(); g0.moveTo(pa.x, pa.y); g0.lineTo(pb.x, pb.y); g0.stroke();
-    }
-  }
-  for (const i of F.stars) { const p = at(i); g0.fillStyle = h.colors.purple300; g0.beginPath(); g0.arc(p.x, p.y, 6, 0, 6.2832); g0.fill(); }
   // brouillard et bord bas : le sol s'efface dans ses calques (pas de fond repeint, donc pas de couture)
   for (const ctx of g) {
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'destination-out';
@@ -96,6 +90,22 @@ function drawGround(c, R, h, cam, F, tops) {
     ctx.globalCompositeOperation = 'source-over';
   }
   c.save(); c.filter = 'blur(3px)'; c.drawImage(layers[1], 0, 0); c.filter = 'none'; c.drawImage(layers[0], 0, 0); c.restore();
+  // la constellation, au sol, lumineuse : elle doit dessiner une figure (elle s'efface vers l'horizon et sous la scène)
+  c.save(); c.beginPath(); c.rect(0, 600, W, 700); c.clip(); c.lineCap = 'round'; c.lineJoin = 'round';
+  for (const [a, b] of F.edges) {
+    const pa = at(a), pb = at(b);
+    c.shadowColor = h.colors.purple; c.shadowBlur = 24;
+    for (const [lw, col] of [[22, hexA(h.colors.purple, 0.4)], [8, h.colors.purple300], [2.5, 'rgba(255,255,255,0.9)']]) {
+      c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.moveTo(pa.x, pa.y); c.lineTo(pb.x, pb.y); c.stroke();
+      c.shadowBlur = 0;
+    }
+  }
+  for (const i of F.stars) {
+    const p = at(i);
+    c.shadowColor = h.colors.purple300; c.shadowBlur = 22; c.fillStyle = h.colors.purple300; c.beginPath(); c.arc(p.x, p.y, 11, 0, 6.2832); c.fill();
+    c.shadowBlur = 0; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(p.x, p.y, 4.5, 0, 6.2832); c.fill();
+  }
+  c.restore();
 }
 
 /** Une pochette debout : halo violet et ombre au sol, puis le panneau, posé sur ses pieds. */
@@ -123,15 +133,31 @@ function standing(c, img, x, y, s, a, colors) {
  * Mes 3 pochettes debout : pieds à leur place sur le plan, taille selon l'écoute (le n°1 à 320 px), puis écartées en
  * largeur pour ne jamais se recouvrir. Ordre de dessin : la plus lointaine d'abord.
  */
-function standLayout(R, F, cam) {
+let meas = null;
+/** Le nom en une ou deux lignes, coupé aux espaces pour tenir dans la largeur de la pochette si possible. */
+function nameLines(text, s, font) {
+  meas ||= document.createElement('canvas').getContext('2d');
+  meas.font = font;
+  const wd = (t) => meas.measureText(t).width, words = text.split(' ');
+  if (wd(text) <= s || words.length < 2) return { lines: [text], w: wd(text) };
+  let best = null;
+  for (let k = 1; k < words.length; k++) {
+    const l = [words.slice(0, k).join(' '), words.slice(k).join(' ')], w = Math.max(wd(l[0]), wd(l[1]));
+    if (!best || w < best.w) best = { lines: l, w };
+  }
+  return best;
+}
+
+function standLayout(R, F, cam, font) {
   const N = R.data.nodes;
   const T = F.top3.map((i, k) => {
-    const p = project(cam, N[i].x, N[i].y), w = (R.model.w?.get(i) || 1) / F.wmax;
-    return { i, k, x: p.x, y: p.y, zc: p.zc, s: Math.round(180 + 140 * w), nw: N[i].n.length * 19 };
+    const p = project(cam, N[i].x, N[i].y), w = (R.model.w?.get(i) || 1) / F.wmax, s = Math.round(180 + 140 * w);
+    const nm = nameLines(N[i].n, s, font);
+    return { i, k, x: p.x, y: p.y, zc: p.zc, s, nw: nm.w, lines: nm.lines };
   });
-  // largeur occupée : la pochette, ou son nom s'il est plus large
+  // largeur occupée : la pochette, ou son nom s'il est plus large ; aucun nom ne touche une pochette voisine
   const span = (b) => Math.max(b.s, b.nw);
-  const byX = [...T].sort((a, b) => a.x - b.x), gap = 36;
+  const byX = [...T].sort((a, b) => a.x - b.x), gap = 44;
   let need = byX.reduce((a, b) => a + span(b), 0) + gap * (byX.length - 1);
   const room = SCENE.x1 - SCENE.x0;
   if (need > room) { const f = room / need; for (const b of byX) { b.s = Math.round(b.s * f); b.nw *= f; } need = room; }
@@ -145,18 +171,6 @@ function standLayout(R, F, cam) {
   return T.sort((a, b) => a.y - b.y);
 }
 
-/** Les noms sous les pochettes, déplacés vers le bas tant qu'ils se chevauchent. */
-function placeNames(c, items, font) {
-  c.font = font;
-  const boxes = items.map((it) => { const w = c.measureText(it.text).width; return { ...it, w, x0: it.x - w / 2, y: it.y }; });
-  boxes.sort((a, b) => a.y - b.y);
-  for (let k = 0; k < boxes.length; k++) for (let j = 0; j < k; j++) {
-    const A = boxes[j], B = boxes[k];
-    if (B.x0 < A.x0 + A.w + 16 && A.x0 < B.x0 + B.w + 16 && Math.abs(B.y - A.y) < 46) B.y = A.y + 46;
-  }
-  return boxes;
-}
-
 export function drawFinal(c, R, h, t = 10) {
   const F = scene(R), N = R.data.nodes, { colors, fonts } = h;
   const UI = `${fonts.ui}, system-ui, sans-serif`, TITLE = `${fonts.title}, "Arial Narrow", sans-serif`;
@@ -168,15 +182,17 @@ export function drawFinal(c, R, h, t = 10) {
   const glow = c.createRadialGradient(W / 2, 980, 50, W / 2, 980, 760);
   glow.addColorStop(0, hexA(colors.purple, 0.22)); glow.addColorStop(1, hexA(colors.purple, 0));
   c.fillStyle = glow; c.fillRect(0, 0, W, H);
-  drawGround(c, R, h, cam, F, standLayout(R, F, cam));
+  const nameFont = `700 36px ${UI}`;
+  const tops = standLayout(R, F, cam, nameFont);
+  drawGround(c, R, h, cam, F, tops);
   // mes 3 pochettes debout, la plus lointaine d'abord
-  const tops = standLayout(R, F, cam);
   for (const T of tops) standing(c, h.cover(T.i), T.x, T.y, T.s * enter(t, 0.2 + 0.12 * T.k, 0.5), enter(t, 0.2 + 0.12 * T.k), colors);
   // noms des 3, sous les pieds, sans chevauchement
-  const nameFont = `700 36px ${UI}`;
-  const names = placeNames(c, tops.map((T) => ({ text: N[T.i].n, x: T.x, y: T.y + 26 })), nameFont);
-  c.save(); c.font = nameFont; c.textAlign = 'left'; c.textBaseline = 'top'; c.lineJoin = 'round';
-  for (const b of names) { c.globalAlpha = enter(t, 0.7); c.lineWidth = 10; c.strokeStyle = hexA(BG, 0.9); c.strokeText(b.text, b.x0, b.y); c.fillStyle = '#FFFFFF'; c.fillText(b.text, b.x0, b.y); }
+  c.save(); c.font = nameFont; c.textAlign = 'center'; c.textBaseline = 'top'; c.lineJoin = 'round'; c.globalAlpha = enter(t, 0.7);
+  for (const T of tops) T.lines.forEach((l, j) => {
+    const y = T.y + 26 + j * 40;
+    c.lineWidth = 10; c.strokeStyle = hexA(BG, 0.9); c.strokeText(l, T.x, y); c.fillStyle = '#FFFFFF'; c.fillText(l, T.x, y);
+  });
   c.restore();
   // en-tête : barre de progression (4 chapitres, le dernier en cours) et logo, sous la zone recouverte
   const M = 72, by = SAFE_TOP + 10, segW = (W - 2 * M - 3 * 10) / 4;
@@ -197,7 +213,7 @@ export function drawFinal(c, R, h, t = 10) {
   c.fillStyle = '#FFFFFF'; c.fillText(F.s.title, M, 430 + size * 0.98 + 20 * (1 - ta));
   c.restore();
   // trois chiffres, qui comptent jusqu'à leur valeur
-  const stats = [[F.s.n, '', 'artistes'], [F.s.q, '', 'quartiers'], [F.s.share, ' %', 'de la galaxie']];
+  const stats = [[F.s.n, '', 'artistes'], ...F.genres.map((g) => [g.pct, ' %', g.name])];
   const colW = (W - 2 * M) / 3, sy = 1405;
   stats.forEach(([v, suf, label], k) => {
     const a = enter(t, 0.9 + 0.06 * k), shown = Math.round(v * ease(clamp01((t - 0.9) / 0.9)));
