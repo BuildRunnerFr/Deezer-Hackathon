@@ -20,7 +20,7 @@ const BEATS = [
   { k: 'trip', t0: 23000, t1: 26000, acc: LIGHT, base: 0.55 },
   { k: 'final', t0: 26000, t1: 30000, acc: '#FCFF60', base: 0.3 },
 ];
-const BLEND = 650;
+const BLEND = 650, PRE = 850, POST = 250; // la caméra part 850 ms avant la coupe et arrive 250 ms après : le sujet est cadré quand son titre entre
 // bande réservée à la scène : au-dessus le titre, au-dessous le chiffre ; aucune pochette ni nom n'en sort
 const BAND = { top: 560, bottom: 1310, left: 60, right: W - 60 };
 const NUM_Y = 1490, LEG_Y = 1570; // ligne de base du chiffre et de sa légende (la légende touche la zone sûre du bas)
@@ -136,11 +136,11 @@ function camAt(t, A) {
   const bi = beatIndex(t), B = BEATS[bi], u = (t - B.t0) / (B.t1 - B.t0);
   let p = shot(B.k, u, A), base = B.base;
   const next = BEATS[bi + 1], prev = BEATS[bi - 1];
-  if (next && t > next.t0 - BLEND) {
-    const m = easeInOut(clamp01((t - (next.t0 - BLEND)) / (2 * BLEND)));
+  if (next && t > next.t0 - PRE) {
+    const m = easeInOut(clamp01((t - (next.t0 - PRE)) / (PRE + POST)));
     p = mixShot(p, shot(next.k, (t - next.t0) / (next.t1 - next.t0), A), m); base = lerp(base, next.base, m);
-  } else if (prev && t < B.t0 + BLEND) {
-    const m = easeInOut(clamp01((t - (B.t0 - BLEND)) / (2 * BLEND)));
+  } else if (prev && t < B.t0 + POST) {
+    const m = easeInOut(clamp01((t - (B.t0 - PRE)) / (PRE + POST)));
     p = mixShot(shot(prev.k, (t - prev.t0) / (prev.t1 - prev.t0), A), p, m); base = lerp(prev.base, base, m);
   }
   return { p, base };
@@ -182,7 +182,7 @@ function fitShots(A) {
 
 /** Position d'une pochette du top 5 : elle se lève à sa place sur la carte, puis glisse vers son rang du podium. */
 function podium(p, t, B) {
-  const g = easeInOut(clamp01((t - (B.t0 + 150 + (4 - p.k) * 120 + 300)) / 700));
+  const g = 1; // directement sur la rangée, là où la caméra arrive
   return { x: lerp(p.x, p.px, g), z: lerp(p.z, p.pz, g) };
 }
 
@@ -203,7 +203,9 @@ const TITLES = {
   gem: [['Mon artiste', 500, 118], ['le plus rare', 612, 118]],
   trip: [['Ma constellation', 500, 136], ['se dessine', 630, 136]],
 };
-const T_IN = -220; // un titre commence à entrer 220 ms avant la coupe, pendant la sortie du précédent
+const T_IN = -220;
+// les sujets se lèvent 250 ms avant la coupe, pendant le déplacement de la caméra : ils sont là en même temps que le titre
+const S_IN = -250; // un titre commence à entrer 220 ms avant la coupe, pendant la sortie du précédent
 function drawTitle(c, B, at) {
   (TITLES[B.k] || []).forEach(([s, y, fs, col], line) => text(c, s, MX, y, TITLE(fs), col === 'acc' ? B.acc : '#FFFFFF', at(line)));
 }
@@ -278,13 +280,13 @@ export async function createRecap(M, data) {
     const cards = [], spots = [];
     const b = (k) => BEATS.find((x) => x.k === k);
     const sz = (r, lo, hi) => lerp(lo, hi, r);
-    { const B = b('n1'), s = standing(t, B.t0 + 150, B.t1 - 380); cards.push({ id: A.n1.id, x: A.n1.x, z: A.n1.z, size: N1_SIZE, ...s, halo: 0.7 * s.alpha, haloCol: B.acc }); spots.push({ x: A.n1.x, z: A.n1.z, r: 90, a: 0.9 * s.alpha, col: B.acc }); }
+    { const B = b('n1'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.n1.id, x: A.n1.x, z: A.n1.z, size: N1_SIZE, ...s, halo: 0.7 * s.alpha, haloCol: B.acc }); spots.push({ x: A.n1.x, z: A.n1.z, r: 90, a: 0.9 * s.alpha, col: B.acc }); }
     { const B = b('genres');
       const gOut = (gi) => (gi < A.cats.length - 1 ? B.t0 + G_T0 + (gi + 1) * G_SEG + 150 : B.t1 - 380);
-      A.gcards.forEach((g) => { const s = standing(t, B.t0 + G_T0 + g.gi * G_SEG - (g.gi ? 150 : 0), gOut(g.gi)); cards.push({ id: g.id, x: g.x, z: g.z, size: sz(g.r, 70, 160), ...s, halo: 0.55 * s.alpha, haloCol: B.acc }); });
-      A.cats.forEach((g, gi) => { const s = standing(t, B.t0 + G_T0 + gi * G_SEG - (gi ? 150 : 0), gOut(gi)); spots.push({ x: g.sx, z: g.sz, r: 130, a: 0.85 * Math.min(1, s.rise), col: B.acc }); }); }
-    { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + 150 + (4 - p.k) * 120, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
-    { const B = b('gem'), s = standing(t, B.t0 + 300, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 0.65 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: 0.7 * s.alpha, col: B.acc }); }
+      A.gcards.forEach((g) => { const s = standing(t, B.t0 + (g.gi ? G_T0 + g.gi * G_SEG - 150 : S_IN), gOut(g.gi)); cards.push({ id: g.id, x: g.x, z: g.z, size: sz(g.r, 70, 160), ...s, halo: 0.55 * s.alpha, haloCol: B.acc }); });
+      A.cats.forEach((g, gi) => { const s = standing(t, B.t0 + (gi ? G_T0 + gi * G_SEG - 150 : S_IN), gOut(gi)); spots.push({ x: g.sx, z: g.sz, r: 130, a: 0.85 * Math.min(1, s.rise), col: B.acc }); }); }
+    { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
+    { const B = b('gem'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 0.65 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: 0.7 * s.alpha, col: B.acc }); }
     return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4) };
   }
 
@@ -334,7 +336,7 @@ export async function createRecap(M, data) {
       case 'top5': {
         drawTitle(c, B, (line) => L(T_IN, line));
         for (const p of [...A.top5].reverse()) {
-          const s = standing(t, B.t0 + 150 + (4 - p.k) * 120, B.t1 - 380); if (s.alpha < 0.2) continue;
+          const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380); if (s.alpha < 0.2) continue;
           const size = TOP5[p.k], rise = Math.min(1, s.rise);
           const q = podium(p, t, B), topP = cam.project(q.x, size * rise + size * 0.05, q.z), bot = cam.project(q.x, size * 0.05, q.z);
           const r = Math.max(20, Math.min(36, (bot[1] - topP[1]) * 0.13));
@@ -378,7 +380,7 @@ export async function createRecap(M, data) {
         // le tracé : de mon n°1 à ma pépite, à travers tous mes artistes
         // la figure de ma carte finale (mêmes 7 étoiles, mêmes traits), tracée trait par trait
         const pj = (i) => cam.project(N[i].x, 0, N[i].y);
-        const prog = easeInOut(clamp01((lt - 50) / 2200)) * A.edges.length;
+        const prog = easeInOut(clamp01((lt + 250) / 2300)) * A.edges.length;
         c.save(); c.beginPath(); c.rect(0, 700, W, H - 700); c.clip(); c.lineJoin = 'round'; c.lineCap = 'round';
         const reached = new Set([A.stars[0]]);
         for (const [lw, col, blur] of [[14, 'rgba(162,56,255,0.35)', 24], [5, LIGHT, 10], [2, '#FFFFFF', 0]]) {
@@ -391,7 +393,9 @@ export async function createRecap(M, data) {
           c.stroke();
         }
         c.shadowBlur = 18; c.shadowColor = LIGHT; c.fillStyle = '#FFFFFF';
-        for (const i of reached) { const p = pj(i); c.beginPath(); c.arc(p[0], p[1], 9, 0, Math.PI * 2); c.fill(); }
+        const sa = L(T_IN)?.alpha ?? 0;
+        for (const i of A.stars) { const p = pj(i); c.globalAlpha = reached.has(i) ? 1 : 0.75 * sa; c.beginPath(); c.arc(p[0], p[1], 9, 0, Math.PI * 2); c.fill(); }
+        c.globalAlpha = 1;
         c.restore();
         { const p = pj(A.stars[0]); labelUnder(c, boxes, N[A.stars[0]].n, p[0], p[1] + 52, UI(36), '#FFFFFF', L(300)); }
         drawTitle(c, B, (line) => L(T_IN, line));
