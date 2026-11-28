@@ -180,7 +180,13 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
         if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
         const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
-        try { return send(200, await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined})); }
+        try {
+          const understood = await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined});
+          // Journal local (console du serveur seulement) : ce qui a été entendu et ce qui en a été compris, pour diagnostiquer un « je ne trouve pas ».
+          const i = understood.intent as Record<string, unknown>;
+          log(`entendu « ${text.slice(0, 120)} » → ${i.intent}${i.intent === 'plan' ? ` (${i.from} → ${i.to}${i.mood ? ', humeur' : ''})` : i.intent === 'question' ? ` (${i.artist}, ${i.artistId ? 'trouvé' : 'introuvable'})` : ''}`);
+          return send(200, understood);
+        }
         catch (error) { log('cerveau : aucun modèle ne répond', error); throw new HttpError(503, 'brain_unavailable'); } // l'appelant garde son analyse locale
       }
       if (path === '/api/voice/listen') {
@@ -226,6 +232,13 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   // Table lieu → styles, produite hors git (données Deezer) ; absente, le modèle s'appuie sur ses connaissances.
   let places: unknown[] = [];
   try { const table = JSON.parse(await readFile(join(data, 'styles', 'styles-par-pays.json'), 'utf8')); if (Array.isArray(table?.places)) places = table.places; } catch { /* pas de table sur ce poste */ }
+  // Les zones que la carte de ce poste connaît (genres et quartiers) : la table des humeurs ne propose que celles-là.
+  let zones: string[] = [];
+  try {
+    const map = JSON.parse(await readFile(join(data, 'map', 'map.json'), 'utf8'));
+    const names = [...(Array.isArray(map?.genres) ? map.genres : []), ...(Array.isArray(map?.districts) ? map.districts.map((d: any) => d?.name) : [])];
+    zones = [...new Set(names.filter((n: unknown): n is string => typeof n === 'string' && n.length > 0 && n.length <= 60))].slice(0, 300);
+  } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
     customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
@@ -233,7 +246,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
     brain: gemini ? createBrain({
-      apiKey: gemini, models, log, places: places as never,
+      apiKey: gemini, models, log, places: places as never, zones,
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
       ficheById: async id => (await fiches.fiche(id)) || fiches.catalog(id),
       lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? (await fiches.fiche(id)) || fiches.catalog(id) : null; },
