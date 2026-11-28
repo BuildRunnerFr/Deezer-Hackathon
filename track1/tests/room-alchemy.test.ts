@@ -66,6 +66,28 @@ test('creuset : une deuxième fiche Deezer du même nom qu’un ingrédient rest
   }
 });
 
+test('creuset : les voisins d’un retiré n’entrent pas au vivier, son sosie sort, chacun garde un titre à lui', async () => {
+  def(401, 40, [0.6, 0, 0.6, 0], 'Jul'); def(411, 41, [0.6, 0.1, 0.6, 0]); def(421, 42, [0.55, 0, 0.65, 0]);
+  def(341, 34, [0.35, 0, 0.9, 0]); // le sosie de 301
+  RELATED[40] = [41, 42]; TOPS[41] = [411]; TOPS[42] = [421];
+  RELATED[3] = [...RELATED[3], 34]; TOPS[34] = [341];
+  try {
+    const alchemy = createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space()});
+    const jul = await alchemy.run(input({size: 12, minus: [{track: T[401], memberId: 'moi'}]}));
+    assert.ok(!ids(jul).includes(411) && !ids(jul).includes(421), 'le voisinage de Jul reste dehors');
+    assert.ok(ids(await alchemy.run(input({size: 12}))).includes(341));
+    const twin = await alchemy.run(input({size: 10, minus: [{track: T[301], memberId: 'caio'}]}));
+    assert.ok(!ids(twin).includes(341), `le sosie du retiré sort (${twin.source}, ${ids(twin)})`);
+    // Trois places, trois potes, sans bonus d'équité : chacun est en tête d'un des trois titres.
+    const hard = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space(), fairWeight: 0}).run(input({size: 3, minus: [{track: T[401], memberId: 'moi'}]}));
+    assert.equal(hard.source, 'clap');
+    const leaders = hard.items.map((i) => (i.tag.kind === 'shares' ? [...i.tag.shares].sort((a, b) => b.pct - a.pct)[0].memberId : ''));
+    assert.deepEqual([...leaders].sort(), ['bia', 'caio', 'moi']);
+  } finally {
+    delete RELATED[40]; RELATED[3] = RELATED[3].filter((a) => a !== 34);
+  }
+});
+
 test('creuset : chaque pote a au moins un titre qui lui parle (équité), et les parts font 100', async () => {
   const r = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space()}).run(input());
   for (const it of r.items) {

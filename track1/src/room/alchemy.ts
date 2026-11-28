@@ -41,6 +41,12 @@ export const ALCHEMY = {
   wordWeight: 0.5,
   /** Équité : bonus = poids × score z du titre pour le pote le moins servi. À 0,4, Bia a son titre dès qu'elle arrive. */
   fairWeight: 0.4,
+  /**
+   * Un titre dont le cosinus centré avec un retiré dépasse ce seuil sort du vivier (un sosie). Essai du 28 nov., Jul
+   * retiré : ses propres voisins (Lacrim, Mister You…) sont entre 0,0 et 0,77, le funk de Moi entre 0,4 et 0,74. Un
+   * seuil plus bas viderait la part de Moi ; 0,75 n'écarte que les quasi-doublons, la pénalité fait reculer le reste.
+   */
+  minusMax: 0.75,
   budgetMs: 25_000, // au-delà, on rend l'ordre du vivier plutôt que de bloquer
   levelTwo: 1.5, // score z du mot au-dessus duquel le titre est « cuivres ++ »
   levelOne: 0.3,
@@ -139,13 +145,16 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
       deps.neighbors ? deps.neighbors.neighbors(ingredients.map((t) => t.id), 30).catch(() => []) : Promise.resolve([]),
     ]);
     for (const t of mixTracks) add(t, {kind: 'mix'});
-    // Les similaires des ingrédients à tour de rôle (l'ordre du vivier sert sans écoute) ; ceux des retirés servent
-    // seulement à l'écoute : ce sont des candidats comme les autres, que le score éloigne.
+    // Les similaires des ingrédients à tour de rôle (l'ordre du vivier sert sans écoute). Ceux des retirés n'entrent
+    // pas : essai du 28 nov., MC Menor JP + Stan Getz − Jul sortait Lacrim, Djadja & Dinaz, Mister You et Heuss
+    // L'enfoiré, le voisinage de Jul, c'est-à-dire ce que la salle venait de retirer.
+    // Ils servent seulement au centre de l'écoute (balancedCenter), pour que « loin de Jul » se distingue de « loin du
+    // jazz ».
     const nearIngredients = near.slice(0, ingredients.length);
     for (let i = 0; i < Math.max(0, ...nearIngredients.map((l) => l.length)); i++) nearIngredients.forEach((list, k) => add(list[i] ?? null, {kind: 'near', seed: ingredients[k]}));
-    near.slice(ingredients.length).forEach((list, k) => list.forEach((t) => add(t, {kind: 'near', seed: minus[k]})));
+    const minusNear = near.slice(ingredients.length).map((list) => list.filter((t) => !excludedIds.has(t.id)));
     for (const n of dataset) add(await catalog.track(n.trackId).catch(() => null), {kind: 'dataset'});
-    return {pool, origin, ingredients, minus, fromMix: mixIds.length > 0};
+    return {pool, origin, ingredients, minus, minusNear, fromMix: mixIds.length > 0};
   }
 
   async function run(input: AlchemyInput): Promise<AlchemyResponse> {
@@ -158,28 +167,35 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
       return {items: [], recipe, summary: 'Glissez un son dans le creuset : le mélange se composera pour plaire à tout le monde.', source: 'deezer-order', tuning};
     }
     for (const s of [...input.seeds, ...input.minus]) warm(s.track); // le prochain geste profitera de ce vivier
-    const {pool, origin, ingredients, minus, fromMix} = await buildPool(input);
+    const {pool, origin, ingredients, minus, minusNear, fromMix} = await buildPool(input);
     const groups = groupsOf(input);
 
     // L'écoute : les vecteurs du vivier, dans le temps qui reste.
     let listening: Listening | null = null;
     if (space) {
       const left = budgetMs - (now() - start);
-      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
+      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat()], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
       const wordVectors = new Map<string, number[]>();
       for (const d of wordIds) {
         const v = await space.word(d).catch(() => null);
         if (v) wordVectors.set(d.id, v);
       }
-      listening = buildListening(vectors, wordVectors, balancedCenter(vectors, pool, origin));
+      listening = buildListening(vectors, wordVectors, balancedCenter(vectors, pool, origin, minusNear));
     }
     const l = listening;
-    const vectored = l ? pool.filter((t) => l.vector(t.id)) : [];
+    const removedVectors = l ? minus.map((t) => l.vector(t.id)).filter((v) => v !== undefined) : [];
+    // Un sosie d'un retiré (cosinus centré au-dessus du seuil) sort du vivier, quel que soit le reste de son score.
+    const twins = new Set(l ? pool.filter((t) => {
+      const v = l.vector(t.id);
+      return v && removedVectors.some((r) => dot(v, r) > ALCHEMY.minusMax);
+    }).map((t) => t.id) : []);
+    const kept = pool.filter((t) => !twins.has(t.id)); // sans écoute complète, l'ordre du vivier les écarte aussi
+    const vectored = l ? kept.filter((t) => l.vector(t.id)) : [];
     const applied = Boolean(l && ingredients.every((t) => l.vector(t.id)) && minus.every((t) => l.vector(t.id))
       && wordIds.every((d) => l.words.includes(d.id)) && vectored.length >= size);
     tuning.applied = applied;
 
-    const items = applied ? byEar(vectored, l!, input, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight) : byOrder(pool, origin, groups, size);
+    const items = applied ? byEar(vectored, l!, input, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight) : byOrder(kept, origin, groups, size);
     // Le geste suivant est souvent « retirer un de ces titres » : on préchauffe leurs voisinages en arrière-plan.
     for (const it of items) warm(it.track);
     return {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, l), source: applied ? 'clap' : 'deezer-order', tuning};
@@ -203,8 +219,17 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
  * 15 titres de sa radio ; centré sur la moyenne brute, le jazz tombait au centre et « The Girl from Ipanema »
  * ressemblait plus au funk brésilien qu'au jazz (cosinus 0,37 contre 0). Chaque voisinage pèse donc autant.
  */
-function balancedCenter(vectors: Map<number, number[]>, pool: Track[], origin: Map<number, Origin>): number[] | undefined {
+function balancedCenter(vectors: Map<number, number[]>, pool: Track[], origin: Map<number, Origin>, minusNear: Track[][] = []): number[] | undefined {
   const sums = new Map<string, {sum: number[]; n: number}>();
+  minusNear.forEach((list, k) => list.forEach((t) => {
+    const v = vectors.get(t.id);
+    if (!v) return;
+    const g = sums.get(`minus:${k}`) ?? {sum: new Array(v.length).fill(0), n: 0};
+    if (g.sum.length !== v.length) return;
+    v.forEach((x, i) => (g.sum[i] += x));
+    g.n++;
+    sums.set(`minus:${k}`, g);
+  }));
   for (const t of pool) {
     const v = vectors.get(t.id);
     const o = origin.get(t.id);
@@ -290,7 +315,7 @@ function byEar(candidates: Track[], l: Listening, input: AlchemyInput, groups: G
     let base = z.reduce((a, b) => a + b, 0) / Math.max(1, z.length);
     if (zMinus) base -= REMOVED_WEIGHT * zMinus[k];
     for (const w of words) base += wordWeight * (l.wordZ(w, t.id) ?? 0);
-    return {t, base, z, shares: sharesOf(cos[k])};
+    return {t, base, z, cos: cos[k], shares: sharesOf(cos[k])};
   });
   const chosen: typeof scored = [];
   const artists = new Set<string>();
@@ -299,18 +324,32 @@ function byEar(candidates: Track[], l: Listening, input: AlchemyInput, groups: G
     // un bonus pour les titres proches de ses sons.
     const avg = groups.map((_, i) => chosen.reduce((a, c) => a + c.z[i], 0) / Math.max(1, chosen.length));
     const needy = chosen.length && groups.length > 1 ? avg.indexOf(Math.min(...avg)) : -1;
+    // Chacun a au moins un titre dont il est en tête : quand il reste autant de places que de potes sans titre à eux,
+    // la place suivante va à l'un d'eux. Essai du 28 nov. : MC Menor JP + Stan Getz − Jul, Jul sonne comme le funk de
+    // Moi pour CLAP, et le retrait poussait les six places vers le jazz de Bia.
+    const unserved = groups.map((_, i) => i).filter((i) => !chosen.some((c) => leader(c.cos) === i));
+    const reserve = groups.length > 1 && unserved.length > 0 && size - chosen.length <= unserved.length;
     let best: (typeof scored)[number] | null = null;
     let bestScore = -Infinity;
-    for (const c of scored) {
-      if (artists.has(normalize(c.t.artist.name))) continue;
-      const s = c.base + (needy >= 0 ? fairWeight * c.z[needy] : 0);
-      if (s > bestScore) [best, bestScore] = [c, s];
+    for (const strict of reserve ? [true, false] : [false]) {
+      for (const c of scored) {
+        if (artists.has(normalize(c.t.artist.name))) continue;
+        if (strict && !unserved.includes(leader(c.cos))) continue;
+        const s = c.base + (needy >= 0 ? fairWeight * c.z[needy] : 0);
+        if (s > bestScore) [best, bestScore] = [c, s];
+      }
+      if (best) break; // personne pour le pote sans titre : la place revient au meilleur score
     }
     if (!best) break;
     chosen.push(best);
     artists.add(normalize(best.t.artist.name));
   }
   return chosen.map((c) => ({track: c.t, ...tagOf(c.t.id, c.shares, l, input, groups)}));
+}
+
+/** Le pote en tête d'un titre : celui dont les sons en sont le plus proches (la plus grande part). */
+function leader(cos: number[]): number {
+  return cos.indexOf(Math.max(...cos));
 }
 
 function zScores(xs: number[]): number[] {
