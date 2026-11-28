@@ -553,7 +553,9 @@ export function createRenderer(o) {
       c.globalAlpha = alpha;
       c.drawImage(s.cv, x - s.pad * sc, y - s.pad * sc, s.side * sc, s.side * sc);
       if (p.idx === hl) { c.strokeStyle = '#FFFFFF'; c.lineWidth = 2.5; c.beginPath(); c.roundRect(x - 3, y - 3, size + 6, size + 6, Math.max(3, size * 0.12) + 3); c.stroke(); }
-      if (size > 54 && (scene.labelScale ?? 1) > 0) {
+      // l'étoile du son a déjà sa pastille (nom et titre, drawSongStar) : pas de second nom sous sa pochette
+      const starred = scene.star && scene.star.idx === p.idx && scene.star.a > 0;
+      if (size > 54 && !starred && (scene.labelScale ?? 1) > 0) {
         c.globalAlpha = alpha * clamp01((size - 54) / 16);
         const f = `700 ${Math.round(Math.min(17, 11 + size * 0.05))}px ${UI}`;
         if (f !== lastFont) { c.font = f; lastFont = f; c.fillStyle = '#FFFFFF'; c.textAlign = 'center'; c.textBaseline = 'top'; }

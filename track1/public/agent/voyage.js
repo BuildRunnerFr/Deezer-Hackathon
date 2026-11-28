@@ -82,6 +82,17 @@ export function cancel() {
   active = null;
 }
 
+// Écarts entre l'entrée de deux titres, proportionnels à la distance entre leurs étoiles (total = totalMs).
+export function arrivalGaps(tracks, totalMs, minGap = 120) {
+  const pos = tracks.map((t) => [Number(t.x) || 0, Number(t.y) || 0]);
+  const steps = pos.slice(1).map((p, k) => Math.hypot(p[0] - pos[k][0], p[1] - pos[k][1]));
+  const length = steps.reduce((a, b) => a + b, 0);
+  if (!length) return steps.map(() => totalMs / Math.max(steps.length, 1));
+  const gaps = steps.map((d) => Math.max(minGap, (d / length) * totalMs));
+  const scale = totalMs / gaps.reduce((a, b) => a + b, 0); // les écarts minimaux sont repris sur les autres
+  return gaps.map((g) => Math.max(minGap * Math.min(1, scale), g * scale));
+}
+
 export function animate(plan, env = {}) {
   cancel();
   const d = doc(env);
@@ -151,6 +162,21 @@ export function animate(plan, env = {}) {
     if (byUser) call(env.select, { artistId: t.artistId, trackId: t.id });
   };
 
+  // La file défile en continu vers le dernier titre (une image sur deux pas), au lieu d'un saut par titre.
+  const host = list?.closest?.('#playlist') ?? list?.parentElement;
+  let scrolling = 0;
+  const follow = () => {
+    if (!host || !w?.requestAnimationFrame || scrolling) return;
+    const step = () => {
+      const target = host.scrollHeight - host.clientHeight;
+      const gap = target - host.scrollTop;
+      if (cancelled || Math.abs(gap) < 1) { scrolling = 0; return; }
+      host.scrollTop += gap * 0.12;
+      scrolling = w.requestAnimationFrame(step);
+    };
+    scrolling = w.requestAnimationFrame(step);
+  };
+
   const addRow = (t, i) => {
     if (!list) return;
     const li = el(d, 'li', 'voyage-track');
@@ -188,7 +214,7 @@ export function animate(plan, env = {}) {
     list.append(li);
     rows.set(String(t.id), li);
     requestFrame(w, () => li.classList.add('is-in'));
-    li.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    follow();
   };
 
   // Dès le début : si le son en cours finit pendant l'animation, la file prend le relais
@@ -224,6 +250,9 @@ export function animate(plan, env = {}) {
 
   // La carte (lot #6) anime chaque showRoute depuis zéro : on lui passe chaque préfixe sans animation,
   // le dévoilement vient de la cadence des titres. À la fin, un cadrage sur tout le trajet.
+  // Avec une caméra, la carte avance le trait à vitesse constante le long du trajet : chaque titre entre dans
+  // la file quand le trait atteint son étoile (part de la longueur parcourue), avec 120 ms au moins entre deux.
+  const delays = camera ? arrivalGaps(tracks, stepMs * tracks.length) : tracks.map(() => stepMs);
   let i = 0;
   const tick = () => {
     const t = tracks[i];
@@ -234,7 +263,7 @@ export function animate(plan, env = {}) {
       call(map?.flyTo?.bind(map), t.artistId);
     }
     i++;
-    if (i < tracks.length) later(tick, stepMs);
+    if (i < tracks.length) later(tick, delays[i - 1]);
     else end();
   };
   if (tracks.length && camera) {
