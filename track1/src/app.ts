@@ -90,6 +90,34 @@ export const requestUpstream: Transport = async (url, body, token) => {
   return {status: response.status, data};
 };
 
+const MEDIA_MAX = 32 * 1024 * 1024;
+/**
+ * Relais audio en flux : mêmes contrôles que fetchMedia (hôte officiel, pas de redirection, type audio, 32 Mio au plus),
+ * mais chaque morceau reçu du CDN part aussitôt vers le navigateur. Aucun cookie ni jeton n'est transmis au CDN.
+ */
+async function streamMedia(url: string, range: string, res: ServerResponse, valid: () => boolean): Promise<void> {
+  if (!validMedia(url, range)) throw new HttpError(400, 'invalid_media');
+  const upstream = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30_000), headers: range ? {Range: range} : {}});
+  const type = upstream.headers.get('content-type')?.split(';')[0] || '';
+  if (![200, 206].includes(upstream.status) || !upstream.body || !['audio/mpeg', 'audio/mp3', 'application/octet-stream'].includes(type)) throw new Error('media_failed');
+  const length = Number(upstream.headers.get('content-length'));
+  if (length > MEDIA_MAX) throw new Error('media_too_large');
+  if (!valid()) throw new HttpError(401, 'login_required');
+  res.statusCode = upstream.status;
+  res.setHeader('content-type', type);
+  const contentRange = upstream.headers.get('content-range');
+  if (contentRange && /^bytes \d+-\d+\/\d+$/.test(contentRange)) res.setHeader('content-range', contentRange);
+  if (Number.isInteger(length) && length > 0) res.setHeader('content-length', String(length));
+  let size = 0;
+  try {
+    for await (const chunk of upstream.body) {
+      size += chunk.length;
+      if (size > MEDIA_MAX || !valid()) break; // trop gros, ou session fermée en cours de route : on coupe
+      if (!res.write(chunk)) await new Promise<void>(resolve => res.once('drain', resolve));
+    }
+  } finally { res.end(); }
+}
+
 export function createApp(options: Options) {
   const sessions = new Map<string, Session>();
   const now = options.now || Date.now;
@@ -221,7 +249,10 @@ export function createApp(options: Options) {
       const token = await access(session, path === '/api/refresh');
       if (path === '/api/media') {
         if (!validMedia(body.url, body.range ?? '')) throw new HttpError(400, 'invalid_media');
-        const media = await (options.mediaTransport || fetchMedia)(body.url, body.range || '');
+        // Sans transport injecté (tests), le son est transmis au fil de l'eau : la lecture démarre dès les premiers octets,
+        // au lieu d'attendre que le serveur ait téléchargé tout le morceau.
+        if (!options.mediaTransport) return await streamMedia(body.url, body.range || '', res, () => session!.valid);
+        const media = await options.mediaTransport(body.url, body.range || '');
         if (!session.valid) throw new HttpError(401, 'login_required');
         res.statusCode = media.status;
         for (const [key,value] of Object.entries(media.headers)) res.setHeader(key,value);

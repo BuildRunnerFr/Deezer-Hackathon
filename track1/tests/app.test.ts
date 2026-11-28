@@ -60,3 +60,31 @@ test('login started from the replica returns there after the callback; any other
   assert.equal(b2.headers.get('location'),'/');await g.session();
  }
 });
+
+test('audio relay streams from the CDN: first bytes reach the browser before the track has finished downloading',async t=>{
+ const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original;});
+ let releaseRest=()=>{};const rest=new Promise<void>(r=>{releaseRest=r;});
+ globalThis.fetch=(async(input:any,init:any)=>{
+  assert.equal(String(input),'https://cdnt-stream.dzcdn.net/media/1/1/a/audio.mp3?hdnea=test');assert.equal(init.redirect,'error');assert.deepEqual(init.headers,{Range:'bytes=0-5'});
+  const body=new ReadableStream<Uint8Array>({async start(c){c.enqueue(new Uint8Array([1,2,3]));await rest;c.enqueue(new Uint8Array([4,5,6]));c.close();}});
+  return new Response(body,{status:206,headers:{'Content-Type':'audio/mpeg','Content-Range':'bytes 0-5/100','Content-Length':'6','Set-Cookie':'do-not-forward'}});
+ }) as typeof fetch;
+ const server=createServer(createApp({clientId:'test-client',appId:'test-app',transport:async(_u:string,b:any)=>({status:200,data:b.grant_type?{access_token:'a',refresh_token:'r',expires_in:60}:{}})}));
+ await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise<void>(r=>{server.closeAllConnections();server.close(()=>r());}));
+ const base=`http://127.0.0.1:${(server.address() as any).port}`;let cookie='';
+ const call=(path:string,method='GET',body?:any,csrf='')=>new Promise<{status:number;headers:any;first:Promise<Buffer>;all:Promise<Buffer>}>((resolve,reject)=>{
+  const q=httpRequest(base+path,{method,headers:{Host:'localhost:3000',Origin:origin,Cookie:cookie,'X-CSRF-Token':csrf,'Content-Type':'application/json'}},res=>{
+   const set=res.headers['set-cookie'];if(set)cookie=set[0].split(';')[0];
+   const chunks:Buffer[]=[];let gotFirst=(_b:Buffer)=>{};const first=new Promise<Buffer>(r=>{gotFirst=r;});
+   const all=new Promise<Buffer>(r=>{res.on('data',c=>{chunks.push(c);gotFirst(c);});res.on('end',()=>r(Buffer.concat(chunks)));});
+   resolve({status:res.statusCode||0,headers:res.headers,first,all});});
+  q.on('error',reject);q.end(body===undefined?undefined:JSON.stringify(body));});
+ const s1=JSON.parse((await (await call('/api/session')).all).toString());
+ const login=await call('/login','POST',{},s1.csrf);await login.all;
+ const cb=await call('/callback?state='+new URL(login.headers.location).searchParams.get('state')+'&code=c');await cb.all;
+ const s2=JSON.parse((await (await call('/api/session')).all).toString());assert.equal(s2.authenticated,true);
+ const media=await call('/api/media','POST',{url:'https://cdnt-stream.dzcdn.net/media/1/1/a/audio.mp3?hdnea=test',range:'bytes=0-5'},s2.csrf);
+ assert.equal(media.status,206);assert.equal(media.headers['content-range'],'bytes 0-5/100');assert.equal(media.headers['content-type'],'audio/mpeg');assert.equal(media.headers['set-cookie'],undefined);
+ assert.deepEqual([...await media.first],[1,2,3]); // reçu alors que le CDN n'a pas fini
+ releaseRest();assert.deepEqual([...await media.all],[1,2,3,4,5,6]);
+});
