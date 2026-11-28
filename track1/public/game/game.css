@@ -1,29 +1,32 @@
-/* « Dans quel cadre ? », un mode du Blind test de Deezer. Polices, couleurs et composants viennent du kit
-   (brand/kit/deezer.css). Les trois aplats propres au Blind test sont relevés sur les captures de deezer.com
+/* « Que t'évoque ce son ? », un mode du Blind test de Deezer. Polices, couleurs et composants viennent du kit
+   (brand/kit/deezer.css). Toutes les règles restent sous .game (ou body.dz-app pour la page seule) : la même feuille
+   est chargée dans la réplique Deezer (#/jeu) sans rien changer au socle. Les trois aplats propres au Blind test sont relevés sur les captures de deezer.com
    (notes/deezer-web/vues/11a et 11b) : bleu des tuiles, rose de la bannière Multijoueur, violet du bandeau Scores.
    Le jaune et le cyan des tuiles sont l'acide et le turquoise du kit. */
 :root {
   --bt-blue: #334AFA;   /* tuiles bleues du Blind test */
   --bt-pink: #F473FE;   /* bannière « Multijoueur » */
   --bt-violet: #6600C7; /* bandeau « Scores & classements » */
+  --bt-yellow: var(--dz-acid, #FCFF60);
+  --bt-cyan: var(--dz-teal, #96F9F3);
   --bt-ink: var(--dz-black, #000);
 }
-body { margin: 0; min-height: 100vh; background: var(--dz-black, #000); color: var(--dz-text, #fff); font-family: var(--dz-font-ui, system-ui, sans-serif); }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+body.dz-app { margin: 0; min-height: 100vh; background: var(--dz-black, #000); color: var(--dz-text, #fff); font-family: var(--dz-font-ui, system-ui, sans-serif); }
+.game .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .game {
   box-sizing: border-box; min-height: 100vh; padding: 28px 40px; gap: 20px 28px;
   display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto 1fr auto;
   grid-template-areas: "top top" "host host" "stage group" "band group";
 }
 .game * { box-sizing: border-box; }
-button { font: inherit; color: inherit; }
+:where(.game) button { font: inherit; color: inherit; } /* :where garde la couleur des tuiles prioritaire */
 
 /* En-tête : le titre du mode, comme « Blind tests » sur deezer.com, et le son qui joue */
 .top { grid-area: top; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
 .kicker { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; }
 .bt-title { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(3rem, 6vw, 5.25rem); line-height: 0.92; letter-spacing: -0.02em; margin: 0; transition: font-size var(--dz-dur, 320ms) var(--dz-ease-out, ease-out); }
 /* Une fois la partie lancée, la question prend la place : le titre du mode se fait discret. */
-.game:not([data-phase="lobby"]) .bt-title { font-size: 2.4rem; }
+.game:not([data-phase="lobby"]) .bt-title { font-size: clamp(2.4rem, 3.6vw, 3.2rem); }
 .pill { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 6px; font-weight: 700; font-size: 1rem; }
 .pill--black { background: var(--bt-ink); color: var(--dz-white, #fff); }
 .top .pill--black { background: var(--dz-white, #fff); color: var(--bt-ink); }
@@ -43,17 +46,23 @@ button { font: inherit; color: inherit; }
 /* Scène : une seule chose à regarder */
 .stage { grid-area: stage; display: flex; flex-direction: column; align-items: flex-start; gap: 18px; min-width: 0; }
 .question { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(2rem, 3vw, 3rem); line-height: 0.98; margin: -8px 0 4px; max-width: 28ch; }
+/* Le son qui joue, au-dessus des tuiles */
+.song { display: flex; align-items: center; gap: 16px; }
+.song .song__cover { width: 64px; height: 64px; border-radius: 6px; flex-shrink: 0; }
+.song > span { display: flex; flex-direction: column; font-size: clamp(1.6rem, 2.4vw, 2.2rem); line-height: 1; }
+.song__artist { font-family: var(--dz-font-ui, system-ui); font-weight: 500; font-size: 1rem; color: var(--dz-mute, rgba(255,255,255,.6)); margin-top: 6px; }
 .status { font-weight: 700; font-size: 1.15rem; color: var(--dz-mute, rgba(255,255,255,.6)); margin: 0; display: flex; align-items: center; gap: 10px; }
 .status.quote { color: var(--dz-text, #fff); font-size: 1.35rem; max-width: 46ch; }
 
 /* Tuiles carrées aux aplats vifs, titre condensé, autocollants « ? » inclinés */
+.game .tiles { margin: 0; } /* le socle a aussi une classe .tiles (accueil) */
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, min(250px, 27vh))); gap: 20px; width: 100%; }
 .tile { position: relative; aspect-ratio: 1; border: 0; border-radius: 10px; padding: 28px 18px; display: grid; place-items: center; text-align: center; cursor: pointer; overflow: visible; transition: transform var(--dz-dur-fast, 180ms) var(--dz-ease, ease), opacity var(--dz-dur, 320ms); }
 .tile:not(:disabled):hover { transform: translateY(-4px) rotate(-1deg); }
 .tile:disabled { cursor: default; }
 .tile--blue { background: var(--bt-blue); color: var(--dz-white, #fff); }
-.tile--acid { background: var(--dz-acid, #FCFF60); color: var(--bt-ink); }
-.tile--teal { background: var(--dz-teal, #96F9F3); color: var(--bt-ink); }
+.tile--acid { background: var(--bt-yellow); color: var(--bt-ink); }
+.tile--teal { background: var(--bt-cyan); color: var(--bt-ink); }
 .tile__label { font-family: var(--dz-font-title, sans-serif); font-weight: 800; font-size: clamp(1.5rem, 2.3vw, 2.1rem); line-height: 0.95; letter-spacing: -0.01em; }
 .tile__by { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px; }
 .tile.is-mine { box-shadow: 0 0 0 4px var(--dz-white, #fff); }
@@ -139,10 +148,32 @@ button { font: inherit; color: inherit; }
 .warn { color: var(--dz-orange, #FF673D); margin: 0 8px; }
 @keyframes arrive { from { background: var(--dz-purple-700, #6E14BD); transform: translateY(-8px); opacity: 0; } to { background: transparent; transform: none; opacity: 1; } }
 
+/* Dans la réplique Deezer (#/jeu, socle #10) : sous la barre du haut, au-dessus du lecteur du bas, qui montre déjà
+   le son en cours. Aplats repris de la page Blind tests du socle, pour que le mode en ait l'air. */
+.game--socle {
+  --bt-blue: #3a48f0; --bt-pink: #ee86f3; --bt-violet: #6d0ad1; --bt-yellow: #fafd7c; --bt-cyan: #a8f6f1;
+  min-height: 0; padding: 0 var(--page-x, 40px) 32px; gap: 16px 24px;
+  grid-template-columns: minmax(0, 1fr) 280px; grid-template-rows: auto auto auto 1fr;
+  grid-template-areas: "top top" "host host" "stage band" "stage group";
+  color: var(--dz-text, #fff); font-family: var(--dz-font-ui, system-ui, sans-serif); overflow-x: clip;
+}
+.game--socle .now { display: none; }
+.game--socle:not([data-phase="lobby"]) .kicker { display: none; } /* en partie, on garde la place pour les tuiles */
+.game--socle .band { flex-wrap: wrap; gap: 12px; padding: 16px; border-radius: 4px; align-self: start; }
+.game--socle .band .scores { margin: 0; gap: 6px; flex-wrap: wrap; }
+.game--socle .band__title span, .game--socle .scores .me-tag { display: none; }
+.game--socle .trophy { width: 36px; height: 36px; }
+.game--socle .group { align-self: start; padding: 18px 14px; }
+.game--socle .tiles { grid-template-columns: repeat(3, minmax(0, min(220px, 26vh))); gap: 16px; }
+.game--socle .banner { min-height: 0; padding: 30px 32px; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.game--socle .banner__title { font-size: clamp(2.2rem, 3.4vw, 3rem); max-width: 14ch; }
+.game--socle .banner__deco { height: 240px; }
+.game--socle .mini { width: 120px; font-size: 3.2rem; }
+
 /* Portable de démo en 1280 × 800 : colonne de playlist plus étroite, scores compacts. */
 @media (max-width: 1366px) {
-  .game { grid-template-columns: minmax(0, 1fr) 290px; padding: 22px 28px; gap: 16px 22px; }
-  .band { padding: 14px 18px; gap: 14px; }
+  .game:not(.game--socle) { grid-template-columns: minmax(0, 1fr) 290px; padding: 22px 28px; gap: 16px 22px; }
+  .game:not(.game--socle) .band { padding: 14px 18px; gap: 14px; }
   .band__title span, .scores .me-tag { display: none; }
   .trophy { width: 40px; height: 40px; }
 }

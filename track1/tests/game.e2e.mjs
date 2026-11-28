@@ -1,4 +1,4 @@
-// Lot jeu (#8) : joue l'étape 5 (« Dans quel cadre ? ») de bout en bout dans Chromium headless (micro simulé), captures comprises.
+// Lot jeu (#8) : joue l'étape 5 (« Que t'évoque ce son ? ») de bout en bout dans Chromium headless (micro simulé), captures comprises.
 // Usage (depuis track1/) : node tests/game.e2e.mjs [dossier-des-captures]     (hors de npm test : il faut Chromium)
 //                         node tests/game.e2e.mjs --serve                     (laisse l'aperçu ouvert sur le port 3101)
 // Le serveur est la vraie application (createApp) : /game/ passe par le chargeur des lots, /brand/ par sa route statique.
@@ -76,7 +76,28 @@ try {
   await page.waitForSelector('.pick', T);
   assert.equal(await page.locator('#start').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('✅ étape 5 jouée de bout en bout : son du voyage, 4 tours, 4 sons dans la playlist, un souvenir enregistré ; mode démo direct');
+
+  // Dans la réplique Deezer (socle #10) : la tuile de la page Blind tests ouvre #/jeu, le son part dans le lecteur du bas.
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto(`http://localhost:${PORT}/socle/#/blind-test`);
+  await page.click('[data-tile="jeu"]', T);
+  await page.waitForSelector('#lot-root.game--socle #start', T);
+  await shot('7-socle-accueil');
+  await page.click('#start');
+  await page.waitForFunction(() => [...document.querySelectorAll('.pick img')].every(i => i.complete && i.naturalWidth > 0), null, T);
+  await shot('8-socle-choix');
+  await page.click('.pick[data-track="3045191821"]');
+  await page.waitForFunction(() => String(window.dz.current()?.id) === '3045191821' && window.dz.isPlaying(), null, T);
+  await page.waitForSelector('.answer', T);
+  await page.click('.tile[data-choice="0"]');
+  await shot('9-socle-reponse');
+  await page.click('#skip-note');
+  await page.waitForSelector('[data-testid="result"]', T);
+  await shot('10-socle-revelation');
+  await page.click('.nav__item[data-nav="accueil"]');
+  await page.waitForFunction(() => !window.dz.isPlaying() && window.dz.audio.loop === false && !window.game, null, T);
+  assert.deepEqual(errors, []);
+  console.log('✅ étape 5 jouée de bout en bout : son du voyage, 4 tours, 4 sons dans la playlist, un souvenir enregistré ; mode démo direct ; dans la réplique Deezer, la tuile Blind tests ouvre le jeu et Menina de Vermelho joue dans le lecteur du bas');
 } catch (e) {
   await shot('echec').catch(() => {});
   console.error(`❌ ${e.message}`);

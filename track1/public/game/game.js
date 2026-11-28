@@ -1,9 +1,10 @@
-// L'écran du jeu « Dans quel cadre ? », un nouveau mode du Blind test : le présentateur et trois potes simulés,
+// L'écran du jeu « Que t'évoque ce son ? », un nouveau mode du Blind test : le présentateur et trois potes simulés,
 // autour d'un seul écran, le soir de l'arrivée à São Paulo (kickoff/pitch-fil-rouge.md, étape 5).
-// mountGame(root, { say, player, demo }) : `say` vient du lot voix (#15), `player` du socle (#10), tous deux facultatifs ;
-// `demo` saute l'accueil et resserre les délais (étape 5 du script : 30 s).
+// mountGame(root, { say, player, img, socle, demo }) : `say` vient du lot voix (#15), `player` et `img` du socle (#10),
+// tous facultatifs ; `socle` adapte la mise en page à la réplique Deezer ; `demo` saute l'accueil et resserre les délais.
+// Rend { game, destroy() }.
 import { createGame } from './engine.js';
-import { PLAYERS, PROMPTS, PICKABLE } from './content.js';
+import { PLAYERS, PROMPTS, PICKABLE, MODE_TITLE } from './content.js';
 import { TOKENS } from './tokens.js';
 import { createVoice, speechMs, canRecord, startRecording, playNote } from './voice.js';
 import { createMusic } from './music.js';
@@ -27,7 +28,7 @@ const stickers = (k, avoid) => STICKER_SPOTS[k % STICKER_SPOTS.length]
 const TROPHY = '<svg class="trophy" viewBox="0 0 48 48" aria-hidden="true"><path d="M14 6h20v12a10 10 0 0 1-20 0zM14 10H6v4a8 8 0 0 0 8 8M34 10h8v4a8 8 0 0 1-8 8M24 28v8M16 42h16v-6H16z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>';
 const MIC = '<svg viewBox="0 0 24 30" width="26" height="32" aria-hidden="true"><rect x="6" y="1" width="12" height="19" rx="6" fill="currentColor"/><path d="M2 14a10 10 0 0 0 20 0M12 24v5" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/></svg>';
 
-export function mountGame(root, { say, player, demo = false } = {}) {
+export function mountGame(root, { say, player, img = (url) => url, socle = false, demo = false } = {}) {
   const T = demo ? { ...TOKENS, ...TOKENS.demo } : TOKENS;
   const voice = createVoice({ say });
   const music = createMusic({ player });
@@ -36,6 +37,7 @@ export function mountGame(root, { say, player, demo = false } = {}) {
   let line = { text: '', at: 0 }; // phrase de l'animateur affichée mot à mot
   let ui = {}; // état propre à l'écran (choix en cours, enregistrement)
   let lineTimer = 0;
+  let stopped = false; // page quittée : plus rien ne parle ni ne joue
 
   const me = () => players.find((p) => !p.bot);
   const byId = (id) => players.find((p) => p.id === id);
@@ -49,10 +51,11 @@ export function mountGame(root, { say, player, demo = false } = {}) {
     renderLine();
     clearInterval(lineTimer);
     lineTimer = setInterval(renderLine, 60);
+    if (stopped) return;
     music.duck(true);
     try { await voice.speak(text); } finally {
       await wait(Math.max(0, mine.at + speechMs(text) - performance.now()));
-      if (line === mine) {
+      if (line === mine && !stopped) {
         music.duck(false);
         clearInterval(lineTimer);
         line.at = 0;
@@ -74,12 +77,12 @@ export function mountGame(root, { say, player, demo = false } = {}) {
     game.nextTurn();
   }
 
-  async function onTurn({ who, prompt, quietest }) {
+  async function onTurn({ who, quietest }) {
     ui = {};
     const p = byId(who);
     render();
-    await host(`${p.name}, ${quietest ? 'à toi, tu as le moins parlé ce soir' : 'ajoute un son'}. ${prompt.text} Les autres, devinez.`);
-    if (p.bot) {
+    await host(`${p.name}, ${quietest ? 'à toi, tu as le moins parlé ce soir' : 'ajoute un son'}. Les autres, devinez ce qu’il lui évoque.`);
+    if (p.bot && !stopped) {
       await wait(T.botChooseMs);
       pick(game.state.prompt.bot.track);
     }
@@ -93,7 +96,7 @@ export function mountGame(root, { say, player, demo = false } = {}) {
     music.play(track).then(render);
     render();
     game.guessers().filter((p) => p.bot).forEach((p, k) => {
-      setTimeout(() => { game.guess(p.id, prompt.guesses[p.id]); afterGuess(); }, T.botGuessMs[k % T.botGuessMs.length]);
+      setTimeout(() => { if (stopped) return; game.guess(p.id, prompt.guesses[p.id]); afterGuess(); }, T.botGuessMs[k % T.botGuessMs.length]);
     });
   }
 
@@ -110,6 +113,7 @@ export function mountGame(root, { say, player, demo = false } = {}) {
     render();
     await host(note);
     ui.speaking = null;
+    if (stopped) return;
     game.reveal(chooser.id, answer, { kind: 'text', text: note, ms: speechMs(note) });
   }
 
@@ -164,10 +168,11 @@ export function mountGame(root, { say, player, demo = false } = {}) {
 
   // ——— Rendu ———
 
+  if (socle) root.classList.add('game', 'game--socle');
   root.innerHTML = `
     <header class="top">
       <div><p class="kicker"><span class="pill pill--black">Blind test</span><span class="dz-caption">Nouveau mode · Multijoueur</span></p>
-      <h1 class="bt-title">Dans quel cadre&nbsp;?</h1></div>
+      <h1 class="bt-title">${esc(MODE_TITLE).replace(' ?', '&nbsp;?')}</h1></div>
       <div class="now dz-module" id="now" hidden><img class="dz-cover" id="now-cover" alt=""><span class="dz-module__text"><span class="dz-module__title" id="now-title"></span><span class="dz-module__artist" id="now-artist"></span></span><span class="dz-beat" id="beat"></span></div>
     </header>
     <div class="host dz-voice" data-speaking="false"><span class="host__label dz-eyebrow">Animateur</span><p id="host-line" class="host__line" aria-live="polite"></p><span class="dz-caption host__src" id="host-src"></span></div>
@@ -191,7 +196,7 @@ export function mountGame(root, { say, player, demo = false } = {}) {
     root.querySelector('.host').setAttribute('data-speaking', line.at ? 'true' : 'false');
   }
 
-  const cover = (t, cls = '') => `<img class="dz-cover ${cls}" src="${esc(t.cover)}" alt="">`;
+  const cover = (t, cls = '') => `<img class="dz-cover ${cls}" src="${esc(img(t.cover))}" alt="">`;
   const avatar = (p, size = '') => `<span class="avatar ${size}" data-c="${p.color}">${esc(p.name[0])}</span>`;
 
   function tilesHtml(interactive) {
@@ -215,7 +220,7 @@ export function mountGame(root, { say, player, demo = false } = {}) {
         <div class="banner__text">
           <span class="pill pill--black">Multijoueur</span>
           <h2 class="banner__title">Pour plus de souvenirs entre ami·es</h2>
-          <p class="banner__lead">Chacun ajoute un son. Les autres devinent dans quel cadre il l'a découvert, et le souvenir, dit à voix haute, entre dans la playlist de la soirée.</p>
+          <p class="banner__lead">Chacun ajoute un son. Les autres devinent ce qu'il lui évoque, et le souvenir, dit à voix haute, entre dans la playlist de la soirée.</p>
           <div class="banner__row"><label class="sr-only" for="name">Ton prénom</label><input id="name" class="field field--light" value="${esc(me().name)}" maxlength="20" autocomplete="off">
           <button id="start" class="dz-btn banner__go">Jouer</button></div>
           <p class="banner__note">${players.length} joueurs, dont ${players.filter((p) => p.bot).length} simulés pour la démo.</p>
@@ -240,7 +245,8 @@ export function mountGame(root, { say, player, demo = false } = {}) {
       return `<p class="dz-eyebrow">Tour ${s.round} · ${esc(chooser.name)} · les ${PICKABLE.length} sons du voyage, préparés pour la démo</p><h2 class="question">Ajoute un son</h2>
         <ul class="picks">${PICKABLE.map((t) => `<li><button class="pick" data-track="${t.id}">${cover(t)}<span class="pick__title">${esc(t.title)}</span><span class="pick__artist">${esc(t.artist)}</span></button></li>`).join('')}</ul>`;
     }
-    const question = `<h2 class="question">${esc(s.prompt.text)}</h2>`;
+    // La question est le titre du mode : au-dessus des tuiles, on montre le son qui joue.
+    const question = `<h2 class="question song">${cover(s.track, 'song__cover')}<span>${esc(s.track.title)}<span class="song__artist">${esc(s.track.artist)}</span></span></h2>`;
     if (s.phase === 'guess') {
       const iGuess = !iChoose && !s.guesses.has(me().id);
       return `${head}${question}${tilesHtml(iGuess)}
@@ -254,7 +260,7 @@ export function mountGame(root, { say, player, demo = false } = {}) {
       return `${head}${question}${tilesHtml(true)}
         <div class="answer ${ui.answer == null ? 'is-locked' : ''}">
           <button id="mic" class="mic ${ui.rec ? 'is-rec' : ''}" ${ui.answer == null || !mic ? 'disabled' : ''} aria-label="Maintenir pour enregistrer ton souvenir">${MIC}</button>
-          <div><b>${ui.answer == null ? 'Touche le vrai cadre' : ui.rec ? 'Je t’écoute… relâche pour envoyer' : 'Maintiens et raconte ton souvenir'}</b>
+          <div><b>${ui.answer == null ? 'Touche ce qu’il t’évoque' : ui.rec ? 'Je t’écoute… relâche pour envoyer' : 'Maintiens et raconte ton souvenir'}</b>
           <p class="dz-caption">${mic ? `${T.noteMaxMs / 1000} s au plus. Il passera avant le son dans la playlist.` : 'Micro indisponible ici (il faut HTTPS ou localhost).'}${ui.micError ? ` ${esc(ui.micError)}` : ''}</p></div>
           <button id="skip-note" class="dz-btn dz-btn--ghost" ${ui.answer == null || ui.rec || ui.recPending ? 'disabled' : ''}>Sans souvenir</button>
         </div>`;
@@ -287,7 +293,7 @@ export function mountGame(root, { say, player, demo = false } = {}) {
   function render() {
     const t = music.current;
     $('now').hidden = !t;
-    if (t) { $('now-cover').src = t.cover; $('now-title').textContent = t.title; $('now-artist').textContent = t.artist; }
+    if (t) { $('now-cover').src = img(t.cover); $('now-title').textContent = t.title; $('now-artist').textContent = t.artist; }
     $('host-src').textContent = voice.degraded || (voice.source === 'gradium' ? 'Gradium' : voice.source === 'navigateur' ? 'voix du navigateur' : 'texte seul');
     $('stage').innerHTML = stageHtml();
     root.dataset.phase = game?.state.phase || 'lobby';
@@ -317,9 +323,22 @@ export function mountGame(root, { say, player, demo = false } = {}) {
     }
   });
   root.addEventListener('pointerdown', (e) => { if (e.target.closest('#mic:not([disabled])')) record(true); });
-  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { if (ui.rec || ui.recPending) record(false); });
+  const release = () => { if (ui.rec || ui.recPending) record(false); };
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, release);
 
   render();
   if (demo) start();
-  return { get game() { return game; } };
+  return {
+    get game() { return game; },
+    /** Quitte la page : coupe la voix, la musique et le micro, libère les souvenirs enregistrés. */
+    destroy() {
+      stopped = true;
+      clearInterval(lineTimer);
+      for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, release);
+      ui.rec?.stop();
+      try { globalThis.speechSynthesis?.cancel(); } catch { /* pas de synthèse vocale */ }
+      music.stop();
+      for (const entry of game?.state.playlist || []) if (entry.note?.kind === 'voice') URL.revokeObjectURL(entry.note.url);
+    },
+  };
 }
