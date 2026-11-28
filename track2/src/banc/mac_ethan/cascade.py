@@ -19,7 +19,7 @@ from banc import cache, candidats
 
 PROFONDES = {"voisins": 3000, "cooc": 3000, "deuxtours": 1000}
 COURTES = ("jumeaux", "titre", "suites", "artiste", "album", "vecteurs_propages")
-K1 = 1000
+K1 = 2000
 
 
 def dossier():
@@ -42,8 +42,10 @@ def lire_tables(decoupe: str) -> dict:
     return tables
 
 
-def unir(tables: dict, playlists) -> pl.DataFrame:
-    """Comme `banc.arbitre.union.unir`, sans plafond de rang (listes profondes gardées)."""
+def unir(tables: dict, playlists, frequence=None) -> pl.DataFrame:
+    """Comme `banc.arbitre.union.unir`, sans plafond de rang (listes profondes gardées).
+    `frequence` (compte ou log du compte dans la vue) : retire les morceaux absents de la vue
+    (règle anti-fuite)."""
     choix = pl.DataFrame({"playlist_idx": np.asarray(playlists, dtype=np.int32)})
     parts = []
     for nom, t in tables.items():
@@ -63,11 +65,10 @@ def unir(tables: dict, playlists) -> pl.DataFrame:
             )
         )
     u = pl.concat(parts, how="diagonal")
-    return (
-        u.group_by(["playlist_idx", "track_idx"])
-        .agg(pl.all().max())
-        .sort(["playlist_idx", "track_idx"])
-    )
+    u = u.group_by(["playlist_idx", "track_idx"]).agg(pl.all().max())
+    if frequence is not None:
+        u = u.filter(pl.Series(np.asarray(frequence)[u["track_idx"].to_numpy()] > 0))
+    return u.sort(["playlist_idx", "track_idx"])
 
 
 def quantile_par_playlist(u: pl.DataFrame, valeurs: np.ndarray, nom: str) -> pl.DataFrame:
@@ -119,6 +120,30 @@ SCEN = {
         ("titre_seul", "titre_1", "5_morceaux", "10_morceaux", "titre_10", "titre_25_hasard")
     )
 }
+
+
+def parts_visibles(u: pl.DataFrame, sit, ctx) -> pl.DataFrame:
+    """`part_artiste_v`, `part_album_v` : part des morceaux visibles du même artiste / album."""
+    p = u["playlist_idx"].to_numpy().astype(np.int64)
+    t = u["track_idx"].to_numpy().astype(np.int64)
+    playlists, p_local = np.unique(p, return_inverse=True)
+    debut = sit.visibles_indptr[playlists].astype(np.int64)
+    nb = (sit.visibles_indptr[playlists + 1] - debut).astype(np.int64)
+    largeur = max(int(nb.max()) if len(nb) else 0, 1)
+    col = np.arange(largeur)[None, :]
+    plein = col < nb[:, None]
+    vis = np.full((len(playlists), largeur), -1, dtype=np.int64)
+    vis[plein] = sit.visibles_indices[(debut[:, None] + col)[plein]]
+    sortie = []
+    for nom, colonne in (("artiste", ctx.artiste), ("album", ctx.album)):
+        des_vis = np.where(plein, colonne[np.where(plein, vis, 0)], -2)
+        du_cand = colonne[t].astype(np.int64)
+        du_cand = np.where(du_cand < 0, -3, du_cand)
+        egal = (des_vis[p_local] == du_cand[:, None]).sum(axis=1)
+        nbl = nb[p_local]
+        part = np.where(nbl > 0, egal / np.maximum(nbl, 1), np.nan).astype(np.float32)
+        sortie.append(pl.Series(f"part_{nom}_v", part))
+    return u.with_columns(sortie)
 
 
 def colonnes_etage1(u: pl.DataFrame) -> list[str]:

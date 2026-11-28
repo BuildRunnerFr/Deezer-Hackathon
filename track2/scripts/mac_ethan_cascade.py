@@ -26,6 +26,7 @@ from banc.modeles import etapes, lancer  # noqa: E402
 
 PAS_B = 4
 PALIERS_K = (300, 600, 1000, 1500, 2000)
+K2 = int(__import__("os").environ.get("MAC_ETHAN_K2", "2000"))  # survivants gardés à l'étage 2
 LOT = 500
 
 
@@ -107,7 +108,12 @@ def profond_dt(decoupe: str, k: int = 1000) -> None:
 
 def plafond() -> None:
     e = candidats.entree("V")
-    tables = cascade.lire_tables("V")
+    v = candidats.vue("V")
+    compte = np.bincount(v.indices, minlength=v.n_morceaux)
+    tables = {
+        k: t.filter(pl.Series(compte[t["track_idx"].to_numpy()] > 0))
+        for k, t in cascade.lire_tables("V").items()
+    }  # règle anti-fuite
     p = candidats.plafonds(list(tables.values()), e, paliers=(300, 3000))
     p_profonds = candidats.plafonds([tables[s] for s in cascade.PROFONDES], e, paliers=(3000,))
     courtes = candidats.plafonds(
@@ -153,10 +159,13 @@ def lots_etage1(decoupe: str, modele, dev):
     sit = variables.situation(e)
     ctx = variables.contexte(decoupe, suivi.dossier())
     tables = cascade.lire_tables(decoupe)
+    v = candidats.vue(vue_de(decoupe))
+    compte = np.bincount(v.indices, minlength=v.n_morceaux)
+    del v
     choix = lignes_de(decoupe, len(e))
     for a in range(0, len(choix), LOT):
         lot = choix[a : a + LOT]
-        u = cascade.unir(tables, lot)
+        u = cascade.unir(tables, lot, ctx.freq)
         if e.masques_indptr is not None:
             u = union.etiqueter(u, e)
         sous = lancer.sous_entree(e, lot)
@@ -165,7 +174,9 @@ def lots_etage1(decoupe: str, modele, dev):
         ).to(dev)
         p_local = np.searchsorted(lot, u["playlist_idx"].to_numpy())
         cos = cos_paires(modele, dev, u_play, p_local, u["track_idx"].to_numpy())
-        yield cascade.variables_etage1(u, ctx.freq, sit, cos)
+        u = cascade.variables_etage1(u, ctx.freq, sit, cos)
+        u = cascade.parts_visibles(u, sit, ctx)
+        yield u.with_columns(pl.Series("_rare", compte[u["track_idx"].to_numpy()] < 50))
 
 
 def etage1(decoupes: list[str]) -> None:
@@ -183,7 +194,7 @@ def etage1(decoupes: list[str]) -> None:
                 y = u["etiquette"].to_numpy()
                 positifs += int(y.sum())
                 total += len(u)
-                garde = (y == 1) | (rng.random(len(u)) < 0.05)
+                garde = (y == 1) | (rng.random(len(u)) < 0.10)
                 parts.append(
                     u.filter(pl.Series(garde)).select(["playlist_idx", *colonnes, "etiquette"])
                 )
@@ -191,15 +202,18 @@ def etage1(decoupes: list[str]) -> None:
         dire(
             f"étage 1, table B : {total} couples, {positifs} cachés, {len(tab)} gardés, {c.duree_s:.0f} s"
         )
-        params = {"objective": "binary", "learning_rate": 0.1, "num_leaves": 63, "min_data_in_leaf": 200,
+        # objectif de rappel (ORDRE 14) : lambdarank tronqué au nombre de survivants
+        params = {"objective": "lambdarank", "lambdarank_truncation_level": cascade.K1 // 10,
+                  "learning_rate": 0.1, "num_leaves": 63, "min_data_in_leaf": 200,
                   "feature_fraction": 0.8, "verbosity": -1, "num_threads": 12, "seed": 0}  # fmt: skip
         pli_de = (tab["playlist_idx"].to_numpy() // PAS_B) % 2
         for k in (0, 1):  # le modèle du pli k est appris sur l'AUTRE pli
             sous = tab.filter(pl.Series(pli_de != k))
+            groupes = sous.group_by("playlist_idx", maintain_order=True).len()["len"].to_numpy()
             jeu = lgb.Dataset(
                 sous.select(colonnes).to_numpy().astype(np.float32),
                 sous["etiquette"].to_numpy(),
-                weight=np.where(sous["etiquette"].to_numpy() == 1, 1.0, 20.0),
+                group=groupes,
                 feature_name=colonnes,
             )
             booster = lgb.train(params, jeu, 300)
@@ -216,8 +230,9 @@ def etage1(decoupes: list[str]) -> None:
     for d in decoupes:
         dev, modele, *_ = modele_deuxtours(d)
         parts = []
-        caches_union = caches_gardes = 0
+        caches_union = caches_gardes = rares_union = 0
         par_k = dict.fromkeys(PALIERS_K, 0)
+        par_k_rares = dict.fromkeys(PALIERS_K, 0)
         with journal.Chrono() as c:
             for u in lots_etage1(d, modele, dev):
                 for col in colonnes:
@@ -237,8 +252,11 @@ def etage1(decoupes: list[str]) -> None:
                         pl.col("etage1").rank("ordinal", descending=True).over("playlist_idx")
                     )["etage1"].to_numpy()
                     y = g["etiquette"].to_numpy()
+                    rare = g["_rare"].to_numpy()
+                    rares_union += int((u["etiquette"].to_numpy() * u["_rare"].to_numpy()).sum())
                     for k in PALIERS_K:
                         par_k[k] += int(y[rang <= k].sum())
+                        par_k_rares[k] += int((y * rare)[rang <= k].sum())
                 parts.append(g)
         surv = pl.concat(parts, how="diagonal")
         surv.write_parquet(cascade.dossier() / f"{d}_survivants.parquet", compression="zstd")
@@ -251,6 +269,12 @@ def etage1(decoupes: list[str]) -> None:
             dire(
                 "  cachés gardés par palier : "
                 + ", ".join(f"{k}: {1 - par_k[k] / caches_union:.1%} perdus" for k in PALIERS_K)
+            )
+            dire(
+                f"  cachés rares (vus < 50 fois, {rares_union} présents) : "
+                + ", ".join(
+                    f"{k}: {1 - par_k_rares[k] / max(rares_union, 1):.1%} perdus" for k in PALIERS_K
+                )
             )
         if d == "V":
             e = candidats.entree("V")
@@ -276,12 +300,17 @@ def etage1(decoupes: list[str]) -> None:
 A_RETIRER = ("freq", "pop", "freq_ecart")
 
 
-def table_etage2(decoupe: str, nom: str = "mac_cascade") -> list[str]:
+def table_etage2(decoupe: str, nom: str = "mac_cascade", a300: bool = False) -> list[str]:
     """Écrit les lots de l'étage 2 (variables du reclasseur arbitre sur les survivants)."""
     e = candidats.entree(decoupe)
     sit = variables.situation(e)
     ctx = variables.contexte(decoupe, suivi.dossier())
     surv = pl.read_parquet(cascade.dossier() / f"{decoupe}_survivants.parquet")
+    if a300:  # comparaison (i) : les seuls candidats à 300 par source, mêmes variables
+        rangs = [c for c in surv.columns if c.startswith("r_")]
+        surv = surv.filter(pl.min_horizontal([pl.col(c).fill_null(10**6) for c in rangs]) <= 300)
+    else:
+        surv = cascade.garder(surv.drop("etage1"), surv["etage1"].to_numpy(), K2)
     sortie = table.dossier_table(decoupe, nom)
     sortie.mkdir(parents=True, exist_ok=True)
     for ancien in sortie.glob("lot-*.parquet"):
@@ -308,23 +337,24 @@ def table_etage2(decoupe: str, nom: str = "mac_cascade") -> list[str]:
     return colonnes
 
 
-def etage2(n_tours: int = 300) -> None:
+def etage2(n_tours: int = 300, a300: bool = False) -> None:
+    nom = "mac_cascade300" if a300 else "mac_cascade"
     with journal.Chrono() as c:
-        colonnes = table_etage2("B")
-        table_etage2("V")
+        colonnes = table_etage2("B", nom, a300)
+        table_etage2("V", nom, a300)
     dire(
         f"tables de l'étage 2 : {len(colonnes)} variables, {c.duree_s:.0f} s, pic {pic_memoire_mo():.0f} Mo"
     )
-    params = dict(reclasseur.PARAMETRES) | {"lambdarank_truncation_level": cascade.K1}
+    params = dict(reclasseur.PARAMETRES) | {"lambdarank_truncation_level": K2}
     with journal.Chrono() as c:
-        booster = reclasseur.entrainer(table.lots("B", "mac_cascade"), colonnes, params, n_tours)
-        booster.save_model(str(cascade.dossier() / "etage2.txt"))
-        classement = reclasseur.predire(booster, table.lots("V", "mac_cascade"), colonnes)
+        booster = reclasseur.entrainer(table.lots("B", nom), colonnes, params, n_tours)
+        booster.save_model(str(cascade.dossier() / f"{nom.replace('mac_cascade', 'etage2')}.txt"))
+        classement = reclasseur.predire(booster, table.lots("V", nom), colonnes)
     e = candidats.entree("V")
     repli = candidats.vue("V").populaires()
     ref = candidats.lire("voisins", "V")
     pred = reclasseur.propositions(classement, e, secours=[ref], repli=repli)
-    np.save(cascade.dossier() / "pred_V_cascade.npy", pred)
+    np.save(cascade.dossier() / f"pred_V_{nom}.npy", pred)
     notes = comparer.noter(pred, e.masques_indptr, e.masques_indices)
     s = notes.score()
     pair = np.arange(len(e)) % 2 == 0
@@ -333,7 +363,7 @@ def etage2(n_tours: int = 300) -> None:
     hors = e.scenario != "titre_seul"
     s_hors = comparer.Notes(notes.ndcg[hors], notes.recall[hors]).score()["score"]
     dire(
-        f"CASCADE sur V (étage 2 appris sur B/{PAS_B}) : score {s['score']:.4f} NDCG {s['ndcg']:.4f} "
+        f"{nom.upper()} sur V (étage 2 appris sur B/{PAS_B}) : score {s['score']:.4f} NDCG {s['ndcg']:.4f} "
         f"Recall {s['recall']:.4f} ; moitiés {moit[0]:.4f}/{moit[1]:.4f} ; hors titre seul {s_hors:.4f} ; {c.duree_s:.0f} s"
     )
     dire("  par scénario : " + " ".join(f"{k}={x['score']:.4f}" for k, x in detail.items()))
@@ -342,7 +372,7 @@ def etage2(n_tours: int = 300) -> None:
         + ", ".join(f"{n} {g:.1f}" for n, g in reclasseur.importances(booster)[:20])
     )
     journal.journaliser(
-        session="mac_ethan", modele="cascade", parametres={"K1": cascade.K1, "B": f"1/{PAS_B}", "tours": n_tours},
+        session="mac_ethan", modele=nom, parametres={"K1": cascade.K1, "B": f"1/{PAS_B}", "tours": n_tours},
         decoupe="V", score=s, par_scenario=detail, duree_s=c.duree_s, memoire_max_mo=pic_memoire_mo(),
         note=f"moitiés {moit[0]:.4f}/{moit[1]:.4f}",
     )  # fmt: skip
@@ -402,7 +432,7 @@ if __name__ == "__main__":
     elif etape == "etage1":
         etage1(reste or ["V", "B"])
     elif etape == "etage2":
-        etage2()
+        etage2(a300=bool(reste and reste[0] == "300"))
     elif etape == "predire":
         for d in reste:
             predire(d)

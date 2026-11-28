@@ -33,7 +33,10 @@ class Catalogue:
             norme[d : d + pas] = np.linalg.norm(
                 np.asarray(vecteurs[d : d + pas], np.float32), axis=1
             )
-        self.ids = np.flatnonzero(norme > 0.5).astype(np.int64)
+        # Règle anti-fuite (alerte du 28 nov., 17 h 17) : seuls les morceaux présents dans la vue
+        # (compte >= 1) sont proposables ; un morceau absent de la vue de validation n'existe
+        # que parce qu'il est caché dans une playlist masquée.
+        self.ids = np.flatnonzero((norme > 0.5) & (frequence > 0)).astype(np.int64)
         self.vecteurs = vecteurs  # (n_morceaux, 128) float16, mappé
         self.c = torch.empty(
             (len(self.ids), vecteurs.shape[1]), dtype=torch.float16, device=self.dev
@@ -52,6 +55,10 @@ class Catalogue:
         import torch
 
         self = cls.__new__(cls)
+        garde = frequence[ids] > 0  # même règle anti-fuite que `__init__`
+        if not garde.all():
+            c = c[torch.from_numpy(garde).to(c.device)]
+            ids = ids[garde]
         self.dev, self.c, self.ids, self.vecteurs, self.beta = c.device, c, ids, None, beta
         self.log_freq = torch.from_numpy(np.log1p(frequence[ids]).astype(np.float32)).to(c.device)
         return self

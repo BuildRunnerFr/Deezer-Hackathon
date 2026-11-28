@@ -26,6 +26,10 @@ ESSAIS = {
     "s8": S7 + ["vecteurs_propages"],
     "s9": S7 + ["vecteurs_propages", "deuxtours"],
     "s8d": S7 + ["deuxtours"],
+    # versions filtrées (compte >= 1 dans la vue, `scripts/mac_ethan_filtrer.py`)
+    "f7": [f"f_{x}" for x in S7],
+    "f8": [f"f_{x}" for x in S7 + ["vecteurs_propages"]],
+    "f8d": [f"f_{x}" for x in S7 + ["deuxtours"]],
 }
 TOURS = 300
 
