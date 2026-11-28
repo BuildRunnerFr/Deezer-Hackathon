@@ -15,6 +15,8 @@ export type CatalogOptions = {
   timeoutMs?: number; // délai maximal d'un appel, 8 s par défaut
   quotaRetryMs?: number; // attente avant la relance après l'erreur de quota (code 4), 5 s par défaut
   store?: JsonStore; // réponses figées pour la démo : écrites à chaque succès, relues quand Deezer ne répond pas
+  clock?: () => number; // horloge de l'espacement des appels (Date.now par défaut ; les tests en injectent une fausse)
+  sleep?: (ms: number) => Promise<void>; // attente de l'espacement et de la relance de quota (les tests l'injectent)
 };
 
 type Cached = {value: unknown; expires: number};
@@ -25,6 +27,8 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
   const now = opts.now ?? Date.now;
   const timeoutMs = opts.timeoutMs ?? 8000;
   const quotaRetryMs = opts.quotaRetryMs ?? 5000;
+  const clock = opts.clock ?? Date.now;
+  const wait = opts.sleep ?? sleep;
 
   // File d'attente partagée, à deux voies : chaque appel prend un créneau au moins `gap` ms après le précédent, et
   // la voie normale (les gestes de la salle) passe toujours avant la voie lente (le préchauffage). Une seule file
@@ -38,12 +42,12 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
     pumping = true;
     try {
       while (waiting.length) {
-        const wait = last + gap - Date.now();
-        if (wait > 0) await sleep(wait);
+        const left = last + gap - clock();
+        if (left > 0) await wait(left);
         let i = waiting.findIndex((w) => !w.lane.low);
         if (i < 0) i = 0;
         const [w] = waiting.splice(i, 1);
-        last = Date.now();
+        last = clock();
         w.go();
       }
     } finally {
@@ -75,7 +79,7 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
       const err = body?.error;
       if (!err) return body;
       if (err.code === 4 && attempt === 0) {
-        await sleep(quotaRetryMs);
+        await wait(quotaRetryMs);
         continue;
       }
       if (err.code === 800) return null; // « no data » : l'objet n'existe pas

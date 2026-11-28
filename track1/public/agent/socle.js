@@ -14,6 +14,7 @@ const ROUTE_CAMERA = 'B';
 const QUEUE_DELAY_MS = 1800;
 // Recadrage de la galaxie quand l'aperçu entre : le trajet se cale dans la partie restée visible.
 const REFRAME_MS = 650;
+const FOLLOW_IDLE_MS = 5000;
 const voyageTitle = (plan) => {
   const stops = plan?.stops ?? [];
   return stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
@@ -120,35 +121,65 @@ export async function mount(root, dz) {
       }, QUEUE_DELAY_MS);
     },
   };
-  // La colonne du voyage : rien avant le premier voyage. Une fois le trajet tracé, l'aperçu de playlist du socle
-  // (dz.ui.playlistPreview, sa liste défile seule) entre par la droite, par-dessus la galaxie, et la caméra recale
-  // le trajet dans la partie restée visible.
+  // La colonne du voyage : rien avant le premier voyage. Dès le début du tracé, l'aperçu de playlist du socle
+  // (dz.ui.playlistPreview) entre par la droite, par-dessus la galaxie, et chaque titre s'y ajoute quand le trait
+  // atteint son étoile. À la fin, la caméra recale le trajet dans la partie restée visible.
+  // Défilement : la liste du socle défile seule ; elle ne suit le dernier titre apparu que si l'auditeur n'y a pas
+  // touché depuis 5 s, et seulement vers le bas : jamais de retour forcé.
   const column = $('#playlist');
+  let lastTouch = -Infinity;
+  const touched = () => { lastTouch = Date.now(); };
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) column.addEventListener(type, touched, { passive: true });
   let viewSeq = 0;
+  let rows = [];
+  let shown = -1;
+  const showRow = (row) => {
+    if (!row || !row.hidden) return;
+    row.hidden = false;
+    row.classList.add('voyage-in');
+    const box = row.closest('.pl-mini__list');
+    if (!box || Date.now() - lastTouch < FOLLOW_IDLE_MS) return;
+    const below = row.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
+    if (below > 0) box.scrollBy({ top: below + 8, behavior: 'smooth' });
+  };
+  // Pose l'aperçu du voyage (titres au-delà de `shown` cachés) ; renvoie false si un autre voyage a pris la place.
+  async function render(plan, mine) {
+    const items = plan.tracks ?? [];
+    const full = await tracks.all(items);
+    if (mine !== viewSeq) return false;
+    const preview = dz.ui.playlistPreview({ title: voyageTitle(plan), tracks: full, numbered: true, badge: (t, i) => items[i]?.stop ?? '' });
+    // Un titre cliqué dans la liste devient la cible de « c'est qui ? » et « pourquoi ce son ? » (dits à l'agent).
+    preview.addEventListener('click', (ev) => {
+      const t = items[Number(ev.target.closest?.('.track')?.dataset.index)];
+      if (t) state.lastSelect = { artistId: t.artistId, trackId: t.id, at: Date.now() };
+    }, true);
+    const open = playlistButton(plan, lastPhrase);
+    if (open) preview.querySelector('.pl-mini__text')?.append(open);
+    rows = [...preview.querySelectorAll('.track')];
+    rows.forEach((row, i) => { row.hidden = i > shown; });
+    column.replaceChildren(preview);
+    column.hidden = false;
+    return true;
+  }
   const listView = {
-    start() {
-      viewSeq++;
-      column.hidden = true;
+    start(plan) {
+      const mine = ++viewSeq;
+      shown = -1;
+      rows = [];
       column.dataset.voyage = 'trace';
-      column.replaceChildren();
+      column.hidden = true;
+      render(plan, mine).then((ok) => { if (ok && column.dataset.voyage === 'done') rows.forEach(showRow); });
+    },
+    reveal(i) {
+      shown = Math.max(shown, i);
+      showRow(rows[i]);
     },
     async done(plan) {
-      const mine = viewSeq;
-      const items = plan.tracks ?? [];
-      const full = await tracks.all(items);
-      if (mine !== viewSeq) return;
-      const preview = dz.ui.playlistPreview({ title: voyageTitle(plan), tracks: full, numbered: true, badge: (t, i) => items[i]?.stop ?? '' });
-      // Un titre cliqué dans la liste devient la cible de « c'est qui ? » et « pourquoi ce son ? » (dits à l'agent).
-      preview.addEventListener('click', (ev) => {
-        const t = items[Number(ev.target.closest?.('.track')?.dataset.index)];
-        if (t) state.lastSelect = { artistId: t.artistId, trackId: t.id, at: Date.now() };
-      }, true);
-      const open = playlistButton(plan, lastPhrase);
-      if (open) preview.querySelector('.pl-mini__text')?.append(open);
-      column.replaceChildren(preview);
-      column.hidden = false;
+      shown = Infinity;
+      if (!rows.length && !(await render(plan, viewSeq))) return;
+      rows.forEach(showRow);
       column.dataset.voyage = 'done';
-      reframe(items);
+      reframe(plan.tracks ?? []);
     },
   };
 

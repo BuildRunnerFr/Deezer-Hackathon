@@ -288,6 +288,48 @@ export function createRenderer(o) {
   const visible = [];
   const pointLots = [];
   let lastPlacements = [], lastSmall = [], lastTaken = [];
+  /**
+   * Filtre de « Ma galaxie » : place TOUTES les pochettes retenues visibles à l'écran, à la même taille, sans
+   * chevauchement. On part de la taille voulue et on la réduit (jusqu'à 28 px) tant que les écarts autour des vraies
+   * positions (au plus 1,2 taille, puis davantage à la taille minimale, pour un quartier dense comme le rap) ne suffisent
+   * pas à séparer les pochettes. Gardé tant que la vue ne bouge pas.
+   */
+  let filterCache = null;
+  function placeFiltered(set, W, H, z, cam) {
+    const key = `${W}|${H}|${z}|${cam.x}|${cam.y}|${set.size}`;
+    if (filterCache && filterCache.set === set && filterCache.key === key) return filterCache.placed;
+    const pts = [];
+    for (const i of set) {
+      const x = S[i * 2], y = S[i * 2 + 1];
+      if (N[i].c && x > -20 && x < W + 20 && y > -20 && y < H + 20) pts.push({ idx: i, x0: x, y0: y });
+    }
+    let out = [];
+    const MIN = 28;
+    for (let size = Math.min(72, Math.max(44, 30 + 6 * z)); ; size = Math.max(MIN, size * 0.88)) {
+      const gap = 6, need = size + gap, lim = size * (size <= MIN ? 6 : 1.2);
+      for (const p of pts) { p.sx = p.x0; p.sy = p.y0; }
+      let overlaps = 0;
+      for (let it = 0; it < (size <= MIN ? 240 : 60); it++) {
+        overlaps = 0;
+        for (let a = 0; a < pts.length; a++) for (let b = a + 1; b < pts.length; b++) {
+          const A = pts[a], B = pts[b], dx = B.sx - A.sx, dy = B.sy - A.sy, ox = need - Math.abs(dx), oy = need - Math.abs(dy);
+          if (ox <= 0 || oy <= 0) continue;
+          overlaps++;
+          // on sépare le long de l'axe le moins chevauché
+          if (ox < oy) { const m = (ox / 2 + 0.5) * (dx < 0 ? -1 : 1); A.sx -= m; B.sx += m; } else { const m = (oy / 2 + 0.5) * (dy < 0 ? -1 : 1) || 0.5; A.sy -= m; B.sy += m; }
+        }
+        for (const p of pts) {
+          p.sx = p.x0 + Math.max(-lim, Math.min(lim, p.sx - p.x0)); p.sy = p.y0 + Math.max(-lim, Math.min(lim, p.sy - p.y0));
+          p.sx = Math.max(size / 2 + 4, Math.min(W - size / 2 - 4, p.sx)); p.sy = Math.max(size / 2 + 4, Math.min(H - size / 2 - 4, p.sy));
+        }
+        if (!overlaps) break;
+      }
+      out = pts.map((p) => ({ idx: p.idx, sx: p.sx, sy: p.sy, size }));
+      if (!overlaps || size <= MIN) break;
+    }
+    filterCache = { set, key, placed: out };
+    return out;
+  }
   const covered = new Uint8Array(N.length + GUEST_ROOM);
   // Liens dessinés : pour chaque artiste, ses 3 liens vers les voisins les plus suivis (union). À 6 400 artistes, la toile
   // garde son allure avec 30 % de traits en moins ; les voisins mis en lumière au survol et au clic utilisent tous les liens.
@@ -317,7 +359,7 @@ export function createRenderer(o) {
     }
     for (let k = 0; k < nb; k++) {
       const lot = pointLots[k]; if (!lot.length) continue;
-      c.globalAlpha = (0.55 + ((k % 3) * 0.33 + 0.16) * 0.45) * (1 - dim * 0.75) * pa;
+      c.globalAlpha = (0.55 + ((k % 3) * 0.33 + 0.16) * 0.45) * (1 - dim * 0.75) * pa * (1 - 0.8 * (scene.filterA || 0));
       if (c.globalAlpha < 0.004) continue;
       c.fillStyle = data.palette[(k / 3) | 0]; c.beginPath();
       for (const i of lot) { const r = (1.1 + N[i].pop * 2.6) * rz, x = S[i * 2], y = S[i * 2 + 1]; c.moveTo(x + r, y); c.arc(x, y, r, 0, 6.2832); }
@@ -338,7 +380,7 @@ export function createRenderer(o) {
   const STILL_MAX_SIDE = 4096, STILL_MAX_AREA = 3.2;
   // Le surlignage (flyTo) n'y entre pas : dans ce calque il ne pose qu'un point blanc sous la pochette de l'artiste,
   // alors que l'en tenir compte jetait le calque pendant tout le vol. Le cadre blanc de sa pochette reste dessiné à part.
-  const stillKey = (scene) => `${scene.dim || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
+  const stillKey = (scene) => `${scene.dim || 0}|${scene.filterA || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
   function stillRect(view) {
     if (!terrain) return null;
     const T = terrain, z = view.cam.z, d = view.dpr;
@@ -385,6 +427,8 @@ export function createRenderer(o) {
     if (!terrain) buildTerrain();
     const { W, H, dpr, cam } = view; const z = cam.z;
     const dim = scene.dim || 0, lit = scene.lit, hl = scene.highlight ?? -1;
+    // filtre de « Ma galaxie » : fa ∈ [0, 1], les pochettes de fset restent nettes, le reste descend à 20 %
+    const fa = scene.filterA || 0, fset = fa > 0 ? scene.filter?.set : null, fout = (i) => (fset && !fset.has(i) ? 1 - 0.8 * fa : 1);
     const mineA = scene.mineAlpha || 0;
     const budget = { left: opts.budgetMs ?? 6 };
     // opts.profile : temps de chaque couche, rendu effectif compris (lecture d'un pixel après chaque couche)
@@ -437,7 +481,7 @@ export function createRenderer(o) {
     // plus de halo flou sous la galaxie : elle est faite de pochettes (décision du 28 nov.)
     if (!cached && SHOW_TERRAIN) {
       const T = terrain;
-      const a = (0.7 - 0.45 * clamp01((z - 1.4) / 3)) * (1 - dim * 0.55);
+      const a = (0.7 - 0.45 * clamp01((z - 1.4) / 3)) * (1 - dim * 0.55) * (1 - 0.8 * fa);
       const wx0 = cam.x - W / 2 / z, wy0 = cam.y - H / 2 / z;
       let sx0 = (wx0 - T.x0) * T.s, sy0 = (wy0 - T.y0) * T.s, sw = (W / z) * T.s, sh = (H / z) * T.s;
       let dx = 0, dy = 0, dw = W, dh = H;
@@ -463,7 +507,7 @@ export function createRenderer(o) {
 
     if (!cached) {
     // liens
-    const la = (0.05 + 0.04 * clamp01((z - 0.8) / 1.5) - 0.04 * clamp01((z - 2.5) / 3)) * (1 - dim * 0.6) * nearA;
+    const la = (0.05 + 0.04 * clamp01((z - 0.8) / 1.5) - 0.04 * clamp01((z - 2.5) / 3)) * (1 - dim * 0.6) * nearA * (1 - 0.8 * fa);
     // Un trait d'au plus un pixel physique suit le chemin rapide du moteur (« hairline ») : 61 ms → quelques ms à DPR 2.
     // Au-delà, on garde ce trait fin et on compense la largeur perdue par l'opacité.
     const devW = Math.min(1.4, 0.6 + z * 0.08) * dpr;
@@ -503,11 +547,18 @@ export function createRenderer(o) {
       if (smallA > 0.3) for (const p of small) { if (p.a < 0.3) continue; const h = p.size / 2 + 2; out.push([p.sx - h, p.sy - h, p.sx + h, p.sy + h]); }
       return out;
     };
-    const drawFarLayer = () => { if (farOn) far.draw(c, view, 1 - dim * 0.6, covered, farBlock()); };
+    const drawFarLayer = () => { if (farOn) far.draw(c, view, (1 - dim * 0.6) * (1 - 0.8 * fa), covered, farBlock()); };
     if (worldOnly) { drawPoints(c, scene, z, W, H, dim, lit, hl, pa); drawFarLayer(); return []; }
 
     // placement des pochettes d'abord : un point caché sous une pochette opaque n'est pas dessiné
-    const placed = placeCovers({ nodes: N, S, candidates: visible, z, W, H, cap: opts.cap ?? COVER_CAP, boost: scene.coverBoost ?? 1, priority: scene.priority });
+    let placed = placeCovers({ nodes: N, S, candidates: visible, z, W, H, cap: opts.cap ?? COVER_CAP, boost: scene.coverBoost ?? 1, priority: scene.priority });
+    // filtre : toutes les pochettes retenues à l'écran, sans chevauchement (placeFiltered) ; les autres pochettes
+    // ne passent jamais dessous ni dessus
+    if (fset) {
+      const fp = placeFiltered(fset, W, H, z, cam);
+      const hit = (p) => fp.some((q) => Math.abs(p.sx - q.sx) * 2 < p.size + q.size + 4 && Math.abs(p.sy - q.sy) * 2 < p.size + q.size + 4);
+      placed = [...placed.filter((p) => !fset.has(p.idx) && !hit(p)), ...fp.map((q) => ({ ...q, a: clamp01(fa * 1.6) }))];
+    }
     want(placed.map((p) => N[p.idx].c));
     // petites pochettes : elles apparaissent en fondu au-delà de la vue d'ensemble
     const smallA = opts.small === false ? 0 : clamp01((z - 1.15) / 0.4) * nearA;
@@ -531,7 +582,7 @@ export function createRenderer(o) {
       for (const p of small) {
         const t = thumbs.get(N[p.idx].c);
         if (!t) { drawMisses++; continue; }
-        const a = smallA * p.a * (lit && lit.has(p.idx) ? 1 : 1 - dim * 0.7);
+        const a = smallA * p.a * (lit && lit.has(p.idx) ? 1 : 1 - dim * 0.7) * fout(p.idx);
         if (a !== ga) { c.globalAlpha = a; ga = a; }
         c.drawImage(t.cv, t.x, t.y, TH, TH, p.sx - p.size / 2, p.sy - p.size / 2, p.size, p.size);
       }
@@ -544,9 +595,11 @@ export function createRenderer(o) {
     const nameBoxes = [];
     for (let k = placed.length - 1; k >= 0; k--) {
       const p = placed[k], n = N[p.idx];
+      const fin = fset && fset.has(p.idx); // retenue par le filtre : déjà à sa taille (placeFiltered), halo violet
       const size = p.size, x = p.sx - size / 2, y = p.sy - size / 2;
       const keep = p.idx === hl || (lit && lit.has(p.idx));
-      const alpha = p.a * (keep ? 1 : 1 - dim * 0.7);
+      const alpha = p.a * (keep ? 1 : 1 - dim * 0.7) * fout(p.idx);
+      if (fin) { const R = size * 1.05, g = glowSprite(colors.purple); c.globalAlpha = fa * p.a; c.drawImage(g, p.sx - R, p.sy - R, 2 * R, 2 * R); }
       const s = sprite(n.c, size * dpr, budget);
       if (!s) { drawMisses++; continue; }
       const sc = size / s.tier;
