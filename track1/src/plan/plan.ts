@@ -6,7 +6,7 @@ import {resolve, resolveAvoid, type Resolved} from './zones.ts';
 import {type HumanCheck, type Verifier} from './humans.ts';
 import {PREFERRED_UNDERGROUND} from './underground.ts';
 import {normalize} from './zones.ts';
-import {createTrackLookup, type TrackInfo, type TrackLookup} from './tracks.ts';
+import {createTrackLookup, type OwnTrack, type TrackInfo, type TrackLookup} from './tracks.ts';
 
 // end : identifiant d'un titre sur lequel le voyage se termine (le son fredonné) ; « to » n'est alors que le nom de l'arrivée.
 export type PlanInput = {from: string | number; via?: (string | number)[]; to: string | number; minutes?: number; avoid?: (string | number)[]; end?: number};
@@ -150,7 +150,7 @@ function pad(graph: Graph, steps: Step[], target: number, banned: Set<number>) {
   }
 }
 
-export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifier; preferred?: (string | number)[]; tracks?: TrackLookup}): Promise<PlanResult> {
+export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifier; preferred?: (string | number)[]; tracks?: TrackLookup; own?: OwnTrack}): Promise<PlanResult> {
   const {graph, verify} = deps;
   if (input.from === undefined || input.from === '' || input.to === undefined || input.to === '') throw new PlanError('depart_ou_arrivee_manquant');
   const wanted: [PlanStop['role'], string | number][] = [['from', input.from], ...(input.via || []).map((v): [PlanStop['role'], string | number] => ['via', v]), ['to', input.to]];
@@ -195,6 +195,18 @@ export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifi
     steps.push({index: -1, end: {...end, label: endLabel}, x: last.x + 70, y: last.y - 50});
   }
 
+  // Chaque artiste du trajet joue un titre dont il est l'artiste principal (deps.own, réseau borné à 6 s).
+  const owned = new Map<number, {id: number; title: string}>();
+  if (deps.own) {
+    const own = deps.own;
+    const checks = steps.filter((s) => s.index >= 0 && !s.end).map(async (s) => {
+      const n = graph.nodes[s.index];
+      const t = await own(n.id, n.tid!).catch(() => null);
+      if (t) owned.set(s.index, t);
+    });
+    await Promise.race([Promise.all(checks), new Promise((r) => setTimeout(r, VERIFY_BUDGET_MS))]);
+  }
+
   const tracks: PlanTrack[] = steps.map((step, k) => {
     const why = explain(graph, steps, k);
     if (step.end && step.index < 0) {
@@ -203,7 +215,8 @@ export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifi
       return {id: e.id, artistId: e.artistId, title: e.title, artist: e.artist, why, stop: e.label, arrival: true, offMap: true, fans: e.fans || 0, x: step.x!, y: step.y!};
     }
     const n = graph.nodes[step.index];
-    const track: PlanTrack = {id: n.tid!, artistId: n.id, title: n.t || '', artist: n.n, why, fans: n.f, x: n.x, y: n.y};
+    const mine = owned.get(step.index);
+    const track: PlanTrack = {id: mine?.id ?? n.tid!, artistId: n.id, title: mine?.title ?? (n.t || ''), artist: n.n, why, fans: n.f, x: n.x, y: n.y};
     if (step.end) Object.assign(track, {id: step.end.id, title: step.end.title, stop: step.end.label, arrival: true});
     if (step.underground) {
       track.underground = true;

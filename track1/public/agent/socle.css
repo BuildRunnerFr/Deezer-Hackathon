@@ -56,3 +56,16 @@
   .voyage-page__stage { grid-template-columns: 1fr; }
   .voyage-page__map { height: 420px; }
 }
+
+/* Texte lisible : la police de texte de la réplique (Inter), comme la page playlist. La police titre condensée
+   reste au grand titre de la page. */
+.voyage-page .voyage,
+.voyage-page__input,
+.voyage-page__said,
+.voyage-page__chip,
+.voyage-page__send,
+.voyage-page__open { font-family: "Inter", var(--dz-font-ui), system-ui, sans-serif; word-spacing: normal; }
+.voyage-page .voyage-why { font-size: 0.875rem; line-height: 1.4; color: rgba(255, 255, 255, 0.62); }
+.voyage-page .voyage-title { font-size: 1rem; }
+.voyage-page .voyage-artist { font-size: 0.9rem; }
+.voyage-page__input { font-size: 1.05rem; }
