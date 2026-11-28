@@ -6,7 +6,7 @@ import { TOKENS } from './tokens.js';
 
 const STYLES = ['/brand/kit/deezer.css', '/game/game.css'];
 
-export function mount(root, dz) {
+export async function mount(root, dz) {
   const links = STYLES.filter((href) => !document.querySelector(`link[href="${href}"]`)).map((href) => {
     const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href });
     document.head.append(link);
@@ -21,7 +21,9 @@ export function mount(root, dz) {
     stop() { dz.pause(); },
   };
   const demo = new URLSearchParams(location.search).has('demo') || /[?&]demo\b/.test(location.hash);
-  const game = mountGame(root, { say: window.voice?.say, player, img: dz.data.img, socle: true, demo });
+  // La voix Gradium du lot voix (#15) ; sans elle, le jeu se rabat sur la voix du navigateur ou le texte seul.
+  const voice = await import('/voice/voice.js').then((m) => m.voice, () => window.voice);
+  const game = mountGame(root, { say: voice?.say, player, img: dz.data.img, socle: true, demo });
   window.game = game;
   return () => {
     game.destroy();
