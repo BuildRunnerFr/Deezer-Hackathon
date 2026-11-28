@@ -7,6 +7,19 @@ import pytest
 
 from banc.donnees import Playlist
 
+# Sur un Mac sans `libomp` (pas de Homebrew), LightGBM ne se charge pas (OSError au dlopen) :
+# les tests du reclasseur sont alors écartés, avec la raison affichée, au lieu de rendre toute
+# la vérification rouge. Partout où LightGBM se charge (PC, Mac d'Ethan), ils tournent.
+collect_ignore = []
+try:
+    import lightgbm  # noqa: F401
+except (ImportError, OSError) as erreur:
+    collect_ignore = ["test_arbitre.py", "test_plis.py"]
+    print(
+        f"\n[conftest] LightGBM indisponible ici ({type(erreur).__name__}) : "
+        "test_arbitre.py et test_plis.py écartés."
+    )
+
 NB_GROUPES = 10
 TITRES_PAR_GROUPE = 60
 NB_TUBES = 20
