@@ -232,7 +232,11 @@ export async function mount(root, dz) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        created ||= await api.create({ title: voyageTitle(plan), tracks: await tracks.all(plan.tracks ?? []), sub: phrase, kind: 'voyage' });
+        // La playlist garde le trajet : la route sur la galaxie en pochette, les escales en sous-titre.
+        const [list, cover] = await Promise.all([tracks.all(plan.tracks ?? []), routeCover()]);
+        const route = (plan.stops ?? []).map((s) => s.label).join(' → ');
+        const sub = [route, phrase && `« ${phrase} »`].filter(Boolean).join(' · ');
+        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', ...(cover ? { cover } : {}) });
         api.open(created.id);
       } catch (err) {
         console.warn('[voyage] playlist non créée', err);
@@ -241,6 +245,25 @@ export async function mount(root, dz) {
       }
     });
     return button;
+  }
+
+  // La photo du trajet sur la galaxie (carte #6, snapshot), en JPEG carré ; rien si la carte ne sait pas la prendre.
+  async function routeCover() {
+    if (typeof map?.snapshot !== 'function') return '';
+    try {
+      const shot = map.snapshot({ width: 500, height: 500, frame: 'content' });
+      const late = new Promise((r) => setTimeout(() => r(null), 4000));
+      const bitmap = await Promise.race([shot, late]);
+      if (!bitmap) return '';
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext('2d').drawImage(bitmap, 0, 0);
+      return canvas.toDataURL('image/jpeg', 0.82);
+    } catch (err) {
+      console.info('[voyage] pas de photo du trajet', err?.message);
+      return '';
+    }
   }
 
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
@@ -280,7 +303,14 @@ export async function mount(root, dz) {
     Promise.resolve(map?.showRoute?.(ids, { ghost: false, animate: false, fit: true })).catch(() => {});
     listView.done(previous);
   }
-  if (start) send(start);
+  if (start) {
+    send(start);
+    // L'adresse oublie la phrase : un retour arrière sur la page retrouve le voyage sans le retracer.
+    params.delete('q');
+    params.delete('dire');
+    const rest = params.toString();
+    history.replaceState(history.state, '', `#/voyage${rest ? `?${rest}` : ''}`);
+  }
   return () => {
     cancelVoyage();
     viewSeq++;
