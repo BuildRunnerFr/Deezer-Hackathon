@@ -115,7 +115,7 @@ export function fitCamera(b, W, H, pad = 0.06) {
 /** Bornes du zoom : un peu plus loin que la carte entière, jusqu'à de grosses pochettes. */
 export function zoomLimits(b, W, H) {
   const fit = fitCamera(b, W, H, 0).z;
-  return { min: fit * 0.6, max: Math.max(fit * 4, 14) };
+  return { min: fit * 0.6, max: Math.max(fit * 8, 28) };
 }
 
 /** Zoom « quartier » : environ 380 unités de large, de quoi voir une centaine de pochettes. */

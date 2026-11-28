@@ -22,6 +22,7 @@ if (!process.argv.includes('--check')) {
     for (const step of ['clap_embed.py', 'project.py']) { console.log(`— ${step}`); execFileSync(python, [here(step)], { stdio: 'inherit' }); }
     for (const step of ['layout.mjs', 'fetch-tops.mjs', 'prepare-map.mjs']) node(step); // seconde passe avec le projeté
   } else console.log(`— projeté ML sauté (pas de Python ${python}, ou --no-ml)`);
+  node('build-atlas.mjs'); // planche de vignettes de la vue de loin (data/map/covers-atlas.jpg et .json)
 }
 
 // Contrôle : chaque artiste du pitch est sur la carte, relié, avec un titre phare.

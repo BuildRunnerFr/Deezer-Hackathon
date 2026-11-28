@@ -318,7 +318,10 @@ export function createMap(container, options = {}) {
       if (destroyed) return false;
       data = prepareData(raw, genreColors); ovBounds = null;
       data.grid = buildGrid(data.nodes.map((n) => n.x), data.nodes.map((n) => n.y), 24);
-      renderer = createRenderer({ data, colors, fonts, coverUrl, onChange: invalidate });
+      renderer = createRenderer({
+        data, colors, fonts, coverUrl, onChange: invalidate,
+        atlasUrl: new URL('covers-atlas.jpg', dataBase).pathname, atlasIndexUrl: new URL('covers-atlas.json', dataBase).pathname,
+      });
       // le terrain se prépare avant la première image : stats() ne mesure que des images de la boucle
       prepMs = Math.round(renderer.prepare());
       fontsReady().then(() => { renderer?.clearText(); warmed = false; invalidate(); }).catch(() => {});

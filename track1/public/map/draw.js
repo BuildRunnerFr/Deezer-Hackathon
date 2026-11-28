@@ -5,7 +5,8 @@
 // - drawOverlay : ce qui s'anime caméra immobile (constellation qui scintille, trajet, survol, lecture).
 // Pour tenir 16 ms par image : pochettes plafonnées (COVER_CAP), préparées une fois par palier de taille dans un
 // canvas déjà arrondi et ombré, étiquettes à ombre floue préparées en sprites, points dessinés par lots de couleur.
-import { clamp01, pointRadius, placeCovers, placeSmallCovers, hoverSize, arcControl, slicePath, gridQuery, continentFontSize, LRU, COVER_CAP, SMALL_CAP, staggerAlpha, revealFloor } from './core.js';
+import { createFar, farAlpha } from './far.js';
+import { clamp01, pointRadius, placeCovers, placeSmallCovers, hoverSize, arcControl, slicePath, gridQuery, LRU, COVER_CAP, SMALL_CAP, staggerAlpha, revealFloor } from './core.js';
 
 /** Canvas hors écran (OffscreenCanvas si disponible). */
 export function makeCanvas(w, h) {
@@ -36,6 +37,9 @@ export function createRenderer(o) {
   const districtsBySize = [...data.districts].sort((a, b) => (b.n || 0) - (a.n || 0));
   const SMALL = font('small');
   let destroyed = false;
+  const SHOW_TERRAIN = false; // halo flou sous les genres, retiré le 28 nov. (la galaxie est faite de pochettes)
+  // couche des pochettes, une par artiste, à tous les zooms (far.js)
+  const far = createFar({ data, S, makeCanvas, titleFont: TITLE, atlasUrl: o.atlasUrl, atlasIndexUrl: o.atlasIndexUrl, onChange: () => o.onChange?.() });
 
   // poussière de fond, parallaxe lente (déterministe)
   // Ciel en profondeur : trois couches d'étoiles de fond, chacune une tuile de 512 px préparée une fois par densité de
@@ -285,7 +289,7 @@ export function createRenderer(o) {
   })();
 
   /** Points des artistes visibles, par lots (couleur × palier d'opacité) ; les artistes mis en valeur à part. */
-  function drawPoints(c, scene, z, W, H, dim, lit, hl) {
+  function drawPoints(c, scene, z, W, H, dim, lit, hl, pa = 1) {
     const on = (i, m) => S[i * 2] > -m && S[i * 2] < W + m && S[i * 2 + 1] > -m && S[i * 2 + 1] < H + m;
     // points, par lots (couleur × palier d'opacité) ; les artistes mis en valeur à part
     const nb = data.palette.length * 3;
@@ -300,7 +304,8 @@ export function createRenderer(o) {
     }
     for (let k = 0; k < nb; k++) {
       const lot = pointLots[k]; if (!lot.length) continue;
-      c.globalAlpha = (0.55 + ((k % 3) * 0.33 + 0.16) * 0.45) * (1 - dim * 0.75);
+      c.globalAlpha = (0.55 + ((k % 3) * 0.33 + 0.16) * 0.45) * (1 - dim * 0.75) * pa;
+      if (c.globalAlpha < 0.004) continue;
       c.fillStyle = data.palette[(k / 3) | 0]; c.beginPath();
       for (const i of lot) { const r = (1.1 + N[i].pop * 2.6) * rz, x = S[i * 2], y = S[i * 2 + 1]; c.moveTo(x + r, y); c.arc(x, y, r, 0, 6.2832); }
       c.fill();
@@ -318,7 +323,7 @@ export function createRenderer(o) {
   // Il sert tant que le zoom reste proche (0,6 à 1,7 fois) et que rien d'autre ne change (estompage, mises en valeur).
   let still = null, stillTimer = 0, lastStillUse = 0, lastView = null, lastScene = null;
   const STILL_MAX_SIDE = 4096, STILL_MAX_AREA = 3.2;
-  const stillKey = (scene) => `${scene.dim || 0}|${scene.highlight ?? -1}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}`;
+  const stillKey = (scene) => `${scene.dim || 0}|${scene.highlight ?? -1}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
   function stillRect(view) {
     if (!terrain) return null;
     const T = terrain, z = view.cam.z, d = view.dpr;
@@ -389,6 +394,10 @@ export function createRenderer(o) {
     // En mouvement (glisser, molette, vol) au plan large : terrain, liens et points viennent du calque préparé au repos,
     // décalé (et mis à l'échelle pendant un zoom) au lieu d'être redessinés. Pochettes et étiquettes restent dessinées.
     const cached = opts.motion && !worldOnly ? stillFor(scene, view) : null;
+    // couche des pochettes : elle remplace les points dès que la planche est chargée ; liens et petites pochettes
+    // nettes montent en zoomant (nearA)
+    far.load();
+    const nearA = 1 - farAlpha(z), farOn = far.ready;
     if (cached) {
       const k = z / cached.z, dw = cached.cv.width * k, dh = cached.cv.height * k;
       let dx = (W / 2 + (cached.x0 - cam.x) * z) * dpr, dy = (H / 2 + (cached.y0 - cam.y) * z) * dpr;
@@ -397,7 +406,8 @@ export function createRenderer(o) {
       lastStillUse = performance.now();
     }
     // terrain : on ne lit que la partie visible de l'image
-    if (!cached) {
+    // plus de halo flou sous la galaxie : elle est faite de pochettes (décision du 28 nov.)
+    if (!cached && SHOW_TERRAIN) {
       const T = terrain;
       const a = (0.7 - 0.45 * clamp01((z - 1.4) / 3)) * (1 - dim * 0.55);
       const wx0 = cam.x - W / 2 / z, wy0 = cam.y - H / 2 / z;
@@ -407,7 +417,7 @@ export function createRenderer(o) {
       if (sy0 < 0) { dy = (-sy0 / sh) * H; dh -= dy; sh += sy0; sy0 = 0; }
       if (sx0 + sw > T.cv.width) { const cut = sx0 + sw - T.cv.width; dw -= (cut / sw) * dw; sw -= cut; }
       if (sy0 + sh > T.cv.height) { const cut = sy0 + sh - T.cv.height; dh -= (cut / sh) * dh; sh -= cut; }
-      if (sw > 1 && sh > 1 && dw > 0 && dh > 0) {
+      if (a > 0.005 && sw > 1 && sh > 1 && dw > 0 && dh > 0) {
         // image déjà floutée de 18 px : l'échantillonnage au plus proche ne se voit pas tant qu'un pixel du terrain
         // couvre moins de 6 pixels physiques, et il coûte bien moins que le bilinéaire sur tout l'écran
         c.imageSmoothingEnabled = (z * dpr) / T.s > 6;
@@ -425,7 +435,7 @@ export function createRenderer(o) {
 
     if (!cached) {
     // liens
-    const la = (0.05 + 0.04 * clamp01((z - 0.8) / 1.5) - 0.04 * clamp01((z - 2.5) / 3)) * (1 - dim * 0.6);
+    const la = (0.05 + 0.04 * clamp01((z - 0.8) / 1.5) - 0.04 * clamp01((z - 2.5) / 3)) * (1 - dim * 0.6) * nearA;
     // Un trait d'au plus un pixel physique suit le chemin rapide du moteur (« hairline ») : 61 ms → quelques ms à DPR 2.
     // Au-delà, on garde ce trait fin et on compense la largeur perdue par l'opacité.
     const devW = Math.min(1.4, 0.6 + z * 0.08) * dpr;
@@ -451,13 +461,28 @@ export function createRenderer(o) {
       c.stroke();
     }
     }
-    if (worldOnly) { drawPoints(c, scene, z, W, H, dim, lit, hl); return []; }
+    // points de couleur seulement tant que la planche manque, puis la couche des pochettes
+    const pa = farOn ? 0 : 1;
+    // les pochettes nettes (et la place de leur nom) écartent les vignettes de la planche
+    const farBlock = () => {
+      if (worldOnly) return null;
+      const out = [];
+      for (const p of placed) {
+        if (p.a < 0.3) continue;
+        const h = p.size / 2 + 3;
+        out.push([p.sx - h, p.sy - h, p.sx + h, p.sy + h + (p.size > 54 ? 26 : 0)]);
+      }
+      if (smallA > 0.3) for (const p of small) { if (p.a < 0.3) continue; const h = p.size / 2 + 2; out.push([p.sx - h, p.sy - h, p.sx + h, p.sy + h]); }
+      return out;
+    };
+    const drawFarLayer = () => { if (farOn) far.draw(c, view, 1 - dim * 0.6, covered, farBlock()); };
+    if (worldOnly) { drawPoints(c, scene, z, W, H, dim, lit, hl, pa); drawFarLayer(); return []; }
 
     // placement des pochettes d'abord : un point caché sous une pochette opaque n'est pas dessiné
     const placed = placeCovers({ nodes: N, S, candidates: visible, z, W, H, cap: opts.cap ?? COVER_CAP, boost: scene.coverBoost ?? 1, priority: scene.priority });
     want(placed.map((p) => N[p.idx].c));
     // petites pochettes : elles apparaissent en fondu au-delà de la vue d'ensemble
-    const smallA = opts.small === false ? 0 : clamp01((z - 1.15) / 0.4);
+    const smallA = opts.small === false ? 0 : clamp01((z - 1.15) / 0.4) * nearA;
     let small = [];
     if (smallA > 0) {
       small = placeSmallCovers({ nodes: N, S, candidates: visible, z, W, H, taken: placed, cap: opts.smallCap ?? SMALL_CAP });
@@ -466,7 +491,7 @@ export function createRenderer(o) {
     for (const p of placed) if (p.a >= 0.95 && images.has(N[p.idx].c)) covered[p.idx] = 1;
     if (smallA >= 0.95) for (const p of small) if (p.a >= 0.95 && thumbs.has(N[p.idx].c)) covered[p.idx] = 1;
 
-    if (!cached) drawPoints(c, scene, z, W, H, dim, lit, hl);
+    if (!cached) { drawPoints(c, scene, z, W, H, dim, lit, hl, pa); drawFarLayer(); }
 
     for (const p of placed) covered[p.idx] = 0;
     for (const p of small) covered[p.idx] = 0;
@@ -486,6 +511,9 @@ export function createRenderer(o) {
     }
     mark('petites pochettes');
     let lastFont = '';
+    // noms sous les pochettes : jamais sur une autre pochette ni sur un autre nom
+    const coverBoxes = placed.map((p) => [p.sx - p.size / 2, p.sy - p.size / 2, p.sx + p.size / 2, p.sy + p.size / 2, p.idx]);
+    const nameBoxes = [];
     for (let k = placed.length - 1; k >= 0; k--) {
       const p = placed[k], n = N[p.idx];
       const size = p.size, x = p.sx - size / 2, y = p.sy - size / 2;
@@ -501,7 +529,12 @@ export function createRenderer(o) {
         c.globalAlpha = alpha * clamp01((size - 54) / 16);
         const f = `700 ${Math.round(Math.min(17, 11 + size * 0.05))}px ${UI}`;
         if (f !== lastFont) { c.font = f; lastFont = f; c.fillStyle = '#FFFFFF'; c.textAlign = 'center'; c.textBaseline = 'top'; }
-        c.fillText(fitText(c, n.n, size + 30), p.sx, y + size + 7);
+        const txt = fitText(c, n.n, size + 30), tw = c.measureText(txt).width, fs = Math.min(17, 11 + size * 0.05);
+        const nb = [p.sx - tw / 2, y + size + 5, p.sx + tw / 2, y + size + 9 + fs];
+        const over = (b) => nb[0] < b[2] && nb[2] > b[0] && nb[1] < b[3] && nb[3] > b[1];
+        if (coverBoxes.some((b) => b[4] !== p.idx && over(b)) || nameBoxes.some(over)) continue;
+        nameBoxes.push(nb);
+        c.fillText(txt, p.sx, y + size + 7);
       }
     }
     c.globalAlpha = 1;
@@ -515,17 +548,15 @@ export function createRenderer(o) {
     // du plus gros au plus petit ; une étiquette qui en chevaucherait une déjà posée (continent ou quartier) est sautée
     const taken = [];
     if (ca > 0.01) {
-      // blanc translucide, comme la maquette 01 : les continents situent sans couvrir la galaxie
       for (const t of continentsBySize) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
-        // texte opaque à ombre forte, posé à 50 % : la même transparence qu'avant, mais lisible sur les halos clairs
-        // (Classique, Ambient), car l'ombre d'un texte translucide s'efface avec lui
-        const s = textSprite(t.name, `800 ${continentFontSize(t)}px ${TITLE}`, '#FFFFFF', 12, dpr, 'rgba(0,0,0,0.8)');
-        if (x + s.w < 0 || x - s.w > W || y + s.h < 0 || y - s.h > H) continue;
-        const bx = [x - s.textW / 2 - 6, y - s.cy + s.pad - 2, x + s.textW / 2 + 6, y - s.cy + s.h - s.pad + 2];
+        // étiquette en cartouche (pastille sombre, capitales espacées)
+        const pl = far.pill(t.name, dpr);
+        if (x + pl.w < 0 || x - pl.w > W || y + pl.h < 0 || y - pl.h > H) continue;
+        const bx = [x - pl.w / 2 - 4, y - pl.h / 2 - 3, x + pl.w / 2 + 4, y + pl.h / 2 + 3];
         if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
         taken.push(bx);
-        c.globalAlpha = ca * 0.5; c.drawImage(s.cv, x - s.cx, y - s.cy, s.w, s.h);
+        c.globalAlpha = ca * 0.95; c.drawImage(pl.cv, x - pl.w / 2, y - pl.h / 2, pl.w, pl.h);
       }
     }
     const da = clamp01((z - 1.2) / 0.7) * (1 - clamp01((z - 5.5) / 2.5)) * (1 - dim * 0.8) * ls;
@@ -856,7 +887,7 @@ export function createRenderer(o) {
     /** Des sprites manquent alors que leur image est chargée : une image de plus les préparera. */
     missingBuildable: () => missingSprites > 0,
     hasImage: (albumId) => images.has(albumId) || failed.has(albumId),
-    clearText() { texts.clear(); fits.clear(); },
+    clearText() { texts.clear(); fits.clear(); far.clearText(); },
     /** Prépare tout de suite le calque du plan large pour la vue donnée (banc) ; false si le zoom est trop fort. */
     buildStill: (scene, view) => buildStill(scene, view),
     hasStill: () => Boolean(still),
