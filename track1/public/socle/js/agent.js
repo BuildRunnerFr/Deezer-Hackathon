@@ -182,7 +182,7 @@ function close() {
 }
 
 // La musique baisse pendant que l'agent écoute (dz.duck : morceau complet du SDK ou extrait).
-function duck(on) { if (ui.ducked !== on) { ui.ducked = on; dzRef.duck(on, 0.2); } }
+function duck(on) { if (ui.ducked !== on) { ui.ducked = on; dzRef.duck(on, 0.2, 'agent'); } }
 
 // Le son trouvé. Rideau ouvert : un seul mouvement. La vague se resserre en un carré lumineux (CONDENSE ms), la fiche
 // prend le relais avec ce carré comme point de départ (opts.intro.from), et le rideau s'efface sous elle au lieu de
