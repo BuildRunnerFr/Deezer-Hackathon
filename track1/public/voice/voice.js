@@ -138,6 +138,40 @@ async function say(text, { voice, onWord } = {}) {
   return { cancelled };
 }
 
+/**
+ * Fin de parole (autoStop de listen()) : reçoit le niveau du micro (RMS, 0 à 1) et l'instant (ms), image après image, et
+ * dit s'il faut arrêter l'écoute. Règle : un niveau compte comme du son s'il dépasse max(`floor`, référence × `ratio`) ;
+ * on arrête après `silenceMs` sans son, une fois quelque chose entendu, et au moins `minMs` après le premier son.
+ * Sans rien entendu, on ne s'arrête jamais (c'est `maxMs` de listen() qui coupe).
+ *
+ * La référence est le plus fort niveau entendu, mesuré sur le niveau lissé sur ~`smoothMs` (moyenne glissante
+ * exponentielle) et non sur une image seule : une image ne dure que 5 ms, une consonne explosive (« p », « t ») ou un
+ * claquement y monte trois à cinq fois plus haut que la voix. Avec ce pic brut, un air fredonné après la phrase
+ * (« c'est quoi cette musique déjà ? » puis l'air) passait sous le seuil et l'écoute coupait au milieu de l'air.
+ * `smoothMs: 0` redonne la règle d'avant (pic brut).
+ */
+export function createEndpointer({ silenceMs = 1000, minMs = 1200, floor = 0.008, ratio = 0.15, smoothMs = 200 } = {}) {
+  let peak = 0, smooth = 0, last = null, heardAt = null, quietSince = null, done = false;
+  return {
+    /** Un niveau mesuré à l'instant `now` (ms, croissant) → true s'il faut arrêter l'écoute (et true ensuite). */
+    push(level, now) {
+      if (done) return true;
+      const v = Number.isFinite(level) && level > 0 ? level : 0;
+      if (last === null || !(smoothMs > 0)) smooth = v;
+      else smooth += (v - smooth) * (1 - Math.exp(-Math.max(0, now - last) / smoothMs));
+      last = now;
+      peak = Math.max(peak, smooth);
+      const loud = v > Math.max(floor, peak * ratio); // au-dessus du fond sonore, y compris pour un fredonnement doux
+      if (loud) { heardAt ??= now; quietSince = null; } else if (heardAt !== null) quietSince ??= now;
+      done = heardAt !== null && quietSince !== null && now - quietSince > silenceMs && now - heardAt > minMs;
+      return done;
+    },
+    /** Le seuil courant, au-dessus duquel un niveau compte comme du son. */
+    get threshold() { return Math.max(floor, peak * ratio); },
+    get heard() { return heardAt !== null; },
+  };
+}
+
 async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
   stop();
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
@@ -151,7 +185,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   const samples = new Float32Array(analyser.fftSize);
   let frame = 0;
   // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
-  let peak = 0, heardAt = 0, quietSince = 0;
+  const endpointer = createEndpointer({ silenceMs });
   const meter = () => {
     // Niveau = énergie du signal (RMS). Une moyenne du spectre sous-estime un son tenu : un air fredonné paraissait
     // « silencieux » à côté de la parole, et l'écoute s'arrêtait avant la fin de l'air.
@@ -160,13 +194,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
     const level = Math.sqrt(sum / samples.length);
     onLevel?.(Math.min(1, level * 2));
-    if (autoStop && recorder.state === 'recording') {
-      const now = performance.now();
-      peak = Math.max(peak, level);
-      const loud = level > Math.max(0.008, peak * 0.15); // au-dessus du fond sonore, y compris pour un fredonnement doux
-      if (loud) { heardAt ||= now; quietSince = 0; } else if (heardAt) quietSince ||= now;
-      if (heardAt && quietSince && now - quietSince > silenceMs && now - heardAt > 1200) recorder.stop();
-    }
+    if (autoStop && recorder.state === 'recording' && endpointer.push(level, performance.now())) recorder.stop();
     frame = requestAnimationFrame(meter);
   };
   if (onLevel || autoStop) meter();
@@ -449,14 +477,53 @@ export function speaksOfMood(text) {
   return MOOD_HINT.test(String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9&]+/g, ' '));
 }
 
+// Raccourcis sans modèle. La phrase est réduite (sans accents, sans ponctuation, apostrophes et tirets changés en espaces :
+// « c'est » devient « c est »), débarrassée des mots d'appel en tête (« Deezer », « dis », « euh »…) et des mots vides en
+// fin (« déjà », « stp », et le « la la la » d'un air qui commence), puis comparée à des phrases ENTIÈRES : un seul mot
+// en plus (un nom, un lieu, un style, « il vient d'où ») et la phrase va au modèle.
+const LEAD = /^(?:(?:deezer|dis moi|dis|et|euh|eh|hey|ok|bon|alors|attends|ecoute|tiens|du coup|mais|oui|ah) )+/;
+const TAIL = / (?:deezer|deja|la|stp|s il te plait|s il vous plait|en fait|du coup|euh|hum+|hm+|m+|na|da|lalala|nanana)$/;
+// « Qui » au sens de l'artiste qui joue. « Cet article » : la transcription entend souvent « cet artiste » ainsi.
+const WHO = '(?:lui|elle|ca|cet artiste|cet article|ce chanteur|cette chanteuse|ce rappeur|cette rappeuse|ce mec|ce gars|ce type|ce groupe|l artiste|le chanteur|la chanteuse|le rappeur|le groupe)';
+const SONG = '(?:ca|ce titre|cette chanson|ce morceau|ce son|cette musique)';
+const FICHE = new RegExp(`^(?:${[
+  `c est qui(?: ${WHO})?`, // c'est qui ? c'est qui lui ? c'est qui cet artiste ?
+  'c est qui ca qui chante|(?:lui|elle) c est qui', // et elle, c'est qui ?
+  `c est qui qui chante(?: ${SONG})?`, // c'est qui qui chante ça ?
+  `qui c est(?: ${WHO})?`, // qui c'est ce mec ?
+  `qui chante(?: ${SONG})?`, // qui chante ?
+  'qui est ce(?: chanteur| rappeur| mec| gars| type| groupe)?|qui est (?:cet artiste|cette chanteuse|cette rappeuse)', // qui est-ce ?
+  'c est quoi (?:cet artiste|cet article|ce groupe|ce chanteur|cette chanteuse|ce rappeur)',
+  `c est de qui(?: ${SONG})?|de qui c est(?: ${SONG})?`,
+  `tu sais qui c est(?: ${WHO})?`,
+].join('|')})$`);
+const TUNE = '(?:cette musique|ce son|cette chanson|ce titre|ce morceau|cet air)';
+const HUM_PART = [
+  `(?:c est quoi|qu est ce que c est) (?:deja )?${TUNE}(?: deja)?`, // c'est quoi cette musique déjà ?
+  'j ai (?:un air|une chanson|un son|une musique|un morceau|une melodie|un truc) (?:dans la tete|en tete)', // j'ai un air dans la tête
+  'je (?:vais )?(?:te )?(?:la |le )?fredonn(?:e|er)(?: un truc| un air| un peu)?', // je te la fredonne, je vais te la fredonner
+].join('|');
+const HUM = new RegExp(`^(?:${HUM_PART})(?: (?:attends |ecoute |tiens |alors |euh )?(?:${HUM_PART}))*$`);
+
+/** Une phrase réduite pour les raccourcis : minuscules, sans accents ni ponctuation, sans mots d'appel ni mots vides. */
+function shortcutText(text) {
+  let t = String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+  for (let before = ''; before !== t;) { before = t; t = t.replace(LEAD, '').replace(TAIL, '').trim(); }
+  return t;
+}
+
 /**
- * Raccourci sans modèle pour les phrases sans ambiguïté : « c'est qui ? » pendant un titre, et la phrase d'ouverture du
- * fredonnement. Tout le reste (nom d'artiste, voyage, question précise) passe par le modèle. Rend null si la phrase ne colle pas.
+ * Raccourci sans modèle pour les phrases sans ambiguïté : « c'est qui ? » (et ses variantes : « qui chante ? »,
+ * « c'est qui lui ? », « qui c'est ce mec ? ») pendant un titre, et l'ouverture du fredonnement (« c'est quoi cette
+ * musique déjà ? », « j'ai un air dans la tête », « je te la fredonne »). Tout le reste (nom d'artiste, lieu, style,
+ * voyage, question précise) passe par le modèle. Rend null si la phrase ne colle pas.
  */
 export function shortcut(text, playing) {
-  const t = String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (playing && /^(et |deezer |dis )?(c'est|c est) qui( lui| elle| ca| cet artiste| ce chanteur| cette chanteuse)?$/.test(t)) return { intent: { intent: 'fiche' }, say: '', model: 'raccourci' };
-  if (/^(deezer )?(c'est|c est) quoi (cette musique|ce son|cette chanson|ce titre)( deja| la)?( deezer)?$/.test(t)) return { intent: { intent: 'hum' }, say: '', model: 'raccourci' };
+  const t = shortcutText(text);
+  if (!t) return null;
+  if (playing && FICHE.test(t)) return { intent: { intent: 'fiche' }, say: '', model: 'raccourci' };
+  if (HUM.test(t)) return { intent: { intent: 'hum' }, say: '', model: 'raccourci' };
   return null;
 }
 
