@@ -59,6 +59,9 @@ export function prepareData(raw, genreColors = {}) {
   raw.byTrack = new Map();
   nodes.forEach((n, i) => { if (n.tid) raw.byTrack.set(n.tid, i); });
   raw.links = (raw.links || []).filter(([a, b]) => a >= 0 && b >= 0 && a < nodes.length && b < nodes.length);
+  // voisins de chaque artiste (liens « artistes similaires » de la carte)
+  raw.adj = nodes.map(() => []);
+  for (const [a, b] of raw.links) { if (a !== b) { raw.adj[a].push(b); raw.adj[b].push(a); } }
   raw.continents = raw.continents || [];
   raw.districts = raw.districts || [];
   spreadContinentLabels(raw.continents);
@@ -66,7 +69,7 @@ export function prepareData(raw, genreColors = {}) {
 }
 
 /** Taille de police d'une étiquette de continent (pixels CSS). */
-export const continentFontSize = (t) => Math.round(40 + Math.sqrt(t.n || 0) * 0.9);
+export const continentFontSize = (t) => Math.round(22 + Math.sqrt(t.n || 0) * 0.55);
 
 /** Zoom de la vue d'ensemble pour lequel les étiquettes de continents ne doivent pas se chevaucher. */
 export const LABEL_ZOOM = 0.65;
@@ -91,6 +94,17 @@ export const toScreen = (cam, W, H, x, y) => [W / 2 + (x - cam.x) * cam.z, H / 2
 /** Écran vers monde. */
 export const toWorld = (cam, W, H, sx, sy) => [cam.x + (sx - W / 2) / cam.z, cam.y + (sy - H / 2) / cam.z];
 
+/**
+ * Boîte du gros de la galaxie : centiles lo et hi des positions, pour que la vue d'ensemble ne cadre pas
+ * sur quelques artistes isolés aux extrémités.
+ */
+export function coreBounds(nodes, lo = 0.02, hi = 0.98) {
+  if (!nodes.length) return { minX: -100, minY: -100, maxX: 100, maxY: 100 };
+  const xs = nodes.map((n) => n.x).sort((a, b) => a - b), ys = nodes.map((n) => n.y).sort((a, b) => a - b);
+  const at = (arr, q) => arr[Math.min(arr.length - 1, Math.max(0, Math.round(q * (arr.length - 1))))];
+  return { minX: at(xs, lo), minY: at(ys, lo), maxX: at(xs, hi), maxY: at(ys, hi) };
+}
+
 /** Caméra qui montre toute la boîte b dans la vue, avec une marge relative pad. */
 export function fitCamera(b, W, H, pad = 0.06) {
   const w = Math.max(1, b.maxX - b.minX), h = Math.max(1, b.maxY - b.minY);
@@ -110,10 +124,12 @@ export function districtZoom(W, H) {
 }
 
 /** Borne le zoom et garde le centre au-dessus de la carte. */
-export function clampCamera(cam, b, limits) {
+export function clampCamera(cam, b, limits, W, H) {
   const z = clamp(cam.z, limits.min, limits.max);
-  const m = 80;
-  return { x: clamp(cam.x, b.minX - m, b.maxX + m), y: clamp(cam.y, b.minY - m, b.maxY + m), z };
+  if (!(W > 0 && H > 0)) { const m = 80; return { x: clamp(cam.x, b.minX - m, b.maxX + m), y: clamp(cam.y, b.minY - m, b.maxY + m), z }; }
+  // en pixels écran : au moins un tiers de la largeur (et de la hauteur) de l'écran reste sur la galaxie, à tout zoom
+  const mx = W / (6 * z), my = H / (6 * z);
+  return { x: clamp(cam.x, b.minX - mx, b.maxX + mx), y: clamp(cam.y, b.minY - my, b.maxY + my), z };
 }
 
 /** Nouvelle caméra de zoom z telle que le point monde sous l'écran (sx, sy) y reste. */
@@ -220,11 +236,22 @@ export function gridQuery(g, x0, y0, x1, y1, out = []) {
  * @returns {number} index de l'artiste, ou -1
  */
 export function hitTest(s, sx, sy) {
+  // les petites pochettes (s.small) passent après les grandes, qui sont dessinées par-dessus
+  const placementsAll = s.small && s.small.length ? [...s.placements, ...s.small] : s.placements;
+  return hitTestIn({ ...s, placements: placementsAll }, sx, sy);
+}
+
+/** Taille affichée d'une pochette survolée (k de 0 à 1) : une grande grossit de 55 %, une petite monte à 64 px. */
+export function hoverSize(p, k) {
+  return p.small ? p.size + (Math.max(p.size * 1.55, 64) - p.size) * k : p.size * (1 + 0.55 * k);
+}
+
+function hitTestIn(s, sx, sy) {
   const { nodes, grid, cam, W, H, placements } = s;
   // la pochette survolée est dessinée par-dessus tout : elle passe en premier
   if (s.hover) {
     const p = placements.find((q) => q.idx === s.hover.idx);
-    if (p) { const half = (p.size / 2) * (1 + 0.55 * s.hover.k); if (Math.abs(sx - p.sx) <= half && Math.abs(sy - p.sy) <= half) return p.idx; }
+    if (p) { const half = hoverSize(p, s.hover.k) / 2; if (Math.abs(sx - p.sx) <= half && Math.abs(sy - p.sy) <= half) return p.idx; }
   }
   for (const p of placements) {
     const half = p.size / 2;
@@ -287,6 +314,78 @@ export function placeCovers(o) {
     placed.push({ idx: i, sx: x, sy: y, size, a });
   }
   return placed;
+}
+
+/**
+ * Petites pochettes (8 à 24 px) qui comblent la vue autour des grandes, comme dans les maquettes : chaque candidat
+ * prend la taille voulue, réduite pour ne chevaucher ni une grande ni une petite déjà posée, et disparaît sous 8 px.
+ * Le test de chevauchement passe par une grille de cases de 32 px à l'écran : coût linéaire.
+ * @param {{ nodes: MapNode[], S: Float32Array, candidates: Iterable<number>, z: number, W: number, H: number, taken: {idx:number,sx:number,sy:number,size:number}[], cap?: number, min?: number, max?: number, gap?: number }} o
+ * @returns {{ idx: number, sx: number, sy: number, size: number, a: number, small: true }[]}
+ */
+export function placeSmallCovers(o) {
+  const { nodes, S, z, W, H } = o;
+  const cap = o.cap ?? SMALL_CAP, min = o.min ?? 8, max = o.max ?? 24, gap = o.gap ?? 3, G = 32;
+  const cols = Math.ceil(W / G) + 2, rows = Math.ceil(H / G) + 2;
+  const cells = new Map();
+  const put = (r) => {
+    const h = r.size / 2 + gap;
+    const c0 = Math.max(0, Math.floor((r.sx - h) / G) + 1), c1 = Math.min(cols - 1, Math.floor((r.sx + h) / G) + 1);
+    const r0 = Math.max(0, Math.floor((r.sy - h) / G) + 1), r1 = Math.min(rows - 1, Math.floor((r.sy + h) / G) + 1);
+    for (let y = r0; y <= r1; y++) for (let x = c0; x <= c1; x++) { const k = y * cols + x; let l = cells.get(k); if (!l) cells.set(k, (l = [])); l.push(r); }
+  };
+  const used = new Set();
+  for (const r of o.taken) { put(r); used.add(r.idx); }
+  const cand = [];
+  for (const i of o.candidates) {
+    if (used.has(i) || !nodes[i].c) continue;
+    const x = S[i * 2], y = S[i * 2 + 1];
+    if (x < -max || x > W + max || y < -max || y > H + max) continue;
+    cand.push(i);
+  }
+  cand.sort((a, b) => nodes[b].pop - nodes[a].pop || a - b);
+  const out = [];
+  for (const i of cand) {
+    if (out.length >= cap) break;
+    const want = Math.min(max, z * (5 + 9 * nodes[i].pop) * 0.8);
+    if (want < min) continue;
+    let size = want;
+    const x = S[i * 2], y = S[i * 2 + 1], h = size / 2 + gap;
+    const c0 = Math.max(0, Math.floor((x - h) / G) + 1), c1 = Math.min(cols - 1, Math.floor((x + h) / G) + 1);
+    const r0 = Math.max(0, Math.floor((y - h) / G) + 1), r1 = Math.min(rows - 1, Math.floor((y + h) / G) + 1);
+    for (let yy = r0; yy <= r1 && size >= min; yy++) for (let xx = c0; xx <= c1; xx++) {
+      const l = cells.get(yy * cols + xx); if (!l) continue;
+      for (const p of l) {
+        const allow = 2 * Math.max(Math.abs(p.sx - x), Math.abs(p.sy - y)) - p.size - 2 * gap;
+        if (allow < size) size = allow;
+      }
+      if (size < min) break;
+    }
+    if (size < min) continue;
+    const r = { idx: i, sx: x, sy: y, size, a: clamp01((size - min) / 4 + 0.25), small: true };
+    put(r); out.push(r);
+  }
+  return out;
+}
+
+/** Nombre maximal de petites pochettes par image. */
+export const SMALL_CAP = 300;
+
+/**
+ * Voisins d'un artiste à mettre en lumière : les liens de la carte, triés par nombre de fans, et les noms des
+ * principaux (named). mix : artistes d'un mix Deezer présents sur la carte (autres que l'artiste et ses voisins).
+ */
+export function focusNeighbours(data, idx, mix = [], named = 6) {
+  const nb = [...new Set(data.adj?.[idx] || [])].filter((i) => i !== idx).sort((a, b) => data.nodes[b].f - data.nodes[a].f || a - b);
+  const inNb = new Set(nb);
+  const extra = [...new Set(mix)].filter((i) => i !== idx && !inNb.has(i));
+  return { idx, nb, mix: extra, named: nb.slice(0, named) };
+}
+
+/** Point de contrôle d'un arc entre a et b, décalé sur le côté de bulge × la longueur (courbe quadratique). */
+export function arcControl(ax, ay, bx, by, bulge = 0.18) {
+  const mx = (ax + bx) / 2, my = (ay + by) / 2, dx = bx - ax, dy = by - ay;
+  return [mx - dy * bulge, my + dx * bulge];
 }
 
 // ---------- trajets ----------
@@ -389,4 +488,51 @@ export class LRU {
   }
   clear() { if (this.onEvict) for (const v of this.map.values()) this.onEvict(v); this.map.clear(); }
   get size() { return this.map.size; }
+}
+
+// ---------- apparition de la galaxie et caméra du trajet ----------
+
+/** Point du trajet à la fraction t de sa longueur (t entre 0 et 1). */
+export function pointAt(pts, cum, t) {
+  if (!pts.length) return [0, 0];
+  const total = cum[cum.length - 1] || 0;
+  if (t <= 0 || total <= 0) return [pts[0][0], pts[0][1]];
+  if (t >= 1) return [pts[pts.length - 1][0], pts[pts.length - 1][1]];
+  const L = t * total;
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] < L) lo = m; else hi = m; }
+  const k = (L - cum[lo]) / Math.max(1e-9, cum[hi] - cum[lo]);
+  return [pts[lo][0] + (pts[hi][0] - pts[lo][0]) * k, pts[lo][1] + (pts[hi][1] - pts[lo][1]) * k];
+}
+
+/** Durées de l'apparition (ms) : l'étoile du son seule, puis la galaxie. */
+export const REVEAL = { star: 900, galaxy: 2800 };
+
+/** Avancement de l'apparition après elapsed ms : opacité de l'étoile et avancement t (0 à 1) de la galaxie. */
+export function revealPhase(elapsed, galaxy = REVEAL.galaxy, lead = REVEAL.star) {
+  return { star: easeOut(clamp01(elapsed / 500)), t: clamp01((elapsed - lead) / galaxy) };
+}
+
+/**
+ * Opacité du k-ième élément sur count qui s'allument l'un après l'autre (variante B) :
+ * chacun met la fraction each de l'animation à s'allumer, le dernier finit à 1 - tail.
+ */
+export function staggerAlpha(k, count, t, each = 0.3, tail = 0.12) {
+  const span = Math.max(0, 1 - each - tail), start = count > 1 ? (k / (count - 1)) * span : 0;
+  return easeOut(clamp01((t - start) / each));
+}
+
+/** Plancher de visibilité de toute la galaxie : il monte à la fin pour finir sans masque, sans saut. */
+export function revealFloor(t, from = 0.82) { return easeInOut(clamp01((t - from) / (1 - from))); }
+
+/** Ordre d'allumage des continents : du plus proche de (x, y) au plus loin. */
+export function continentOrder(continents, x, y) {
+  return continents.map((t, k) => ({ k, d: Math.hypot(t.x - x, t.y - y) })).sort((a, b) => a.d - b.d || a.k - b.k).map((o) => o.k);
+}
+
+/** Escales où plonge la caméra C : celles demandées, sinon le départ, le milieu et l'arrivée. */
+export function diveStops(idxs, focus) {
+  if (focus && focus.length) return focus.filter((i) => idxs.includes(i));
+  if (idxs.length <= 3) return [...idxs];
+  return [idxs[0], idxs[Math.floor((idxs.length - 1) / 2)], idxs[idxs.length - 1]];
 }
