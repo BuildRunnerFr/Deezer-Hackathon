@@ -65,6 +65,7 @@ const PAGES: Record<string, [string, string]> = {
   '/voice/socle.js': ['public/voice/socle.js', 'text/javascript; charset=utf-8'],
   '/voice/socle.css': ['public/voice/socle.css', 'text/css; charset=utf-8'],
   '/voice/gouts-demo.json': ['public/voice/gouts-demo.json', 'application/json; charset=utf-8'],
+  '/voice/profil-demo.json': ['public/voice/profil-demo.json', 'application/json; charset=utf-8'],
 };
 
 /** Le texte tel qu'il sert de clé de cache : espaces réduits, pour qu'une même phrase retombe sur le même fichier. */
