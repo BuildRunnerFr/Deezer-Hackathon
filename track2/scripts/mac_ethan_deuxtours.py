@@ -3,6 +3,7 @@
     uv run python -X utf8 scripts/mac_ethan_deuxtours.py porte [SECONDES]     # 900 s puis mesure V
     uv run python -X utf8 scripts/mac_ethan_deuxtours.py entrainer V|test [SECONDES]
     uv run python -X utf8 scripts/mac_ethan_deuxtours.py produire V|test BETA [DECOUPES...]
+    uv run python -X utf8 scripts/mac_ethan_deuxtours.py paires V DECOUPE TABLE...
 
 Validation (« V ») : vue `candidats.vue("V")`, exemples tirés des seules playlists de A (rôle
 0) : ni B, ni V, ni V2. Test (« test ») : tout l'entraînement. Modèles (hors git) dans
@@ -138,6 +139,61 @@ def mesurer_v(dev, modele, catalogue, frequence, pas, duree, betas=(0.0, 0.02, 0
     return resultats
 
 
+def charger_modele(vue: str):
+    import torch
+
+    etat = torch.load(chemin_modele(vue), map_location="cpu")
+    r = deuxtours.Reglages(**etat["reglages"])
+    dev, modele, _, catalogue, frequence, _ = preparer(vue, r)
+    modele.load_state_dict(etat["etat"])
+    modele.eval()
+    dire(f"modèle {vue} relu : {etat['pas']} pas")
+    return dev, modele, catalogue, frequence
+
+
+def produire(vue: str, beta: float, decoupes: list[str]) -> None:
+    """Fichiers de candidats `deuxtours` (300 par playlist) pour les découpes de cette vue."""
+    dev, modele, catalogue, frequence = charger_modele(vue)
+    c = deuxtours.vecteurs_catalogue(modele, catalogue, dev)
+    cat = recherche.Catalogue.depuis_tenseur(c, catalogue, frequence)
+    for d in decoupes:
+        e = candidats.entree(d)
+        with journal.Chrono() as ch:
+            u = deuxtours.vecteurs_playlists(modele, *e.visibles, e.titres, dev)
+            sc, mo = cat.chercher(u, K, beta)
+            chemin = candidats.ecrire(
+                SOURCE, d, *recherche.triplets(sc, mo), e.visibles,
+                {"beta": beta, "k": K, "vue": vue, "lot": "mac_ethan"},
+            )  # fmt: skip
+        dire(f"écrit {chemin} ({ch.duree_s:.0f} s, pic {pic_memoire_mo():.0f} Mo)")
+
+
+def paires(vue: str, decoupe: str, noms: list[str]) -> None:
+    """Ajoute `deuxtours_cos` (produit des deux tours) à chaque couple des tables du
+    reclasseur `RACINE/arbitre/table/<decoupe>/<nom>` (union de toutes les sources)."""
+    import torch
+
+    from banc.arbitre import table
+
+    dev, modele, catalogue, frequence = charger_modele(vue)
+    e = candidats.entree(decoupe)
+    u = torch.from_numpy(deuxtours.vecteurs_playlists(modele, *e.visibles, e.titres, dev)).to(dev)
+
+    def calcul(p, t):
+        sortie = np.empty(len(p), dtype=np.float32)
+        with torch.no_grad():
+            for a in range(0, len(p), 1_000_000):
+                pp = torch.from_numpy(np.asarray(p[a : a + 1_000_000], np.int64)).to(dev)
+                tt = torch.from_numpy(np.asarray(t[a : a + 1_000_000], np.int64)).to(dev)
+                sortie[a : a + len(pp)] = (u[pp] * modele.morceaux(tt)).sum(1).cpu().numpy()
+        return {"deuxtours_cos": sortie}
+
+    for nom in noms:
+        with journal.Chrono() as ch:
+            table.completer(decoupe, nom, calcul, dire=lambda _: None)
+        dire(f"deuxtours_cos ajouté à {decoupe}/{nom} ({ch.duree_s:.0f} s)")
+
+
 if __name__ == "__main__":
     etape, *reste = sys.argv[1:] or ["porte"]
     if etape == "porte":
@@ -149,6 +205,10 @@ if __name__ == "__main__":
         resultat = entrainer(vue, duree)
         if vue == "V":
             mesurer_v(*resultat)
+    elif etape == "produire":
+        produire(reste[0], float(reste[1]), reste[2:])
+    elif etape == "paires":
+        paires(reste[0], reste[1], reste[2:])
     else:
         print(__doc__)
         sys.exit(1)
