@@ -143,7 +143,9 @@ function fichePanel() {
     if (event.key === 'Escape' && !panel.hidden && !document.body.classList.contains('agent-open')) shut();
   });
   // La fiche appartient à la page où on l'a ouverte : en changeant de page, elle se ferme et la voix se tait.
-  window.addEventListener('hashchange', shut);
+  // Seulement quand on change vraiment de page : une page qui met à jour ses paramètres (« #/voyage?… ») ne ferme pas la fiche qu'elle vient d'ouvrir.
+  let pageNow = location.hash.split('?')[0];
+  window.addEventListener('hashchange', () => { const next = location.hash.split('?')[0]; if (next !== pageNow) { pageNow = next; shut(); } });
   document.addEventListener('fiche:open', (event) => {
     const { fiche, why: reason } = event.detail;
     const links = fiche.sources || [];
@@ -188,7 +190,10 @@ async function cestQui(artistId, { why } = {}) {
     }
     // Même enchaînement que voice.openFiche, avec le contrôle ci-dessus entre la recherche et la parole.
     emit('fiche:open', { fiche: found, why: why || null });
-    try { await voice.say(why ? `${shortBio(found.bio20s)} ${why}` : shortBio(found.bio20s)); } catch { /* la fiche reste affichée, sans voix */ } finally { emit('fiche:close', { artistId: String(artistId) }); }
+    // La fiche reste affichée si la voix ne part pas, et on le dit : un silence sans explication ne se diagnostique pas.
+    try { await voice.say(why ? `${shortBio(found.bio20s)} ${why}` : shortBio(found.bio20s)); }
+    catch (error) { if (mine === ficheRun) toast(error?.name === 'NotAllowedError' ? 'Le navigateur bloque le son : clique dans la page, puis redemande.' : 'La voix n’a pas pu lire la fiche. Elle reste affichée.'); }
+    finally { emit('fiche:close', { artistId: String(artistId) }); }
     return found;
   } catch { toast('La fiche est indisponible pour le moment.'); return null; } finally { document.removeEventListener('voice:state', cutIfStale); letGo(); }
 }
@@ -398,11 +403,9 @@ export function wireAgent(dz) {
         if (!still()) return;
         const event = new CustomEvent('agent:mood', { cancelable: true, detail: { text: heard.text, plan: intent, tastes } });
         if (!window.dispatchEvent(event)) { dz.agent.close(); return; }
-        dz.agent.state('cherche', heard.text);
-        const arc = await moodArcReady(heard.text, tastes);
-        if (!still()) return;
+        // Demande d'Ethan (28 nov., 22 h 40) : une playlist d'humeur se dessine sur la galaxie, comme tout voyage, et
+        // n'ouvre plus la page du lot humeur. Ce lot peut toujours prendre la main par l'événement `agent:mood` ci-dessus.
         dz.agent.close();
-        if (arc) return dz.navigate(`#/lot/mood?q=${encodeURIComponent(heard.text)}`);
         return await toVoyage(planSentence(intent) || heard.text, dz);
       }
       if (intent.intent === 'fiche') {
