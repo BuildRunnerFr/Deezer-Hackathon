@@ -14,7 +14,7 @@ export type ResolverOptions = {store: JsonStore; fetch?: typeof fetch; now?: () 
 
 /** L'adresse d'un extrait est signée et expire (paramètre exp=, en secondes). */
 export function previewExpired(url: string, nowMs: number): boolean {
-  const exp = /[?&~]exp=(\d+)/.exec(url);
+  const exp = /[?&~=]exp=(\d+)/.exec(url);
   return !url || (exp ? Number(exp[1]) * 1000 < nowMs + 120_000 : false);
 }
 
