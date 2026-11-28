@@ -2,7 +2,8 @@
 // identifyWithAcr (acr.ts) puis rankHum (fusion de routes.ts), et mesure top 1, top 3, « trouvé » juste ou faux, temps de réponse.
 // Usage (depuis la racine du dépôt, clés par l'environnement, jamais lues ici) :
 //   node --env-file-if-exists=<checkout>/track1/.env track1/scripts/hum/banc.ts --data <data/hum> --set synth|reel|tout
-//        [--label nom] [--only motif] [--limit n] [--prepare '{"…": …}'] [--dry]
+//        [--label nom] [--only motif] [--limit n] [--prepare '{"…": …}'] [--route fingerprint|audio|both] [--audio-rate 8000|16000] [--dry]
+// --route : empreinte calculée ici (défaut), prise nettoyée envoyée en data_type=audio, ou les deux fusionnées.
 // --dry : n'envoie rien à ACRCloud (seules les réponses déjà en cache comptent ; les autres sont sautées).
 // Quota : 300 requêtes ACRCloud au plus, 2 par seconde, réponses en cache par empreinte (banc-acr.ts).
 // Sorties dans <data>/banc/ : resultats-<horodatage>.json et RESUME.md (historique de toutes les passes). Rien dans git.
@@ -10,7 +11,7 @@ import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {join, resolve, dirname, basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {identifyWithAcr, fingerprintWithSdk, type Fingerprints} from '../../src/hum/acr.ts';
+import {identifyWithAcr, fingerprintWithSdk, type Fingerprints, type Route} from '../../src/hum/acr.ts';
 import {rankHum, workKey, type RankOptions} from '../../src/hum/routes.ts';
 import {createDeezer, type Candidate} from '../../src/hum/contracts.ts';
 import {prepareHum, mergeWindows, type PrepareOptions} from '../../src/hum/prepare.ts';
@@ -26,6 +27,8 @@ const LABEL = flag('label', 'base')!;
 const ONLY = flag('only');
 const LIMIT = Number(flag('limit', '0'));
 const DRY = argv.includes('--dry');
+const ROUTE = flag('route', 'fingerprint') as Route;
+const AUDIO_RATE = Number(flag('audio-rate', '8000'));
 const PREPARE: PrepareOptions = JSON.parse(flag('prepare', '{}')!);
 const RANK: RankOptions = JSON.parse(flag('rank', '{}')!);
 
@@ -78,7 +81,7 @@ for (const k of list) {
   try {
     // Plusieurs fenêtres possibles : on garde, par titre, la meilleure confiance (fusion des listes).
     const lists: Candidate[][] = [];
-    for (const w of wavs) lists.push(await identifyWithAcr(w, {transport, env: process.env, fingerprint}) as Candidate[]);
+    for (const w of wavs) lists.push(await identifyWithAcr(w, {transport, env: process.env, fingerprint, route: ROUTE, audioRate: AUDIO_RATE}) as Candidate[]);
     acr = lists.length > 1 ? mergeWindows(lists) : lists[0];
   } catch (e: any) {
     error = String(e?.message || e);
@@ -107,7 +110,7 @@ const summarize = (rs: any[]) => {
 };
 const synth = rows.filter(r => r.set === 'synth'), reel = rows.filter(r => r.set === 'reel');
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
-const result = {label: LABEL, at: new Date().toISOString(), prepare: PREPARE, rank: RANK, dry: DRY, acr: {...stats, quota: readQuota(BANC).count}, synth: summarize(synth), reel: summarize(reel), rows};
+const result = {label: LABEL, at: new Date().toISOString(), route: ROUTE, audioRate: AUDIO_RATE, prepare: PREPARE, rank: RANK, dry: DRY, acr: {...stats, quota: readQuota(BANC).count}, synth: summarize(synth), reel: summarize(reel), rows};
 if (rows.length && !argv.includes('--no-save')) writeFileSync(join(BANC, `resultats-${stamp}-${LABEL}.json`), JSON.stringify(result, null, 1));
 console.log(`\nSynthèse : ${JSON.stringify(result.synth)}\nVrais WAV : ${JSON.stringify(result.reel)}\nACRCloud : ${stats.sent} envoyées, ${stats.cached} en cache, quota ${readQuota(BANC).count}/${QUOTA_MAX}`);
 if (!argv.includes('--no-save')) writeSummary();
