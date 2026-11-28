@@ -32,8 +32,14 @@ def preparer(vue: str, r: deuxtours.Reglages):
     dev = recherche.appareil()
     torch.manual_seed(r.graine)
     s = cache.charger()
-    v = candidats.vue(vue)
-    frequence = np.bincount(v.indices, minlength=v.n_morceaux)
+    if vue == "B2tous":  # ORDRE 23 : aucun caché des quatre plis B2
+        from banc.mac_ethan import vue_b2
+
+        b2 = vue_b2.construire()
+        frequence = np.bincount(b2[1], minlength=s.n_morceaux)
+    else:
+        v = candidats.vue(vue)
+        frequence = np.bincount(v.indices, minlength=v.n_morceaux)
     vecteurs = np.load(cache.dossier_derive("mac_ethan") / f"vecteurs_{vue}.npy", mmap_mode="r")
     gele = torch.empty(vecteurs.shape, dtype=torch.float16, device=dev)
     pas = 1_000_000
@@ -51,7 +57,9 @@ def preparer(vue: str, r: deuxtours.Reglages):
     q = r.lot * r.positifs * p + r.n_uniformes / len(catalogue)
     log_q = torch.from_numpy(np.log(np.maximum(q, 1e-12)).astype(np.float32)).to(dev)
     # exemples
-    if vue == "V":
+    if vue == "B2tous":
+        indptr, indices, lignes, titres = b2
+    elif vue == "V":
         g = cache.charger_generateurs()
         indptr, indices = np.asarray(g.indptr), np.asarray(g.indices)
         lignes = np.flatnonzero(np.asarray(g.role) == 0)
@@ -205,7 +213,10 @@ def stats(decoupes: list[str]) -> None:
         res = {}
         for r in (1, 50, 300):
             x = t.filter(pl.col("rang") == r)["score"]
-            res[str(r)] = {"moyenne": round(float(x.mean()), 4), "ecart_type": round(float(x.std()), 4)}
+            res[str(r)] = {
+                "moyenne": round(float(x.mean()), 4),
+                "ecart_type": round(float(x.std()), 4),
+            }
         chemin = candidats.chemin(SOURCE, d).with_suffix(".json")
         infos = json.loads(chemin.read_text(encoding="utf-8"))
         infos["score_par_rang"] = res

@@ -25,6 +25,11 @@ def dire(message: str) -> None:
 
 
 def vue_x(nom: str):
+    if nom == "B2tous":  # vue sans les cachés des quatre plis B2 (ORDRE 23)
+        from banc.mac_ethan import vue_b2
+
+        indptr, indices, _, _ = vue_b2.construire()
+        return propagation.matrice(indptr, indices, cache.charger().n_morceaux)
     v = candidats.vue(nom)
     return propagation.matrice(v.indptr, v.indices, v.n_morceaux)
 
