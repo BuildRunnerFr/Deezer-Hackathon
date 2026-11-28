@@ -26,7 +26,7 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * @property {(artistId: number, opts?: { duration?: number }) => Promise<boolean>} flyTo vol jusqu'à l'artiste ; true à l'arrivée, false si interrompu ou inconnu
  * @property {(artistIds: number[], opts?: { ghost?: boolean, animate?: boolean, fit?: boolean, duration?: number, camera?: 'A'|'B'|'C', focus?: number[] }) => Promise<boolean>} showRoute dessine un trajet ; [] efface. camera A : cadrer tout le voyage puis dessiner ; B : suivre la tête du trajet ; C : plan large puis plongée sur les escales (focus : ids des escales)
  * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
- * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
+ * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, z: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
  * @property {() => void} hide carte noire (comme hidden: true)
  * @property {() => void} show carte visible tout de suite, sans animation
  * @property {(trackId: number|null, info?: { title?: string, artist?: string }) => void} nowPlaying titre joué par l'hôte (anneau « en lecture »)
@@ -792,7 +792,7 @@ export function createMap(container, options = {}) {
     const idx = data.byId.get(Number(artistId));
     if (idx === undefined) return null;
     const n = data.nodes[idx], c = revealCamera(n, at);
-    return { x: W / 2 + (n.x - c.x) * c.z, y: H / 2 + (n.y - c.y) * c.z, width: W, height: H };
+    return { x: W / 2 + (n.x - c.x) * c.z, y: H / 2 + (n.y - c.y) * c.z, z: c.z, width: W, height: H };
   }
 
   async function reveal(artistId, opts = {}) {

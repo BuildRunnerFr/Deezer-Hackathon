@@ -1,8 +1,9 @@
 // Arrivée du son trouvé sur la galaxie (lot carte, sous-branche lot/carte-arrivee).
 // La fiche « Trouvé en fredonnant » (socle, js/trouve.js) laisse sa pochette posée en clone fixe et envoie dz:agent-found.
 // Ici : la pochette se contracte en boule de lumière, part comme un astéroïde à travers le ciel noir avec sa traînée,
-// freine et se fige sur l'étoile de l'artiste. La promesse rendue se résout à l'impact avec les options de map.reveal
-// ({ at, lead }) : la carte fait alors naître l'étoile à cet endroit, puis la constellation autour.
+// freine et se pose sur l'étoile de l'artiste, vue en plan large. Puis la caméra plonge : le point grossit et devient la
+// pochette du son. La promesse rendue se résout au bout de la plongée avec les options de map.reveal ({ at, lead }) :
+// la carte fait alors naître l'étoile au cadrage serré, et les pochettes voisines apparaissent autour.
 //
 // Trajectoires (paramètre &trajet= de #/galaxie?arrivee=1) :
 //   A « la fronde »  : départ en arrière, grand arc par le bas de l'écran, remontée et freinage sur l'étoile
@@ -13,11 +14,15 @@ const PURPLE = '#A238FF', LILAC = '#D09AFF';
 const ACCENTS = ['#96F9F3', '#FCFF60', '#FF673D'];
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /** Cadrage final : resserré sur le quartier où tombe l'étoile (zoom × la vue d'ensemble), l’étoile un peu à gauche et
  * dans le bas de l'écran : son nom reste lisible, la galaxie s'étend au-dessus. */
 const SPOT = { x: 0.46, y: 0.62, zoom: 5 };
-const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, lead: 520 };
+// hold : pause après l'impact avant la plongée ; zoom : durée de la plongée ; lead : l'étoile seule avant l'onde ;
+// keep : la pochette reste posée ce temps après la naissance (ou jusqu'au premier geste sur la carte)
+const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380, zoom: 1300, lead: 150, keep: 2500 };
+const COVER = 104; // côté de la pochette du son, en px, au bout de la plongée
 
 /**
  * Prend le clone de la pochette en charge (à appeler tout de suite dans le gestionnaire de dz:agent-found).
@@ -43,17 +48,19 @@ export async function arrive(map, box, detail, opts = {}) {
     { transform: `scale(${(chip / a.width) * 1.3}) rotate(-120deg)`, borderRadius: '50%', filter: 'brightness(1.25)', boxShadow: '0 0 40px 14px rgba(162,56,255,.7)', offset: 0.7 },
     { transform: `scale(${chip / a.width}) rotate(-200deg)`, borderRadius: '50%', filter: 'brightness(1.6)', boxShadow: '0 0 60px 22px rgba(208,154,255,.85)' },
   ], { duration: TIMING.squeeze, easing: 'cubic-bezier(.6,0,.4,1)', fill: 'forwards' }) : null;
-  const [spot] = await Promise.all([map.revealSpot(id, at), sq?.finished.catch(() => {})]);
-  if (!spot || signal.gone || reduced || !clone) {
+  // atterrissage en plan large (vue d'ensemble), puis plongée de la caméra jusqu'au cadrage serré
+  const [wide, close] = await Promise.all([map.revealSpot(id, 'fit'), map.revealSpot(id, at), sq?.finished.catch(() => {})]);
+  if (!wide || !close || signal.gone || reduced || !clone) {
     if (clone) clone.animate([{ opacity: 1 }, { opacity: 0 }], { duration: reduced ? 200 : 400, fill: 'forwards' }).onfinish = () => clone.remove();
-    return spot && !signal.gone ? { at, lead: 300 } : null;
+    return close && !signal.gone ? { at, lead: 300 } : null;
   }
 
   const rect = box.getBoundingClientRect();
   const start = { x: a.left + a.width / 2 - rect.left, y: a.top + a.height / 2 - rect.top };
-  const target = { x: spot.x, y: spot.y };
+  const L = { x: wide.x, y: wide.y }, Z = { x: close.x, y: close.y };
+  const K = close.z / wide.z; // facteur de la plongée
   const W = rect.width, H = rect.height;
-  const path = buildPath(kind, start, target, W, H);
+  const path = buildPath(kind, start, L, W, H);
 
   // 2. l'astéroïde : canvas par-dessus la carte
   const cv = document.createElement('canvas');
@@ -71,8 +78,13 @@ export async function arrive(map, box, detail, opts = {}) {
   const glow = glowSprite();
   const dur = TIMING.flight[kind];
   const t0 = performance.now();
-  let impactAt = 0, resolveImpact, last = t0, prev = path.at(0);
+  let impactAt = 0, zoomStart = null, zoomed = 0, revealEnd = 0, leaving = 0, resolveImpact, last = t0, prev = path.at(0);
   const impact = new Promise((r) => { resolveImpact = r; });
+  // la pochette s'efface (elle rentre dans l'étoile) dès qu'on touche la carte, ou quelques secondes après la naissance
+  const leave = () => { if (!leaving && zoomed) leaving = performance.now(); };
+  box.addEventListener('pointerdown', leave, { once: true });
+  box.addEventListener('wheel', leave, { once: true, passive: true });
+  let cam0 = null;
 
   const frame = (now) => {
     if (signal.gone) { cv.remove(); resolveImpact(null); return; }
@@ -81,14 +93,21 @@ export async function arrive(map, box, detail, opts = {}) {
     const s = speedCurve(kind, t);
     const head = path.at(s);
     const vx = (head.x - prev.x) / Math.max(1, dt), vy = (head.y - prev.y) / Math.max(1, dt);
-    const speed = Math.hypot(vx, vy); // px/ms
+    const speed = impactAt ? 0 : Math.hypot(vx, vy); // px/ms
     prev = head;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, W, H);
     const after = impactAt ? now - impactAt : 0;
+    // plongée : 0 avant, 1 au cadrage serré. P = où est l'étoile à l'écran, k = grossissement depuis le plan large
+    const e = impactAt ? easeInOut(clamp01((after - TIMING.hold) / TIMING.zoom)) : 0;
+    const k = Math.pow(K, e), P = { x: L.x + (Z.x - L.x) * e, y: L.y + (Z.y - L.y) * e };
 
-    // ciel : quelques étoiles qui filent à contre-sens (parallaxe), elles s'éteignent quand la galaxie arrive
-    drawSky(c, sky, vx, vy, speed, impactAt ? clamp01(1 - after / 900) : clamp01((now - t0) / 300));
+    // ciel : pendant le vol, les étoiles filent à contre-sens (parallaxe) ; pendant la plongée, elles s'écartent
+    // depuis l'étoile comme quand la caméra avance ; elles s'éteignent quand la galaxie arrive
+    if (e > 0) {
+      if (!zoomStart) zoomStart = sky.stars.map((q) => ({ x: q.x, y: q.y }));
+      drawDive(c, sky, zoomStart, L, P, k, clamp01(1.4 - e * 1.2));
+    } else drawSky(c, sky, vx, vy, speed, impactAt ? 1 : clamp01((now - t0) / 300));
 
     c.globalCompositeOperation = 'lighter';
     if (!impactAt) {
@@ -97,7 +116,7 @@ export async function arrive(map, box, detail, opts = {}) {
       drawTrail(c, path, sTail, s, kind === 'C' ? 0.6 + 0.6 * s : 1);
       // étincelles semées derrière la tête, au prorata de la vitesse
       const n = Math.min(4, Math.floor(speed * 2.2 + Math.random()));
-      for (let k = 0; k < n; k++) sparks.push(spark(head, -vx, -vy, now));
+      for (let q = 0; q < n; q++) sparks.push(spark(head, -vx, -vy, now));
     }
     for (let i = sparks.length - 1; i >= 0; i--) {
       const p = sparks[i], age = (now - p.born) / p.life;
@@ -108,17 +127,16 @@ export async function arrive(map, box, detail, opts = {}) {
     }
     c.globalAlpha = 1;
 
-    // tête : halo violet, cœur blanc ; la pochette roule dedans et fond pendant le premier tiers du vol
-    const scale = kind === 'C' ? 0.55 + 0.45 * s + 0.5 * Math.sin(Math.PI * s) : 1;
-    const fadeHead = impactAt ? clamp01(1 - after / 420) : 1;
-    if (fadeHead > 0) {
+    if (!impactAt) {
+      // tête : halo violet, cœur blanc ; la pochette roule dedans et fond pendant le premier tiers du vol
+      const scale = kind === 'C' ? 0.55 + 0.45 * s + 0.5 * Math.sin(Math.PI * s) : 1;
       const R = (34 + speed * 14) * scale;
-      c.globalAlpha = fadeHead; c.drawImage(glow, head.x - R, head.y - R, 2 * R, 2 * R);
+      c.drawImage(glow, head.x - R, head.y - R, 2 * R, 2 * R);
       c.globalCompositeOperation = 'source-over';
-      const k = clamp01(1 - (now - t0) / (dur * 0.38));
-      if (img && k > 0 && !impactAt) {
-        const r = (chip / 2) * easeOut(k) * scale;
-        c.save(); c.globalAlpha = Math.min(1, k * 1.6);
+      const melt = clamp01(1 - (now - t0) / (dur * 0.38));
+      if (img && melt > 0) {
+        const r = (chip / 2) * easeOut(melt) * scale;
+        c.save(); c.globalAlpha = Math.min(1, melt * 1.6);
         c.translate(head.x, head.y); c.rotate(-3.5 - (now - t0) / 140);
         c.beginPath(); c.arc(0, 0, r, 0, 6.2832); c.clip();
         c.drawImage(img, -r, -r, 2 * r, 2 * r); c.restore();
@@ -126,40 +144,85 @@ export async function arrive(map, box, detail, opts = {}) {
       // le cœur s'étire dans le sens de la marche quand il va vite ; il remplace la pochette à mesure qu'elle fond
       const stretch = 1 + Math.min(2.2, speed * 1.4);
       c.save(); c.translate(head.x, head.y); c.rotate(Math.atan2(vy, vx));
-      c.globalAlpha = fadeHead * (img && !impactAt ? 1 - k : 1); c.fillStyle = '#FFFFFF';
+      c.globalAlpha = img ? 1 - melt : 1; c.fillStyle = '#FFFFFF';
       c.beginPath(); c.ellipse(0, 0, 5.5 * stretch * scale, 5.5 * scale, 0, 0, 6.2832); c.fill();
       c.restore();
-    }
-
-    // impact : éclair, battement de cœur (une pulsation), onde de choc
-    if (impactAt) {
+      if (t >= 1) {
+        impactAt = now;
+        for (let q = 0; q < 18; q++) {
+          const ang = (q / 18) * 6.2832 + Math.random() * 0.3, v = 0.25 + Math.random() * 0.35;
+          sparks.push({ x: L.x, y: L.y, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, r: 1.4 + Math.random() * 1.6, life: 500 + Math.random() * 400, born: now, a: 1, color: q % 6 === 0 ? ACCENTS[q % 3] : q % 2 ? LILAC : '#FFFFFF' });
+        }
+      }
+    } else {
+      // 3. impact en plan large : éclair, une pulsation, onde de choc (elles suivent la plongée)
       c.globalCompositeOperation = 'lighter';
       const f = clamp01(after / 260);
       c.globalAlpha = (1 - f) * 0.9; c.fillStyle = '#FFFFFF';
-      c.beginPath(); c.arc(target.x, target.y, 10 + 34 * easeOut(f), 0, 6.2832); c.fill();
-      const pulse = Math.sin(Math.PI * clamp01(after / 380));
-      if (pulse > 0) { const R = 60 + 40 * pulse; c.globalAlpha = pulse * 0.8; c.drawImage(glow, target.x - R, target.y - R, 2 * R, 2 * R); }
+      c.beginPath(); c.arc(P.x, P.y, 10 + 34 * easeOut(f), 0, 6.2832); c.fill();
       for (const [delay, max, w] of [[0, 190, 2.5], [140, 120, 1.5]]) {
         const g = clamp01((after - delay) / 700);
         if (g <= 0 || g >= 1) continue;
         c.globalAlpha = 0.75 * (1 - g); c.strokeStyle = LILAC; c.lineWidth = w;
-        c.beginPath(); c.arc(target.x, target.y, 8 + max * easeOut(g), 0, 6.2832); c.stroke();
+        c.beginPath(); c.arc(P.x, P.y, (8 + max * easeOut(g)) * k, 0, 6.2832); c.stroke();
+      }
+      // 4. le point devient la pochette du son pendant la plongée (rond lumineux → carré aux coins arrondis)
+      const grow = easeInOut(clamp01((after - TIMING.hold - TIMING.zoom * 0.25) / (TIMING.zoom * 0.75)));
+      const out = leaving ? easeInOut(clamp01((now - leaving) / 380)) : 0;
+      const size = (12 + (COVER - 12) * grow) * (1 - out);
+      const lift = (COVER / 2 - 12) * grow; // la pochette monte un peu : le nom de l'étoile reste lisible dessous
+      const cx = P.x, cy = P.y - lift * (1 - out);
+      const Rg = (40 + size * 0.9) * (1 + 0.25 * Math.sin(Math.PI * clamp01(after / 380)));
+      c.globalAlpha = (1 - out) * (0.55 + 0.45 * (1 - grow)); c.drawImage(glow, cx - Rg, cy - Rg, 2 * Rg, 2 * Rg);
+      c.globalCompositeOperation = 'source-over';
+      if (size > 0.5) {
+        const r = size / 2, rad = r - (r - 12 * (size / COVER)) * grow;
+        c.save(); c.translate(cx, cy); c.rotate((1 - grow) * -0.6);
+        c.beginPath(); roundRect(c, -r, -r, size, size, Math.max(2, rad)); c.clip();
+        c.globalAlpha = 1; c.fillStyle = '#FFFFFF'; c.fillRect(-r, -r, size, size);
+        if (img) { c.globalAlpha = clamp01(grow * 1.6); c.drawImage(img, -r, -r, size, size); }
+        c.restore();
+        if (grow > 0.5) {
+          c.globalAlpha = (grow - 0.5) * 2 * (1 - out); c.strokeStyle = LILAC; c.lineWidth = 2;
+          c.beginPath(); roundRect(c, cx - r, cy - r, size, size, 12 * (size / COVER)); c.stroke();
+        }
       }
       c.globalAlpha = 1;
-      if (after > 1100 && !sparks.length) { cv.remove(); return; }
-    } else if (t >= 1) {
-      impactAt = now;
-      for (let k = 0; k < 18; k++) {
-        const ang = (k / 18) * 6.2832 + Math.random() * 0.3, v = 0.25 + Math.random() * 0.35;
-        sparks.push({ x: target.x, y: target.y, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, r: 1.4 + Math.random() * 1.6, life: 500 + Math.random() * 400, born: now, a: 1, color: k % 6 === 0 ? ACCENTS[k % 3] : k % 2 ? LILAC : '#FFFFFF' });
+      // 5. plongée finie : la carte fait naître l'étoile et révèle les pochettes autour
+      if (e >= 1 && !zoomed) { zoomed = now; resolveImpact({ at, lead: TIMING.lead }); }
+      if (zoomed && !leaving) {
+        if (!revealEnd && !map.revealing && now - zoomed > 600) { revealEnd = now; cam0 = map.camera?.(); }
+        const cm = map.camera?.();
+        const panned = cam0 && cm && (Math.abs(cm.x - cam0.x) * cm.z > 2 || Math.abs(cm.y - cam0.y) * cm.z > 2 || Math.abs(cm.z / cam0.z - 1) > 0.01);
+        if (panned || (revealEnd && now - revealEnd > TIMING.keep)) leave();
       }
-      resolveImpact({ at, lead: TIMING.lead });
+      if (leaving && now - leaving > 420 && !sparks.length) { cv.remove(); return; }
     }
     c.globalCompositeOperation = 'source-over';
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
   return impact;
+}
+
+function roundRect(c, x, y, w, h, r) {
+  if (c.roundRect) { c.roundRect(x, y, w, h, r); return; }
+  c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+
+/** Étoiles de fond pendant la plongée : elles s'écartent du point d'impact, en traits radiaux. */
+function drawDive(c, sky, from, L, P, k, alpha) {
+  if (alpha <= 0) return;
+  c.lineCap = 'round'; c.strokeStyle = '#FFFFFF';
+  sky.stars.forEach((q, i) => {
+    const p0 = from[i];
+    const x = P.x + (p0.x - L.x) * k, y = P.y + (p0.y - L.y) * k;
+    const px = q.x, py = q.y; q.x = x; q.y = y;
+    if (x < -40 || x > sky.W + 40 || y < -40 || y > sky.H + 40) return;
+    c.globalAlpha = alpha * (0.25 + 0.5 * q.d); c.lineWidth = q.r * Math.min(2.5, Math.sqrt(k));
+    c.beginPath(); c.moveTo(px, py); c.lineTo(x + 0.01, y); c.stroke();
+  });
+  c.globalAlpha = 1;
 }
 
 /** Profil de vitesse : départ vif, longue décélération, arrêt net. */
