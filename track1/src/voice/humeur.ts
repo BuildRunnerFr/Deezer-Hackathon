@@ -9,72 +9,97 @@ export type Mood = {key: string; label: string; words: string[]; zones: string[]
 export const MOODS: Mood[] = [
   {
     key: 'triste', label: 'triste, moral à zéro, mélancolie, coup de mou',
-    words: ['triste', 'tristesse', 'badant', 'badante', 'bad', 'bader', 'bade', 'deprime', 'deprimant', 'deprimee', 'moral a zero', 'moral dans les chaussettes', 'pas le moral', 'cafard', 'coup de mou', 'melancolie', 'melancolique', 'chagrin', 'pleurer', 'sombre', 'spleen', 'coeur brise', 'rupture', 'seul', 'solitude'],
+    words: ['triste', 'tristesse', 'badant', 'badante', 'bad', 'bader', 'bade', 'deprime', 'deprimant', 'deprimee', 'moral a zero', 'moral dans les chaussettes', 'pas le moral', 'cafard', 'coup de mou', 'melancolie', 'melancolique', 'chagrin', 'pleurer', 'sombre', 'spleen', 'coeur brise', 'rupture', 'solitude',
+      // « seul » tout court est trop courant (« le seul artiste », « seul à écouter ça ») : on ne garde que le sentiment.
+      'me sens seul', 'me sens seule', 'seul au monde', 'seule au monde',
+      // Oral et fautes de transcription.
+      'badent', 'seum', 'le seum', 'au bout de ma vie', 'va pas fort', 'va pas du tout', 'au fond du trou', 'chialer', 'vais pas bien', 'va pas bien', 'dans le mal', 'en pls',
+      'me sens mal', 'mal dans ma peau', 'degoute', 'degoutee', 'envie de pleurer', 'larmes', 'cafardeux'],
     zones: ['Blues', 'Soul', 'Pause acoustique', 'Néo-classique', 'Chanson française', 'Jazz vocal', 'R&B'],
   },
   {
     key: 'calme', label: 'calme, détente, se poser',
-    words: ['calme', 'calmer', 'tranquille', 'detente', 'detendre', 'relax', 'relaxer', 'relaxant', 'chill', 'poser', 'pose', 'posee', 'apaise', 'apaisant', 'apaiser', 'doux', 'douce', 'douceur', 'zen', 'repos', 'reposant', 'reposer', 'souffler', 'serein', 'sereine'],
+    words: ['calme', 'calmer', 'tranquille', 'detente', 'detendre', 'relax', 'relaxer', 'relaxant', 'chill', 'poser', 'pose', 'posee', 'apaise', 'apaisant', 'apaiser', 'doux', 'douce', 'zen', 'repos', 'reposant', 'reposer', 'souffler', 'serein', 'sereine',
+      // « douceur » retiré : « passe en douceur du rock au jazz » décrit la transition, pas l'humeur.
+      'tchill', 'vider la tete', 'decompresser', 'stress', 'stresse', 'stressee', 'angoisse', 'angoissee', 'anxieux', 'anxieuse',
+      'fatigue', 'fatiguee', 'creve', 'crevee', 'epuise', 'epuisee', 'au calme', 'lacher prise', 'mediter', 'meditation', 'yoga', 'cocooning'],
     zones: ['Pause acoustique', 'Bossa Nova', 'Jazz', 'Soul', 'Ambient', 'Néo-classique', 'Folk'],
   },
   {
     key: 'concentration', label: 'concentration, travail, révisions',
-    words: ['concentration', 'concentrer', 'concentre', 'travail', 'travailler', 'bosser', 'bosse', 'reviser', 'revision', 'revisions', 'etudier', 'focus', 'lire', 'lecture', 'coder', 'bureau'],
+    words: ['concentration', 'concentrer', 'concentre', 'travail', 'travailler', 'bosser', 'bosse', 'reviser', 'revision', 'revisions', 'etudier', 'focus', 'coder',
+      // « lire », « lecture », « bureau » seuls : « lance la lecture », « lire la fiche », « je pars du bureau ».
+      'pour lire', 'en lisant', 'au bureau', 'pour le bureau',
+      'taffer', 'pour le taf', 'pour le boulot', 'partiels', 'exams', 'examens', 'devoirs', 'teletravail'],
     zones: ['Néo-classique', 'Jazz', 'Ambient', 'Minimal', 'Classique', 'Bossa Nova'],
   },
   {
     key: 'tonique', label: 'tonique, énergie, motivation, sport',
-    words: ['tonique', 'tonic', 'energie', 'energique', 'peche', 'patate', 'motive', 'motivee', 'motiver', 'motivation', 'motivant', 'booste', 'booster', 'dynamique', 'sport', 'courir', 'course', 'footing', 'running', 'muscu', 'entrainement', 'seance', 'reveille', 'reveiller', 'puissant', 'intense', 'punchy', 'peps', 'nerveux', 'bouger', 'bouge'],
+    words: ['tonique', 'tonic', 'energie', 'energique', 'motive', 'motivee', 'motiver', 'motivation', 'motivant', 'booste', 'booster', 'dynamique', 'sport', 'courir', 'footing', 'running', 'muscu', 'entrainement', 'reveille', 'reveiller', 'puissant', 'intense', 'punchy', 'peps', 'nerveux', 'bouger',
+      // Seuls, « pêche » (aussi « péché »), « patate », « course(s) », « séance » (de cinéma) et « bouge » (« ça bouge pas ») trompent.
+      'la peche', 'la patate', 'course a pied', 'seance de sport', 'ma seance', 'qui bouge',
+      'pour la salle', 'a la salle', 'salle de sport', 'salle de muscu', 'gym', 'cardio', 'crossfit', 'jogging'],
     zones: ['Dance', 'Funk', 'Rap français', 'Rap US', 'EDM', 'Electronic', 'Funk brésilien', 'Hard Rock', 'Drill UK', 'Techno'],
   },
   {
     key: 'fete', label: 'fête, soirée, danser',
-    words: ['fete', 'faire la fete', 'soiree', 'teuf', 'danser', 'danse', 'ambiance', 'ambiancer', 'apero', 'festif', 'festive', 'club', 'boite'],
+    words: ['fete', 'faire la fete', 'soiree', 'teuf', 'danser', 'danse', 'ambiance', 'ambiancer', 'apero', 'festif', 'festive',
+      // « club » et « boîte » seuls : « le club des cinq », « je bosse dans une boîte ».
+      'en club', 'ambiance club', 'boite de nuit', 'en boite de nuit', 'en boite', 'anniversaire', 'anniv'],
     zones: ['Disco', 'Funk', 'Dance', 'Reggaeton', 'Hits', 'Afro', 'Funk brésilien', 'Deep House'],
   },
   {
     key: 'joyeux', label: 'joyeux, bonne humeur, remonter le moral',
-    words: ['joyeux', 'joyeuse', 'joie', 'heureux', 'heureuse', 'content', 'contente', 'bonne humeur', 'sourire', 'soleil', 'ensoleille', 'feel good', 'positif', 'positive', 'remonte le moral', 'remonter le moral', 'remonte moi le moral', 'leger', 'legere', 'gai', 'gaie', 'aller mieux', 'va mieux'],
+    words: ['joyeux', 'joyeuse', 'joie', 'heureux', 'heureuse', 'content', 'contente', 'bonne humeur', 'sourire', 'soleil', 'ensoleille', 'feel good', 'positif', 'positive', 'remonte le moral', 'remonter le moral', 'remonte moi le moral', 'leger', 'legere', 'gai', 'gaie', 'aller mieux',
+      // « va mieux » retiré : « je vais bien, tout va mieux » n'est pas une demande.
+      'good vibes', 'happy'],
     zones: ['Funk', 'Motown', 'Disco', 'Soul', 'Pop', 'Afro', 'Samba', 'Reggae'],
   },
   {
     key: 'amour', label: 'amoureux, romantique, tendre',
-    words: ['amour', 'amoureux', 'amoureuse', 'romantique', 'romance', 'calin', 'sensuel', 'sensuelle', 'tendre', 'tendresse', 'crush', 'rencard'],
+    words: ['amour', 'amoureux', 'amoureuse', 'romantique', 'romance', 'calin', 'sensuel', 'sensuelle', 'tendre', 'tendresse', 'crush', 'rencard',
+      'un date', 'premier date', 'rendez vous galant', 'en amoureux', 'saint valentin'],
     zones: ['R&B', 'Soul', 'Bossa Nova', 'Jazz vocal', 'Chanson française', 'R&B Old School'],
   },
   {
     key: 'colere', label: 'en colère, énervé, envie de se défouler',
-    words: ['colere', 'enerve', 'enervee', 'rage', 'furieux', 'furieuse', 'defouler', 'defoule', 'venere', 'nerfs', 'agressif', 'hargne'],
+    words: ['colere', 'enerve', 'enervee', 'rage', 'furieux', 'furieuse', 'defouler', 'defoule', 'venere', 'nerfs', 'agressif', 'hargne',
+      'vener', 'enerver', 'rager', 'me saoule', 'me soule', 'me gave', 'a cran', 'en ai marre', 'la haine'],
     zones: ['Metal', 'Hard Rock', 'Drill UK', 'Rap US', 'Rap français', 'Techno'],
   },
   {
     key: 'nostalgie', label: 'nostalgie, souvenirs, à l\'ancienne',
-    words: ['nostalgie', 'nostalgique', 'souvenir', 'souvenirs', 'enfance', 'jeunesse', 'vieux sons', 'a l ancienne', 'old school', 'retro'],
+    words: ['nostalgie', 'nostalgique', 'souvenir', 'souvenirs', 'enfance', 'jeunesse', 'vieux sons', 'a l ancienne', 'old school', 'retro',
+      'quand j etais petit', 'quand j etais petite', 'mon adolescence'],
     zones: ['Années 80', 'Années 70', 'Motown', 'Classiques du rock', 'Hip-Hop Old School', 'R&B Old School', 'Variété française'],
   },
   {
     key: 'matin', label: 'le matin, au réveil',
-    words: ['matin', 'matinee', 'reveil', 'petit dejeuner', 'cafe', 'au lever'],
+    // Un moment ne compte que s'il est le sujet (« pour ce matin », « dimanche matin ») : « ce matin je pars de Paris » ou
+    // « je prends un café » sont des phrases de voyage.
+    words: ['du matin', 'le matin', 'pour ce matin', 'dimanche matin', 'samedi matin', 'grasse matinee', 'reveil', 'au reveil', 'petit dejeuner', 'petit dej',
+      'avec mon cafe', 'pour le cafe', 'au lever', 'en me levant'],
     zones: ['Pause acoustique', 'Soul', 'Bossa Nova', 'Pop', 'Indie', 'Jazz'],
   },
   {
     key: 'soir', label: 'le soir, fin de journée',
-    words: ['soir', 'fin de journee', 'coucher de soleil', 'diner', 'apres le travail', 'apres le boulot'],
+    words: ['pour ce soir', 'pour le soir', 'du soir', 'fin de journee', 'coucher de soleil', 'diner', 'apres le travail', 'apres le boulot', 'apres le taf'],
     zones: ['Jazz', 'Soul', 'R&B', 'Deep House', 'Bossa Nova', 'Jazz vocal'],
   },
   {
     key: 'nuit', label: 'la nuit, tard',
-    words: ['nuit', 'tard', 'minuit', 'insomnie', 'nocturne'],
+    // « tard » seul : « plus tard » ; « cette nuit », « la nuit à Berlin » ouvrent souvent une phrase de voyage.
+    words: ['de nuit', 'pour la nuit', 'en pleine nuit', 'nuit blanche', 'il est tard', 'si tard', 'tard le soir', 'tard la nuit', 'minuit', 'insomnie', 'nocturne'],
     zones: ['Deep House', 'R&B', 'Minimal', 'Ambient', 'Jazz', 'Techno'],
   },
   {
     key: 'sommeil', label: 's\'endormir',
-    words: ['dormir', 'endormir', 'sommeil', 'dodo', 'sieste', 'berceuse'],
+    words: ['dormir', 'endormir', 'sommeil', 'dodo', 'sieste', 'berceuse', 'au lit', 'me coucher'],
     zones: ['Ambient', 'Néo-classique', 'Pause acoustique', 'Classique', 'Jazz'],
   },
   {
     key: 'route', label: 'sur la route, en voiture',
-    words: ['voiture', 'conduire', 'road trip', 'roadtrip', 'rouler', 'autoroute'],
+    words: ['pour la voiture', 'dans la voiture', 'au volant', 'conduire', 'road trip', 'roadtrip', 'rouler', 'autoroute', 'pour la route', 'bagnole'],
     zones: ['Classiques du rock', 'Pop Rock', 'Hits', 'Rap US', 'Rock', 'Années 80'],
   },
 ];
@@ -86,13 +111,28 @@ export const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').to
 const byKey = (key: string) => MOODS.find(m => m.key === key)!;
 const PATTERNS = MOODS.map(mood => ({mood, re: new RegExp(`\\b(?:${[...mood.words].sort((a, b) => b.length - a.length).join('|')})\\b`, 'g')}));
 
+// Expressions où un mot de la table ne dit pas d'humeur : des noms d'artistes ou de zones (« Bad Bunny », « R&B Old School »)
+// et des tournures courantes (« je me pose une question », « je bosse dans une boîte »). Elles sont effacées avant la recherche.
+const NOT_MOODS = new RegExp(`\\b(?:${[
+  'bad bunny', 'bad boys?', 'bad girls?', 'bad gyal', 'bad religion',
+  'r&b old school', 'hip hop old school',
+  'pose[rsez]? (?:une|la|des|cette|ces|ma|ta|sa|mes|tes|ses|plein de|trop de) questions?',
+  'bosse dans',
+].join('|')})\\b`, 'g');
+
 /** Les humeurs dites dans une phrase, dans l'ordre où elles arrivent, sans répéter deux fois de suite la même. */
 export function findMoods(text: string): Mood[] {
-  const norm = fold(text), hits: {mood: Mood; at: number}[] = [];
-  for (const {mood, re} of PATTERNS) for (const m of norm.matchAll(re)) hits.push({mood, at: m.index});
-  hits.sort((a, b) => a.at - b.at);
+  const norm = fold(text).replace(NOT_MOODS, found => ' '.repeat(found.length)), hits: {mood: Mood; at: number; end: number}[] = [];
+  for (const {mood, re} of PATTERNS) for (const m of norm.matchAll(re)) hits.push({mood, at: m.index, end: m.index + m[0].length});
+  // Une expression l'emporte sur les mots qu'elle contient : « boîte de nuit » est la fête, pas la nuit.
+  hits.sort((a, b) => a.at - b.at || b.end - a.end);
   const out: Mood[] = [];
-  for (const hit of hits) if (out.at(-1) !== hit.mood) out.push(hit.mood);
+  let reached = -1;
+  for (const hit of hits) {
+    if (hit.at < reached) continue;
+    reached = hit.end;
+    if (out.at(-1) !== hit.mood) out.push(hit.mood);
+  }
   return out;
 }
 
