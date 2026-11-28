@@ -8,7 +8,8 @@ import {join} from 'node:path';
 // Un candidat : toujours un identifiant de titre Deezer. confidence entre 0 et 1.
 // preview : URL de l'extrait Deezer de 30 s ; elle expire au bout d'environ 15 min, donc jamais gardée en cache disque.
 // isrc : code ISRC de l'enregistrement reconnu, s'il est connu ; originalOf : identifiant de la reprise remplacée par la version de référence.
-export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; isrc?: string; originalOf?: number; confidence: number; source: 'acr' | 'local'};
+// startMs : où démarrer le morceau complet (passage fredonné moins 2 s), seulement sur le 1er candidat et si ACRCloud l'a donné.
+export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; isrc?: string; originalOf?: number; startMs?: number; confidence: number; source: 'acr' | 'local'};
 export type MelodyMatch = {trackId: number; score: number};
 // Index des contours mélodiques (fabriqué par le lot mélodie), dans <dépôt>/data/hum/index.json.
 export type HumIndex = {version: 1; tracks: {trackId: number; title: string; artist: string; contours: number[][]}[]};

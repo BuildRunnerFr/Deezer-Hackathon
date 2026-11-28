@@ -502,3 +502,35 @@ test('paroles reconnues par Gemini : gardées seulement si le titre existe chez 
   assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA]);
   assert.match(r.json.why, /paroles/);
 });
+
+test('startMs : passage fredonné dans le morceau complet (moins 2 s), seulement sur le 1er candidat et s’il est cohérent', async t => {
+  const {passageStart, parseAcrResponse, START_LEAD_MS} = await import('../src/hum/acr.ts');
+  assert.equal(START_LEAD_MS, 2000);
+  // music : début du passage reconnu dans le morceau de référence.
+  assert.equal(passageStart({db_begin_time_offset_ms: 61_000, db_end_time_offset_ms: 70_280, sample_begin_time_offset_ms: 0, play_offset_ms: 70_040, duration_ms: 213_000}), 59_000);
+  // humming : play_offset_ms (fin de l'extrait) moins la durée de l'enregistrement ; durée en texte acceptée.
+  assert.equal(passageStart({play_offset_ms: 95_000, duration_ms: '213093'}, 10_000), 83_000);
+  assert.equal(passageStart({play_offset_ms: '1500'}, 10_000), 0); // borné à 0
+  // absents ou incohérents : rien
+  assert.equal(passageStart({}), undefined);
+  assert.equal(passageStart({play_offset_ms: -5}), undefined);
+  assert.equal(passageStart({play_offset_ms: 'n/a'}), undefined);
+  assert.equal(passageStart({db_begin_time_offset_ms: 300_000, duration_ms: 213_000}), undefined);
+  const raws = parseAcrResponse({status: {code: 0}, metadata: {humming: [{title: 'Menina de Vermelho', artists: [{name: 'MC Menor JP'}], score: '0.96', play_offset_ms: 42_000, external_metadata: {deezer: {track: {id: String(MENINA)}}}}]}}, 8000);
+  assert.equal(raws[0].startMs, 32_000);
+
+  // Route : startMs gardé sur le 1er candidat seulement.
+  const {root} = fakeRoot(t);
+  const serve = createHumServe(deps({env: {HUM_SAVE: '0'}, identifyWithAcr: async () => [
+    cand(MENINA, 0.96, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP', startMs: 32_000}),
+    cand(7, 0.5, 'acr', {title: 'Vieux Tube', artist: 'Quelqu’un', startMs: 10_000}),
+  ]}));
+  const {body, type} = await multipart({audio: wav(81)});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type});
+  assert.equal(r.json.candidates[0].startMs, 32_000);
+  assert.equal(r.json.candidates[1].startMs, undefined);
+  // Pas d'offset : pas de startMs.
+  const none = createHumServe(deps({env: {HUM_SAVE: '0'}, identifyWithAcr: async () => [cand(MENINA, 0.96, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
+  const b = await multipart({audio: wav(82)});
+  assert.equal(('startMs' in (await call(none, root, '/api/hum', b.body, {'content-type': b.type})).json.candidates[0]), false);
+});

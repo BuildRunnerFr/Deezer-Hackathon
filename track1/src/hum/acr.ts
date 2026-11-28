@@ -13,11 +13,13 @@ import {execFile} from 'node:child_process';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {decodeWav} from './wav.ts';
 
-export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; confidence: number; source: 'acr' | 'local'};
+// startMs : où démarrer le morceau complet pour tomber sur le passage fredonné (début du passage reconnu moins 2 s).
+export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; startMs?: number; confidence: number; source: 'acr' | 'local'};
 export type Fingerprints = {sampleHum?: Buffer; sample?: Buffer};
 type Options = {transport?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number; fingerprint?: (wav: Buffer, env: NodeJS.ProcessEnv) => Promise<Fingerprints | null>};
-type Raw = {title: string; artist: string; confidence: number; deezerId?: number};
+type Raw = {title: string; artist: string; confidence: number; deezerId?: number; startMs?: number};
 
 const PATH = '/v1/identify';
 const DEEZER = 'https://api.deezer.com';
@@ -48,15 +50,37 @@ function toId(value: unknown): number | undefined {
 
 function clamp(n: number): number {return Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));}
 
+// Début du passage reconnu dans le morceau complet, moins START_LEAD_MS pour entendre l'entrée.
+// music[] : db_begin_time_offset_ms (position du début de la reconnaissance dans le morceau de référence).
+// humming[] : seul play_offset_ms est documenté (« position de la reconnaissance ») ; comme pour music, c'est la position atteinte
+// en fin d'extrait, donc on retire la durée de l'enregistrement. Offset absent, négatif, non numérique ou au-delà de la durée : rien.
+export const START_LEAD_MS = 2000;
+const ms = (v: unknown): number | undefined => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+};
+export function passageStart(item: any, sampleMs?: number): number | undefined {
+  const duration = ms(item?.duration_ms);
+  let begin = ms(item?.db_begin_time_offset_ms);
+  if (begin === undefined) {
+    const play = ms(item?.play_offset_ms);
+    if (play === undefined) return undefined;
+    begin = Math.max(0, play - (sampleMs ?? 0));
+  }
+  if (duration !== undefined && begin >= duration) return undefined; // incohérent : après la fin du morceau
+  return Math.max(0, Math.round(begin - START_LEAD_MS));
+}
+
 // Lit une réponse ACRCloud : humming (score « 0.88 ») et music (score 70..100, ramené à 0..1).
-export function parseAcrResponse(body: any): Raw[] {
+export function parseAcrResponse(body: any, sampleMs?: number): Raw[] {
   const meta = body?.metadata ?? {};
   const read = (items: unknown, scale: (s: unknown) => number): Raw[] =>
     (Array.isArray(items) ? items : []).flatMap((item: any) => {
       const title = typeof item?.title === 'string' ? item.title.trim() : '';
       const artist = Array.isArray(item?.artists) ? item.artists.map((a: any) => a?.name).filter((n: unknown) => typeof n === 'string' && n).join(', ') : '';
       if (!title) return [];
-      return [{title, artist, confidence: clamp(scale(item.score)), deezerId: toId(item?.external_metadata?.deezer?.track?.id)}];
+      const startMs = passageStart(item, sampleMs);
+      return [{title, artist, confidence: clamp(scale(item.score)), deezerId: toId(item?.external_metadata?.deezer?.track?.id), ...(startMs !== undefined ? {startMs} : {})}];
     });
   return [
     ...read(meta.humming, s => parseFloat(String(s))),
@@ -163,7 +187,9 @@ export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<
   if (code !== 0) throw new Error(`ACRCloud refuse la requête (code ${Number.isFinite(code) ? code : 'inconnu'} : ${typeof body?.status?.msg === 'string' ? body.status.msg.slice(0, 120) : 'sans message'}).`);
 
   // Identifiant Deezer : donné par ACRCloud, sinon recherche ; les candidats sans identifiant sont écartés.
-  const raws = parseAcrResponse(body).slice(0, MAX * 2);
+  let sampleMs: number | undefined;
+  try {const pcm = decodeWav(wav); sampleMs = (pcm.samples.length / pcm.sampleRate) * 1000;} catch {}
+  const raws = parseAcrResponse(body, sampleMs).slice(0, MAX * 2);
   const byId = new Map<number, Raw & {deezerId: number}>();
   for (const raw of raws) {
     const id = raw.deezerId ?? await searchDeezer(transport, raw.title, raw.artist);
@@ -183,6 +209,7 @@ export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<
       confidence: raw.confidence,
       source: 'acr',
     };
+    if (raw.startMs !== undefined) candidate.startMs = raw.startMs;
     const artistId = toId(track?.artist?.id);
     if (artistId) candidate.artistId = artistId;
     if (typeof track?.album?.cover_medium === 'string' && track.album.cover_medium.startsWith('https://')) candidate.cover = track.album.cover_medium;
