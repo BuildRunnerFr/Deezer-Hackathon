@@ -6,7 +6,7 @@ import {Readable} from 'node:stream';
 import {mkdtempSync, mkdirSync, rmSync, readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHumServe, isSpeech, mergeCandidates, type HumDeps} from '../src/hum/routes.ts';
+import {createHumServe, isSpeech, mergeCandidates, workKey, type HumDeps} from '../src/hum/routes.ts';
 import {parseHints} from '../src/hum/refine.ts';
 import {decodeWav, encodeWav} from '../src/hum/wav.ts';
 import type {Candidate, Deezer, TrackInfo} from '../src/hum/contracts.ts';
@@ -186,4 +186,27 @@ test('erreurs : 400 en JSON pour un multipart invalide, un audio manquant ou pas
   const empty = await call(serve, root, '/api/hum/refine', Buffer.from('{"text":"","candidates":[]}'), {'content-type': 'application/json'});
   assert.deepEqual(empty.json, {error: 'empty_transcript'});
   assert.equal((await call(serve, root, '/api/hum', Buffer.alloc(0), {}, 'GET')).status, 405);
+});
+
+test('versions d’une même œuvre : on garde l’original (local, puis rank Deezer, puis sans suffixe), avec la meilleure confiance', async t => {
+  const {root} = fakeRoot(t);
+  const EPIC = 3066744871;
+  const versions: Record<number, TrackInfo> = {
+    [MENINA]: {...TRACKS[MENINA], rank: 769814},
+    [EPIC]: {trackId: EPIC, title: 'Menina de Vermelho - Epic Intro', artist: 'mbmb.music', artistId: 9, cover: 'c9', rank: 120000},
+  };
+  const deezer: Deezer = {...fakeDeezer(), async track(id) {return versions[id] || null;}};
+  const acrEpic = cand(EPIC, 1, 'acr', {title: 'Menina de Vermelho - Epic Intro', artist: 'mbmb.music'});
+  // ACRCloud seul : 100 % sur la version « Epic Intro » → l'original (plus grand rank) l'emporte, avec 100 %.
+  const acrOnly = createHumServe(deps({deezer, identifyWithAcr: async () => [acrEpic, cand(MENINA, 0.6, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
+  const a = await multipart({audio: wav(7)});
+  const r1 = await call(acrOnly, root, '/api/hum', a.body, {'content-type': a.type});
+  assert.deepEqual(r1.json.candidates.map((c: Candidate) => [c.trackId, c.confidence]), [[MENINA, 1]]);
+  // Le moteur local a trouvé Menina : elle passe devant, même avec un rank plus faible.
+  const lowRank: Deezer = {...deezer, async track(id) {return id === MENINA ? {...versions[MENINA], rank: 1} : versions[id] || null;}};
+  const withLocal = createHumServe(deps({deezer: lowRank, identifyWithAcr: async () => [acrEpic], identifyWithMelody: async () => [cand(MENINA, 0.5, 'local', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
+  const b = await multipart({audio: wav(8)});
+  const r2 = await call(withLocal, root, '/api/hum', b.body, {'content-type': b.type});
+  assert.deepEqual(r2.json.candidates.map((c: Candidate) => [c.trackId, c.source, c.confidence]), [[MENINA, 'local', 1]]);
+  assert.equal(workKey('Menína de Vermelho (Sped Up) - HUGEL Version'), 'menina de vermelho');
 });

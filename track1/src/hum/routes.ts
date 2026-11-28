@@ -73,6 +73,33 @@ async function complete(list: Candidate[], deezer: Deezer): Promise<Candidate[]>
   return out.filter((c): c is Candidate => Boolean(c));
 }
 
+// Même œuvre, plusieurs versions (« Menina de Vermelho - Epic Intro », « … (Sped Up) », « … (HUGEL Version) ») : ACRCloud peut
+// reconnaître une reprise à 100 % alors que l'utilisateur cherche l'original. Clé d'œuvre = titre en minuscules, sans accents,
+// sans ce qui est entre parenthèses ou crochets ni ce qui suit « - ».
+export function workKey(title: string): string {
+  return title.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/\s[-–—]\s/)[0].replace(/[^a-z0-9]+/g, ' ').trim();
+}
+const hasVersionSuffix = (title: string) => /\s[-–—]\s|\(|\[/.test(title);
+
+// Dans chaque groupe d'une même œuvre, on garde la version d'origine : d'abord celle trouvée par le moteur local, sinon le plus
+// grand `rank` Deezer (/track/{id}), sinon celle sans suffixe de version. Elle hérite de la meilleure confiance du groupe.
+export async function keepOriginals(list: Candidate[], deezer: Deezer): Promise<Candidate[]> {
+  const groups = new Map<string, Candidate[]>();
+  for (const c of list) {const k = workKey(c.title) || `#${c.trackId}`; groups.set(k, [...(groups.get(k) || []), c]);}
+  const out = await Promise.all([...groups.values()].map(async group => {
+    if (group.length === 1) return group[0];
+    const ranks = new Map(await Promise.all(group.map(async c => [c.trackId, (await deezer.track(c.trackId).catch(() => null))?.rank ?? -1] as const)));
+    const [best] = [...group].sort((a, b) =>
+      Number(b.source === 'local') - Number(a.source === 'local')
+      || ranks.get(b.trackId)! - ranks.get(a.trackId)!
+      || Number(hasVersionSuffix(a.title)) - Number(hasVersionSuffix(b.title))
+      || b.confidence - a.confidence);
+    return {...best, confidence: Math.max(...group.map(c => c.confidence))};
+  }));
+  return out.sort((a, b) => b.confidence - a.confidence);
+}
+
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   if (Number(req.headers['content-length']) > MAX_BODY) throw new BadRequest('body_too_large', 413);
   const chunks: Buffer[] = []; let size = 0;
@@ -137,7 +164,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const reply = isSpeech(transcript)
           ? {kind: 'speech', transcript, candidates: [], found: false}
           : await (async () => {
-            const candidates = await complete(mergeCandidates([acr, local]).slice(0, MAX_CANDIDATES * 2), deps.deezer);
+            const candidates = await keepOriginals(await complete(mergeCandidates([acr, local]).slice(0, MAX_CANDIDATES * 2), deps.deezer), deps.deezer);
             const top = candidates.slice(0, MAX_CANDIDATES);
             return {kind: 'hum', candidates: top, found: (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD};
           })();
