@@ -178,3 +178,24 @@ test('calibrage : un son présent est trouvé (≥ 0,75), un son absent ne l’e
   assert.ok(found >= 9, `trouvés : ${found}/12`);
   assert.ok(falsePos <= 1, `faux positifs : ${falsePos}/12`);
 });
+
+test('titres prioritaires : un titre de la démo est cherché d’abord parmi eux, un son absent reste introuvable', () => {
+  const tracks: MelodyIndex['tracks'] = [];
+  for (let i = 0; i < 400; i++) tracks.push({ trackId: i + 1, title: '', artist: '', contours: [songContour(3000 + i)] });
+  const priority = Array.from({ length: 20 }, (_, j) => 1 + j * 20);
+  const withPriority: MelodyIndex = { version: 1, tracks, priority };
+  const plain: MelodyIndex = { version: 1, tracks };
+  let foundPriority = 0, foundPlain = 0, falsePos = 0;
+  for (let q = 0; q < 8; q++) {
+    const id = priority[q * 2];
+    const hum = humanHum(tracks[id - 1].contours[0], 300 + q);
+    const a = matchHum(hum, withPriority, 3);
+    const b = matchHum(hum, plain, 3);
+    if (a[0]?.trackId === id && a[0].score >= 0.75) foundPriority++;
+    if (b[0]?.trackId === id && b[0].score >= 0.75) foundPlain++;
+    if ((matchHum(humanHum(songContour(8000 + q), 400 + q), withPriority, 3)[0]?.score ?? 0) >= 0.75) falsePos++;
+  }
+  assert.ok(foundPriority >= foundPlain, `prioritaires ${foundPriority} < sans priorité ${foundPlain}`);
+  assert.ok(foundPriority >= 5, `trouvés : ${foundPriority}/8 (sans priorité ${foundPlain}, faux positifs ${falsePos})`);
+  assert.ok(falsePos <= 1, `faux positifs : ${falsePos}/8`);
+});

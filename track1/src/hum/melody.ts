@@ -7,6 +7,8 @@
 export type MelodyIndex = {
   version: 1;
   tracks: { trackId: number; title: string; artist: string; contours: number[][] }[];
+  /** Titres prioritaires (ceux de la démo) : cherchés d'abord entre eux, voir matchHum. */
+  priority?: number[];
 };
 
 export type HumMatch = { trackId: number; score: number };
@@ -381,7 +383,8 @@ export const CALIBRATION = { A: 3, B: 0.05 };
 export type MatchOptions = { pretri?: number; calibration?: { A: number; B: number } };
 export type MatchDetail = { trackId: number; z: number; margin: number; s: number };
 
-function rank(hum: number[], index: MelodyIndex, options: MatchOptions): MatchDetail[] {
+/** `nullIndex` : index d'où viennent les témoins (par défaut, le même) ; tout l'index pour l'étage prioritaire. */
+function rank(hum: number[], index: MelodyIndex, options: MatchOptions, nullIndex: MelodyIndex = index): MatchDetail[] {
   const raw = prepare(hum);
   if (raw.length < 4) return [];
   const h = centered(raw);
@@ -400,12 +403,14 @@ function rank(hum: number[], index: MelodyIndex, options: MatchOptions): MatchDe
   const top = [...spots].sort((a, b) => a.spot.dist - b.spot.dist).slice(0, options.pretri ?? PRETRI);
 
   // échantillon témoin : des titres pris à pas régulier dans tout l'index (donc quelconques), affinés de la même façon
-  const stride = Math.max(1, Math.floor(spots.length / TEMOINS));
+  const temoinTracks = nullIndex === index ? tracks : preparedIndex(nullIndex);
+  const stride = Math.max(1, Math.floor(temoinTracks.length / TEMOINS));
   const temoins: number[] = [];
-  for (let s = 0; s < spots.length && temoins.length < TEMOINS; s += stride) {
-    const { i, spot } = spots[s];
-    temoins.push(refine(h, tracks[i].seqs, spot));
+  for (let j = 0; j < temoinTracks.length && temoins.length < TEMOINS; j += stride) {
+    const spot = prefilter(hfp, n, temoinTracks[j].seqs, buf);
+    if (spot) temoins.push(refine(h, temoinTracks[j].seqs, spot));
   }
+  if (!temoins.length) return [];
   const mean = temoins.reduce((a, b) => a + b, 0) / temoins.length;
   const sd = Math.max(0.05, Math.sqrt(temoins.reduce((a, b) => a + (b - mean) ** 2, 0) / temoins.length));
   const expectedMax = Math.sqrt(2 * Math.log(Math.max(2, spots.length)));
@@ -426,8 +431,27 @@ function rank(hum: number[], index: MelodyIndex, options: MatchOptions): MatchDe
  */
 export function matchHum(hum: number[], index: MelodyIndex, k = 5, options: MatchOptions = {}): HumMatch[] {
   const { A, B } = options.calibration ?? CALIBRATION;
-  return rank(hum, index, options).slice(0, k)
+  const toMatches = (list: MatchDetail[]) => list.slice(0, k)
     .map(({ trackId, s }) => ({ trackId, score: Math.round(1000 / (1 + Math.exp(-A * (s - B)))) / 1000 }));
+  // Deux étages : d'abord les titres prioritaires entre eux (petit N, donc une confiance plus facile à atteindre
+  // pour un titre de la démo) ; si le meilleur y est sûr, on répond, sinon on cherche dans tout l'index.
+  const sub = priorityIndex(index);
+  if (sub) {
+    const first = toMatches(rank(hum, sub, options, index));
+    if ((first[0]?.score ?? 0) >= FOUND) return first;
+  }
+  return toMatches(rank(hum, index, options));
+}
+
+const FOUND = 0.75; // seuil « trouvé » de routes.ts
+const priorityCache = new WeakMap<MelodyIndex, MelodyIndex | null>();
+function priorityIndex(index: MelodyIndex): MelodyIndex | null {
+  if (!priorityCache.has(index)) {
+    const ids = new Set(index.priority ?? []);
+    const tracks = index.tracks.filter((t) => ids.has(t.trackId));
+    priorityCache.set(index, tracks.length >= 2 && tracks.length < index.tracks.length ? { version: 1, tracks } : null);
+  }
+  return priorityCache.get(index)!;
 }
 
 /** Détail du calcul (z', marge, s) des 5 premiers, pour le calibrage et le diagnostic. */

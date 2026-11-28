@@ -7,7 +7,8 @@
 // Au moins 150 ms entre deux appels à l'API Deezer (créneau partagé) ; téléchargements en parallèle (4).
 //
 // Usage : node scripts/hum/build-index.mjs [--out <dossier hum>] [--map <map.json>] [--max 8000] [--second 0.25] [id ...]
-//   --second : part des artistes (les plus suivis) dont on prend aussi le 2e titre. Avec des identifiants : seulement eux.
+//   --second : part des artistes (les plus suivis) dont on prend aussi le 2e titre. Des identifiants s'ajoutent à la liste ;
+//   avec --only 1, seulement eux.
 // Données Deezer : usage local pendant le hackathon, jamais commitées.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -28,8 +29,11 @@ const mapFile = resolve(flags.get('map') ?? resolve(here, '../../../data/map/map
 const MAX = Number(flags.get('max') ?? 8000);
 const SECOND = Number(flags.get('second') ?? 0.25);
 const contoursDir = join(outDir, 'contours');
+const rmvpeDir = join(outDir, 'contours-rmvpe'); // contours RMVPE (scripts/hum/rmvpe.py catalog), préférés quand ils existent
 
 export const STAR = 3045191821; // Menina de Vermelho, MC Menor JP : point d'arrivée du voyage
+// Titres fredonnés pendant les essais (data/hum/essais/) : toujours dans l'index.
+export const EXTRA_IDS = [1404533132]; // Daddy chocolat, Koba LaD
 export const DEFAULT_QUERIES = [
   ['Stromae', 'Alors on danse'], ['Angèle', 'Balance ton quoi'], ['Aya Nakamura', 'Djadja'], ['Indila', 'Dernière danse'],
   ['PNL', 'Au DD'], ['Orelsan', 'La quête'], ['Jul', 'Tchikita'], ['Ninho', 'Jefe'],
@@ -70,21 +74,23 @@ async function resolveQuery([artist, title]) {
   return null;
 }
 
+let priorityIds = [];
 const readJson = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return fallback; } };
 const writeAtomic = (f, data) => { writeFileSync(`${f}.tmp`, data); renameSync(`${f}.tmp`, f); };
 
 /** Liste des titres à indexer, dans l'ordre : vedettes de la démo, puis galaxie par nombre de fans décroissant. */
 async function trackList() {
-  if (ids.length) return ids;
+  if (flags.has('only')) return ids;
   const resolvedFile = join(outDir, 'resolved.json');
   const resolved = readJson(resolvedFile, {});
-  const list = [STAR];
+  const list = [STAR, ...EXTRA_IDS, ...ids];
   for (const q of DEFAULT_QUERIES) {
     const key = q.join(' — ');
     if (!(key in resolved)) { try { resolved[key] = await resolveQuery(q); } catch { continue; } }
     if (resolved[key]) list.push(resolved[key]); else console.warn(`introuvable : ${key}`);
   }
   writeAtomic(resolvedFile, JSON.stringify(resolved, null, 1));
+  priorityIds = [...list]; // titres de la démo : cherchés d'abord entre eux (MelodyIndex.priority)
   if (!existsSync(mapFile)) { console.warn(`pas de galaxie (${mapFile}) : lance « npm run map:build » dans track1/`); return list; }
   const map = readJson(mapFile, { nodes: [] });
   const tops = readJson(join(dirname(mapFile), 'cache', 'layout-tops.json'), { nodes: [] });
@@ -132,8 +138,16 @@ async function contourOf(id) {
 }
 
 function writeIndex(entries) {
-  const tracks = entries.filter((e) => e && e.contour).map((e) => ({ trackId: e.trackId, title: e.title, artist: e.artist, contours: [e.contour] }));
-  const index = { version: 1, builtAt: new Date().toISOString(), frameSeconds: FRAME_SECONDS, tracks };
+  let rmvpe = 0;
+  const tracks = entries.filter((e) => e && e.contour).map((e) => {
+    const r = readJson(join(rmvpeDir, `${e.trackId}.json`), null);
+    const voiced = r?.contour ? r.contour.filter((v) => v !== null).length : 0;
+    const contour = voiced >= 100 ? (rmvpe++, r.contour) : e.contour; // RMVPE si au moins 4 s de voix détectée
+    return { trackId: e.trackId, title: e.title, artist: e.artist, contours: [contour] };
+  });
+  const have = new Set(tracks.map((t) => t.trackId));
+  const priority = priorityIds.filter((id) => have.has(id));
+  const index = { version: 1, builtAt: new Date().toISOString(), frameSeconds: FRAME_SECONDS, rmvpe, priority, tracks };
   writeAtomic(join(outDir, 'index.json'), JSON.stringify(index)); // null = non voisé ; matchHum accepte null
   return tracks.length;
 }
@@ -142,6 +156,7 @@ async function main() {
   mkdirSync(contoursDir, { recursive: true });
   writeFileSync(join(outDir, 'README.txt'), readme());
   const list = await trackList();
+  writeAtomic(join(outDir, 'tracklist.json'), JSON.stringify(list)); // ordre de priorité, lu par rmvpe.py catalog
   console.log(`${list.length} titres à indexer → ${outDir}`);
   const entries = new Array(list.length);
   let next = 0, done = 0, errors = 0;
@@ -161,7 +176,8 @@ async function main() {
   await Promise.all([worker(), worker(), worker(), worker()]);
   decoder.free();
   const n = writeIndex(entries);
-  console.log(`${n} titres indexés (${errors} sans courbe) → ${join(outDir, 'index.json')}`);
+  const rm = readJson(join(outDir, 'index.json'), {}).rmvpe ?? 0;
+  console.log(`${n} titres indexés (${rm} par RMVPE, les autres par saillance ; ${errors} sans courbe) → ${join(outDir, 'index.json')}`);
 }
 
 function readme() {
@@ -171,12 +187,19 @@ function readme() {
     '',
     'index.json      courbes mélodiques des extraits de 30 s (demi-tons relatifs, trames de 40 ms, null = non voisé),',
     '                lues par track1/src/hum/melody.ts (matchHum) via POST /api/hum.',
-    'contours/       cache par titre (une relance ne refait que les titres manquants).',
+    'contours/       cache par titre, courbe par saillance harmonique (une relance ne refait que les manquants).',
+    'contours-rmvpe/ cache par titre, courbe RMVPE (voix chantée isolée par un modèle préentraîné), préférée à la saillance.',
+    'tracklist.json  titres dans l\'ordre de priorité (démo, puis galaxie par nombre de fans).',
+    'py/             environnement Python local (uv) pour RMVPE.',
     'resolved.json   identifiants Deezer des titres connus ajoutés à la galaxie.',
     '',
     'Reconstruire (depuis track1/) :',
     '  npm run map:build                        # la galaxie, data/map/map.json (~15 min la première fois)',
     '  node scripts/hum/build-index.mjs         # reprenable ; options --max 8000 --second 0.25 --out <dossier>',
+    '  # RMVPE (depuis la racine du dépôt) : environnement puis calcul, reprenable, puis relancer build-index pour assembler',
+    '  ~/bin/uv venv data/hum/py --python 3.12 && ~/bin/uv pip install --python data/hum/py/bin/python rmvpe-onnx==0.2.3 soundfile',
+    '  data/hum/py/bin/python track1/scripts/hum/rmvpe.py catalog --workers 8',
+    '  node scripts/hum/essais.mjs              # rangs réels des fredonnements enregistrés dans data/hum/essais/',
     '  node scripts/hum/calibrate.mjs --n 80    # contrôle : positifs trouvés, faux positifs, temps par recherche',
     '',
   ].join('\n');
