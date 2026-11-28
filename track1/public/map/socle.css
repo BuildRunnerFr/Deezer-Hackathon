@@ -13,8 +13,7 @@
 .map-socle__box .map-filtres { padding: 5px; border-radius: 999px; background: rgba(10, 9, 13, 0.82); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); transition: opacity 250ms ease; }
 .map-socle__box .map-filtres .chip { background: rgba(15, 13, 19, 0.9); }
 .map-socle__box .map-filtres .chip.is-active { background: var(--purple-deep); }
-.map-socle__box:has(.map-filtres) .map-hint { top: 62px; } /* l'aide passe sous les pastilles */
-/* l'aide se détache des pochettes : fond presque opaque, flou, ombre */
-.map-socle__box .map-root .map-hint { background: rgba(10, 9, 13, 0.86); color: rgba(255, 255, 255, 0.86); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
-/* pendant l'arrivée d'une étoile : ni aide ni filtres */
-.map-socle__box.is-arriving .map-filtres, .map-socle__box.is-arriving .map-root .map-hint { opacity: 0 !important; pointer-events: none; }
+/* pendant l'arrivée d'une étoile : pas de filtres */
+.map-socle__box.is-arriving .map-filtres { opacity: 0 !important; pointer-events: none; }
+/* récap (?perso=R) : le sélecteur des essais n'apparaît qu'en mode essai (&essai-perso=1) */
+.map-socle__box.is-recap [data-essai-perso] { display: none !important; }

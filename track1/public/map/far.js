@@ -89,13 +89,13 @@ export function createFar(o) {
     if (p) return p;
     const txt = name.toUpperCase(), fnt = `800 15px ${o.titleFont}`;
     measure.font = fnt; measure.letterSpacing = '2px';
-    const tw = measure.measureText(txt).width, w = Math.ceil(tw + 22), h = 26;
+    const tw = measure.measureText(txt).width, w = Math.ceil(tw + 14), h = 22; // l'anti-chevauchement ajoute 6 px autour
     const cv = makeCanvas(Math.ceil(w * dpr), Math.ceil(h * dpr)), c = cv.getContext('2d');
     c.scale(dpr, dpr);
-    c.fillStyle = 'rgba(10,9,13,0.8)'; c.beginPath(); c.roundRect(0, 0, w, h, h / 2); c.fill();
-    c.strokeStyle = 'rgba(255,255,255,0.12)'; c.lineWidth = 1; c.beginPath(); c.roundRect(0.5, 0.5, w - 1, h - 1, h / 2 - 0.5); c.stroke();
+    // pastille nette (--n190 à 80 %, rayon 6 px), sans contour ni flou : lisible sur les pochettes, sans tache
+    c.fillStyle = 'rgba(20,18,22,0.8)'; c.beginPath(); c.roundRect(0, 0, w, h, 6); c.fill();
     c.font = fnt; c.letterSpacing = '2px'; c.fillStyle = '#FFFFFF'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.fillText(txt, w / 2 + 1, h / 2 + 1);
+    c.fillText(txt, w / 2 + 1, h / 2 + 1); // (le décalage d'un pixel compense l'espacement final)
     p = { cv, w, h };
     pills.set(key, p);
     return p;

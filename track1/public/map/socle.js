@@ -181,7 +181,7 @@ export async function mount(root, dz) {
   // before : promesse des options de reveal ({ at, lead }) résolue à l'impact de l'astéroïde (null : abandon)
   const birth = (id, before = null) => {
     pendingId = null; clearTimeout(fallback);
-    box.classList.add('is-arriving'); // ni aide ni filtres pendant l'arrivée de l'étoile (socle.css)
+    box.classList.add('is-arriving'); // pas de filtres pendant l'arrivée de l'étoile (socle.css)
     const b = { id, until: Infinity, promise: null };
     born = b;
     b.promise = Promise.all([before, placing.get(id)])
@@ -249,16 +249,19 @@ export async function mount(root, dz) {
 
   // galaxie personnelle à l'essai : #/galaxie?perso=A|B|C (sélecteur des trois propositions, voir essai-perso.js)
   let persoOff = null;
+  box.classList.toggle('is-recap', params.get('perso') === 'R' && params.get('essai-perso') !== '1');
   if (params.get('perso')) {
     import('./essai-perso.js')
       .then(async ({ mountEssaiPerso }) => { await map.ready; if (gone) return; persoOff = (await mountEssaiPerso(map, { parent: box, kind: params.get('perso') })).unmount; })
       .catch((e) => console.warn('carte : essai de la galaxie personnelle indisponible', e));
   }
-  // filtres de « Ma galaxie » (Underground, Mes artistes), sur la carte ordinaire seulement (voir filtres.js)
+  // filtres (Underground, Mes artistes) : sur la carte ordinaire et dans « Ma galaxie » (?moi=1), voir filtres.js.
+  // Dans « Ma galaxie », un filtre montre toute la galaxie (le relief personnel couvrirait les pochettes retenues).
   let filtresOff = null;
-  if (!params.get('perso') && !essai && !replay && !moi) {
+  if (!params.get('perso') && !essai && !replay) {
+    const onPick = (key) => { if (moi && key !== 'tous' && map.perso) return setMoi(false); };
     map.ready.then((ok) => (ok && !gone ? import('./filtres.js') : null))
-      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box })).unmount; })
+      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick })).unmount; })
       .catch((e) => console.warn('carte : filtres indisponibles', e));
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
@@ -274,9 +277,10 @@ export async function mount(root, dz) {
     map.ready.then((ok) => {
       if (!ok || gone) return;
       moiBtn = document.createElement('button');
-      moiBtn.type = 'button'; moiBtn.className = 'map-moi';
+      moiBtn.type = 'button'; moiBtn.className = 'pill-btn map-moi';
       moiBtn.addEventListener('click', () => setMoi(!map.perso));
-      (box.querySelector('.map-root') || box).append(moiBtn);
+      const actions = box.querySelector('.map-actions');
+      if (actions) actions.prepend(moiBtn); else (box.querySelector('.map-root') || box).append(moiBtn);
       setMoi(true);
     });
   }
