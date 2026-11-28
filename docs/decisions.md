@@ -38,3 +38,4 @@
 ## 28 nov., 19h45 à 21h : dépôts
 - 19h45, décision d'Adem : dépôt-sonde de `1838-arbitre-d12r.csv` (0,2009 sur V) malgré la barre de 0,25. Public 0,204 (2e ; l'équipe « 12 » à 0,206). La sonde confirme que le test garde tous ses cachés.
 - 21h, décision d'Adem : pas de dépôt de `2054-moyenne-g12-f12.csv` (0,2028 sur V, 0,2023 sur V2, environ 0,207 attendu au public) ; « on continue de chercher ». La barre de 0,25 reste la règle.
+- 21h35, décision d'Adem (confirmée) : aucun dépôt tant que le local n'atteint pas 0,25. Le candidat `2128-arbitre-final+f12.csv` (0,2026 sur V2) reste en réserve.
