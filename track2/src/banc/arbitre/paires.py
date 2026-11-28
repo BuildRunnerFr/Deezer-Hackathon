@@ -11,7 +11,9 @@ validation et le vrai test) :
 - `co_cond_moy`, `co_cond_max` : n / fréquence de v (« parmi les playlists qui ont v, combien
   ont c ») ;
 - `co_part` : part des visibles qui partagent au moins une playlist avec le candidat ;
-- `suite_moy`, `suite_max`, `suite_dernier` : apres / fréquence de v.
+- `suite_moy`, `suite_max`, `suite_dernier` : apres / fréquence de v ;
+- `co_part_apres` : Σ_v (playlists où c vient après v, à n'importe quelle distance) ÷ Σ_v n(c, v)
+  (paquet « ordre » du rapport RC1, `k_part_apres`).
 
 Aucun morceau caché n'entre ici : on ne lit que la vue des sources (`candidats.vue`), où les
 playlists de B, V et V2 sont réduites à leur partie visible.
@@ -34,6 +36,7 @@ NOMS = (
     "suite_moy",
     "suite_max",
     "suite_dernier",
+    "co_part_apres",
 )
 
 
@@ -89,7 +92,7 @@ def _noyau(
     """Neuf variables par ligne (voir `NOMS`). `bornes[i] : bornes[i + 1]` = lignes de la
     i-ième playlist du lot ; `playlists[i]` = son numéro dans la découpe."""
     n = len(cands)
-    sortie = np.full((n, 9), np.nan, dtype=np.float32)
+    sortie = np.full((n, 10), np.nan, dtype=np.float32)
     n_lot = len(bornes) - 1
     for fil in prange(n_fils):
         local = np.full(n_morceaux, -1, dtype=np.int32)
@@ -105,6 +108,7 @@ def _noyau(
                 local[cands[d + j]] = j
             co = np.zeros((nc, nv), dtype=np.float32)
             ap = np.zeros((nc, nv), dtype=np.float32)
+            apres_tout = np.zeros(nc, dtype=np.float32)  # c après v, à n'importe quelle distance
             fv = np.zeros(nv, dtype=np.float32)
             for a in range(nv):
                 v = vis_indices[vd + a]
@@ -126,8 +130,10 @@ def _noyau(
                         j = local[x]
                         if j >= 0:
                             co[j, a] += poids
-                            if place_v >= 0 and r - place_v <= fenetre:
-                                ap[j, a] += poids
+                            if place_v >= 0:
+                                apres_tout[j] += poids
+                                if r - place_v <= fenetre:
+                                    ap[j, a] += poids
             for j in range(nc):
                 c = cands[d + j]
                 fc = np.float32(inv_indptr[c + 1] - inv_indptr[c])
@@ -168,6 +174,9 @@ def _noyau(
                 sortie[ligne, 6] = a_moy / nv
                 sortie[ligne, 7] = a_max
                 sortie[ligne, 8] = suite
+                total_co = co[j, :].sum()
+                if total_co > 0:
+                    sortie[ligne, 9] = apres_tout[j] / total_co
             for j in range(nc):
                 local[cands[d + j]] = -1
     return sortie

@@ -123,3 +123,10 @@ def test_liste_longue_ecrite_au_fil_de_l_eau(faux_data, monkeypatch):
     bloc = candidats.normaliser(p, t, s, e.visibles, n_max=400)
     assert par_lots.equals(bloc)
     assert candidats.hors_vue(par_lots, v.comptes()) == 0
+
+
+def test_cooc_pleine_ecrite_sans_hors_vue(faux_data):
+    etapes.produire_cooc_pleine(["V"])
+    table = candidats.lire("cooc_pleine", "V")
+    assert len(table) and table["rang"].max() <= 300
+    assert candidats.hors_vue(table, candidats.vue("V").comptes()) == 0

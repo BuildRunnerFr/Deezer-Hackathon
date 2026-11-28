@@ -39,29 +39,44 @@ def construire_table(vue, grille: familles.Grille, artiste_de=None, tours: int =
     return table.with_columns(**{nom: pl.Series(v) for nom, v in colonnes.items()})
 
 
-def chemin_table():
-    """`RACINE/cache/etiquettes.parquet` (à côté du socle)."""
+def chemin_table(decoupe: str | None = None):
+    """`RACINE/cache/etiquettes.parquet` (tout l'entraînement : V, B, V2, test), ou
+    `etiquettes_<pli>.parquet` pour un pli B2, calculée sur SA vue (sinon fuite : la table
+    entière compte les morceaux cachés du pli)."""
+    if decoupe and decoupe.startswith("B2"):
+        return cache.dossier_cache() / f"etiquettes_{decoupe}.parquet"
     return cache.dossier_cache() / "etiquettes.parquet"
 
 
-def main() -> None:
+def main(decoupe: str | None = None) -> None:
     debut = time.perf_counter()
     with ressources.reserver("lourd", memoire_go=2.5, travail="table des étiquettes",
                              session="titres", attendre_s=900, marge_go=0.3):  # fmt: skip
         socle = cache.charger()
-        vue = familles.vue_complete(socle)
+        if decoupe and decoupe.startswith("B2"):
+            from banc import candidats
+            from banc.titres import mesurer
+
+            vue = candidats.vue(decoupe)
+            nom_fusions = f"fusions_{decoupe}"
+            mesurer.fusions_retenues(decoupe)  # écrit les fusions du pli s'il le faut
+        else:
+            vue = familles.vue_complete(socle)
+            nom_fusions = "fusions_V"
         grille = familles.construire_grille(vue)
-        fusions = source.traduire_fusions(grille, familles.lire_fusions("fusions_V"))
+        fusions = source.traduire_fusions(grille, familles.lire_fusions(nom_fusions))
         grille = familles.appliquer_fusions(grille, fusions)
         artiste_de = socle.morceaux["artiste"].to_numpy()
         table = construire_table(vue, grille, artiste_de if (artiste_de >= 0).any() else None)
-        table.write_parquet(chemin_table())
+        table.write_parquet(chemin_table(decoupe))
     duree, pic = time.perf_counter() - debut, journal.memoire_max_mo()
-    print(f"{chemin_table()} : {table.height} étiquettes, {table.width} colonnes")
+    print(f"{chemin_table(decoupe)} : {table.height} étiquettes, {table.width} colonnes")
     print(f"{duree:.0f} s, pic {pic:.0f} Mo")
     print(table.group_by("forme").agg(pl.len(), pl.col("nb_playlists").sum()).sort("forme"))
     print(table.group_by("marche").agg(pl.len(), pl.col("nb_playlists").sum()).sort("marche"))
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    main(sys.argv[1] if len(sys.argv) > 1 else None)

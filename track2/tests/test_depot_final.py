@@ -232,3 +232,36 @@ def test_noter_des_predictions_de_v_et_journal(faux_socle, tmp_path, capsys):
     derniere = journal.lire()[-1]
     assert derniere["modele"] == "verification:pred_V.parquet" and derniere["decoupe"] == "V"
     assert 0.4 < derniere["recall"] < 0.9 and derniere["score"] > 0.4
+
+
+def test_controles_ajoutes_et_regles_officielles(faux_socle, tmp_path):
+    """Les playlists de contrôle s'ajoutent au fichier et respectent les règles du site."""
+    from banc import cache
+
+    socle = cache.charger()
+    n = len(socle.test_indptr) - 1
+    libres = np.setdiff1d(np.arange(300), np.asarray(socle.test_indices))
+    lignes = [(i, int(m), r + 1) for i in range(n) for r, m in enumerate(libres[:50])]
+    source = _parquet(tmp_path, lignes)
+    resultat = depot_final.convertir(source, tmp_path / "c.csv", controles="cooc")
+    assert resultat["controles"]["playlists_du_fichier"] == n + len(socle.controles["test_ids"])
+    texte = (tmp_path / "c.csv").read_text(encoding="utf-8").splitlines()
+    assert len(texte) == 1 + 50 * resultat["controles"]["playlists_du_fichier"]
+    # La graine de contrôle « tube-0 » n'est jamais proposée ; ses voisins de playlist le sont.
+    lignes_c0 = [ligne.split(",")[2] for ligne in texte if ligne.startswith("c0,")]
+    assert len(lignes_c0) == 50 and "tube-0" not in lignes_c0
+    # Les règles officielles refusent ce que le site refuserait.
+    ids = __import__("polars").read_parquet(
+        socle.dossier / "morceaux.parquet", columns=["song_id"]
+    )["song_id"]
+    test, facultatives = depot_final._graines_en_texte(socle, ids)
+    with pytest.raises(ValueError, match="playlist inconnue"):
+        depot_final.valider_regles_officielles(tmp_path / "c.csv", test, {})
+    abime = tmp_path / "abime.csv"
+    abime.write_text("\n".join(texte[:-1]) + "\n", encoding="utf-8")  # 49 morceaux pour c0
+    with pytest.raises(ValueError, match="50 morceaux distincts"):
+        depot_final.valider_regles_officielles(abime, test, facultatives)
+    seme = tmp_path / "seme.csv"
+    seme.write_text("\n".join([*texte[:-1], "c0,50,tube-0"]) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="morceau de départ"):
+        depot_final.valider_regles_officielles(seme, test, facultatives)

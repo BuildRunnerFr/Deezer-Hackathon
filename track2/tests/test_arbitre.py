@@ -358,3 +358,83 @@ def test_poids_idcg_par_playlist():
     w = reclasseur.poids_idcg(etiquettes, groupes)
     deux = 1.0 + 1.0 / np.log2(3)
     np.testing.assert_allclose(w, [deux] * 4 + [0.0, 0.0] + [1.0], rtol=1e-6)
+
+
+def test_contexte_de_liste():
+    from banc.arbitre import contexte
+
+    lot = pl.DataFrame(
+        {
+            "playlist_idx": [0, 0, 0, 0, 1, 1],
+            "track_idx": [0, 1, 2, 3, 4, 5],
+            "rrf": [0.4, 0.1, 0.3, 0.2, 0.5, 0.5],
+            "co_moy": [0.1, 0.9, np.nan, 0.5, 0.2, 0.1],
+            "freq": [1.0, 2.0, 3.0, 4.0, 1.0, 1.0],
+        }
+    )
+    artiste = np.array([7, 7, 8, -1, 7, 7])  # les morceaux 0 et 1 du même artiste ; 3 inconnu
+    album = np.array([1, 2, 2, -1, 3, 3])
+    v = contexte.calculer(lot, artiste, album)
+    assert v["l_rang_rrf"][:4].tolist() == [1, 4, 2, 3]
+    assert v["l_art_rrf"][0] == pytest.approx(0.5) and v["l_art_n"][:4].tolist() == [2, 2, 1, 1]
+    assert v["l_art_rang"][:2].tolist() == [1, 2]  # 0 avant 1 parmi les morceaux de l'artiste 7
+    assert v["l_alb_n"][:4].tolist() == [1, 2, 2, 1] and v["l_alb_rrf"][1] == pytest.approx(0.4)
+    assert v["l_q_co_moy"][1] == 0.0 and np.isnan(v["l_q_co_moy"][2])  # vide reste vide
+    assert v["l_q_freq"][3] == 0.0 and v["l_q_freq"][0] == pytest.approx(0.75)
+    assert v["l_art_n"][4] == 2 and v["l_art_top50"][4] == 2  # autre playlist : à part
+    assert variables.famille_de("l_art_rrf") == "contexte"
+
+
+def test_vote_dense_a_la_main():
+    from banc.arbitre import paires, vote
+
+    listes = [[0, 5, 6, 1], [0, 6], [1, 5], [9, 8]]  # 4 playlists de la vue
+    indptr = np.concatenate([[0], np.cumsum([len(x) for x in listes])]).astype(np.int64)
+    indices = np.array([m for x in listes for m in x], dtype=np.int32)
+    inverse = paires.index_inverse(indptr, indices, 10)
+    artiste = np.array([0, 0, -1, -1, -1, 3, 4, -1, 5, 6])
+    vis_indptr, vis_indices = np.array([0, 2]), np.array([0, 1])  # notre playlist voit 0 et 1
+    v = vote.calculer([0, 0, 0], [5, 6, 8], vis_indptr, vis_indices, indptr, indices, inverse,
+                      artiste, 2)  # fmt: skip
+    # fréquences : 0 et 1 dans 2 playlists chacun ; N = 4 ; w = ln(1 + 4/2) = ln 3
+    w = np.log(3.0)
+    s = {0: 2 * w / np.sqrt(4), 1: w / np.sqrt(2), 2: w / np.sqrt(2)}  # la 4e n'est pas voisine
+    total = sum(s.values())
+    assert v["vd_s1"][0] == pytest.approx((s[0] + s[2]) / total, rel=1e-5)  # 5 : voisines 0, 2
+    assert v["vd_s1"][1] == pytest.approx((s[0] + s[1]) / total, rel=1e-5)  # 6 : voisines 0, 1
+    assert v["vd_s1"][2] == 0.0  # 8 : seulement dans une non-voisine
+    # 5 vient après le dernier visible dans la voisine 2 seulement (dans la 0, 1 est après 5)
+    assert v["vd_apres"][0] == pytest.approx(s[2] / (s[0] + s[2]), rel=1e-5)
+    assert v["vd_art"][0] == pytest.approx(v["vd_s1"][0], rel=1e-5)  # artiste 3 : seul le 5
+    assert v["vd_q_s1"][2] == pytest.approx(2 / 3)
+    assert variables.famille_de("vd_s1") == "vote"
+
+
+def test_deux_passes_premier_tri_et_soi_exclu():
+    from banc.arbitre import deux_passes, paires
+
+    listes = [[0, 5, 6, 1], [0, 6], [1, 5], [5, 6]]  # vue des sources
+    indptr = np.concatenate([[0], np.cumsum([len(x) for x in listes])]).astype(np.int64)
+    indices = np.array([m for x in listes for m in x], dtype=np.int32)
+    inverse = paires.index_inverse(indptr, indices, 10)
+    lot = pl.DataFrame(
+        {
+            "playlist_idx": np.array([1, 1, 1], dtype=np.int32),
+            "track_idx": np.array([5, 6, 0], dtype=np.int32),
+            "rrf": [0.3, 0.2, 0.1],
+        }
+    )
+    vec = np.zeros((10, 4), dtype=np.int8)
+    vec[5] = vec[6] = [100, 0, 0, 0]  # 5 et 6 : même vecteur
+    vec[0] = [0, 100, 0, 0]
+    ech = np.full(10, 0.01, dtype=np.float32)
+    v = deux_passes.calculer(lot, 3, indptr, indices, inverse, vec, ech, k_top=2, k_lignes=2)
+    # top 2 de la playlist 1 par rrf : 5 puis 6 ; seules les lignes de rang <= 2 sont calculées
+    assert np.isnan(v["k2_co_moy"][2])
+    # 5 face au top sans lui-même = face à 6 seul : n(5, 6) = 2 (playlists 0 et 3), f5 = f6 = 3
+    assert v["k2_co_moy"][0] == pytest.approx(2 / 3, rel=1e-5)
+    assert v["k2_co_max"][0] == pytest.approx(2 / 3, rel=1e-5)
+    assert v["k2_cond_moy"][0] == pytest.approx(2 / 3, rel=1e-5)
+    assert v["cos2_moy"][0] == pytest.approx(1.0) and v["cos2_max"][1] == pytest.approx(1.0)
+    assert variables.famille_de("k2_part") == "deux_passes"
+    assert variables.famille_de("cos2_max") == "deux_passes"

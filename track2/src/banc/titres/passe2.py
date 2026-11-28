@@ -356,6 +356,7 @@ def produire(decoupes: list[str], retenus: dict | None = None) -> None:
                 SOURCE, decoupe, table["playlist_idx"].to_numpy(), table["track_idx"].to_numpy(),
                 table["score"].to_numpy(), e.visibles,
                 parametres={s: r.en_dict() for s, r in retenus.items()},
+                compte_vue=vue.comptes(),
             )  # fmt: skip
             print(f"{decoupe} : {len(table)} candidats, {table['playlist_idx'].n_unique()} "
                   f"playlists, {time.perf_counter() - debut:.0f} s, "

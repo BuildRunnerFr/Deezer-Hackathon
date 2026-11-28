@@ -31,6 +31,7 @@ import polars as pl
 
 from banc import cache, candidats
 from banc.titres import entites, normaliser
+from banc.titres import table as table_etiquettes
 
 TYPES = (
     "un_artiste", "albums_recopies", "genre_scene", "usage", "humeur", "soiree_evenement",
@@ -230,7 +231,7 @@ def construire(decoupe: str) -> pl.DataFrame:
     dossier = cache.dossier_cache()
     v = pl.read_parquet(dossier / f"variables_titre_{decoupe}.parquet")
     table = pl.read_parquet(
-        dossier / "etiquettes.parquet", columns=["etiquette", "part_top5_artistes"]
+        table_etiquettes.chemin_table(decoupe), columns=["etiquette", "part_top5_artistes"]
     )
     concentration = dict(zip(table["etiquette"].to_list(),
                              table["part_top5_artistes"].to_list(), strict=True))  # fmt: skip

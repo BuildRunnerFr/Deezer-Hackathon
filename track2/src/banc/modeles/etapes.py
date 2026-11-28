@@ -1020,6 +1020,33 @@ def produire_long(decoupes, n: int = 1000, nom: str | None = None):
             del modele
 
 
+def produire_cooc_pleine(decoupes, n: int = 300):
+    """Source `cooc_pleine` (rapport W2) : cooccurrence sans élagage sur les morceaux de compte
+    ≥ 50, b 0,4 ; les 10 premiers de `titre` jouent les visibles pour « titre seul » (et
+    s'ajoutent à poids 0,5 pour « titre + 1 »). Écriture au fil de l'eau, zéro hors vue."""
+    from banc.journal import memoire_max_mo
+    from banc.modeles.cooc_pleine import CoocPleine, Reglages, pseudo_titre
+
+    r = Reglages()
+    for groupe in candidats.groupes_par_vue(decoupes):
+        groupe = [d for d in groupe if d != "controles" or "controles" in decoupes]
+        v = candidats.vue(groupe[0])
+        comptes = v.comptes()
+        with lancer.reserver(f"cooc_pleine {'+'.join(groupe)}", 1.8):
+            modele = CoocPleine(v.indptr, v.indices, v.n_morceaux, r)
+            for decoupe in groupe:
+                e = candidats.entree(decoupe)
+                titre = candidats.chemin("titre", decoupe)
+                pseudo = pseudo_titre(titre, e.scenario) if titre.exists() else {}
+                lots = modele.par_lots(*e.visibles, pseudo=pseudo, n_candidats=n)
+                chemin = candidats.ecrire_par_lots(
+                    "cooc_pleine", decoupe, lots, e.visibles,
+                    r.en_dict() | {"pseudo_titre": bool(pseudo)}, n_max=n, compte_vue=comptes,
+                )  # fmt: skip
+                dire(f"écrit {chemin} (pic mémoire du processus {memoire_max_mo():.0f} Mo)")
+            del modele
+
+
 def froid(decoupe: str = "V") -> dict:
     """Question 3 du plan, côté données : parmi les morceaux cachés, combien sont atteignables ?
 
@@ -1187,6 +1214,8 @@ def main(arguments: list[str]) -> int:
         froid(*reste[:1])
     elif etape == "produire-long":
         produire_long(reste or ["V"])
+    elif etape == "cooc-pleine":
+        produire_cooc_pleine(reste or ["V"])
     elif etape == "ecrire-artistes-votes":
         ecrire_artistes_votes(tuple(reste) or ("V", "V2", "B", "test"))
     elif etape == "artistes-votes":

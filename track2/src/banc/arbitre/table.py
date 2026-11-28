@@ -89,11 +89,15 @@ def ecrire(
     dire=print,
     plafonds: dict | None = None,
     part_negatifs: float = 1.0,
+    avant_tirage=(),
 ) -> dict:
     """Écrit la table par lots dans `RACINE/arbitre/table/<decoupe>/<nom>/lot-XXXX.parquet`.
 
     `playlists` : numéros de playlists de la découpe (toutes par défaut). Renvoie un résumé
     (lignes, positifs, durée, pic de mémoire), aussi écrit dans `resume.json`.
+    `avant_tirage` : fonctions `lot -> {nom: tableau}` appliquées, dans l'ordre, au lot ENTIER
+    avant le tirage des négatifs (obligatoire pour les variables qui dépendent de toute la
+    liste des candidats, comme la famille `contexte`).
     """
     from banc import journal
 
@@ -113,6 +117,8 @@ def ecrire(
         lot = construire_lot(
             tables, e, sit, ctx, playlists[depart : depart + taille_lot], n_garde, familles
         )
+        for calcul in avant_tirage:
+            lot = lot.with_columns([pl.Series(n, v) for n, v in calcul(lot).items()])
         if part_negatifs < 1.0 and "etiquette" in lot.columns:
             # Tous les positifs, une part des négatifs, tirée au hasard (graine fixe par lot).
             tirage = np.random.default_rng(20261128 + numero).random(len(lot)) < part_negatifs
@@ -157,11 +163,21 @@ def completer(decoupe: str, nom: str, calcul, dire=print) -> list[str]:
 
     `calcul(playlist_idx, track_idx)` rend `{nom: tableau}` pour les lignes d'un lot (triées
     par playlist). Une variable de même nom est remplacée. Renvoie les noms ajoutés."""
+    return completer_lot(
+        decoupe,
+        nom,
+        lambda lot: calcul(lot["playlist_idx"].to_numpy(), lot["track_idx"].to_numpy()),
+        dire,
+    )
+
+
+def completer_lot(decoupe: str, nom: str, calcul, dire=print) -> list[str]:
+    """Comme `completer`, mais `calcul(lot)` reçoit le lot entier (table polars)."""
     ajoutes: list[str] = []
     debut = time.perf_counter()
     for numero, chemin in enumerate(lots(decoupe, nom)):
         lot = pl.read_parquet(chemin)
-        nouvelles = calcul(lot["playlist_idx"].to_numpy(), lot["track_idx"].to_numpy())
+        nouvelles = calcul(lot)
         ajoutes = list(nouvelles)
         lot = lot.drop([c for c in ajoutes if c in lot.columns]).with_columns(
             [pl.Series(n, v) for n, v in nouvelles.items()]

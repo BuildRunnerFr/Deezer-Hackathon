@@ -101,11 +101,11 @@ def calculateur(decoupe: str):
 
     d = cache.charger().dossier
     vue = "test" if decoupe in ("test", "controles") else "validation"
-    # Récence : la version « validation » pour TOUS les jeux. Elle est calculée sur une vue qui
-    # ne contient aucun morceau caché du test (aucune fuite), et une même fonction des deux
-    # côtés évite le décalage : avec `recence_test` pour le test, la validation adverse
-    # distinguait les tables à AUC 0,766, dont 76 % par cette seule variable (28 nov., 18h33).
-    rec = pl.read_parquet(d / "recence.parquet", columns=["recence_validation"]).to_series()
+    # Récence : `recence_commune` (session Socle, une seule colonne calculée sans aucun caché
+    # de B, V, V2 ni des plis) pour TOUS les jeux. Une même fonction des deux côtés évite le
+    # décalage : avec `recence_test` pour le test, la validation adverse distinguait les
+    # tables à AUC 0,766, dont 76 % par cette seule variable (28 nov., 18h33).
+    rec = pl.read_parquet(d / "recence.parquet", columns=["recence_commune"]).to_series()
     rec = rec.to_numpy().astype(np.float32)
     annee = pl.read_parquet(d / "annee.parquet", columns=[f"annee_{vue}"]).to_series()
     annee = annee.to_numpy().astype(np.float32)

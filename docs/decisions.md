@@ -34,3 +34,7 @@
 - Décision d'Adem : on utilise le jeu `LeData/media-metadata-deezer-playlists` (licence CC0, 16 439 playlists publiques, dont éditeurs Deezer, Filtr, Digster). Contrôle d'intégrité (rapport E2) : ce n'est pas une copie du test ; environ 1,5 % des playlists du défi (en validation comme au test) recopient une playlist publique du jeu.
 - Usage : deux sources (`hf_copie` pour les playlists recopiées, `hf_cooc` pour le comptage général), même filtre anti-fuite que les autres sources. À dire ouvertement au jury.
 - Option écartée : retirer du jeu les playlists qui contiennent un début de playlist à compléter (plus prudent face au jury, mais perd l'essentiel du gain).
+
+## 28 nov., 19h45 à 21h : dépôts
+- 19h45, décision d'Adem : dépôt-sonde de `1838-arbitre-d12r.csv` (0,2009 sur V) malgré la barre de 0,25. Public 0,204 (2e ; l'équipe « 12 » à 0,206). La sonde confirme que le test garde tous ses cachés.
+- 21h, décision d'Adem : pas de dépôt de `2054-moyenne-g12-f12.csv` (0,2028 sur V, 0,2023 sur V2, environ 0,207 attendu au public) ; « on continue de chercher ». La barre de 0,25 reste la règle.
