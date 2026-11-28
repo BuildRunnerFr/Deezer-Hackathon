@@ -33,8 +33,26 @@ export type BrainOptions = {
   lookupArtist?: (name: string) => Promise<Fiche | null>;
   /** Fiche d'un artiste par identifiant Deezer (l'artiste en cours d'écoute). */
   ficheById?: (artistId: string) => Promise<Fiche | null>;
+  /** Table lieu → styles emblématiques (data/styles/styles-par-pays.json), ajoutée à la consigne quand elle existe. */
+  places?: Place[];
   log?: (message: string, error?: unknown) => void;
 };
+
+export type Place = {city?: string; country?: string; styles?: {name?: string; confirmedBy?: string[]}[]};
+
+/** Une ligne par lieu, styles confirmés d'abord, quatre au plus : assez pour guider le modèle sans noyer la consigne. */
+export function placesGuide(places: Place[] = []): string {
+  const lines: string[] = [];
+  for (const place of places.slice(0, 80)) {
+    const label = [clean(place.city, 40), clean(place.country, 40)].filter(Boolean).join(', ');
+    const styles = (Array.isArray(place.styles) ? place.styles : [])
+      .filter(s => clean(s?.name, 40))
+      .sort((a, b) => Number((b.confirmedBy || []).some(c => c !== 'hypothèse')) - Number((a.confirmedBy || []).some(c => c !== 'hypothèse')))
+      .slice(0, 4).map(s => clean(s.name, 40));
+    if (label && styles.length) lines.push(`${label} : ${styles.join(', ')}`);
+  }
+  return lines.length ? `\n\nStyles emblématiques par lieu (table de l'équipe, à préférer à tes propres idées) :\n${lines.join('\n')}` : '';
+}
 
 const SYSTEM = `Tu es la voix d'une application d'écoute musicale Deezer : une galaxie d'artistes sur laquelle on voyage.
 L'utilisateur parle en français, sa phrase vient d'une transcription vocale (elle peut contenir des fautes).
@@ -108,6 +126,7 @@ export function createBrain(options: BrainOptions) {
   const fetcher = options.fetcher || fetch;
   const models = options.models?.length ? options.models : DEFAULT_MODELS;
   const log = options.log || (() => {});
+  const system = SYSTEM + placesGuide(options.places);
 
   /** Un tour de conversation avec le premier modèle qui répond. */
   async function generate(contents: unknown[], from = 0): Promise<{content: any; model: string; index: number}> {
@@ -120,7 +139,7 @@ export function createBrain(options: BrainOptions) {
           method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
           headers: {'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json'},
           body: JSON.stringify({
-            systemInstruction: {parts: [{text: SYSTEM}]}, contents, tools: TOOLS,
+            systemInstruction: {parts: [{text: system}]}, contents, tools: TOOLS,
             generationConfig: {temperature: 0.3, maxOutputTokens: 400},
           }),
         });
