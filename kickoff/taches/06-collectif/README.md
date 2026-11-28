@@ -4,12 +4,12 @@
 
 ## Ce que ça fait marcher
 
-Trois amis **simulés** (décision du 28 nov. : le jury n'agit pas, l'équipe mène la démo) ajoutent chacun un son, déclenché par l'équipe. Le QR code et les téléphones restent un bonus. Sur le grand écran, chaque son apparaît sur la carte, puis la playlist se recompose pour passer entre les goûts de chacun et plaire à tout le monde. Un seul haut-parleur joue.
+Une seule machine, tour par tour (décision de Nicolas, 28 nov.) : on se passe le Mac, chacun donne son prénom, cherche un son et l'ajoute. Sur l'écran, chaque son apparaît sur la carte, puis la playlist se recompose pour passer entre les goûts de chacun et plaire à tout le monde. Un seul haut-parleur joue. Ni téléphone, ni QR code, ni réseau local.
 
 ## Coutures
 
-- WebSocket sur le serveur de `track1/` : `room:join { name }`, `room:add { trackId }`, `room:update { members, tracks, playlist }`.
-- `mix(seedTrackIds)` → `{ playlist: [trackId], reasons: [] }`.
+- Routes HTTP de la salle (`track1/src/room/room.ts`, contrat dans `track1/src/room/types.ts`) : `GET /room/`, `GET /room/api/search?q=`, `POST /room/api/mix`.
+- Proximité branchable (`track1/src/room/sources.ts`) : graphe de la carte (#6), embeddings (#14), repli sur les artistes similaires Deezer.
 - `map.setMine(...)` par membre (une couleur par personne), `map.showRoute(...)` pour le mix.
 
 ## Comment faire le mix
@@ -29,10 +29,7 @@ Trois façons, à combiner :
 
 ## Open source et documentation
 
-- [ws](https://github.com/websockets/ws) : WebSocket pour le serveur Node de `track1/`, sans framework.
-- [node-qrcode](https://github.com/soldair/node-qrcode) : le QR code de la salle.
-- [PartyKit](https://github.com/partykit/partykit) ou [Yjs](https://github.com/yjs/yjs) si l'on veut un état partagé sans écrire le serveur. Pour une salle de démo, `ws` suffit.
-- Le téléphone doit joindre le portable de démo : même Wi-Fi, ou un tunnel HTTPS. La connexion Deezer n'accepte que `localhost:3000` : la page téléphone ne demande donc pas de connexion, elle passe par le serveur.
+- Écartés le 28 nov. avec le passage à une seule machine : [ws](https://github.com/websockets/ws), [node-qrcode](https://github.com/soldair/node-qrcode), PartyKit, Yjs.
 
 ## Plan d'attaque
 
