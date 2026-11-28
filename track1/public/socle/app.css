@@ -631,9 +631,8 @@ h1, h2, h3, p { margin: 0; }
 .hero__avatar--turquoise { background: #96f9f3; color: #000; }
 .actions .actions__galaxy { height: 40px; padding: 0 16px 0 12px; font-size: 14px; border-color: var(--n110); }
 .actions .actions__galaxy svg { width: 22px; height: 22px; color: var(--accent-text); }
-.actions .actions__invite { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; font-size: 14px; text-decoration: none; background: var(--purple, #A238FF); border-color: transparent; color: #fff; }
-.actions .actions__invite:hover { background: #b45cff; }
-.actions .actions__invite svg { width: 22px; height: 22px; }
+.actions .actions__invite { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px; font-size: 14px; text-decoration: none; border-color: var(--n110); }
+.actions .actions__invite svg { width: 22px; height: 22px; color: var(--accent-text); }
 .play-btn:disabled { opacity: .4; cursor: default; }
 .card__mosaic { width: 100%; height: 100%; }
 

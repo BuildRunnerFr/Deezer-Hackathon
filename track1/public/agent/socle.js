@@ -147,14 +147,22 @@ export async function mount(root, dz) {
     const items = plan.tracks ?? [];
     const full = await tracks.all(items);
     if (mine !== viewSeq) return false;
-    const preview = dz.ui.playlistPreview({ title: voyageTitle(plan), tracks: full, numbered: true, badge: (t, i) => items[i]?.stop ?? '' });
+    // Pas de pastille dans les lignes : elle mangeait le titre, et l'en-tête dit déjà le trajet.
+    const preview = dz.ui.playlistPreview({ title: voyageTitle(plan), tracks: full, numbered: true });
     // Un titre cliqué dans la liste devient la cible de « c'est qui ? » et « pourquoi ce son ? » (dits à l'agent).
     preview.addEventListener('click', (ev) => {
       const t = items[Number(ev.target.closest?.('.track')?.dataset.index)];
       if (t) state.lastSelect = { artistId: t.artistId, trackId: t.id, at: Date.now() };
     }, true);
     const open = playlistButton(plan, lastPhrase);
-    if (open) preview.querySelector('.pl-mini__text')?.append(open);
+    // Rangée d'actions sous l'en-tête, comme la page playlist : le bouton lecture puis « Voir la playlist ».
+    const play = preview.querySelector('.pl-mini__play');
+    if (open && play) {
+      const actions = document.createElement('div');
+      actions.className = 'voyage-page__actions';
+      actions.append(play, open);
+      preview.querySelector('.pl-mini__head')?.append(actions);
+    }
     rows = [...preview.querySelectorAll('.track')];
     rows.forEach((row, i) => { row.hidden = i > shown; });
     column.replaceChildren(preview);
@@ -195,7 +203,8 @@ export async function mount(root, dz) {
     const ys = items.map((t) => Number(t.y)).filter(Number.isFinite);
     if (!xs.length) return;
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-    const z = Math.min(cam.z, visible / (Math.max(1, maxX - minX) * 1.4), H / (Math.max(1, maxY - minY) * 1.4));
+    // Le trajet remplit la zone que le panneau laisse libre (marges de 12 %), sans zoomer au-delà de 1,6 fois la vue.
+    const z = Math.min(cam.z * 1.6, visible / (Math.max(1, maxX - minX) * 1.24), H / (Math.max(1, maxY - minY) * 1.24));
     const to = { x: (minX + maxX) / 2 + (W - visible) / 2 / z, y: (minY + maxY) / 2, z };
     const from = { x: cam.x, y: cam.y, z: cam.z };
     const t0 = performance.now();
@@ -225,17 +234,17 @@ export async function mount(root, dz) {
     if (typeof api?.create !== 'function' || typeof api?.open !== 'function') return null;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'voyage-page__open';
+    button.className = 'pill-btn voyage-page__open';
     button.id = 'voyage-playlist';
     button.textContent = 'Voir la playlist';
     let created = null;
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        // La playlist garde le trajet : la route sur la galaxie en pochette, les escales en sous-titre.
+        // La playlist garde le trajet en pochette (la route sur la galaxie) ; sa description est la phrase de
+        // l'auditeur seule (« Voyage à São Paulo »), le titre disant déjà les escales.
         const [list, cover] = await Promise.all([tracks.all(plan.tracks ?? []), routeCover()]);
-        const route = (plan.stops ?? []).map((s) => s.label).join(' → ');
-        const sub = [route, phrase && `« ${phrase} »`].filter(Boolean).join(' · ');
+        const sub = phrase ? phrase[0].toUpperCase() + phrase.slice(1) : '';
         created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', ...(cover ? { cover } : {}) });
         api.open(created.id);
       } catch (err) {
