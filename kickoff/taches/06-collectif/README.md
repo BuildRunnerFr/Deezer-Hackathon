@@ -4,7 +4,7 @@
 
 ## Ce que ça fait marcher
 
-Une salle s'ouvre avec un QR code. Chaque ami (sur scène : trois jurés) scanne, cherche un son sur son téléphone et l'ajoute. Sur le grand écran, chaque son apparaît sur la carte, puis la playlist se recompose pour passer entre les goûts de chacun et plaire à tout le monde. Un seul haut-parleur joue.
+Trois amis **simulés** (décision du 28 nov. : le jury n'agit pas, l'équipe mène la démo) ajoutent chacun un son, déclenché par l'équipe. Le QR code et les téléphones restent un bonus. Sur le grand écran, chaque son apparaît sur la carte, puis la playlist se recompose pour passer entre les goûts de chacun et plaire à tout le monde. Un seul haut-parleur joue.
 
 ## Coutures
 
@@ -39,4 +39,4 @@ Trois façons, à combiner :
 1. Salle WebSocket et page téléphone minimale (recherche, ajout).
 2. Affichage des membres et de leurs sons sur la carte.
 3. `mix()` par la carte et les embeddings, avec la phrase « pour plaire à tout le monde ».
-4. Répétition avec trois téléphones sur le Wi-Fi du lieu.
+4. Répétition du parcours simulé de l'étape 4 (téléphones : bonus seulement).
