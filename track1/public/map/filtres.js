@@ -45,7 +45,7 @@ export function undergroundPicks(data, maxFans = UNDERGROUND_FANS, minFans = UND
 /**
  * Pose la rangée de filtres sur la carte.
  * @param {any} map API de createMap (setFilter, tastes)
- * @param {{ parent: HTMLElement }} o conteneur de la carte
+ * @param {{ parent: HTMLElement, onPick?: (key: string) => any }} o conteneur de la carte ; onPick avant d'appliquer un filtre
  */
 export async function mountFiltres(map, o) {
   // mêmes données que la carte (même adresse, donc déjà dans le cache du navigateur) : mêmes indices de nœuds
@@ -67,7 +67,8 @@ export async function mountFiltres(map, o) {
     b.textContent = f.idxs ? `${f.label} · ${f.idxs.length}` : f.label;
     b.dataset.filtre = f.key;
     b.setAttribute('aria-pressed', String(f.key === 'tous'));
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
+      await o.onPick?.(f.key);
       for (const x of buttons) {
         const on = x === b;
         x.classList.toggle('is-active', on); x.setAttribute('aria-pressed', String(on));
