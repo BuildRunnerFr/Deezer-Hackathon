@@ -68,6 +68,24 @@ async function toVoyage(text, dz) {
   toast('La page du voyage ne répond pas. Redis ta phrase une fois dessus.');
 }
 
+/**
+ * Le lot humeur (#28) sait-il faire cette playlist sur ce poste ? Sa route n'existe que s'il est fusionné, et ne répond
+ * que si ses étiquettes ont été calculées (data/mood). On lui pose la vraie question, avec les artistes aimés, et on
+ * n'attend pas plus de 6 s : au-delà, ou s'il n'a pas au moins trois titres, c'est le voyage par zones qui part.
+ */
+export async function moodArcReady(text, tastes, fetcher = fetch, timeoutMs = 6000) {
+  try {
+    const seeds = (tastes?.artists || []).slice(0, 12);
+    const response = await fetcher('/api/mood/plan', {
+      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, ...(seeds.length ? { seeds } : {}) }), signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) return false;
+    const plan = await response.json();
+    return Array.isArray(plan?.tracks) && plan.tracks.length >= 3;
+  } catch { return false; }
+}
+
 // Pour une question libre : on montre la fiche sans la lire, c'est la réponse du modèle qui est dite.
 async function cestQuiPanelOnly(artistId) {
   try { const found = await voice.fiche(artistId); if (found) document.dispatchEvent(new CustomEvent('fiche:open', { detail: { fiche: found, why: null } })), document.dispatchEvent(new CustomEvent('fiche:close', { detail: { artistId: String(artistId) } })); } catch { /* la réponse parlée suffit */ }
@@ -182,13 +200,20 @@ function wireAgent(dz) {
       if (intent.intent === 'hum') return hum(heard);
       if (intent.intent === 'ouvrir') { dz.agent.close(); return dz.navigate(`#/${intent.page}`); }
       if (intent.intent === 'plan') {
-        dz.agent.close();
-        if (!intent.mood) return toVoyage(heard.text, dz);
-        // Humeur : le lot humeur (#28) peut prendre la main en écoutant `agent:mood` et en appelant preventDefault().
-        // Sinon le voyage reçoit la phrase réécrite avec les zones choisies, que son analyse comprend à coup sûr.
+        if (!intent.mood) { dz.agent.close(); return toVoyage(heard.text, dz); }
+        // Humeur. Trois issues, dans l'ordre : le lot humeur (#28) prend la main en écoutant `agent:mood`
+        // (preventDefault) ; sinon, si sa route répond sur ce poste, on ouvre sa page avec la phrase : il note chaque
+        // titre du triste au joyeux et du calme à l'énergique, c'est plus juste qu'un genre ; sinon le voyage reçoit la
+        // phrase réécrite avec les zones choisies par la table, que son analyse comprend à coup sûr.
         const tastes = await voice.tastes().catch(() => null);
+        if (!still()) return;
         const event = new CustomEvent('agent:mood', { cancelable: true, detail: { text: heard.text, plan: intent, tastes } });
-        if (!window.dispatchEvent(event)) return;
+        if (!window.dispatchEvent(event)) { dz.agent.close(); return; }
+        dz.agent.state('cherche', heard.text);
+        const arc = await moodArcReady(heard.text, tastes);
+        if (!still()) return;
+        dz.agent.close();
+        if (arc) return dz.navigate(`#/lot/mood?q=${encodeURIComponent(heard.text)}`);
         return toVoyage(planSentence(intent) || heard.text, dz);
       }
       if (intent.intent === 'fiche') {
