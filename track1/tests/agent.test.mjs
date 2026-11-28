@@ -1,0 +1,179 @@
+// Tests de l'agent du voyage (lot trajet) : grammaire, choix des outils, exécution.
+// Sans DOM : l'animation et les coutures passent par un env factice.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parse, handle, run, planUrl, listen } from '../public/agent/agent.js';
+import { routePrefix } from '../public/agent/voyage.js';
+
+const PITCH = 'Fais-moi une playlist pour mon voyage : je pars de Paris, je finis en samba, en passant par la drill UK.';
+
+const planOf = (text) => {
+  const p = parse(text);
+  return { from: p.from, via: p.via, to: p.to, minutes: p.minutes, avoid: p.avoid };
+};
+
+test('la phrase exacte du pitch donne départ Paris, escale drill UK, arrivée samba', () => {
+  const p = parse(PITCH);
+  assert.equal(p.intent, 'plan');
+  assert.equal(p.from, 'Paris');
+  assert.deepEqual(p.via, ['drill UK']);
+  assert.equal(p.to, 'samba');
+  const r = handle({ text: PITCH });
+  assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'Paris', via: ['drill UK'], to: 'samba' } }]);
+  assert.equal(r.say, 'Je trace ton voyage de Paris à la samba, avec une escale par la drill UK.');
+});
+
+test("l'ordre des morceaux de phrase ne change rien", () => {
+  assert.deepEqual(planOf('En passant par la drill UK, je finis en samba et je pars de Paris'), { from: 'Paris', via: ['drill UK'], to: 'samba', minutes: undefined, avoid: [] });
+  assert.deepEqual(planOf('Je finis en samba. On part de Paris, via la drill UK.'), { from: 'Paris', via: ['drill UK'], to: 'samba', minutes: undefined, avoid: [] });
+});
+
+test('départ et arrivée sans escale suffisent', () => {
+  const r = handle({ text: 'Je pars de Paris et je finis en samba' });
+  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: [], to: 'samba' });
+  assert.equal(r.say, 'Je trace ton voyage de Paris à la samba.');
+  assert.deepEqual(planOf('Départ de Londres, arrivée en bossa nova'), { from: 'Londres', via: [], to: 'bossa nova', minutes: undefined, avoid: [] });
+  assert.deepEqual(planOf('ça démarre à Paris, pour finir sur de la samba'), { from: 'Paris', via: [], to: 'samba', minutes: undefined, avoid: [] });
+});
+
+test('deux escales, durée et genres à éviter', () => {
+  const p = planOf('On part de Paris, on passe par la drill UK puis par le jazz, et on finit par la samba, en 45 minutes, sans reggaeton.');
+  assert.deepEqual(p, { from: 'Paris', via: ['drill UK', 'jazz'], to: 'samba', minutes: 45, avoid: ['reggaeton'] });
+  assert.deepEqual(parse('je pars de Paris avec une escale par le grime et une escale à Lagos, je finis en samba').via, ['grime', 'Lagos']);
+  assert.equal(parse('je pars de Paris, je finis en samba, pendant une heure').minutes, 60);
+  assert.equal(parse('je pars de Paris, je finis en samba, une heure et demie').minutes, 90);
+  assert.equal(parse('je pars de Paris, je finis en samba, 1h15').minutes, 75);
+  assert.deepEqual(parse('je pars de Paris, je finis en samba, pas de rap ni de pop, évite la variété').avoid, ['rap', 'pop', 'variété']);
+  assert.deepEqual(parse('je ne sais pas, je pars de Paris et je finis en samba').avoid, []);
+  const r = handle({ text: 'je pars de Paris, je finis en samba, en 30 minutes, sans rap' });
+  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: [], to: 'samba', minutes: 30, avoid: ['rap'] });
+  assert.match(r.say, /30 minutes/);
+  assert.match(r.say, /pas de rap/);
+});
+
+test('les fautes de dictée et les accents manquants passent', () => {
+  assert.deepEqual(planOf('je par de paris je fini en samba en passent par la drill uk'), { from: 'paris', via: ['drill uk'], to: 'samba', minutes: undefined, avoid: [] });
+  assert.deepEqual(planOf('Ca demarre a Paris, arrivee en samba'), { from: 'Paris', via: [], to: 'samba', minutes: undefined, avoid: [] });
+  assert.equal(handle({ text: 'je par de paris je fini en samba' }).say, 'Je trace ton voyage de Paris à la samba.');
+});
+
+test('intentions fiche, pourquoi et inconnu', () => {
+  for (const t of ["C'est qui ?", 'c est qui', 'Qui c’est ?', 'qui est-ce', "c'est qui lui ?"]) assert.equal(parse(t).intent, 'fiche', t);
+  for (const t of ['Pourquoi ce son ?', 'pourquoi ce titre']) assert.equal(parse(t).intent, 'why', t);
+  const r = handle({ text: 'mets-moi un truc cool' });
+  assert.equal(r.intent.intent, 'inconnu');
+  assert.deepEqual(r.calls, []);
+  assert.match(r.say, /je pars de Paris/i);
+});
+
+const lastPlan = {
+  at: 1000,
+  plan: { tracks: [{ id: 1, artistId: 10 }, { id: 2, artistId: 20, underground: true }, { id: 3, artistId: 30 }], artistIds: [10, 20, 30], stops: [] },
+};
+
+test("« c'est qui ? » vise le dernier map:select, sinon l'underground du plan", () => {
+  const withSelect = handle({ text: "c'est qui ?" }, { lastPlan, lastSelect: { artistId: 30, trackId: 3, at: 2000 }, now: 3000 });
+  assert.equal(withSelect.say, '');
+  assert.deepEqual(withSelect.calls, [{ tool: 'flyTo', args: { artistId: 30 } }, { tool: 'fiche', args: { artistId: 30 } }]);
+
+  const stale = handle({ text: "c'est qui ?" }, { lastPlan, lastSelect: { artistId: 30, trackId: 3, at: 500 }, now: 3000 });
+  assert.deepEqual(stale.calls.map((c) => c.args.artistId), [20, 20]);
+
+  const noSelect = handle({ text: 'qui est-ce' }, { lastPlan, now: 3000 });
+  assert.deepEqual(noSelect.calls, [{ tool: 'flyTo', args: { artistId: 20 } }, { tool: 'fiche', args: { artistId: 20 } }]);
+
+  const nothing = handle({ text: "c'est qui ?" }, {});
+  assert.deepEqual(nothing.calls, []);
+  assert.ok(nothing.say);
+});
+
+test("« pourquoi ce son ? » vise le titre en cours", () => {
+  assert.deepEqual(handle({ text: 'pourquoi ce son ?' }, { current: { id: 2 }, lastPlan }).calls, [{ tool: 'why', args: { trackId: 2 } }]);
+});
+
+test("la fiche reçoit la phrase why du titre du trajet", () => {
+  const plan = { at: 1000, plan: { tracks: [{ id: 1, artistId: 10, why: 'Un' }, { id: 2, artistId: 20, underground: true, why: 'Pont vers la samba.' }] } };
+  assert.deepEqual(handle({ text: "c'est qui ?" }, { lastPlan: plan, now: 2000 }).calls[1], { tool: 'fiche', args: { artistId: 20, why: 'Pont vers la samba.' } });
+  const sel = handle({ text: "c'est qui ?" }, { lastPlan: plan, lastSelect: { artistId: 10, trackId: 1, at: 1500 }, now: 2000 });
+  assert.deepEqual(sel.calls[1].args, { artistId: 10, why: 'Un' });
+});
+
+test("l'URL du planificateur répète via et avoid", () => {
+  assert.equal(planUrl({ from: 'Paris', via: ['drill UK', 'jazz'], to: 'samba', minutes: 45, avoid: ['rap'] }), '/api/plan?from=Paris&via=drill+UK&via=jazz&to=samba&minutes=45&avoid=rap');
+});
+
+function fakeEnv(response) {
+  const log = [];
+  const state = { lastSelect: null, lastPlan: null, current: null };
+  return {
+    log,
+    state,
+    now: () => 5000,
+    fetch: async (url) => {
+      log.push(['fetch', url]);
+      return { ok: response.status === 200, status: response.status, json: async () => response.body };
+    },
+    voice: { say: async (text) => log.push(['say', text]) },
+    animate: async (plan) => log.push(['animate', plan.tracks.length]),
+    ui: { error: (msg) => log.push(['error', msg]) },
+    map: { flyTo: (id) => log.push(['flyTo', id]) },
+    openFiche: async (id) => log.push(['fiche', id]),
+  };
+}
+
+test('run dit la phrase, appelle le planificateur puis lance l’animation', async () => {
+  const env = fakeEnv({ status: 200, body: lastPlan.plan });
+  const result = handle({ text: PITCH });
+  const out = await run(result, env);
+  assert.deepEqual(env.log.map((l) => l[0]), ['say', 'fetch', 'animate']);
+  assert.equal(env.log[0][1], result.say);
+  assert.equal(env.log[1][1], '/api/plan?from=Paris&via=drill+UK&to=samba');
+  assert.equal(out[0].ok, true);
+  assert.equal(env.state.lastPlan.plan, lastPlan.plan);
+  assert.equal(env.state.lastPlan.at, 5000);
+});
+
+test('run annonce une zone inconnue sans animer', async () => {
+  const env = fakeEnv({ status: 400, body: { error: 'zone_inconnue', query: 'samba' } });
+  const out = await run(handle({ text: PITCH }), env);
+  assert.equal(out[0].ok, false);
+  assert.ok(!env.log.some((l) => l[0] === 'animate'));
+  assert.match(env.log.find((l) => l[0] === 'error')[1], /« samba »/);
+  assert.match(env.log.at(-1)[1], /« samba »/);
+});
+
+test("run de « c'est qui ? » vole vers l'artiste puis ouvre sa fiche, sans parler avant", async () => {
+  const env = fakeEnv({ status: 200, body: {} });
+  await run(handle({ text: "c'est qui ?" }, { lastPlan, now: 3000 }), env);
+  assert.deepEqual(env.log, [['flyTo', 20], ['fiche', 20]]);
+});
+
+test('la fiche passe par voice.openFiche en priorité, avec le why', async () => {
+  const env = fakeEnv({ status: 200, body: {} });
+  env.voice.openFiche = async (id, opts) => env.log.push(['voice.openFiche', id, opts.why]);
+  await run({ say: '', calls: [{ tool: 'fiche', args: { artistId: 20, why: 'Pont.' } }] }, env);
+  assert.deepEqual(env.log, [['voice.openFiche', 20, 'Pont.']]);
+});
+
+test("pendant une fiche, l'agent ne parle pas par-dessus", async () => {
+  const env = fakeEnv({ status: 200, body: lastPlan.plan });
+  env.state.ficheAt = 4000;
+  await run(handle({ text: PITCH }), env);
+  assert.deepEqual(env.log.map((l) => l[0]), ['fetch', 'animate']);
+});
+
+test('listen passe le texte entendu (voice.listen -> { text, words }) à l’agent', async () => {
+  const said = [];
+  const voice = { listen: async () => ({ text: 'mets-moi un truc', words: ['mets-moi', 'un', 'truc'] }), say: async (t) => said.push(t) };
+  const out = await listen({ voice, fetch: async () => assert.fail('pas de fetch') });
+  assert.equal(out.intent.intent, 'inconnu');
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Essaie/);
+});
+
+test('le trajet animé ajoute un artiste à la fois, sans doublon consécutif', () => {
+  const tracks = [{ artistId: 1 }, { artistId: 1 }, { artistId: 2 }, { artistId: 3 }];
+  assert.deepEqual(routePrefix(tracks, 0), [1]);
+  assert.deepEqual(routePrefix(tracks, 1), [1]);
+  assert.deepEqual(routePrefix(tracks, 3), [1, 2, 3]);
+});

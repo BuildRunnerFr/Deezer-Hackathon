@@ -16,6 +16,7 @@
   gap: 12px;
   color: #FFFFFF;
   font-family: "Deezer Normal", system-ui, sans-serif;
+  word-spacing: 0.12em; /* l'espace de Deezer Normal est très étroite */
 }
 
 .voyage-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

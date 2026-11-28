@@ -19,6 +19,9 @@ const points = new Map(); // artistId -> { x, y, name, trackId, underground, sto
 function hash(value) {
   let h = 2166136261;
   for (const c of String(value)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  h ^= h >>> 16; h = Math.imul(h, 2246822507);
+  h ^= h >>> 13; h = Math.imul(h, 3266489909);
+  h ^= h >>> 16;
   return (h >>> 0) / 4294967295;
 }
 
@@ -80,11 +83,16 @@ function createFakeMap() {
   }
 
   // Coordonnées monde normalisées (0..1) -> écran.
+  // Même échelle sur les deux axes, centrée sur le milieu des étoiles connues.
+  function normal(p, b) {
+    const S = Math.max(b.w, b.h);
+    return { x: (p.x - b.minX - b.w / 2) / S + 0.5, y: (p.y - b.minY - b.h / 2) / S + 0.5 };
+  }
+
   function project(p, b, w, h) {
-    const nx = (p.x - b.minX) / b.w;
-    const ny = (p.y - b.minY) / b.h;
-    const scale = Math.min(w, h) * 0.8 * cam.zoom;
-    return { x: w / 2 + (nx - cam.x) * scale * (w / Math.min(w, h)) * 0.9, y: h / 2 + (ny - cam.y) * scale };
+    const n = normal(p, b);
+    const scale = Math.min(w, h) * 0.85 * cam.zoom;
+    return { x: w / 2 + (n.x - cam.x) * scale, y: h / 2 + (n.y - cam.y) * scale };
   }
 
   function polyline(ids, b, w, h, style) {
@@ -184,8 +192,8 @@ function createFakeMap() {
       const p = points.get(artistId);
       if (!p) return;
       focus = artistId;
-      const b = bounds();
-      flight = { t0: performance.now(), ms: 650, from: { ...cam }, to: { x: (p.x - b.minX) / b.w, y: (p.y - b.minY) / b.h, zoom: 1.35 } };
+      const n = normal(p, bounds());
+      flight = { t0: performance.now(), ms: 420, from: { ...cam }, to: { x: 0.5 + (n.x - 0.5) * 0.6, y: 0.5 + (n.y - 0.5) * 0.6, zoom: 1.25 } };
       requestAnimationFrame(tick);
     },
     showRoute(artistIds = [], { ghost: isGhost = false } = {}) {
@@ -264,17 +272,35 @@ function createFakePlayer() {
 // ---------------------------------------------------------------------------
 // Fausse voix : la phrase s'affiche dans #voice ; durée proportionnelle au texte.
 
+// Fausse voix, même couture que le lot voix (#15) :
+//   say(text) -> Promise, listen() -> { text, words }, mount(zone, { onHeard }),
+//   openFiche(artistId, { why }) avec fiche:open / fiche:close sur window.
+const DEFAULT_HEARD = 'Fais-moi une playlist pour mon voyage : je pars de Paris, je finis en samba, en passant par la drill UK.';
+
 function createFakeVoice() {
   const host = document.getElementById('voice');
   let token = 0;
-  return {
+  const textNode = () => {
+    if (!host) return null;
+    let node = host.querySelector('.voice-text');
+    if (!node) {
+      node = document.createElement('p');
+      node.className = 'voice-text';
+      host.prepend(node);
+    }
+    return node;
+  };
+  const heard = () => {
+    const text = document.getElementById('agent-input')?.value.trim() || DEFAULT_HEARD;
+    return { text, words: text.split(/\s+/) };
+  };
+  const voice = {
     fake: true,
     say(text) {
       const mine = ++token;
-      if (host) {
-        host.textContent = text;
-        host.classList.add('is-speaking');
-      }
+      const node = textNode();
+      if (node) node.textContent = text;
+      host?.classList.add('is-speaking');
       window.player?.duck?.(true);
       const ms = Math.min(7000, Math.max(900, String(text).length * 45));
       return new Promise((res) =>
@@ -287,26 +313,56 @@ function createFakeVoice() {
         }, ms),
       );
     },
+    // Le faux « entend » le champ texte s'il est rempli, sinon la phrase du pitch.
     listen() {
-      return Promise.resolve('');
+      return Promise.resolve(heard());
+    },
+    mount(zone, { onHeard } = {}) {
+      if (!zone || zone.querySelector('.stub-mic')) return;
+      const mic = document.createElement('button');
+      mic.type = 'button';
+      mic.id = 'voice-mic';
+      mic.className = 'stub-mic';
+      mic.textContent = 'Micro simulé';
+      mic.title = 'Faux du lot voix : envoie le champ texte, ou la phrase du pitch';
+      mic.addEventListener('click', async () => onHeard?.(await voice.listen()));
+      zone.append(mic);
+    },
+    async openFiche(artistId, { why } = {}) {
+      const p = points.get(artistId);
+      const name = p?.name ?? `l'artiste ${artistId}`;
+      const fiche = { name, artistId, human: true, bio20s: `Sa vraie fiche arrive avec le lot voix.` };
+      window.dispatchEvent(new CustomEvent('fiche:open', { detail: { fiche, why } }));
+      try {
+        await voice.say(`Voici ${name}. ${fiche.bio20s}`);
+        if (why) await voice.say(why);
+      } finally {
+        window.dispatchEvent(new CustomEvent('fiche:close'));
+      }
     },
   };
+  return voice;
 }
 
-function fakeOpenFiche(artistId) {
-  const p = points.get(artistId);
-  const name = p?.name ?? `l'artiste ${artistId}`;
-  const where = p?.stop ? `, sur l'étape ${p.stop}` : '';
-  return window.voice?.say?.(`Voici ${name}${where}. Sa vraie fiche arrive avec le lot voix.`);
+function fakeOpenFiche(artistId, opts) {
+  return createdVoice?.openFiche?.(artistId, opts);
 }
+
+let createdVoice = null;
 
 // ---------------------------------------------------------------------------
 
+// Attention : un élément id="map" (ou "player", "voice") crée de lui-même window.map.
+// On teste donc la présence des méthodes, pas celle de la globale.
 const installed = [];
 if (typeof window !== 'undefined') {
-  if (!window.map) { fakeMap = createFakeMap(); if (fakeMap) { window.map = fakeMap; installed.push('map'); } }
-  if (!window.player) { window.player = createFakePlayer(); installed.push('player'); }
-  if (!window.voice) { window.voice = createFakeVoice(); installed.push('voice'); }
-  if (!window.openFiche) { window.openFiche = fakeOpenFiche; installed.push('openFiche'); }
+  if (typeof window.map?.flyTo !== 'function') { fakeMap = createFakeMap(); if (fakeMap) { window.map = fakeMap; installed.push('map'); } }
+  if (typeof window.player?.play !== 'function') { window.player = createFakePlayer(); installed.push('player'); }
+  if (typeof window.voice?.say !== 'function') { window.voice = createdVoice = createFakeVoice(); installed.push('voice'); }
+  if (typeof window.openFiche !== 'function') {
+    createdVoice ??= createFakeVoice();
+    window.openFiche = fakeOpenFiche;
+    installed.push('openFiche');
+  }
   window.stubs = { setPoints, installed };
 }

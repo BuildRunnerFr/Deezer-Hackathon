@@ -1,0 +1,79 @@
+/* Page de dev de l'agent. Valeurs tirées de brand/kit/tokens.css (fond sombre des maquettes). */
+:root {
+  --dz-purple: #A238FF;
+  --dz-purple-300: #D09AFF;
+  --dz-teal: #96F9F3;
+  --dz-acid: #FCFF60;
+  --dz-bg: #0A090D;
+  --dz-surface: #141218;
+  --dz-surface-2: #1C1922;
+  --dz-line: rgba(255, 255, 255, 0.10);
+  --dz-mute: rgba(255, 255, 255, 0.60);
+  --dz-font-title: "Deezer Condensed", "Arial Narrow", sans-serif;
+  --dz-font-ui: "Deezer Normal", system-ui, sans-serif;
+  --dz-font-small: "NaN Metrify", "Deezer Narrow", "Arial Narrow", sans-serif;
+  --dz-ease: cubic-bezier(0.45, 0, 0.2, 1);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--dz-bg); color: #FFFFFF; font-family: var(--dz-font-ui); font-size: 1rem; line-height: 1.5;
+  display: grid; grid-template-rows: auto 1fr auto; min-height: 100vh; -webkit-font-smoothing: antialiased;
+  word-spacing: 0.12em;
+}
+
+.dev-top { display: flex; align-items: baseline; gap: 16px; padding: 16px 24px 8px; }
+.dev-eyebrow { margin: 0; font-family: var(--dz-font-small); font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dz-purple-300); }
+.dev-title { margin: 0; font-family: var(--dz-font-title); font-weight: 800; font-size: 1.75rem; line-height: 1; letter-spacing: -0.01em; }
+
+.dev-stage { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; padding: 8px 24px; min-height: 0; }
+.dev-map { position: relative; min-height: 420px; border-radius: 22px; overflow: hidden; background: #000000; box-shadow: inset 0 0 0 1px var(--dz-line); }
+.stub-map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+.dev-playlist { background: var(--dz-surface); border-radius: 22px; padding: 18px; overflow-y: auto; max-height: calc(100vh - 290px); min-height: 420px; }
+.dev-playlist:empty::before { content: "La file du voyage apparaîtra ici."; color: var(--dz-mute); font-size: 0.9rem; }
+
+.dev-bottom { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 10px 16px; padding: 10px 24px 20px; }
+.dev-voice-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; min-height: 48px; }
+.dev-caption { margin: 0; font-family: var(--dz-font-small); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dz-mute); }
+.dev-voice { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; font-size: 1.1rem; font-weight: 500; color: var(--dz-mute); transition: color 180ms; }
+.dev-voice .voice-text { flex: 1; min-width: 0; margin: 0; }
+.dev-voice.is-speaking { color: #FFFFFF; }
+.dev-voice.is-speaking .voice-text::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 10px; border-radius: 50%; background: var(--dz-purple); box-shadow: 0 0 12px var(--dz-purple); vertical-align: middle; }
+.stub-mic { flex-shrink: 0; font: 700 0.875rem/1 var(--dz-font-ui); color: #000000; background: #FFFFFF; border: 0; border-radius: 999px; padding: 10px 16px; cursor: pointer; }
+.stub-mic:hover { background: var(--dz-purple-300); }
+
+.dev-player, .stub-player { display: flex; flex-direction: column; gap: 6px; min-width: 280px; padding: 8px 18px; border-radius: 999px; background: #000000; box-shadow: 0 0 0 1.5px rgba(162, 56, 255, 0.55); font-size: 0.9rem; font-weight: 700; transition: opacity 180ms; }
+.stub-player.is-ducked { opacity: 0.5; }
+.stub-player-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stub-player-bar { display: block; height: 3px; border-radius: 3px; background: var(--dz-line); overflow: hidden; }
+.stub-player-bar i { display: block; height: 100%; width: 0; background: var(--dz-purple); }
+.stub-player-bar i.is-running { animation: stub-progress linear forwards; }
+@keyframes stub-progress { from { width: 0; } to { width: 100%; } }
+
+.dev-form { display: flex; gap: 10px; }
+.dev-input { flex: 1; min-width: 0; font: 500 1rem var(--dz-font-ui); color: #FFFFFF; background: var(--dz-surface-2); border: 1.5px solid var(--dz-line); border-radius: 999px; padding: 12px 20px; }
+.dev-input:focus { outline: none; border-color: var(--dz-purple); }
+.dev-btn { font: 700 1rem/1 var(--dz-font-ui); color: #FFFFFF; background: var(--dz-purple); border: 0; border-radius: 999px; padding: 12px 22px; cursor: pointer; }
+.dev-btn:hover { background: #B055FF; }
+
+.dev-phrases { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dev-chip { font: 700 0.875rem/1 var(--dz-font-ui); color: #FFFFFF; background: rgba(0, 0, 0, 0.6); border: 1.5px solid var(--dz-purple); border-radius: 999px; padding: 9px 14px; cursor: pointer; white-space: nowrap; }
+.dev-chip:hover { background: var(--dz-surface-2); }
+.dev-chip--teal { border-color: var(--dz-teal); }
+.dev-chip--acid { border-color: var(--dz-acid); }
+.dev-chip--ghost { border-color: var(--dz-line); }
+
+.dev-log { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: flex; gap: 10px; overflow-x: auto; }
+.dev-log li { flex: 0 0 auto; max-width: 460px; display: flex; flex-direction: column; gap: 3px; padding: 8px 12px; border-radius: 14px; background: var(--dz-surface); }
+.log-said { margin: 0; font-size: 0.8rem; color: var(--dz-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-log code { font-family: var(--dz-font-small); font-size: 0.8rem; color: var(--dz-purple-300); }
+
+.dev-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:focus-visible { outline: 3px solid var(--dz-acid); outline-offset: 3px; }
+
+@media (max-width: 900px) {
+  .dev-stage, .dev-bottom { grid-template-columns: 1fr; }
+  .dev-playlist { max-height: none; }
+}

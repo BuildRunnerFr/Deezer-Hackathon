@@ -1,13 +1,14 @@
 // Branchement de la page de dev : champ texte à la place du micro, boutons des phrases du pitch.
-// ?faux=1 remplace /api/plan et /api/why par une fausse API (sans le planificateur).
+// Ordre : la vraie carte si elle est servie (/map/map.js, facultatif), puis les faux
+// pour ce qui manque, puis l'agent (qui monte la barre de voix si voice.mount existe).
 
-import './stubs.js';
-import { ask, state } from './agent.js';
-
-if (new URLSearchParams(location.search).has('faux')) {
-  const { installFakeApi } = await import('./fake-api.js');
-  installFakeApi();
+try {
+  await import('/map/map.js');
+} catch {
+  // Lot carte pas encore fusionné : le faux map prend le relais.
 }
+await import('./stubs.js');
+const { ask, state } = await import('./agent.js');
 
 const form = document.getElementById('agent-form');
 const input = document.getElementById('agent-input');

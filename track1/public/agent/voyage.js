@@ -4,6 +4,7 @@
 // Aucun accès au DOM à l'import ; le document et les coutures viennent de env.
 
 const ROLE_LABEL = { from: 'Départ', via: 'Escale', to: 'Arrivée' };
+const TOTAL_MS = 11000;
 
 let active = null; // animation en cours : { cancel }
 let lastRoute = null; // dernier trajet dessiné, montré en fantôme au suivant
@@ -11,6 +12,14 @@ let lastRoute = null; // dernier trajet dessiné, montré en fantôme au suivant
 const win = (env) => env.window ?? (typeof window !== 'undefined' ? window : undefined);
 const doc = (env) => env.document ?? (typeof document !== 'undefined' ? document : undefined);
 const seam = (env, key) => env[key] ?? win(env)?.[key];
+
+// Fiche : voice.openFiche(artistId, { why }) en priorité (lot voix), sinon window.openFiche.
+function openFicheFor(env, artistId, why) {
+  const voice = seam(env, 'voice');
+  const opts = why ? { why } : {};
+  if (typeof voice?.openFiche === 'function') return voice.openFiche(artistId, opts);
+  return seam(env, 'openFiche')?.(artistId, opts);
+}
 
 function call(fn, ...args) {
   try {
@@ -79,7 +88,8 @@ export function animate(plan, env = {}) {
   const d = doc(env);
   const w = win(env);
   const tracks = Array.isArray(plan?.tracks) ? plan.tracks : [];
-  const stepMs = env.stepMs ?? 700;
+  // Le trajet entier se dessine en 11 s environ (24 titres : un toutes les 460 ms).
+  const stepMs = env.stepMs ?? Math.min(700, Math.max(250, Math.round(TOTAL_MS / Math.max(tracks.length, 1))));
   const timers = new Set();
   const offs = [];
   let finish;
@@ -133,13 +143,15 @@ export function animate(plan, env = {}) {
   const ids = tracks.map((t) => t.id);
   let nextIndex = 0; // prochain titre de la file à jouer quand le son en cours finit
 
-  const playAt = (i) => {
+  // byUser : un clic sur la file compte comme une sélection (cible de « c'est qui ? »),
+  // l'enchaînement automatique à la fin d'un son, non.
+  const playAt = (i, byUser = false) => {
     const t = tracks[i];
     if (!t) return;
     nextIndex = i + 1;
     call(seam(env, 'player')?.play?.bind(seam(env, 'player')), t.id);
     call(seam(env, 'map')?.flyTo?.bind(seam(env, 'map')), t.artistId);
-    call(env.select, { artistId: t.artistId, trackId: t.id });
+    if (byUser) call(env.select, { artistId: t.artistId, trackId: t.id });
   };
 
   const addRow = (t, i) => {
@@ -159,7 +171,7 @@ export function animate(plan, env = {}) {
     text.append(top, el(d, 'span', 'voyage-artist', t.artist ?? ''));
     if (t.why) text.append(el(d, 'small', 'voyage-why', t.why));
     main.append(text);
-    main.addEventListener('click', () => playAt(i));
+    main.addEventListener('click', () => playAt(i, true));
     li.append(main);
     if (t.underground) {
       const side = el(d, 'span', 'voyage-side');
@@ -171,7 +183,7 @@ export function animate(plan, env = {}) {
         ev.stopPropagation();
         call(env.select, { artistId: t.artistId, trackId: t.id });
         call(seam(env, 'map')?.flyTo?.bind(seam(env, 'map')), t.artistId);
-        call(seam(env, 'openFiche'), t.artistId);
+        call(openFicheFor, env, t.artistId, t.why);
       });
       side.append(who);
       li.append(side);
@@ -179,7 +191,18 @@ export function animate(plan, env = {}) {
     list.append(li);
     rows.set(String(t.id), li);
     requestFrame(w, () => li.classList.add('is-in'));
+    li.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   };
+
+  // Dès le début : si le son en cours finit pendant l'animation, la file prend le relais
+  // avec les titres déjà affichés. Une fois la file confiée au lecteur (player.queue), on s'efface.
+  let queued = false;
+  on('track:end', (ev) => {
+    if (queued) return;
+    const idx = ids.findIndex((id) => String(id) === String(ev?.detail?.id));
+    const next = idx >= 0 ? idx + 1 : nextIndex;
+    if (next < rows.size || (next < tracks.length && !list)) playAt(next);
+  });
 
   on('track:change', (ev) => {
     const id = String(ev?.detail?.id);
@@ -191,14 +214,8 @@ export function animate(plan, env = {}) {
     panel?.classList.add('is-done');
     const player = seam(env, 'player');
     if (typeof player?.queue === 'function') {
+      queued = true;
       call(player.queue.bind(player), ids);
-    } else {
-      // Pas de file côté lecteur : on enchaîne nous-mêmes à chaque fin de titre.
-      on('track:end', (ev) => {
-        const idx = ids.findIndex((id) => String(id) === String(ev?.detail?.id));
-        const next = idx >= 0 ? idx + 1 : nextIndex;
-        if (next < tracks.length) playAt(next);
-      });
     }
     finish(true);
   };

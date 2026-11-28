@@ -309,7 +309,10 @@ export function handle(input, context = {}) {
     if (artistId == null) {
       return { intent, say: "Clique sur un artiste de la carte, puis redemande-moi qui c'est.", calls: [] };
     }
-    return { intent, say: '', calls: [{ tool: 'flyTo', args: { artistId } }, { tool: 'fiche', args: { artistId } }] };
+    const tracks = context.lastPlan?.plan?.tracks ?? [];
+    const track = tracks.find((t) => select?.trackId != null && t.id === select.trackId) ?? tracks.find((t) => t.artistId === artistId);
+    const fiche = track?.why ? { artistId, why: track.why } : { artistId };
+    return { intent, say: '', calls: [{ tool: 'flyTo', args: { artistId } }, { tool: 'fiche', args: fiche }] };
   }
 
   if (intent.intent === 'why') {
@@ -354,6 +357,20 @@ export function planUrl(args) {
 
 const win = () => (typeof window !== 'undefined' ? window : undefined);
 
+// La fiche se lit par voice.openFiche(artistId, { why }) (lot voix), sinon window.openFiche.
+export function openFiche(env, artistId, why) {
+  const voice = env.voice ?? win()?.voice;
+  const opts = why ? { why } : {};
+  if (typeof voice?.openFiche === 'function') return voice.openFiche(artistId, opts);
+  return (env.openFiche ?? win()?.openFiche)?.(artistId, opts);
+}
+
+// Pendant une fiche (fiche:open -> fiche:close), l'agent ne parle pas par-dessus.
+// Garde-fou : une fiche ouverte depuis plus d'une minute est considérée fermée.
+function ficheOpen(state, now) {
+  return Boolean(state?.ficheAt && now - state.ficheAt < 60000);
+}
+
 // Les coutures se résolvent à chaque appel : les vrais modules peuvent arriver après.
 function resolve(env, key) {
   return env[key] ?? win()?.[key];
@@ -383,7 +400,9 @@ export async function run(result, env = {}) {
   const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
   const animate = env.animate ?? voyageAnimate;
   const ui = env.ui ?? { error: voyageShowError };
-  const say = (text) => quietly(resolve(env, 'voice')?.say?.(text));
+  // Une demande plus récente rend celle-ci périmée : on ne parle et n'agit plus.
+  const stale = env.stale ?? (() => false);
+  const say = (text) => (stale() || ficheOpen(state, now()) ? Promise.resolve() : quietly(resolve(env, 'voice')?.say?.(text)));
   const select = env.select ?? ((sel) => state && (state.lastSelect = { ...sel, at: now() }));
   const animEnv = {
     ...env,
@@ -391,12 +410,14 @@ export async function run(result, env = {}) {
     get map() { return resolve(env, 'map'); },
     get player() { return resolve(env, 'player'); },
     get openFiche() { return resolve(env, 'openFiche'); },
+    get voice() { return resolve(env, 'voice'); },
     get stubs() { return resolve(env, 'stubs'); },
   };
 
   const spoken = result.say ? say(result.say) : Promise.resolve();
   const outputs = [];
   for (const call of result.calls ?? []) {
+    if (stale()) break;
     const { tool, args } = call;
     if (tool === 'plan') {
       let reply;
@@ -415,6 +436,7 @@ export async function run(result, env = {}) {
         outputs.push({ tool, ok: false, error: reply.body?.error ?? 'reseau' });
         continue;
       }
+      if (stale()) break;
       const plan = reply.body;
       if (state) state.lastPlan = { plan, args, at: now() };
       await quietly(animate(plan, animEnv));
@@ -424,7 +446,8 @@ export async function run(result, env = {}) {
       outputs.push({ tool, ok: true });
     } else if (tool === 'fiche') {
       await spoken;
-      await quietly(resolve(env, 'openFiche')?.(args.artistId));
+      if (stale()) break;
+      await quietly(openFiche(env, args.artistId, args.why));
       outputs.push({ tool, ok: true });
     } else if (tool === 'why') {
       let why = '';
@@ -446,21 +469,49 @@ export async function run(result, env = {}) {
 // ---------------------------------------------------------------------------
 // Branchement navigateur : contexte (dernière sélection, titre en cours, dernier plan).
 
-export const state = { lastSelect: null, lastPlan: null, current: null };
+export const state = { lastSelect: null, lastPlan: null, current: null, ficheAt: 0 };
+
+let generation = 0;
 
 export function ask(text, env = {}) {
   const result = handle({ text }, state);
-  const done = run(result, { state, ...env });
+  const mine = ++generation;
+  const done = run(result, { state, stale: () => mine !== generation, ...env });
   return Object.assign(done.then((outputs) => ({ ...result, outputs })), { result });
+}
+
+// Barre de voix du lot voix : voice.mount(zone, { onHeard }) avec heard = { text, words }.
+let voiceMounted = false;
+export function mountVoice(zone) {
+  const w = win();
+  const voice = w?.voice;
+  const target = zone ?? w?.document?.getElementById('voice');
+  if (voiceMounted || typeof voice?.mount !== 'function' || !target) return false;
+  voiceMounted = true;
+  voice.mount(target, { onHeard: (heard) => ask(heard?.text ?? '') });
+  return true;
+}
+
+// Écoute une phrase (voice.listen -> { text, words }) puis la traite.
+export async function listen(env = {}) {
+  const voice = env.voice ?? win()?.voice;
+  const heard = await voice?.listen?.();
+  const text = typeof heard === 'string' ? heard : heard?.text ?? '';
+  return text ? ask(text, env) : null;
 }
 
 const w = win();
 if (w && typeof w.addEventListener === 'function') {
+  w.addEventListener('fiche:open', () => { state.ficheAt = Date.now(); });
+  w.addEventListener('fiche:close', () => { state.ficheAt = 0; });
+  mountVoice();
+  w.document?.addEventListener?.('DOMContentLoaded', () => mountVoice());
+  w.addEventListener('voice:ready', () => mountVoice());
   w.addEventListener('map:select', (ev) => {
     if (ev?.detail) state.lastSelect = { ...ev.detail, at: Date.now() };
   });
   w.addEventListener('track:change', (ev) => {
     if (ev?.detail) state.current = ev.detail;
   });
-  w.agent = { handle, run, ask, parse, state };
+  w.agent = { handle, run, ask, parse, state, mountVoice, listen };
 }
