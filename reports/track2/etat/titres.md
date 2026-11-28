@@ -1,0 +1,10 @@
+# État de la session « Étiquettes et familles » (track 2)
+Mis à jour : 28 nov. 15:00
+- **POUR LE MÉLANGE, TOUT DE SUITE** : en « titre seul », prendre la source `titre` seule : **0,100 sur V contre 0,078 pour `voisins`** (soit environ +0,002 au score global). En « titre + 1 », `voisins` + `titre` par rangs réciproques, poids du titre 0,3 : 0,1518 contre 0,1481 (deux moitiés dans le même sens). En « titre + 10 », poids 0,1 à 0,2 : +0,001 seulement ; en « titre + 25 », poids 0 (toute somme fait perdre). Le reste du gain est à prendre par le reclassement : la source titre ajoute **+0,035 de rappel sur 300 candidats** en titre + 10 (0,327 → 0,362), +0,046 en titre + 1, +0,020 en titre + 25, plus que `jumeaux`.
+- **SCORE OFFICIEL SUR V, source `titre` seule** (kappa 2, fusions 0,6, étiquettes voisines, comptages par marché) : titre_seul 0,1004, titre_1 0,1026, titre_10 0,0881, titre_25_hasard 0,0918 (populaires : 0,011 à 0,013). Contrôle sur V2 : 0,1014 / 0,0871 / 0,0923 / 0,0885.
+- FICHIERS ÉCRITS : `C:\Users\Adem\deezer-cache\candidats\{V,test,V2}\titre.parquet` (version finale, 300 candidats par playlist titrée ; test : 5 568 playlists servies, dont 4 106 par une famille de 20 playlists ou plus, 1 441 par une petite famille, 19 par les étiquettes voisines, 2 par la popularité). `B` : en cours de calcul. Commande : `uv run python -X utf8 -m banc.titres.mesurer V test V2 B`.
+- ADOPTÉ (journalisé, attendu écrit avant, deux moitiés de V) : étiquettes voisines +0,002 à +0,003 ; fusions vérifiées sur les morceaux +0,001 à +0,002 ; comptages par marché +0,004 sur titre_10 et titre_25.
+- REJETÉ : pénaliser les morceaux populaires (−0,008) ; repli direct des étiquettes « sans signal » (leur famille fait 0,023 contre 0,015).
+- EN COURS : candidats B ; table `etiquettes.parquet` ; mesure du pilote d'agents (5 agents « fable » terminés, 300 étiquettes, environ 130 000 jetons par lot de 60) ; essai « nombre d'albums lu dans le rang du fichier ».
+- RAPPORT : `reports/track2/T-etiquettes.md` (carte, règles, fusions, source, marché ; pilote et table à venir).
+- BLOQUÉ : rien. File d'attente fréquente sur les deux places « lourd ».

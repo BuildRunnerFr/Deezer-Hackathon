@@ -1,0 +1,703 @@
+"""Les étapes de la session « Candidats », lancées par `python -m banc.modeles.lancer <étape>`.
+
+Les réglages retenus après mesure sur V sont écrits ici (REGLAGES_*), avec la mesure qui les
+justifie dans `reports/track2/S-sources-classiques.md`.
+"""
+
+import numpy as np
+
+from banc import candidats, comparer
+from banc.modeles import lancer
+from banc.modeles.cooccurrence import Cooccurrence
+from banc.modeles.cooccurrence import Reglages as RC
+from banc.modeles.groupes import Reglages as RG
+from banc.modeles.jumeaux import Reglages as RJ
+from banc.modeles.lancer import dire, essayer, varier
+from banc.modeles.suites import Reglages as RS
+from banc.modeles.voisins_playlists import Reglages as RV
+from banc.modeles.voisins_playlists import Voisinage
+
+# Réglages retenus (clé « defaut » + exceptions par scénario). Mis à jour après chaque grille.
+REGLAGES_VOISINS: dict = {"defaut": RV(k=500, poids_titre=0.3)}
+# Cooccurrence : b = 0,2 adopté le 28 nov. (+0,0049 sur V, deux moitiés, titre_10 +0,0062) ;
+# « 25 au hasard » garde b = 0,4 (0,2501 contre 0,2359).
+REGLAGES_COOC: dict = {
+    "defaut": RC(gamma=0.5, a=0.5, b=0.2),
+    "titre_25_hasard": RC(gamma=0.5, a=0.5, b=0.4),
+}
+# Paires ordonnées : 0,0775 (réglages de départ) -> 0,1228 sur V ; fenêtre 60 adoptée (+0,0022).
+REGLAGES_SUITES = RS(fenetre=60, delta=0.5, b=0.0, derniers=10, decroissance=0.8)
+REGLAGES_JUMEAUX = RJ()
+REGLAGES_ARTISTE = RG()
+REGLAGES_ALBUM = RG()
+
+
+def preparer(decoupe: str):
+    e = candidats.entree(decoupe)
+    v = candidats.vue(decoupe)
+    return e, v, v.populaires()
+
+
+def meilleurs_par_scenario(mesures: dict, base: str) -> dict:
+    """Pour chaque scénario, le nom de l'essai au meilleur score (`base` si rien ne le bat)."""
+    choix = {}
+    for scenario in lancer.SCENARIOS:
+        notes = {nom: m["par_scenario"][scenario]["score"] for nom, m in mesures.items()}
+        meilleur = max(notes, key=notes.get)
+        choix[scenario] = meilleur if notes[meilleur] > notes[base] else base
+    return choix
+
+
+def explorer(prefixe, base, grille, attendus, calculer, e, repli, decoupe):
+    """Un réglage changé à la fois autour de `base`. Renvoie ({nom: réglage}, {nom: mesure})."""
+    reglages = {"base": base}
+    for cle, valeurs in grille.items():
+        for valeur in valeurs:
+            reglages[f"{cle}={valeur}"] = varier(base, **{cle: valeur})
+    mesures = {}
+    for nom, r in reglages.items():
+        attendu = attendus.get(nom.split("=")[0], "inconnu")
+        _, mesures[nom] = essayer(
+            f"{prefixe}:{nom}",
+            r.en_dict(),
+            attendu,
+            lambda r=r: calculer(e, r),
+            e,
+            repli,
+            decoupe,
+        )
+        if nom != "base":
+            dire("    " + lancer.adopte(mesures[nom], mesures["base"])[1])
+    return reglages, mesures
+
+
+def grille_voisins(
+    decoupe: str = "V", grille: dict | None = None, base: RV | None = None, prefixe="voisins"
+):
+    e, v, repli = preparer(decoupe)
+    with lancer.reserver("grille playlists jumelles", 2.2):
+        modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+        dire(f"voisinage prêt : {modele.x.shape[0]} playlists, {len(modele.vocab)} jetons de titre")
+        base = base or REGLAGES_VOISINS["defaut"]
+        grille = grille or {
+            "k": [250, 1000, 2000],
+            "rho": [0.3, 0.45],
+            "puissance": [1.5, 2.5],
+            "exp_longueur": [0.3, 0.4],
+            "lissage": [50.0],
+            "poids_titre": [0.0, 0.1, 0.6],
+            "lambda_position": [0.5, 1.0, 2.0],
+            "ponderation": ["idf"],
+        }
+        # Attentes écrites d'après une découpe jetable de 2 000 playlists (bruit de ±0,003).
+        attendus = {
+            "base": "rapport A + mots du titre : 0,160 à 0,172 (0,1675 sur la découpe jetable)",
+            "k": "plat entre 500 et 1 000 (écart < 0,001) ; 250 et 2 000 un peu en dessous",
+            "rho": "0,38 est l'optimum ; 0,3 et 0,45 perdent 0,001 à 0,002",
+            "puissance": "2 est l'optimum ; 1,5 et 2,5 perdent 0,001 à 0,003",
+            "exp_longueur": "0,3 gagne +0,001 (voisines longues favorisées), surtout 5_morceaux",
+            "lissage": "50 gagne +0,001, dans le bruit",
+            "poids_titre": "0 perd 0,008 (titre_seul retombe à 0,01) ; 0,1 et 0,6 proches de 0,3",
+            "lambda_position": "aucun gain (+0,000 à 0,5, −0,001 à 2) : l'ordre ne sert pas ici",
+            "ponderation": "idf (KAENEN) perd 0,005",
+            "exp_cible": "0,1 neutre, au-delà ça perd",
+        }
+        reglages, mesures = explorer(
+            prefixe, base, grille, attendus, lambda e, r: lancer.voisins(modele, e, r), e, repli,
+            decoupe,
+        )  # fmt: skip
+        choix = meilleurs_par_scenario(mesures, "base")
+        dire(f"meilleur essai par scénario : {choix}")
+        return reglages, mesures, choix
+
+
+def grille_cooc(decoupe: str = "V", grille: dict | None = None, base: RC | None = None):
+    e, v, repli = preparer(decoupe)
+    with lancer.reserver("grille cooccurrence", 2.5):
+        modele = Cooccurrence(v.indptr, v.indices, v.n_morceaux)
+        base = base or RC(gamma=0.5, a=0.5, b=0.4)
+        grille = grille or {
+            "gamma": [0.0, 1.0],
+            "b": [0.2, 0.6],
+            "a": [0.3, 0.7],
+            "puissance": [0.6],
+            "idf": [True],
+            "lambda_position": [0.5, 1.0, 2.0],
+        }
+        attendus = {
+            "base": "noyau RP3beta adouci : 0,13 à 0,15, sous les playlists jumelles",
+            "gamma": "gamma 0,5 bat 0 (cosinus) de 0,01 ; gamma 1 un peu trop fort",
+            "b": "optimum vers 0,4 ; 0,2 favorise trop les tubes",
+            "a": "peu d'effet (simple pondération des morceaux visibles)",
+            "puissance": "0,6 (Creamy) : effet faible, signe inconnu",
+            "idf": "petit gain, comme chez KAENEN",
+            "lambda_position": "gain faible (+0,001 à +0,002), nul sur titre_25_hasard",
+            "k_voisins": "plus de voisins par morceau = un peu plus de rappel@300",
+        }
+        utiles = np.unique(e.visibles_indices)
+        noyaux = {}
+
+        def calculer(e, r: RC):
+            cle = (r.gamma, r.b, r.k_voisins)
+            if cle not in noyaux:
+                noyaux.clear()  # un seul noyau en mémoire à la fois
+                noyaux[cle] = modele.noyau(utiles, r)
+            return lancer.cooc(modele, e, r, noyau=(utiles, noyaux[cle]))
+
+        reglages, mesures = explorer("cooc", base, grille, attendus, calculer, e, repli, decoupe)
+        choix = meilleurs_par_scenario(mesures, "base")
+        dire(f"meilleur essai par scénario : {choix}")
+        return reglages, mesures, choix
+
+
+def melanger_visibles(e: candidats.Entree, graine: int = 0) -> candidats.Entree:
+    """La même entrée, avec les morceaux visibles de chaque playlist dans un ordre aléatoire."""
+    rng = np.random.default_rng(graine)
+    indices = np.asarray(e.visibles_indices).copy()
+    bornes = np.asarray(e.visibles_indptr)
+    for i in range(len(e)):
+        rng.shuffle(indices[bornes[i] : bornes[i + 1]])
+    return candidats.Entree(
+        e.nom, e.playlist_id, e.scenario, e.titres, e.lignes, bornes, indices,
+        e.masques_indptr, e.masques_indices,
+    )  # fmt: skip
+
+
+def ordre(decoupe: str = "V", lam: float = 1.0):
+    """Question 4 du plan : l'ordre des morceaux visibles compte-t-il ?
+
+    Quatre passes de la source « playlists jumelles » : ordre réel ou mélangé, avec ou sans
+    poids de position. Sans poids de position, la source ignore l'ordre : l'écart doit être nul
+    (contrôle). Avec, l'écart « réel − mélangé » mesure ce que l'ordre apporte.
+    """
+    e, v, repli = preparer(decoupe)
+    melange = melanger_visibles(e)
+    with lancer.reserver("question de l'ordre", 2.2):
+        modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+        base = REGLAGES_VOISINS["defaut"]
+        notes = {}
+        for nom, entree, r, attendu in (
+            ("ordre-reel-sans-poids", e, varier(base, lambda_position=0.0), "référence"),
+            ("ordre-melange-sans-poids", melange, varier(base, lambda_position=0.0),
+             "identique à la référence (la source ignore l'ordre)"),
+            ("ordre-reel-avec-poids", e, varier(base, lambda_position=lam),
+             "au-dessus de la référence de 0,001 à 0,003"),
+            ("ordre-melange-avec-poids", melange, varier(base, lambda_position=lam),
+             "sous la référence : des poids posés au hasard font du bruit"),
+        ):  # fmt: skip
+            _, m = essayer(
+                f"voisins:{nom}",
+                r.en_dict(),
+                attendu,
+                lambda entree=entree, r=r: lancer.voisins(modele, entree, r),
+                entree,
+                repli,
+                decoupe,
+            )
+            notes[nom] = m["notes"]
+    for a, b in (
+        ("ordre-reel-sans-poids", "ordre-melange-sans-poids"),
+        ("ordre-melange-avec-poids", "ordre-reel-avec-poids"),
+        ("ordre-reel-sans-poids", "ordre-reel-avec-poids"),
+    ):
+        dire(f"A = {a} ; B = {b}")
+        print(comparer.afficher(comparer.comparer(notes[a], notes[b], scenarios=e.scenario)))
+    return notes
+
+
+# Chaque source : une fonction qui reçoit la vue et rend (calculer(entrée) -> triplets, réglages).
+
+
+def _source_voisins(v: candidats.Vue):
+    modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+
+    def calculer(e):
+        return lancer.par_scenario(
+            e, REGLAGES_VOISINS, lambda sous, r: lancer.voisins(modele, sous, r)
+        )
+
+    return calculer, {s: r.en_dict() for s, r in REGLAGES_VOISINS.items()}
+
+
+def _source_cooc(v: candidats.Vue):
+    modele = Cooccurrence(v.indptr, v.indices, v.n_morceaux)
+
+    def calculer(e):
+        return lancer.par_scenario(
+            e, REGLAGES_COOC, lambda sous, r: lancer.cooc_par_tranches(modele, sous, r)
+        )
+
+    return calculer, {s: r.en_dict() for s, r in REGLAGES_COOC.items()}
+
+
+def _source_suites(v: candidats.Vue):
+    from banc.modeles.suites import Suites
+
+    modele = Suites(v.indptr, v.indices, v.n_morceaux)
+
+    def calculer(e):
+        morceaux = []
+        for debut in range(0, len(e), 15_000):  # par tranches : le noyau reste petit
+            choix = np.arange(debut, min(len(e), debut + 15_000))
+            sous = lancer.sous_entree(e, choix)
+            p, t, s = modele.candidats(*sous.visibles, REGLAGES_SUITES, ordonnee=sous.ordonnee)
+            morceaux.append((choix[p], t, s))
+        return tuple(np.concatenate([m[i] for m in morceaux]) for i in range(3))
+
+    return calculer, REGLAGES_SUITES.en_dict()
+
+
+def _source_jumeaux(v: candidats.Vue):
+    from banc.modeles import jumeaux
+
+    def calculer(e):
+        return jumeaux.candidats(
+            v.indptr, v.indices, *e.visibles, REGLAGES_JUMEAUX, e.lignes, e.ordonnee
+        )
+
+    return calculer, REGLAGES_JUMEAUX.en_dict()
+
+
+def _source_groupes(sorte: str, reglages):
+    def fabrique(v: candidats.Vue):
+        modele = modele_groupes(v, sorte)
+
+        def calculer(e):
+            return modele.candidats(*e.visibles, reglages, ordonnee=e.ordonnee)
+
+        return calculer, reglages.en_dict()
+
+    return fabrique
+
+
+def modele_groupes(v: candidats.Vue, sorte: str):
+    """Modèle artiste ou album : groupes et popularité Deezer lus dans le socle."""
+    from banc import cache
+    from banc.modeles.groupes import Groupes
+
+    morceaux = cache.charger().morceaux
+    groupe = morceaux[sorte].to_numpy()
+    externe = morceaux["popularity_rank"].to_numpy() / 1e6
+    return Groupes(v.indptr, v.indices, v.n_morceaux, groupe, externe)
+
+
+def sources_connues() -> dict:
+    return {
+        "voisins": _source_voisins,
+        "cooc": _source_cooc,
+        "suites": _source_suites,
+        "jumeaux": _source_jumeaux,
+        "artiste": _source_groupes("artiste", REGLAGES_ARTISTE),
+        "album": _source_groupes("album", REGLAGES_ALBUM),
+    }
+
+
+def produire(decoupes: list[str], sources: tuple[str, ...] = ("voisins", "cooc")):
+    """Écrit les candidats des sources demandées au format commun pour chaque découpe.
+
+    V, V2 et B partagent la même vue (A + parties visibles) ; test et contrôles partagent
+    l'autre (tout l'entraînement + parties visibles du test). Un modèle en mémoire à la fois.
+    """
+    demandees = list(dict.fromkeys(decoupes))
+    groupes = [
+        [d for d in demandees if d not in ("test", "controles")],
+        ["test", "controles"] if "test" in demandees else [],
+    ]
+    connues = sources_connues()
+    for groupe in groupes:
+        if not groupe:
+            continue
+        v = candidats.vue(groupe[0])
+        with lancer.reserver(f"candidats {'+'.join(groupe)}", 2.5):
+            for source in sources:
+                calculer, parametres = connues[source](v)
+                for decoupe in groupe:
+                    e = candidats.entree(decoupe)
+                    chemin = candidats.ecrire(source, decoupe, *calculer(e), e.visibles, parametres)
+                    dire(f"écrit {chemin}")
+                del calculer
+
+
+def mesurer(decoupe: str = "V", sources: tuple[str, ...] = ("voisins", "cooc")):
+    """Tableaux des sources écrites et de leur union : score, plafonds, et gain marginal de
+    chaque source (ce que le plafond de l'union perd quand on la retire)."""
+    e = candidats.entree(decoupe)
+    repli = candidats.vue(decoupe).populaires()
+    tables = {s: candidats.lire(s, decoupe) for s in sources}
+    mesures = {}
+    for nom, table in tables.items():
+        mesures[nom] = candidats.mesurer(table, e, repli)
+        lancer.noter_mesure(f"final:{nom}", {}, decoupe, mesures[nom], 0.0)
+        print()
+        print(candidats.afficher(mesures[nom], f"== {nom} sur {decoupe} =="))
+    if len(tables) > 1:
+        nom = "union:" + "+".join(tables)
+        mesures[nom] = candidats.mesurer(list(tables.values()), e, repli)
+        fusion = {"fusion": "rangs réciproques"}
+        lancer.noter_mesure(f"final:{nom}", fusion, decoupe, mesures[nom], 0)
+        print()
+        print(candidats.afficher(mesures[nom], f"== {nom} sur {decoupe} =="))
+        complet = mesures[nom]["plafonds"]
+        print()
+        print("Gain marginal de chaque source dans l'union (rappel des 300 premiers de chacune) :")
+        print(f"{'source retirée':<16}" + "".join(f"{c[:9]:>10}" for c in complet))
+        for retiree in tables:
+            reste = [t for s, t in tables.items() if s != retiree]
+            sans = candidats.plafonds(reste, e)
+            ecarts = [complet[c][300]["rappel"] - sans[c][300]["rappel"] for c in complet]
+            print(f"{retiree:<16}" + "".join(f"{x:>+10.4f}" for x in ecarts))
+            mesures[nom].setdefault("gains", {})[retiree] = dict(zip(complet, ecarts, strict=True))
+    return mesures
+
+
+def deposer(sources: tuple[str, ...] = ("voisins", "cooc")):
+    """Écrit les CSV du test (et la variante avec contrôles) pour chaque source et leur union."""
+    repli = candidats.vue("test").populaires()
+    tables = {s: {d: candidats.lire(s, d) for d in ("test", "controles")} for s in sources}
+    if len(sources) > 1:
+        tables["union-" + "-".join(sources)] = {
+            d: candidats.fusionner([tables[s][d] for s in sources]) for d in ("test", "controles")
+        }
+    for nom, paire in tables.items():
+        for chemin in lancer.ecrire_depot(nom, paire, repli):
+            dire(f"dépôt écrit et contrôlé : {chemin}")
+
+
+def essai_jumeaux(decoupe: str = "V", reglages=None, nom: str = "jumeaux", ecrire: bool = False):
+    """Source « même début » : calcul léger (moins de 1 Go), sans verrou lourd."""
+    from banc.modeles import jumeaux
+
+    e, v, repli = preparer(decoupe)
+    r = reglages or jumeaux.Reglages()
+    attendu = (
+        "seule : 0,03 à 0,06 (3 % de jumelles exactes à 10 graines, Recall 0,55 sur elles) ; "
+        "nulle sur titre_seul et 25 au hasard ; utile surtout dans l'union"
+    )
+
+    def fabrique():
+        return jumeaux.candidats(
+            v.indptr, v.indices, *e.visibles, r, lignes=e.lignes, ordonnee=e.ordonnee
+        )
+
+    table, mesure = essayer(nom, r.en_dict(), attendu, fabrique, e, repli, decoupe)
+    print(candidats.afficher(mesure, f"== {nom} sur {decoupe} =="))
+    if ecrire:
+        p, t, s = (table[c].to_numpy() for c in ("playlist_idx", "track_idx", "score"))
+        dire(f"écrit {candidats.ecrire(nom, decoupe, p, t, s, e.visibles, r.en_dict())}")
+    return table, mesure
+
+
+def essai_suites(decoupe: str = "V", grille: dict | None = None, base=None, prefixe="suites"):
+    """Source « paires ordonnées » : ce qui vient après les derniers morceaux visibles."""
+    from banc.modeles.suites import Reglages as RS
+    from banc.modeles.suites import Suites
+
+    e, v, repli = preparer(decoupe)
+    with lancer.reserver("paires ordonnées", 2.0):
+        modele = Suites(v.indptr, v.indices, v.n_morceaux)
+        base = base or RS()
+        grille = (
+            grille
+            if grille is not None
+            else {
+                "fenetre": [3, 30],
+                "derniers": [1, 10],
+                "decroissance": [0.8],
+                "b": [0.0, 0.5],
+                "delta": [0.5],
+            }
+        )
+        attendus = {
+            "base": "seule : 0,08 à 0,12 sur les scénarios ordonnés (« même début » fait 0,062), "
+            "nulle sur titre_seul et 25 au hasard",
+            "fenetre": "3 = précis mais court en rappel ; 30 = plus de rappel, moins de NDCG",
+            "derniers": "1 seul dernier morceau perd ; 10 gagne un peu sur 10 graines",
+            "decroissance": "0,8 (les anciens comptent plus) : effet faible",
+            "b": "0 favorise les tubes (perte) ; 0,5 pénalise trop (perte légère)",
+            "delta": "0,5 (distance moins pénalisée) : effet faible",
+            "k_voisins": "600 voisins par morceau : un peu plus de rappel@300, score inchangé",
+            "a": "simple pondération entre morceaux visibles : effet sous 0,002",
+        }
+        noyaux = {}
+
+        def calculer(e, r):
+            derniers = np.unique(_derniers_visibles(e, r.derniers))
+            cle = (r.fenetre, r.delta, r.b, r.k_voisins, r.derniers)
+            if cle not in noyaux:
+                noyaux.clear()
+                noyaux[cle] = (derniers, modele.noyau(derniers, r))
+            return modele.candidats(*e.visibles, r, ordonnee=e.ordonnee, noyau=noyaux[cle])
+
+        reglages, mesures = explorer(prefixe, base, grille, attendus, calculer, e, repli, decoupe)
+        choix = meilleurs_par_scenario(mesures, "base")
+        dire(f"meilleur essai par scénario : {choix}")
+        return reglages, mesures, choix
+
+
+def _derniers_visibles(e: candidats.Entree, derniers: int) -> np.ndarray:
+    """Les `derniers` derniers morceaux visibles des playlists ordonnées (tableau à plat)."""
+    indptr = np.asarray(e.visibles_indptr, dtype=np.int64)
+    pris = np.where(e.ordonnee, np.minimum(np.diff(indptr), derniers), 0)
+    playlist = np.repeat(np.arange(len(e)), pris)
+    recul = np.arange(pris.sum()) - np.repeat(np.cumsum(pris) - pris, pris)
+    return np.asarray(e.visibles_indices)[indptr[playlist + 1] - 1 - recul]
+
+
+def serie2(decoupe: str = "V"):
+    """Deuxième passe sous un seul verrou : combinaisons des meilleurs réglages (jumelles, paires
+    ordonnées), puis sources artiste et album."""
+    with lancer.reserver("série 2 : combinaisons, artiste, album", 2.5):
+        grille_voisins(
+            decoupe,
+            {"exp_longueur": [0.4, 0.3], "lissage": [100.0, 20.0], "k": [1000]},
+            varier(REGLAGES_VOISINS["defaut"], lissage=50.0),
+            "voisins2",
+        )
+        essai_suites(
+            decoupe,
+            {"fenetre": [60], "k_voisins": [600], "a": [0.3, 0.7], "decroissance": [1.0]},
+            REGLAGES_SUITES,
+            "suites2",
+        )
+        essai_groupes(decoupe, "artiste")
+        essai_groupes(decoupe, "album")
+
+
+def serie(decoupe: str = "V"):
+    """Cooccurrence puis question de l'ordre, sous un seul verrou."""
+    with lancer.reserver("série cooccurrence + ordre", 2.5):
+        grille_cooc(decoupe)
+        ordre(decoupe)
+
+
+def essai_groupes(decoupe: str = "V", sorte: str = "artiste", grille: dict | None = None):
+    """Source artiste ou album : autres morceaux des groupes visibles, par popularité."""
+    e, v, repli = preparer(decoupe)
+    with lancer.reserver(f"source {sorte}", 2.2):
+        modele = modele_groupes(v, sorte)
+        base = RG()
+        grille = (
+            grille
+            if grille is not None
+            else {
+                "eta": [0.5, 2.0],
+                "top": [30, 300],
+                "poids_externe": [1.0, 10.0],
+                "lambda_position": [1.0],
+                "beta": [0.3, 1.0],
+            }
+        )
+        attendus = {
+            "base": f"{sorte} seul : 0,03 à 0,07 ; nul sur titre_seul ; vaut par ce qu'il ajoute "
+            "au plafond de l'union (morceaux rares ou jamais vus)",
+            "eta": "0,5 étale dans l'artiste (plus de rappel@300), 2 concentre sur ses tubes",
+            "top": "30 suffit pour le score à 50 ; 300 sert le rappel@300",
+            "poids_externe": "la popularité Deezer fait entrer des morceaux jamais vus : "
+            "+0,001 à +0,005 de rappel@300, score à 50 inchangé",
+            "lambda_position": "effet faible",
+            "beta": "les groupes voisins élargissent : rappel@300 en hausse, score à 50 en baisse",
+        }
+        reglages, mesures = explorer(
+            sorte,
+            base,
+            grille,
+            attendus,
+            lambda e, r: modele.candidats(*e.visibles, r, ordonnee=e.ordonnee),
+            e,
+            repli,
+            decoupe,
+        )
+        choix = meilleurs_par_scenario(mesures, "base")
+        dire(f"meilleur essai par scénario : {choix}")
+        return reglages, mesures, choix
+
+
+def froid(decoupe: str = "V") -> dict:
+    """Question 3 du plan, côté données : parmi les morceaux cachés, combien sont atteignables ?
+
+    Pour chaque morceau caché, on compte les playlists de la vue qui le contiennent : 0 = aucun
+    modèle fondé sur les playlists ne peut le proposer (il faut les métadonnées ou les vecteurs).
+    Renvoie {scénario ou "global": parts des morceaux cachés par tranche de fréquence}.
+    """
+    e = candidats.entree(decoupe)
+    v = candidats.vue(decoupe)
+    pop = np.bincount(v.indices, minlength=v.n_morceaux)[e.masques_indices]
+    lignes = np.repeat(np.arange(len(e)), np.diff(e.masques_indptr))
+    tranches = {"0": pop == 0, "1": pop == 1, "2-4": (pop >= 2) & (pop <= 4)}
+    tranches |= {"5-19": (pop >= 5) & (pop <= 19), "20+": pop >= 20}
+    resultat = {}
+    groupes = {"global": np.ones(len(e), dtype=bool)}
+    groupes |= {s: e.scenario == s for s in lancer.SCENARIOS}
+    print(f"{'scénario':<17}" + "".join(f"{t:>8}" for t in tranches))
+    for nom, choix in groupes.items():
+        dans = choix[lignes]
+        resultat[nom] = {t: float(m[dans].mean()) for t, m in tranches.items()}
+        print(f"{nom:<17}" + "".join(f"{x:>8.3f}" for x in resultat[nom].values()))
+    return resultat
+
+
+VALEURS_MELANGE = (0.0, 0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0)
+
+
+def regler_melange(decoupe: str = "V", sources: tuple[str, ...] = ("voisins", "cooc"), passes=2):
+    """Poids du mélange par scénario, réglés sur la découpe par essais successifs (un poids à
+    la fois, on garde ce qui améliore). Calcul léger. Écrit `candidats/melange.json`.
+
+    Mélange = somme pondérée des scores de chaque source, divisés par leur maximum dans la
+    playlist (`candidats.fusionner_scores`). Renvoie (poids, mesure du mélange sur la découpe).
+    """
+    import json
+
+    import polars as pl
+
+    e = candidats.entree(decoupe)
+    repli = candidats.vue(decoupe).populaires()
+    tables = {s: candidats.lire(s, decoupe) for s in sources}
+    numeros = pl.DataFrame(
+        {"playlist_idx": np.arange(len(e), dtype=np.int32), "scenario": e.scenario.tolist()}
+    )
+    poids = {}
+    for scenario in lancer.SCENARIOS:
+        choix = e.scenario == scenario
+        garde = numeros.filter(pl.col("scenario") == scenario).select("playlist_idx")
+        parts = {s: t.join(garde, on="playlist_idx", how="semi") for s, t in tables.items()}
+
+        def noter(p, parts=parts, choix=choix):
+            if not any(p.get(s, 0) > 0 and len(parts[s]) for s in parts):
+                return 0.0
+            fusion = candidats.fusionner_scores(
+                list(parts.values()), [p.get(s, 0.0) for s in parts]
+            )
+            pred = candidats.predictions(fusion, len(e))
+            notes = comparer.noter(pred, e.masques_indptr, e.masques_indices)
+            return comparer.harmonique(notes.ndcg[choix].mean(), notes.recall[choix].mean())
+
+        seuls = {s: noter({s: 1.0}) for s in sources}
+        depart = max(seuls, key=seuls.get)
+        actuel, meilleur = {depart: 1.0}, seuls[depart]
+        for _ in range(passes):
+            for source in sources:
+                for valeur in VALEURS_MELANGE:
+                    essai = actuel | {source: valeur}
+                    note = noter(essai)
+                    if note > meilleur + 1e-5:
+                        actuel, meilleur = essai, note
+        poids[scenario] = {s: v for s, v in actuel.items() if v > 0}
+        dire(f"mélange {scenario:<16} {meilleur:.4f} (meilleure source seule : {depart} "
+             f"{seuls[depart]:.4f}) poids {poids[scenario]}")  # fmt: skip
+    poids["defaut"] = poids["titre_10"]
+    chemin = candidats.racine() / "candidats" / "melange.json"
+    contenu = {"sources": list(sources), "regle_sur": decoupe, "poids": poids}
+    chemin.write_text(json.dumps(contenu, indent=1, ensure_ascii=False), encoding="utf-8")
+    fusion = candidats.fusionner_par_scenario(tables, e, poids)
+    mesure = candidats.mesurer(fusion, e, repli)
+    lancer.noter_mesure("final:melange", {"poids": poids}, decoupe, mesure, 0.0)
+    print(candidats.afficher(mesure, f"== mélange par scénario de {'+'.join(sources)} =="))
+    return poids, mesure
+
+
+def deposer_melange(nom: str = "melange"):
+    """Fichiers de dépôt du mélange par scénario (poids lus dans `candidats/melange.json`)."""
+    import json
+
+    chemin = candidats.racine() / "candidats" / "melange.json"
+    contenu = json.loads(chemin.read_text(encoding="utf-8"))
+    repli = candidats.vue("test").populaires()
+    tables = {}
+    for decoupe in ("test", "controles"):
+        e = candidats.entree(decoupe)
+        sources = {}
+        for source in contenu["sources"]:
+            try:
+                sources[source] = candidats.lire(source, decoupe)
+            except FileNotFoundError:  # une source d'une autre session, non écrite ici
+                dire(f"source {source} absente pour {decoupe} : ignorée")
+        poids = contenu["poids"]
+        if decoupe == "controles":  # un seul morceau, pas de titre : comme « titre + 1 » sans titre
+            poids = {"defaut": poids["titre_1"]}
+        tables[decoupe] = candidats.fusionner_par_scenario(sources, e, poids)
+    for sortie in lancer.ecrire_depot(nom, tables, repli):
+        dire(f"dépôt écrit et contrôlé : {sortie}")
+
+
+def tableau(decoupe: str = "V", prefixe: str = "") -> str:
+    """Tableau markdown des essais mesurés (`mesures.jsonl`), dernier essai de chaque nom."""
+    import json
+
+    chemin = candidats.racine() / "candidats" / "mesures.jsonl"
+    derniers = {}
+    for brut in chemin.read_text(encoding="utf-8").splitlines():
+        ligne = json.loads(brut)
+        if ligne["decoupe"] == decoupe and ligne["nom"].startswith(prefixe):
+            derniers[ligne["nom"]] = ligne
+    courts = ["titre", "t+1", "5", "10", "t+10", "25h"]
+    entete = ["essai", "score", *courts, "r@50", "r@100", "r@300", "pl@300", "moitiés", "s"]
+    lignes = ["| " + " | ".join(entete) + " |", "|" + "---|" * len(entete)]
+    for nom, m in derniers.items():
+        p = m["plafonds"]["global"]
+        cases = [nom, f"{m['score']['score']:.4f}"]
+        cases += [f"{m['par_scenario'][s]['score']:.3f}" for s in lancer.SCENARIOS]
+        cases += [f"{p[str(k)]['rappel']:.3f}" for k in (50, 100, 300)]
+        cases += [f"{p['300']['plafond']:.3f}"]
+        cases += [f"{m['moities'][0]:.4f} / {m['moities'][1]:.4f}", f"{m['duree_s']:.0f}"]
+        lignes.append("| " + " | ".join(cases).replace(".", ",") + " |")
+    texte = chr(10).join(lignes)
+    print(texte)
+    return texte
+
+
+def premier_depot(sources: tuple[str, ...] = ("voisins",)):
+    """Candidats de V, du test et des contrôles, puis fichiers de dépôt, sous un seul verrou."""
+    with lancer.reserver("candidats et dépôt " + "+".join(sources), 2.5):
+        produire(["V", "test"], sources)
+        mesurer("V", sources)
+        deposer(sources)
+
+
+def main(arguments: list[str]) -> int:
+    etape, *reste = arguments or ["aide"]
+    sources = ("voisins", "cooc")
+    for argument in list(reste):
+        if argument.startswith("--sources="):
+            sources = tuple(argument.split("=", 1)[1].split(","))
+            reste.remove(argument)
+    if etape == "grille-voisins":
+        grille_voisins(*reste[:1])
+    elif etape == "grille-cooc":
+        grille_cooc(*reste[:1])
+    elif etape == "ordre":
+        ordre(*reste[:1])
+    elif etape == "produire":
+        produire(reste or ["V"], sources)
+    elif etape == "mesurer":
+        mesurer(*reste[:1], sources=sources)
+    elif etape == "deposer":
+        deposer(sources)
+    elif etape == "premier-depot":
+        premier_depot(sources)
+    elif etape == "froid":
+        froid(*reste[:1])
+    elif etape == "jumeaux":
+        essai_jumeaux(*reste[:1])
+    elif etape == "suites":
+        essai_suites(*reste[:1])
+    elif etape == "groupes":
+        essai_groupes(*reste[:2])
+    elif etape == "tableau":
+        tableau(*reste[:2])
+    elif etape == "melange":
+        regler_melange(reste[0] if reste else "V", sources)
+    elif etape == "deposer-melange":
+        deposer_melange(*reste[:1])
+    elif etape == "serie":
+        serie(*reste[:1])
+    elif etape == "serie2":
+        serie2(*reste[:1])
+    else:
+        print(__doc__)
+        print(
+            "Étapes : grille-voisins, grille-cooc, ordre, produire, mesurer, deposer, "
+            "premier-depot, froid, jumeaux, suites, serie. Option : --sources=voisins,cooc"
+        )
+        return 1
+    return 0

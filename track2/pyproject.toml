@@ -8,6 +8,19 @@ dependencies = [
     "scipy",
     "pyarrow",
     "duckdb",
+    "polars>=2.2.0",
+    "psutil>=7.2.2",
+    "numba>=0.68.1",
+    "threadpoolctl>=3.8.0",
+    "lightgbm>=4.7.0",
+    "xgboost>=3.4.1",
+    "optuna>=5.1.0",
+    "bm25s>=0.3.17",
+    "rapidfuzz>=3.14.6",
+    "sparse-dot-topn>=1.2.1",
+    "implicit>=0.7.3",
+    "similaripy>=0.7.0",
+    "torch==2.11.0",
 ]
 
 [dependency-groups]
@@ -27,5 +40,17 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E501"]  # requêtes SQL longues, gardées lisibles
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# PyTorch bâti avec CUDA 12.8 : nécessaire pour la RTX 5060 (architecture sm_120).
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]

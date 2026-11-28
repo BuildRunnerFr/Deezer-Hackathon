@@ -1,0 +1,314 @@
+"""Sources de candidats en entiers : playlists jumelles et morceaux souvent réunis."""
+
+import numpy as np
+import pytest
+from scipy import sparse
+
+from banc.modeles import creux, mots_titre
+from banc.modeles.cooccurrence import Cooccurrence
+from banc.modeles.cooccurrence import Reglages as ReglagesCooc
+from banc.modeles.voisins_playlists import Reglages, Voisinage, poids_position
+
+
+def csr(listes):
+    indptr = np.concatenate([[0], np.cumsum([len(x) for x in listes])]).astype(np.int64)
+    return indptr, np.array([t for x in listes for t in x], dtype=np.int32)
+
+
+def par_playlist(p, t, s, n):
+    return [(t[p == i].tolist(), s[p == i].tolist()) for i in range(n)]
+
+
+# ------------------------------------------------------------------ outils creux
+
+
+def test_garder_top_et_retirer_cases():
+    m = sparse.csr_matrix(np.array([[5, 1, 3, 2], [0, 7, 0, 0], [1, 2, 3, 4]], dtype=np.float32))
+    top = creux.garder_top(m, 2)
+    assert top.toarray().tolist() == [[5, 0, 3, 0], [0, 7, 0, 0], [0, 0, 3, 4]]
+    assert creux.max_par_ligne(top).tolist() == [5, 7, 4]
+    indptr, indices = csr([[9], [0, 2], [1], [3]])
+    reste = creux.retirer_cases(top.copy(), indptr, indices, decalage=1)
+    assert reste.toarray().tolist() == [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 3, 0]]
+    lignes, colonnes, valeurs = creux.triplets_tries(top)
+    assert list(zip(lignes, colonnes, valeurs, strict=True)) == [
+        (0, 0, 5),
+        (0, 2, 3),
+        (1, 1, 7),
+        (2, 3, 4),
+        (2, 2, 3),
+    ]
+
+
+def test_poids_position():
+    indptr = np.array([0, 3, 4, 6])
+    assert poids_position(indptr, 0.0).tolist() == [1] * 6
+    assert poids_position(indptr, 1.0).tolist() == [1, 1.5, 2, 1, 1, 2]
+    # La deuxième playlist ordonnée garde ses poids, la première (au hasard) reste à 1.
+    assert poids_position(indptr, 1.0, [False, True, True]).tolist() == [1, 1, 1, 1, 1, 2]
+
+
+# ------------------------------------------------------------------ mots du titre
+
+
+def test_jetons_et_collage():
+    assert mots_titre.jetons("Noël  2024 !") == ["noel", "2024", "=noel 2024 !"]
+    assert mots_titre.jetons(None) == [] and mots_titre.jetons("  ") == []
+    vocab = mots_titre.vocabulaire(["rock fr", "Rock", None, "pop"], min_playlists=2)
+    assert vocab == {"rock": 0}
+    mots = mots_titre.encoder(["rock fr", None, "ROCK"], vocab)
+    indptr, indices = mots_titre.coller(*csr([[4, 2], [1], []]), *mots, n_morceaux=10)
+    assert indptr.tolist() == [0, 3, 4, 5]
+    assert indices.tolist() == [4, 2, 10, 1, 10]
+
+
+# ------------------------------------------------------------------ playlists jumelles
+
+
+def test_voisins_votent_et_le_morceau_rare_pese_plus():
+    # La requête contient 0 (tube, 4 playlists) et 1 (rare, 1 playlist).
+    # La playlist qui partage le morceau rare ressemble plus : son morceau 5 passe devant.
+    train = [[0, 2], [0, 2], [0, 3], [0, 4], [1, 5]]
+    modele = Voisinage(*csr(train), n_morceaux=6)
+    p, t, s = modele.candidats(*csr([[0, 1]]), Reglages(k=5, rho=1.0, puissance=1.0))
+    morceaux, scores = par_playlist(p, t, s, 1)[0]
+    assert morceaux[0] == 5 and set(morceaux) == {2, 3, 4, 5}
+    assert scores == sorted(scores, reverse=True)
+    assert not {0, 1} & set(morceaux)  # jamais un morceau visible
+
+
+def test_voisins_k_limite_et_la_playlist_ne_vote_pas_pour_elle_meme():
+    train = [[0, 1], [0, 2], [0, 1, 3]]
+    modele = Voisinage(*csr(train), n_morceaux=4)
+    # Requête = la ligne 0 elle-même : sans `lignes`, elle serait sa propre meilleure voisine.
+    p, t, _ = modele.candidats(*csr([[0, 1]]), Reglages(k=1), lignes=[0])
+    assert t.tolist() == [3]  # seule la ligne 2 vote (la plus proche après elle-même)
+    p, t, _ = modele.candidats(*csr([[0, 1]]), Reglages(k=2), lignes=[0])
+    assert sorted(t.tolist()) == [2, 3]
+
+
+def test_voisins_mots_du_titre_servent_sans_morceau_visible():
+    train = [[0, 1], [0, 1], [2, 3], [2, 3]]
+    titres = ["rock", "rock", "jazz", "jazz"]
+    modele = Voisinage(*csr(train), n_morceaux=4, titres=titres, min_mots=2)
+    reglages = Reglages(k=2, poids_titre=1.0)
+    p, t, _ = modele.candidats(*csr([[], [], []]), reglages, titres=["Jazz", None, "inconnu"])
+    assert p.tolist() == [0, 0] and sorted(t.tolist()) == [2, 3]  # titres absents : rien
+    assert t.max() < 4  # aucun mot ne sort comme candidat
+    sans = modele.candidats(*csr([[]]), Reglages(k=2), titres=["jazz"])
+    assert len(sans[0]) == 0  # poids_titre = 0 : le titre est ignoré
+
+
+def test_voisins_ponderation_idf_et_lots():
+    rng = np.random.default_rng(0)
+    train = [rng.choice(40, 8, replace=False).tolist() for _ in range(60)]
+    requetes = [rng.choice(40, 5, replace=False).tolist() for _ in range(7)]
+    modele = Voisinage(*csr(train), n_morceaux=40)
+    r = Reglages(k=10, ponderation="idf", lissage=5.0, exp_cible=0.3, lambda_position=0.5)
+    entier = modele.candidats(*csr(requetes), r, n_candidats=12)
+    par_lots = modele.candidats(*csr(requetes), r, n_candidats=12, lot=2)
+    for a, b in zip(entier, par_lots, strict=True):
+        assert a.tolist() == pytest.approx(b.tolist())
+    assert np.bincount(entier[0]).max() <= 12
+    for i, requete in enumerate(requetes):
+        assert not set(requete) & set(entier[1][entier[0] == i].tolist())
+    with pytest.raises(ValueError, match="Pondération inconnue"):
+        modele.candidats(*csr(requetes), Reglages(ponderation="x"))
+
+
+# ------------------------------------------------------------------ morceaux souvent réunis
+
+
+def dense(train, n):
+    x = np.zeros((len(train), n))
+    for i, morceaux in enumerate(train):
+        x[i, morceaux] = 1
+    return x
+
+
+def test_noyau_egal_a_la_formule_dense():
+    rng = np.random.default_rng(1)
+    train = [rng.choice(30, int(rng.integers(3, 12)), replace=False).tolist() for _ in range(80)]
+    x = dense(train, 30)
+    modele = Cooccurrence(*csr(train), n_morceaux=30)
+    r = ReglagesCooc(gamma=0.7, a=0.4, b=0.6, k_voisins=None)
+    pop, longueur = x.sum(axis=0), x.sum(axis=1)
+    attendu = (x.T * longueur**-0.7) @ x / pop[None, :] ** 0.6
+    np.fill_diagonal(attendu, 0)
+    lignes = np.array([0, 3, 17])
+    # Un budget minuscule force un lot par ligne : même résultat.
+    for budget in (3e7, 1.0):
+        obtenu = modele.noyau(lignes, r, budget=budget).toarray()
+        assert obtenu == pytest.approx(attendu[lignes], rel=1e-5)
+    # Score d'une requête : somme pondérée des lignes, n_i^-a côté requête.
+    p, t, s = modele.candidats(*csr([[3, 17]]), r, n_candidats=30)
+    score = (pop[[3, 17]] ** -0.4) @ attendu[[3, 17]]
+    score[[3, 17]] = 0
+    ordre = [j for j in np.lexsort((np.arange(30), -score)) if score[j] > 0]
+    assert t.tolist() == ordre
+    assert s.tolist() == pytest.approx(score[ordre].tolist(), rel=1e-5)
+
+
+def test_noyau_tronque_position_et_noyau_fourni():
+    rng = np.random.default_rng(2)
+    train = [rng.choice(30, 8, replace=False).tolist() for _ in range(80)]
+    modele = Cooccurrence(*csr(train), n_morceaux=30)
+    r = ReglagesCooc(k_voisins=5, lambda_position=1.0, idf=True, puissance=0.5)
+    requetes = csr([[1, 2, 3], [4, 5, 6]])
+    utiles = np.unique(requetes[1])
+    noyau = modele.noyau(utiles, r)
+    assert np.diff(noyau.indptr).max() <= 5
+    direct = modele.candidats(*requetes, r, ordonnee=[True, False])
+    fourni = modele.candidats(*requetes, r, ordonnee=[True, False], noyau=(utiles, noyau))
+    for a, b in zip(direct, fourni, strict=True):
+        assert a.tolist() == b.tolist()
+    sans_position = modele.candidats(*requetes, ReglagesCooc(k_voisins=5, idf=True, puissance=0.5))
+    # La playlist 1 est « au hasard » : le poids de position ne la change pas.
+    assert direct[2][direct[0] == 1].tolist() == sans_position[2][sans_position[0] == 1].tolist()
+    assert direct[2][direct[0] == 0].tolist() != sans_position[2][sans_position[0] == 0].tolist()
+    with pytest.raises(ValueError, match="ne couvre pas"):
+        modele.candidats(*csr([[9]]), r, noyau=(utiles, noyau))
+
+
+# ------------------------------------------------------------------ chaîne (lancer)
+
+
+def test_sous_entree_et_reglages_par_scenario():
+    from banc import candidats
+    from banc.modeles import lancer
+
+    vis = csr([[1, 2], [3], [4, 5, 6]])
+    mas = csr([[7], [8, 9], [0]])
+    e = candidats.Entree(
+        "V",
+        np.array(["a", "b", "c"]),
+        np.array(["titre_10", "titre_1", "titre_10"], dtype=object),
+        np.array(["x", None, "z"], dtype=object),
+        np.array([10, 11, 12]),
+        *vis,
+        *mas,
+    )
+    sous = lancer.sous_entree(e, np.array([2, 0]))
+    assert sous.playlist_id.tolist() == ["c", "a"] and sous.lignes.tolist() == [12, 10]
+    assert sous.visibles_indptr.tolist() == [0, 3, 5]
+    assert sous.visibles_indices.tolist() == [4, 5, 6, 1, 2]
+    assert sous.masques_indices.tolist() == [0, 7]
+
+    # Chaque scénario reçoit son réglage ; les triplets reviennent dans la numérotation complète.
+    def calculer(sous, reglage):
+        n = len(sous)
+        return np.arange(n), np.full(n, reglage), np.ones(n, dtype=np.float32)
+
+    p, t, _ = lancer.par_scenario(e, {"defaut": 100, "titre_1": 200}, calculer)
+    assert dict(zip(p.tolist(), t.tolist(), strict=True)) == {0: 100, 2: 100, 1: 200}
+
+
+def test_regle_d_adoption():
+    from banc.modeles import lancer
+
+    def mesure(score, moities, t10):
+        return {
+            "score": {"score": score},
+            "moities": moities,
+            "par_scenario": {"titre_10": {"score": t10}},
+        }
+
+    reference = mesure(0.150, [0.151, 0.149], 0.160)
+    assert lancer.adopte(mesure(0.153, [0.153, 0.153], 0.161), reference)[0]
+    assert not lancer.adopte(mesure(0.151, [0.152, 0.150], 0.161), reference)[0]  # gain < 0,002
+    assert not lancer.adopte(mesure(0.153, [0.158, 0.148], 0.161), reference)[0]  # une moitié perd
+    assert not lancer.adopte(mesure(0.153, [0.153, 0.153], 0.159), reference)[0]  # titre_10 perd
+
+
+# ------------------------------------------------------------------ artistes et albums
+
+
+def test_groupes_autres_morceaux_de_l_artiste_par_popularite():
+    from banc.modeles.groupes import Groupes
+    from banc.modeles.groupes import Reglages as RG
+
+    # Artiste 0 : morceaux 0, 1, 2, 3 ; artiste 1 : 4, 5 ; artiste 2 : 6 ; le 7 est sans artiste.
+    groupe = np.array([0, 0, 0, 0, 1, 1, 2, -1])
+    train = [[0, 1, 4], [0, 1, 5], [0, 2, 4], [1, 4], [6, 7], [6, 7]]
+    modele = Groupes(*csr(train), n_morceaux=8, groupe=groupe)
+    # Requête : morceau 2 (artiste 0). Ses autres morceaux vus, du plus au moins fréquent : 0, 1.
+    # Le 3 n'est dans aucune playlist : il ne sort que si une popularité externe le porte.
+    p, t, s = modele.candidats(*csr([[2]]), RG())
+    assert t.tolist() == [0, 1] and s.tolist() == pytest.approx([1.0, 1.0])
+    externe = np.array([0, 0, 0, 1.0, 0, 0, 0, 0])
+    p, t, s = modele.candidats(*csr([[2]]), RG(poids_externe=0.5))
+    assert t.tolist() == [0, 1]  # sans tableau externe, le réglage est sans effet
+    modele = Groupes(*csr(train), n_morceaux=8, groupe=groupe, externe=externe)
+    p, t, s = modele.candidats(*csr([[2]]), RG(poids_externe=0.5))
+    assert t.tolist() == [0, 1, 3]
+    # top = 1 : un seul morceau par artiste (le plus fréquent), le visible reste exclu.
+    assert modele.candidats(*csr([[1]]), RG(top=1))[1].tolist() == [0]
+
+
+def test_groupes_artistes_qui_vont_avec():
+    from banc.modeles.groupes import Groupes
+    from banc.modeles.groupes import Reglages as RG
+
+    groupe = np.array([0, 0, 1, 1, 2, 2])
+    # L'artiste 0 est toujours avec l'artiste 1, jamais avec l'artiste 2.
+    train = [[0, 2], [1, 3], [0, 3], [4, 5], [4, 5]]
+    modele = Groupes(*csr(train), n_morceaux=6, groupe=groupe)
+    seuls = modele.candidats(*csr([[0]]), RG())[1].tolist()
+    assert seuls == [1]
+    p, t, s = modele.candidats(*csr([[0]]), RG(beta=0.5, k_voisins=5))
+    assert t.tolist()[0] == 1 and set(t.tolist()) == {1, 2, 3}  # l'artiste lui-même d'abord
+    assert not {4, 5} & set(t.tolist())
+
+
+# ------------------------------------------------------------------ même début
+
+
+def test_jumeaux_recopient_la_suite_dans_l_ordre():
+    from banc import candidats
+    from banc.modeles import jumeaux
+
+    train = [
+        [1, 2, 3, 10, 11, 12],  # même début que la requête 0 (trois morceaux, même ordre)
+        [3, 2, 1, 20, 21],  # mêmes morceaux, autre ordre : pas une jumelle
+        [1, 2, 9, 30],  # même début sur deux morceaux seulement
+        [1, 2, 3],  # ligne de la requête elle-même (partie visible) : aucune suite
+        [5, 40, 41],
+    ]
+    requetes = csr([[1, 2, 3], [5], [1, 2, 3]])
+    r = jumeaux.Reglages(niveaux={0: 100.0, 2: 1.0})
+    p, t, s = jumeaux.candidats(
+        *csr(train), *requetes, r, lignes=[3, -1, -1], ordonnee=[True, True, False]
+    )
+    table = candidats.normaliser(p, t, s, requetes)
+    par = {i: table.filter(table["playlist_idx"] == i)["track_idx"].to_list() for i in range(3)}
+    # Requête 0 : la suite de la jumelle exacte d'abord, dans l'ordre, puis le niveau 2.
+    assert par[0][:3] == [10, 11, 12] and set(par[0]) == {10, 11, 12, 9, 30}
+    assert par[1] == [40, 41]  # un seul morceau visible : jumelle sur ce morceau
+    assert par[2] == []  # morceaux tirés au hasard : la source se tait
+    # Sans `lignes`, la ligne 3 ne peut donner que le morceau 3, déjà visible.
+    sans = jumeaux.candidats(*csr(train), *requetes, r)
+    assert sorted(set(sans[1][sans[0] == 0].tolist()) - {3}) == sorted(par[0])
+
+
+# ------------------------------------------------------------------ paires ordonnées
+
+
+def test_suites_propose_ce_qui_vient_apres():
+    from banc.modeles.suites import Reglages as RS
+    from banc.modeles.suites import Suites
+
+    # Après le 1 viennent 2 (trois fois, juste après) puis 3 ; le 0 vient toujours AVANT le 1.
+    train = [[0, 1, 2, 3], [0, 1, 2], [1, 2, 4], [], [5, 0, 1]]
+    modele = Suites(*csr(train), n_morceaux=6)
+    r = RS(fenetre=2, delta=1.0, a=0.0, b=0.0, derniers=1)
+    noyau = modele.noyau([1], r).toarray()[0]
+    assert noyau.tolist() == pytest.approx([0, 0, 3.0, 0.5, 0.5, 0])  # 2 : 3×1 ; 3 et 4 : 1/2
+    p, t, s = modele.candidats(*csr([[0, 1], [0, 1], []]), r, ordonnee=[True, False, True])
+    assert p.tolist() == [0, 0, 0] and t.tolist() == [2, 3, 4]  # la 2e est « au hasard » : rien
+    # Fenêtre 1 : seulement le successeur immédiat ; lots d'une occurrence : même résultat.
+    r1 = RS(fenetre=1, a=0.0, b=0.0, derniers=1)
+    assert modele.noyau([1], r1, budget=1).toarray()[0].tolist() == [0, 0, 3.0, 0, 0, 0]
+    # Deux derniers morceaux : le successeur du dernier pèse plus que celui de l'avant-dernier.
+    r2 = RS(fenetre=1, a=0.0, b=0.0, derniers=2, decroissance=0.5)
+    p, t, s = modele.candidats(*csr([[5, 2]]), r2)
+    assert t.tolist() == [3, 4, 0] and s.tolist() == pytest.approx([1.0, 1.0, 0.5])
