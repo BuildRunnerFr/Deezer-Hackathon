@@ -275,3 +275,6 @@ export function storyFrame(c, model, h, t) {
   c.font = `700 46px ${UI}`; c.fillStyle = '#FFFFFF'; c.fillText('artistes dans ma galaxie', 72 + nw + 24, 1606 + 30 * (1 - na));
   c.restore();
 }
+
+/** Pour les chapitres du récap (recap-signee.js) : étoiles, figure, nom et chiffres de la constellation ; pochette en étoile. */
+export { sign as constellation, coverStar };
