@@ -58,13 +58,14 @@ const emptyState = () => ({
   shelf: [], // {track, memberId (null = suggestion), taken}
   seeds: [], minus: [], words: [], // seeds/minus : {track, memberId} ; words : {word, label, memberId, pending?, refined?}
   result: null, // AlchemyResponse
+  collected: [], // playlist invitée : les titres de TOUS les mélanges de la soirée, dans l'ordre d'arrivée (sans doublon)
 });
 function loadState(key = STORE_KEY) {
   try {
     const saved = JSON.parse(localStorage.getItem(key) || 'null');
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
       const st = {...emptyState(), ...saved};
-      for (const k of ['shelf', 'minus', 'words']) if (!Array.isArray(st[k])) st[k] = [];
+      for (const k of ['shelf', 'minus', 'words', 'collected']) if (!Array.isArray(st[k])) st[k] = [];
       st.words = st.words.filter((w) => w && !w.pending && typeof w.word === 'string'); // un mot resté « en cours » ne revient pas
       return st;
     }
@@ -835,8 +836,15 @@ export function mount(root, dz) {
     }
     return it.tag?.kind === 'word' ? it.tag.label.toLocaleLowerCase('fr') : 'ajouté';
   };
+  // Sur une playlist invitée, la liste cumule les mélanges (Nicolas, 29 nov. : « pour qu'on voie les mix qui
+  // s'ajoutent ») ; sinon elle montre le mélange en cours.
+  const listItems = () => (basePl ? state.collected : state.result?.items || []);
+  function collect(items) {
+    const have = new Set(state.collected.map((it) => it.track.id));
+    for (const it of items || []) if (!have.has(it.track.id)) { state.collected.push(it); have.add(it.track.id); }
+  }
   function mergedEntries() {
-    const items = state.result?.items || [];
+    const items = listItems();
     if (!basePl || !baseTracks.length) return items.map((it) => ({track: it.track, item: it}));
     const after = new Map();
     const put = (j, it) => { if (!after.has(j)) after.set(j, []); after.get(j).push(it); };
@@ -912,7 +920,7 @@ export function mount(root, dz) {
   }
 
   function renderPanel(flash = false) {
-    const items = state.result?.items || [];
+    const items = listItems();
     if (basePl) return renderBasePanel(items);
     // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
     panelSub.textContent = 'Playlist collaborative';
@@ -953,7 +961,7 @@ export function mount(root, dz) {
     saveBtn.classList.toggle('is-done', Boolean(done));
   }
   async function savePlaylist() {
-    const items = state.result?.items || [];
+    const items = listItems();
     if (!items.length || saving) return;
     const key = mixKeyOf(items);
     if (saved?.key === key) { if (saved.id != null) dz.playlists?.open?.(saved.id); return; }
@@ -968,10 +976,12 @@ export function mount(root, dz) {
       const open = (id) => () => dz.playlists?.open?.(id);
       if (basePl && dz.playlists?.update) {
         // La MÊME playlist, enrichie : elle garde son id et son titre, devient « Collaborative » avec les membres.
-        const updated = dz.playlists.update(basePl.id, {tracks: enrichedTracks(), collaborative: true, members});
+        const before = ((dz.playlists.get?.(basePl.id) || basePl).tracks || []).length;
+        const next = enrichedTracks();
+        const updated = dz.playlists.update(basePl.id, {tracks: next, collaborative: true, members});
         saved = {key, id: updated ? basePl.id : null};
         if (!updated) throw new Error('playlist inconnue');
-        const added = items.length;
+        const added = next.length - before; // ce qui entre vraiment (le reste y était déjà)
         dz.fx?.banner?.('Playlist enrichie', {sub: `${basePl.title} · +${added} titre${added > 1 ? 's' : ''}`, cover, action: {label: 'Ouvrir', onClick: open(basePl.id)}});
       } else if (dz.playlists?.create) {
         // Une seule entrée et une seule animation : create range la playlist, playlistCreated la fait tomber et voler
@@ -992,7 +1002,7 @@ export function mount(root, dz) {
       summary.dataset.kind = 'error';
     }
     saving = false;
-    if (basePl && summary.dataset.kind !== 'error') renderPanel(); else renderSave(state.result?.items || []); // « ajoutés », nouveau nombre de titres
+    if (basePl && summary.dataset.kind !== 'error') renderPanel(); else renderSave(listItems()); // « ajoutés », nouveau nombre de titres
   }
   saveBtn.addEventListener('click', savePlaylist);
 
@@ -1181,6 +1191,7 @@ export function mount(root, dz) {
     clearTimeout(timer);
     panel.classList.remove('is-mixing');
     state.result = result;
+    if (basePl) collect(result.items);
     save();
     renderAll(true);
     fillQueue(); // sans couper ce qui joue, et sans lancer la lecture
