@@ -31,3 +31,36 @@ export function createTrackLookup(options: {cachePath?: string; fetchImpl?: type
     }
   };
 }
+
+// Le titre phare d'un artiste sur la carte est parfois le titre d'un autre (« BANTU MENTALITÉ » est de SDM,
+// avec Ninho). Le trajet explique la place de l'artiste sur la carte : il lui faut un titre dont il est l'artiste
+// principal. ownTrack garde le titre de la carte s'il est bon, sinon prend le premier de son top Deezer qui l'est.
+// Réponses gardées dans data/titres-artistes.json ; sans réseau, le titre de la carte reste.
+export type OwnTrack = (artistId: number, trackId: number) => Promise<{id: number; title: string} | null>;
+export function createOwnTrack(options: {cachePath?: string; fetchImpl?: typeof fetch; lookup?: TrackLookup} = {}): OwnTrack {
+  const cachePath = options.cachePath || join(dataDir(), 'titres-artistes.json');
+  const fetchImpl = options.fetchImpl || fetch;
+  const lookup = options.lookup || createTrackLookup({fetchImpl});
+  let cache: Record<string, {id: number; title: string} | {keep: true}> = {};
+  try { cache = JSON.parse(readFileSync(cachePath, 'utf8')); } catch { /* pas encore de cache */ }
+  const save = () => { try { mkdirSync(dirname(cachePath), {recursive: true}); writeFileSync(cachePath, JSON.stringify(cache, null, 1)); } catch { /* le cache en mémoire suffit */ } };
+  return async (artistId, trackId) => {
+    const key = `${artistId}:${trackId}`;
+    const hit = cache[key];
+    if (hit) return 'keep' in hit ? null : hit;
+    const info = await lookup(trackId);
+    if (!info) return null; // inconnu ou réseau absent : on ne tranche pas
+    if (info.artistId === artistId) { cache[key] = {keep: true}; save(); return null; }
+    try {
+      const res = await fetchImpl(`https://api.deezer.com/artist/${artistId}/top?limit=10`, {signal: AbortSignal.timeout(5000)});
+      const body = await res.json() as {data?: {id: number; title: string; artist?: {id: number}}[]};
+      const own = (body.data || []).find((t) => t.artist?.id === artistId);
+      cache[key] = own ? {id: own.id, title: own.title} : {keep: true};
+      save();
+      return own ? cache[key] as {id: number; title: string} : null;
+    } catch (error) {
+      console.warn('API Deezer injoignable pour le top de', artistId, error instanceof Error ? error.message : error);
+      return null;
+    }
+  };
+}
