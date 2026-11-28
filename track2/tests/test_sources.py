@@ -312,3 +312,39 @@ def test_suites_propose_ce_qui_vient_apres():
     r2 = RS(fenetre=1, a=0.0, b=0.0, derniers=2, decroissance=0.5)
     p, t, s = modele.candidats(*csr([[5, 2]]), r2)
     assert t.tolist() == [3, 4, 0] and s.tolist() == pytest.approx([1.0, 1.0, 0.5])
+
+
+# ------------------------------------------------------------------ listes longues, votes
+
+
+def test_voisins_par_lots_et_liste_longue():
+    rng = np.random.default_rng(3)
+    train = [rng.choice(200, 30, replace=False).tolist() for _ in range(120)]
+    requetes = csr([rng.choice(200, 6, replace=False).tolist() for _ in range(9)])
+    modele = Voisinage(*csr(train), n_morceaux=200)
+    r = Reglages(k=40)
+    court = modele.candidats(*requetes, r, n_candidats=20)
+    long = modele.candidats(*requetes, r, n_candidats=150)
+    assert np.bincount(long[0]).max() > 100  # la liste longue va au-delà de 100 candidats
+    for i in range(9):  # la liste courte est le début de la liste longue
+        assert court[1][court[0] == i].tolist() == long[1][long[0] == i][:20].tolist()
+    lots = list(modele.par_lots(*requetes, r, n_candidats=150, lot=4))
+    assert len(lots) == 3 and lots[0][0].dtype == np.int32
+    assert np.concatenate([x[1] for x in lots]).tolist() == long[1].tolist()
+
+
+def test_votes_de_groupes():
+    # Voisines de la requête [0] : lignes 0 et 1 (elles contiennent le morceau 0).
+    train = [[0, 1, 2], [0, 3], [4, 5]]
+    groupe = np.array([7, 7, 2, 2, 9, -1])  # groupe 7 : morceaux 0 et 1 ; groupe 2 : 2 et 3
+    modele = Voisinage(*csr(train), n_morceaux=6)
+    p, g, v = modele.votes_groupes(*csr([[0]]), groupe, Reglages(k=5, puissance=1.0))
+    votes = dict(zip(g.tolist(), v.tolist(), strict=True))
+    assert set(votes) == {7, 2}  # le groupe 9 n'est dans aucune voisine
+    # Ressemblance : 1/racine(3) pour la ligne 0, 1/racine(2) pour la ligne 1 (la plus proche).
+    a, b = (1 / 3**0.5) / (1 / 2**0.5), 1.0
+    assert votes[7] == pytest.approx(2 * a + 1 * b)  # deux morceaux du groupe 7 dans la ligne 0
+    assert votes[2] == pytest.approx(1 * a + 1 * b)
+    assert g.tolist()[0] == 7  # trié par vote décroissant
+    seul = modele.votes_groupes(*csr([[0]]), groupe, Reglages(k=5), n_groupes=1)
+    assert seul[1].tolist() == [7]

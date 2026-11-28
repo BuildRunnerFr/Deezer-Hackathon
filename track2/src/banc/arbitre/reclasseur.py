@@ -144,16 +144,46 @@ def entrainer(
     return booster
 
 
-def predire(booster: lgb.Booster, chemins, colonnes, n_tours: int | None = None) -> pl.DataFrame:
-    """Classement des candidats par le reclasseur, au format commun (rang 1 = meilleur)."""
+def predire(booster, chemins, colonnes=None, n_tours: int | None = None) -> pl.DataFrame:
+    """Classement des candidats par le reclasseur, au format commun (rang 1 = meilleur).
+
+    `booster` : un modèle (avec `colonnes`), ou une liste de couples `(modèle, colonnes)` dont
+    on fait la moyenne. Dans ce cas chaque modèle est d'abord centré-réduit à l'intérieur de
+    chaque playlist, pour que tous pèsent autant."""
+    modeles = booster if isinstance(booster, list) else [(booster, colonnes)]
     parts = []
     for chemin in chemins:
         cles = pl.read_parquet(chemin, columns=["playlist_idx", "track_idx"])
-        x = _lire_lot(Path(chemin), tuple(colonnes))
-        score = booster.predict(x, num_iteration=n_tours, num_threads=FILS)
-        parts.append(cles.with_columns(pl.Series("score", score.astype(np.float32))))
+        total = np.zeros(len(cles), dtype=np.float64)
+        for modele, cols in modeles:
+            x = _lire_lot(Path(chemin), tuple(cols))
+            score = modele.predict(x, num_iteration=n_tours, num_threads=FILS)
+            if len(modeles) > 1:
+                score = _centrer_par_playlist(cles["playlist_idx"].to_numpy(), score)
+            total += score
+        total /= len(modeles)
+        parts.append(cles.with_columns(pl.Series("score", total.astype(np.float32))))
     t = pl.concat(parts)
     return candidats.normaliser(t["playlist_idx"], t["track_idx"], t["score"], n_max=None)
+
+
+def _centrer_par_playlist(playlists: np.ndarray, score: np.ndarray) -> np.ndarray:
+    """(score − moyenne) / écart-type, calculés dans chaque playlist (lignes contiguës)."""
+    coupes = np.flatnonzero(np.diff(playlists)) + 1
+    debuts = np.concatenate([[0], coupes])
+    tailles = np.diff(np.concatenate([debuts, [len(score)]]))
+    moyenne = np.add.reduceat(score, debuts) / tailles
+    centre = score - np.repeat(moyenne, tailles)
+    ecart = np.sqrt(np.add.reduceat(centre**2, debuts) / tailles)
+    return centre / np.repeat(np.where(ecart > 0, ecart, 1.0), tailles)
+
+
+def charger_modele(nom: str, dossier: Path):
+    """`(modèle, colonnes)` d'un modèle enregistré par la chaîne (`<nom>.txt` + `<nom>.json`)."""
+    import json
+
+    infos = json.loads((Path(dossier) / f"{nom}.json").read_text(encoding="utf-8"))
+    return lgb.Booster(model_file=str(Path(dossier) / f"{nom}.txt")), infos["colonnes"]
 
 
 def propositions(classement: pl.DataFrame, e, secours=(), repli=None, k: int = 50) -> np.ndarray:

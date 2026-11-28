@@ -175,6 +175,14 @@ class Socle:
         return pl.read_parquet(self.dossier / "oeuvres.parquet")
 
     @cached_property
+    def recence(self):
+        """Table polars, ligne i = morceau i : recence_validation, recence_test (0 = vieux
+        succès, 1 = sortie récente très écoutée, NaN = inconnu). Voir `banc.signaux`."""
+        import polars as pl
+
+        return pl.read_parquet(self.dossier / "recence.parquet")
+
+    @cached_property
     def playlists(self):
         """Table polars, ligne i = playlist d'entraînement i : playlist_id, title, nb_tracks,
         nb_distinct_artists, nb_distinct_albums, nb_favorites, longueur (morceaux distincts)."""

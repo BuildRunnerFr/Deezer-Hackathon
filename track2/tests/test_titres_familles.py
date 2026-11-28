@@ -113,3 +113,16 @@ def test_artistes_frequents(vue):
     noms = {i: f"artiste {i}" for i in range(8)}
     trouves = pilote.artistes_frequents(grille, grille.index["salsa"], noms, artiste_de, n=3)
     assert set(trouves) == {"artiste 3", "artiste 4", "artiste 5"}
+
+
+def test_artiste_du_titre():
+    from banc.titres import entites
+
+    artistes = {"jul": 7, "india arie": 3, "queen": 9}
+    assert entites.artiste_du_titre("India Arie", artistes) == (3, 3)
+    assert entites.artiste_du_titre("best of india arie", artistes) == (-1, 3)
+    assert entites.artiste_du_titre("jul", artistes) == (7, 7)
+    assert entites.artiste_du_titre("jul 2020", artistes) == (-1, -1)  # mot court : égal seulement
+    assert entites.artiste_du_titre("queen live", artistes) == (-1, 9)
+    assert entites.artiste_du_titre("soirée", artistes) == (-1, -1)
+    assert entites.artiste_du_titre(None, artistes) == (-1, -1)

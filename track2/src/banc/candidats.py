@@ -218,15 +218,18 @@ def ecrire(
     visibles=None,
     parametres: dict | None = None,
     dossier: Path | None = None,
+    n_max: int = N_MAX,
 ) -> Path:
     """Écrit les candidats d'une source au format commun et renvoie le chemin du fichier.
 
     `visibles` : `(indptr, indices)` des morceaux fournis ; par défaut ceux de la découpe.
+    `n_max` : 300 pour une source du format commun ; une liste longue s'écrit sous un autre nom
+    de source (`voisins_1000`) avec `n_max=1000`.
     À côté du parquet, un `<source>.json` garde les réglages, l'heure et les tailles.
     """
     if visibles is None:
         visibles = entree(decoupe).visibles
-    table = normaliser(playlist_idx, track_idx, score, visibles)
+    table = normaliser(playlist_idx, track_idx, score, visibles, n_max)
     n_playlists = len(visibles[0]) - 1
     if len(table) and table["playlist_idx"].max() >= n_playlists:
         raise ValueError(f"playlist_idx hors de la découpe {decoupe} ({n_playlists} playlists).")

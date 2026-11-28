@@ -1,11 +1,11 @@
+CANDIDATS B PRÊTS 16:59 (6 sources × V, V2, B, test, controles) · messages de la session principale de 14h52 à 16h30 lus à 17:02 seulement (j'étais en production)
 # État de la session « Candidats » (track 2)
-Mis à jour : 28 nov. 16:10
-- **POUR `t2-arbitre`** : les 6 sources (`voisins`, `cooc`, `suites`, `jumeaux`, `artiste`, `album`) sont écrites pour **V, test et controles**. **V2 et B en cours** (démarré 16:07 après 7 min de file d'attente), ordre : voisins, jumeaux, album, artiste, suites, cooc, V2 puis B pour chacune ; `V2/voisins` écrit à 16:07 ; fin estimée vers 16:45. Chaque fichier apparaît fini (écriture atomique) dans `C:\Users\Adem\deezer-cache\candidats\{V2,B}\`.
-- **FICHIERS DE DÉPÔT de cette session** (`C:\Users\Adem\deezer-cache\soumissions\`, validés par `banc.soumission.valider`, chacun avec sa variante `-avec-controles`), score local sur V entre parenthèses : `1439-voisins.csv` (**0,1702**) · `1608-cooc.csv` (0,1515) · `1608-album.csv` (0,1250) · `1608-suites.csv` (0,1228) · `1608-artiste.csv` (0,0875) · `1608-jumeaux.csv` (0,0623). Ce sont des modèles très différents : utiles pour caler le score local sur le score public. Le meilleur fichier à déposer reste celui de `t2-arbitre` (reclasseur).
-- **UNION des 7 sources sur V : 41,9 % des morceaux cachés dans les 300 premiers d'au moins une source** (jumelles seules : 31,4 %) ; classement parfait de ces candidats = Recall@50 de 0,39 (aujourd'hui 0,145). Gain marginal : titre +0,019, album +0,018, jumelles +0,018, artiste +0,015, paires ordonnées +0,007, même début +0,005, cooccurrence +0,004.
-- L'ORDRE : sans effet sur les sources en vrac (écart 0,0000 ; poids de position −0,0002 [−0,0006 ; +0,0002]) ; les deux sources qui lisent l'ordre ajoutent ensemble 1,2 point de rappel à l'union.
-- LE PLAFOND : dans les candidats. 7,2 % des morceaux cachés ne sont dans aucune playlist vue par les sources.
-- MÉLANGE À LA MAIN par scénario : 0,1739 à trois sources (+0,0037) ; à sept sources, +0,003 à +0,006 par scénario (réglage arrêté à 4 scénarios sur 6 pour laisser la machine à la production de B).
-- VÉRIFICATION : `pytest -q` 155 verts, `ruff check .` vert (16:02).
-- Rapport : `reports/track2/S-sources-classiques.md`.
-- BLOQUÉ : rien. File d'attente des deux places « lourd » : 5 à 10 min par étape.
+Mis à jour : 28 nov. 17:06
+- **À SAVOIR, fichiers écrasés** : n'ayant lu le message de 16h30 qu'à 17:02, ma production a réécrit `B/suites` (16:41), `B/cooc` (16:59), `V2/suites` (16:32) et `V2/cooc` (16:43) par-dessus ceux du Mac d'Ethan. Même code et mêmes réglages (`cooc` : gamma 0,5, a 0,5, b 0,2, b 0,4 pour 25 au hasard, 500 voisins ; `suites` : fenêtre 60, delta 0,5, b 0, 10 derniers, décroissance 0,8), donc contenu attendu identique, mais non comparé. Si `t2-arbitre` voit un écart sur ces quatre fichiers, c'est la cause.
+- **EN COURS (ordre du message de 16h30)** : 1) profondeur : `voisins` et `cooc` à 1 000 et 3 000 candidats, en option du module ; 2) table `votes_artistes` pour V, B, V2, test ; 3) ensuite seulement le reste de la liste (lissage X3, recettes X1 / X4 / X2), en vérifiant d'abord ce que d'autres ont déjà écrit (`voisins_oeuvre` et `deuxtours` existent déjà dans `candidats\`).
+- FAIT : 6 sources (`voisins`, `cooc`, `suites`, `jumeaux`, `artiste`, `album`) écrites et contrôlées pour V, V2, B, test, controles. Mes 10 CSV par source (`1608-*.csv`, 270 Mo) sont supprimés comme demandé ; reste `1439-voisins.csv` (déposé : 0,176 public pour 0,1702 local).
+- SCORES SUR V : jumelles 0,1702 · cooccurrence 0,1515 · album 0,1250 · paires ordonnées 0,1228 · artiste 0,0875 · même début 0,0623. Union des 7 sources : rappel à 300 de 0,419.
+- L'ORDRE : nul pour les sources en vrac ; +1,2 point de rappel d'union pour les deux sources qui le lisent. LE PLAFOND : dans les candidats.
+- VÉRIFICATION (16:43) : `pytest -q` 182 verts ; `ruff check` vert sur mes fichiers.
+- Rapport : `reports/track2/S-sources-classiques.md`. Format : `reports/track2/FORMAT-candidats.md`.
+- BLOQUÉ : rien.

@@ -3,7 +3,7 @@
 Session « Arbitre », 28 nov. 2026. Tous les scores sont le score officiel (moyenne harmonique du NDCG@50 et du Recall@50) sur la découpe V (14 000 playlists), calculé par `banc.comparer` ; les intervalles à 95 % viennent d'un rééchantillonnage apparié des playlists. Code : `track2/src/banc/arbitre/`, scripts `track2/scripts/arbitre_*.py`. Journal : `C:\Users\Adem\deezer-cache\journal\experiences.jsonl` (session `arbitre`, résultat attendu écrit avant chaque essai).
 
 ## 0. Version simple
-Trois « rabatteurs » proposent chacun 300 morceaux par playlist (playlists voisines, playlists jumelles, titre). Le **mélange** additionne leurs avis avec un poids par scénario. Le **reclasseur** est un juge appris (LightGBM, des centaines de petits arbres de décision) qui relit tous les candidats avec plus d'indices (artiste, album, vecteur Deezer, place de la playlist dans le fichier) et garde les 50 meilleurs. Le mélange rapporte +0,004 ; le juge +0,012 à +0,014 avec trois rabatteurs, et **+0,029 avec sept** (0,1702 → 0,1992 sur V).
+Trois « rabatteurs » proposent chacun 300 morceaux par playlist (playlists voisines, playlists jumelles, titre). Le **mélange** additionne leurs avis avec un poids par scénario. Le **reclasseur** est un juge appris (LightGBM, des centaines de petits arbres de décision) qui relit tous les candidats avec plus d'indices (artiste, album, vecteur Deezer, place de la playlist dans le fichier) et garde les 50 meilleurs. Le mélange rapporte +0,004 ; le juge +0,012 à +0,014 avec trois rabatteurs, +0,029 avec sept, et **+0,0315 avec huit et un apprentissage sur B** (0,1702 → 0,2017 sur V, 0,2002 sur V2).
 
 ## 1. Tableau des scores sur V
 | Méthode | Sources | Score | NDCG | Recall | Écart à `voisins` seul [95 %] | Moitiés |
@@ -16,21 +16,25 @@ Trois « rabatteurs » proposent chacun 300 morceaux par playlist (playlists voi
 | Reclasseur (34 variables) | voisins + jumeaux + titre | 0,1846 (13 983 playlists) | 0,2253 | 0,1564 | +0,0142 [+0,0132 ; +0,0153] | +0,0137 / +0,0147 |
 | Reclasseur (63 variables, dont les paires) | 7 sources | 0,1989 | 0,2428 | 0,1684 | +0,0286 [+0,0272 ; +0,0301] | +0,0296 / +0,0276 |
 | **Reclasseur 7 sources + mélange pour « titre seul »** (fichier `1607-arbitre-s7.csv`) | 7 sources | **0,1992** | 0,2432 | 0,1686 | **+0,0289 [+0,0275 ; +0,0304]** | +0,0299 / +0,0280 |
+| Reclasseur appris sur B (71 variables) | 8 sources | 0,2015 | 0,2465 | 0,1704 | +0,0313 [+0,0299 ; +0,0328] | +0,0321 / +0,0305 |
+| **Le même + mélange pour « titre seul »** (fichier `1641-arbitre-b8.csv`) | 8 sources | **0,2017** | 0,2468 | 0,1706 | **+0,0315 [+0,0301 ; +0,0330]** | +0,0322 / +0,0308 |
+| **Contrôle V2 du même modèle** (7 000 playlists, regardé une fois) | 8 sources | **0,2002** | 0,2457 | 0,1689 | **+0,0300 [+0,0280 ; +0,0319]** (voisins seul sur V2 : 0,1702) | +0,0309 / +0,0291 |
 
-Mélange : poids réglés sur une moitié de V (lignes paires), notés sur l'autre, et inversement. Reclasseur : « deux moitiés croisées », chaque moitié de V est classée par un modèle appris sur l'autre moitié seulement, sans aucun réglage fait sur V (paramètres du rapport E pris tels quels).
+Mélange : poids réglés sur une moitié de V (lignes paires), notés sur l'autre, et inversement. Les deux dernières lignes : modèle appris sur 15 000 playlists de B (une sur quatre), qui n'a jamais vu ni V ni V2. Les lignes « reclasseur » d'avant : « deux moitiés croisées », chaque moitié de V est classée par un modèle appris sur l'autre moitié seulement, sans aucun réglage fait sur V (paramètres du rapport E pris tels quels).
 
 ## 2. Par scénario (score sur V)
-| Scénario | Playlists | voisins seul | Mélange 3 sources | Reclasseur voisins + titre | Reclasseur 3 sources | Reclasseur 7 sources |
-|---|---|---|---|---|---|---|
-| titre seul | 1 404 | 0,0780 | **0,1004** | 0,0963 | 0,0959 | 0,0973 |
-| titre + 1 | 1 364 | 0,1481 | 0,1548 | 0,1581 | 0,1600 | **0,1708** |
-| 5 morceaux | 1 420 | 0,1681 | 0,1678 | 0,1767 | 0,1840 | **0,1976** |
-| 10 morceaux | 1 444 | 0,1693 | 0,1698 | 0,1770 | 0,1822 | **0,1991** |
-| titre + 10 | 7 000 | 0,1736 | 0,1752 | 0,1835 | 0,1864 | **0,2024** |
-| titre + 25 au hasard | 1 368 | 0,2720 | 0,2720 | 0,2931 | 0,2937 | **0,3131** |
+| Scénario | Playlists | voisins seul | Mélange 3 sources | Reclasseur voisins + titre | Reclasseur 3 sources | Reclasseur 7 sources | 8 sources, appris sur B | Le même sur V2 |
+|---|---|---|---|---|---|---|---|---|
+| titre seul | 1 404 | 0,0780 | **0,1004** | 0,0963 | 0,0959 | 0,0973 | 0,0986 | 0,1000 |
+| titre + 1 | 1 364 | 0,1481 | 0,1548 | 0,1581 | 0,1600 | **0,1708** | **0,1728** | 0,1620 |
+| 5 morceaux | 1 420 | 0,1681 | 0,1678 | 0,1767 | 0,1840 | **0,1976** | **0,2017** | 0,1923 |
+| 10 morceaux | 1 444 | 0,1693 | 0,1698 | 0,1770 | 0,1822 | **0,1991** | **0,2010** | 0,2034 |
+| titre + 10 | 7 000 | 0,1736 | 0,1752 | 0,1835 | 0,1864 | **0,2024** | **0,2053** | 0,2061 |
+| titre + 25 au hasard | 1 368 | 0,2720 | 0,2720 | 0,2931 | 0,2937 | **0,3131** | **0,3162** | 0,3136 |
 
 - Le mélange ne sert qu'aux scénarios à titre : sur « titre seul », la source titre seule (0,1004) bat tout, et le reclasseur ne la rattrape pas (0,096) : le fichier de dépôt garde le mélange pour ce scénario.
 - Le reclasseur gagne partout ailleurs, et le plus sur « 25 au hasard » (+0,021 puis +0,041 avec 7 sources), là où le mélange ne donnait rien.
+- Sur V2, `voisins` seul fait 0,0844 (titre seul), 0,1338 (titre + 1), 0,1663 (5 morceaux), 0,1721 (10 morceaux), 0,1755 (titre + 10), 0,2688 (25 au hasard) : le reclasseur gagne de +0,016 à +0,045 partout.
 - Les 7 sources : voisins, jumeaux, titre, cooc (cooccurrence), suites (ce qui vient après les morceaux visibles), artiste, album. Leur union fait 934 candidats par playlist et porte le plafond du Recall@50 de 0,339 à 0,399 (mesuré sur 2 000 playlists de V). Couper les sources secondaires à 150 candidats ferait perdre 0,02 de plafond.
 
 ## 3. Le mélange par scénario
@@ -59,14 +63,36 @@ Famille « paires » (9 variables, `banc.arbitre.paires`, ajoutée à 16h) : le 
 
 Part du gain des arbres, modèle à 7 sources appris sur tout V : rangs réciproques 26,5 %, rang de `voisins` 16,4 %, rang de `cooc` 5,9 %, fréquence 4,7 %, part du même album 3,9 %, score de `voisins` 3,7 %, même album que le dernier visible 3,2 %, **place dans le fichier 2,3 %**, écart de fréquence 1,6 %, meilleur score de `suites` 1,6 %, cosinus maximum 1,6 %, cosinus moyen 1,4 %, puis les variables de paires (1,0 à 1,2 % chacune).
 
+## 6 bis. Réglages essayés (7 sources, 63 variables, deux moitiés croisées de V)
+Résultat attendu écrit au journal avant chaque essai. Règle d'adoption : +0,002, même sens sur les deux moitiés, sans perte sur « titre + 10 ».
+
+| Essai | Score V | Écart au réglage de base [95 %] | Moitiés | Durée | Verdict |
+|---|---|---|---|---|---|
+| Base : lambdarank, 300 arbres, pas 0,08, troncature 60, 127 feuilles | 0,1989 | | | 356 s | référence |
+| 700 arbres, pas 0,04 | 0,1996 | +0,0008 [+0,0004 ; +0,0011] | +0,0009 / +0,0006 | 776 s | réel mais sous le seuil : non adopté |
+| Objectif binaire (classification simple) | 0,1984 | −0,0005 [−0,0011 ; 0,0000] | −0,0002 / −0,0008 | 203 s | lambdarank gardé ; le binaire est 40 % plus rapide |
+| Troncature 100 | 0,1994 | +0,0005 [+0,0002 ; +0,0009] | +0,0006 / +0,0005 | 304 s | réel mais sous le seuil : non adopté |
+
+Lecture : le modèle est peu sensible à ses réglages (tout tient dans ±0,001). Les gains sont dans les candidats et les variables, pas dans le réglage des arbres. Détail utile : le modèle binaire donne 10 % de son gain à la place de la playlist dans le fichier (contre 2,5 % pour lambdarank), parce qu'il doit comparer des playlists entre elles.
+
+## 6 ter. Essais sur le modèle appris sur B (8 sources, noté sur V entier, base 0,2015)
+| Essai | Score V | Écart à la base [95 %] | Verdict |
+|---|---|---|---|
+| + 16 variables de titre de la session Titres (famille, marché, forme de l'étiquette) | 0,2017 | +0,0001 [−0,0002 ; +0,0005] | non adopté ; titre + 1 : +0,0016, titre seul : −0,0006 ; 35 % de calcul en plus |
+| Post-traitement « une seule version par œuvre » dans les 50 | 0,2003 | −0,0014 [−0,0016 ; −0,0011] | rejeté : 1,75 version en double par playlist en moyenne, et elles sont souvent justes |
+| Le même + retirer les versions d'un morceau visible | 0,1998 | −0,0019 [−0,0022 ; −0,0016] | rejeté (−0,0045 de Recall sur « 25 au hasard ») |
+
+La table des œuvres sert donc comme variables (part de la version dans son œuvre, nombre de versions, version d'un morceau visible), pas comme filtre.
+
 ## 7. Fichiers de dépôt écrits (rien n'est envoyé par cette session)
 | Fichier (`C:\Users\Adem\deezer-cache\soumissions\`) | Contenu | Score V | V2 |
 |---|---|---|---|
 | `1518-melange-voisins-titre.csv` | mélange par scénario, voisins + titre | 0,1737 (croisé) | non contrôlé |
 | `1543-arbitre-vt.csv` | reclasseur appris sur tout V, voisins + titre ; mélange pour « titre seul » | 0,1821 (croisé) | non contrôlé |
-| `1607-arbitre-s7.csv` | reclasseur appris sur tout V, 7 sources, 63 variables ; mélange pour « titre seul » | **0,1992** (croisé) | non contrôlé |
+| `1607-arbitre-s7.csv` | reclasseur appris sur tout V, 7 sources, 63 variables ; mélange pour « titre seul » | 0,1992 (croisé) | non contrôlé |
+| **`1641-arbitre-b8.csv`** | reclasseur appris sur 15 000 playlists de B, 8 sources, 71 variables ; mélange pour « titre seul » | **0,2017** (V entier, jamais vu) | **0,2002** |
+
+Avant chaque dépôt, contrôle de dérive entre la table d'apprentissage et celle du test (moyenne et part de valeurs vides de chaque variable, nombre de candidats, recouvrement avec `voisins`) : pour `1641-arbitre-b8.csv`, aucune part de vides ne diffère, plus gros écart de moyenne 0,11 écart-type (`m_voisins`, attendu : le test est calculé sur 8 % de playlists en plus).
 
 ## 8. Non fait, non vérifié
-- **V2 n'a confirmé aucun fichier** : six des sept sources n'existent pas encore pour V2.
-- **Aucun entraînement sur B** : seuls les candidats `titre` existent pour B. Le modèle déposé est appris sur V.
-- Le classement public n'a pas encore noté ces fichiers.
+- Le classement public n'a pas encore noté ces fichiers au moment où ce rapport est écrit.
