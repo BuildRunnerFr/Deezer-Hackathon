@@ -52,6 +52,9 @@ export const isSensitive = (title: string) => SENSITIVE.test(nameKey(title));
 
 export type CostContext = {previous?: Float32Array | null; taste?: Float32Array | null; langue?: string};
 
+/** Tout ce que cost() peut retirer à la distance à l'arc ; ses autres termes ne font qu'ajouter. */
+export const maxBonus = (target: Target) => 0.12 * Object.values(target.moods).reduce((sum, w) => sum + w, 0) + 0.09 + 0.04;
+
 /** Plus le coût est bas, mieux le titre convient au créneau. */
 export function cost(song: Song, target: Target, ctx: CostContext = {}): number {
   let c = (song.v - target.v) ** 2 + (song.a - target.a) ** 2;
@@ -72,7 +75,38 @@ export function cost(song: Song, target: Target, ctx: CostContext = {}): number 
   return c;
 }
 
-export type SelectOptions = {resolve: Resolve; seeds?: string[]; deadlineMs?: number; now?: () => number};
+export type SelectOptions = {
+  resolve: Resolve; seeds?: string[]; deadlineMs?: number; now?: () => number;
+  only?: Song[];  // ne choisir que parmi ces titres (le goût reste calculé sur toute la bibliothèque)
+  slack?: number; // pour adoucir le tempo, jamais un titre dont le coût dépasse de plus que ça le meilleur disponible
+};
+
+export const BPM_SLACK = 0.12;
+
+// Les titres proposables d'une bibliothèque, calculés une fois : passer 50 000 titres à l'expression régulière prend du temps.
+const proposable = new WeakMap<Library, Song[]>();
+export function proposableSongs(lib: Library): Song[] {
+  let songs = proposable.get(lib);
+  if (!songs) proposable.set(lib, (songs = lib.songs.filter(s => !isSensitive(s.title))));
+  return songs;
+}
+
+/** Les `size` titres au coût le plus bas, dans l'ordre, en un seul passage (un tri complet à chaque créneau est trop lent). */
+function cheapest(songs: Song[], skip: (s: Song) => boolean, floorOf: (s: Song) => number, price: (s: Song) => number, size: number): {s: Song; c: number}[] {
+  const best: {s: Song; c: number}[] = [];
+  const before = (c: number, s: Song, other: {s: Song; c: number}) => c < other.c || (c === other.c && s.songId < other.s.songId);
+  for (const s of songs) {
+    // floorOf : un minorant du coût, presque gratuit ; trop haut, inutile de calculer le reste.
+    if (skip(s) || (best.length === size && floorOf(s) > best[size - 1].c)) continue;
+    const c = price(s);
+    if (best.length === size && !before(c, s, best[size - 1])) continue;
+    let i = best.length;
+    while (i > 0 && before(c, s, best[i - 1])) i--;
+    best.splice(i, 0, {s, c});
+    if (best.length > size) best.pop();
+  }
+  return best;
+}
 
 export async function select(t: Trajectory, lib: Library, opts: SelectOptions): Promise<Selection> {
   const now = opts.now ?? Date.now;
@@ -81,7 +115,7 @@ export async function select(t: Trajectory, lib: Library, opts: SelectOptions): 
   const {langue, artistes, sans_artistes} = t.contraintes;
   const banned = new Set(sans_artistes.map(nameKey));
   const taste = tasteVector(lib, [...artistes, ...(opts.seeds ?? [])]).vector;
-  const pool = lib.songs.filter(s => !banned.has(s.artistKey) && (!langue || s.lang === langue) && !isSensitive(s.title));
+  const pool = (opts.only ? opts.only.filter(s => !isSensitive(s.title)) : proposableSongs(lib)).filter(s => !banned.has(s.artistKey) && (!langue || s.lang === langue));
   const usedArtists = new Set<string>(), usedTitles = new Set<string>(), usedIds = new Set<number>(), dead = new Set<string>();
   const tracks: Picked[] = [];
   let elapsed = 0, previous: Float32Array | null = null, tempo = 0, bpmJumps = 0;
@@ -89,22 +123,27 @@ export async function select(t: Trajectory, lib: Library, opts: SelectOptions): 
   while (tracks.length < MAX_TRACKS && elapsed < total - AVERAGE_SECONDS / 2) {
     const p = Math.min(1, elapsed / Math.max(1, total - AVERAGE_SECONDS));
     const target = targetAt(t, p);
-    const shortlist = pool
-      .filter(s => !usedArtists.has(s.artistKey) && !usedTitles.has(s.titleKey) && !dead.has(s.songId))
-      .map(s => ({s, c: cost(s, target, {previous, taste, langue})}))
-      .sort((x, y) => x.c - y.c || (x.s.songId < y.s.songId ? -1 : 1))
-      .slice(0, SHORTLIST).map(x => x.s);
+    const bonus = maxBonus(target);
+    const ranked = cheapest(pool, s => usedArtists.has(s.artistKey) || usedTitles.has(s.titleKey) || dead.has(s.songId),
+      s => (s.v - target.v) ** 2 + (s.a - target.a) ** 2 - bonus, s => cost(s, target, {previous, taste, langue}), SHORTLIST);
+    const shortlist = ranked.map(x => x.s);
+    const costs = new Map(ranked.map(x => [x.s.songId, x.c]));
+    const slack = opts.slack ?? Infinity;
     if (!shortlist.length) break;
 
     let chosen: {song: Song; found: Resolved} | null = null;
     let closest: {song: Song; found: Resolved; jump: number} | null = null;
     const late = now() > deadline; // trop long : on prend le premier titre trouvé, sans chercher mieux
-    for (let i = 0; i < shortlist.length && !chosen; i += LOOKUP) {
+    let floor = Infinity, tooFar = false; // coût du meilleur titre disponible, et la limite au-delà de laquelle on ne cherche plus
+    for (let i = 0; i < shortlist.length && !chosen && !tooFar; i += LOOKUP) {
       const batch = shortlist.slice(i, i + LOOKUP);
       const found = await Promise.all(batch.map(s => opts.resolve(s).catch(() => null)));
       for (let k = 0; k < batch.length && !chosen; k++) {
         const f = found[k];
         if (!f || usedIds.has(f.id) || banned.has(nameKey(f.artist.name))) {dead.add(batch[k].songId); continue;}
+        const price = costs.get(batch[k].songId)!;
+        if (price > floor + slack) {tooFar = true; break;}
+        floor = Math.min(floor, price);
         const jump = bpmJump(tempo, f.bpm);
         if (jump === null || jump <= BPM_TOLERANCE || late) chosen = {song: batch[k], found: f};
         else if (!closest || jump < closest.jump) closest = {song: batch[k], found: f, jump};

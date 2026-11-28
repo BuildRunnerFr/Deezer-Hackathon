@@ -9,10 +9,13 @@
 // MOOD_DIR remplace ce dossier ; MOOD_DEMO=1 répond depuis le cache d'abord.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {join} from 'node:path';
+import {existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {understand, describe, curve, plain, MIN_MINUTES, MAX_MINUTES, type Trajectory} from './trajectory.ts';
 import {loadLibrary, type Library} from './library.ts';
-import {select, type Picked, type Resolve} from './selector.ts';
-import {createResolver} from './deezer.ts';
+import {proposableSongs, type Picked} from './selector.ts';
+import {createResolver, type Resolver} from './deezer.ts';
+import {selectFast} from './fast.ts';
 import {createJsonStore, type JsonStore} from '../room/store.ts';
 
 export type Plan = {
@@ -25,13 +28,17 @@ export type MoodDeps = {
   env: Record<string, string | undefined>;
   fetch?: typeof fetch;
   library?: () => Promise<Library>;
-  resolve?: Resolve;
+  resolve?: Resolver;
   answers?: JsonStore;
+  memoMs?: number;
 };
 
 const MIN_TRACKS = 4; // en dessous, la réponse en direct ne vaut rien : on sert le cache
 const MAX_BODY = 32 * 1024;
 const LAST = '__last__';
+// La voix n'attend que 6 s : toute réponse doit partir avant 5 s, Gemini et Deezer compris.
+export const BUDGET = {geminiMs: 2500, totalMs: 4000, deezerMinMs: 900, memoMs: 90_000};
+export const WARM_PHRASE = 'une playlist triste qui, dans une heure, me motive';
 
 export const cacheKey = (text: string) => plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -44,7 +51,9 @@ export function readSeeds(raw: unknown): string[] {
 
 export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
   const env = overrides.env ?? process.env;
-  let ready: {library: () => Promise<Library>; resolve: Resolve; answers: JsonStore} | undefined;
+  let ready: {library: () => Promise<Library>; resolve: Resolver; answers: JsonStore} | undefined;
+  // La même demande (la voix la pose, puis la page l'affiche) attend le calcul en cours ou reprend sa réponse.
+  const memo = new Map<string, {at: number; result: Promise<Plan | null>}>();
   function setup(root: string) {
     if (ready) return ready;
     const dir = env.MOOD_DIR || join(root, '..', 'data', 'mood');
@@ -58,8 +67,27 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
     return ready;
   }
 
-  async function plan(root: string, text: string, seeds: string[], minutes?: number): Promise<Plan | null> {
+  function plan(root: string, text: string, seeds: string[], minutes?: number): Promise<Plan | null> {
+    const id = JSON.stringify([cacheKey(text), seeds.map(cacheKey).sort(), minutes ?? 0]);
+    const known = memo.get(id);
+    if (known && Date.now() - known.at < (overrides.memoMs ?? BUDGET.memoMs)) return known.result;
+    const result = compose(root, text, seeds, minutes);
+    memo.set(id, {at: Date.now(), result});
+    // Seule une réponse complète, calculée en direct, est reprise telle quelle.
+    result.then(p => {if (!p || p.source !== 'live' || p.duration_s < p.arc.duration_min * 48) memo.delete(id);}, () => memo.delete(id));
+    if (memo.size > 50) memo.delete(memo.keys().next().value!);
+    return result;
+  }
+
+  /** Charge la bibliothèque avant la première demande. */
+  async function load(root: string): Promise<void> {
+    proposableSongs(await setup(root).library());
+  }
+
+  async function compose(root: string, text: string, seeds: string[], minutes?: number): Promise<Plan | null> {
+    const started = Date.now();
     const {library, resolve, answers} = setup(root);
+    const deezerUntil = () => Math.max(started + BUDGET.totalMs, Date.now() + BUDGET.deezerMinMs);
     const key = [cacheKey(text), ...seeds.map(cacheKey).sort(), minutes ?? ''].join('|');
     const saved = () => answers.get(key) as Plan | undefined;
     // Une réponse gardée : les extraits ont expiré, on les redemande (sans réseau, on garde les anciens).
@@ -67,9 +95,10 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
       const lib = await library().catch(() => null);
       const known = new Map((answers.get(`${LAST}songs`) as [number, string][] | undefined) ?? []);
       const bySong = new Map(lib?.songs.map(s => [s.songId, s]) ?? []);
+      const until = deezerUntil();
       const tracks = await Promise.all(hit.tracks.map(async t => {
         const song = bySong.get(known.get(t.id) ?? '');
-        const fresh = song ? await resolve(song).catch(() => null) : null;
+        const fresh = song ? await resolve(song, {until, bpm: false}).catch(() => null) : null;
         return fresh && fresh.id === t.id ? {...t, preview: fresh.preview} : t;
       }));
       return {...hit, tracks, source: 'cache'};
@@ -79,6 +108,7 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
     const {trajectory, engine} = await understand(text, {
       geminiKey: (env.GEMINI_API_KEY || '').trim() || undefined,
       models: (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean),
+      timeoutMs: BUDGET.geminiMs,
       fetch: overrides.fetch, log: m => console.error('humeur :', m),
     });
     if (minutes) trajectory.duration_min = minutes;
@@ -88,9 +118,10 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
     let live: Plan | null = null;
     try {
       const songIds = new Map((answers.get(`${LAST}songs`) as [number, string][] | undefined) ?? []);
-      const selection = await select(trajectory, await library(), {
-        seeds,
-        resolve: async song => {const found = await resolve(song); if (found) songIds.set(found.id, song.songId); return found;},
+      const lib = await library();
+      const selection = await selectFast(trajectory, lib, {
+        seeds, resolver: resolve, until: deezerUntil,
+        onFound: (song, found) => songIds.set(found.id, song.songId),
       });
       const wanted = trajectory.duration_min * 60;
       if (selection.tracks.length >= MIN_TRACKS || (selection.tracks.length && selection.duration_s >= wanted * 0.8)) {
@@ -109,7 +140,7 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
     return fallback ? replay(fallback) : null;
   }
 
-  return async function serve({path, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
+  async function serve({path, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
     if (path !== '/api/mood/plan') return false;
     const send = (status: number, data: unknown) => {res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data)); return true;};
     if (req.method !== 'POST') return send(405, {error: 'method_not_allowed'});
@@ -128,7 +159,25 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
       console.error('humeur :', (error as Error).message);
       return send(502, {error: 'mood_failed'});
     }
-  };
+  }
+
+  return Object.assign(serve, {
+    /** Au démarrage : la bibliothèque, puis une phrase type (connexion à Gemini et à Deezer, premières fiches gardées). */
+    async warm(root: string, phrase = WARM_PHRASE): Promise<void> {
+      await load(root);
+      await plan(root, phrase, []);
+    },
+  });
 }
 
 export const serve = createMoodServe();
+
+// Préchauffage dès que le serveur charge ce lot, sans le retarder. Jamais pendant les tests, ni sans bibliothèque.
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+if (!process.env.NODE_TEST_CONTEXT && existsSync(join(process.env.MOOD_DIR || join(ROOT, '..', 'data', 'mood'), 'humeurs.json'))) {
+  const started = Date.now();
+  setImmediate(() => serve.warm(ROOT).then(
+    () => console.log(`humeur : prête (${((Date.now() - started) / 1000).toFixed(1)} s)`),
+    error => console.error('humeur : préchauffage impossible :', (error as Error).message),
+  ));
+}
