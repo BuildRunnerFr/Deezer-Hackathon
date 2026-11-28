@@ -36,25 +36,22 @@ SCHEMA = {
 HASARD = "titre_25_hasard"  # seul scénario où les morceaux visibles ne sont pas un début
 
 
+def dossier() -> Path:
+    """Dossier des candidats : `RACINE/candidats` (`banc.cache.RACINE`, disque rapide), ou
+    `data/_candidats` quand la variable `BANC_DATA` impose un dossier de données (tests)."""
+    return cache.dossier_derive("candidats")
+
+
 def racine() -> Path:
-    """Dossier des fichiers dérivés (candidats, dépôts), sur le disque rapide.
-
-    `banc.cache.RACINE` s'il existe ; sinon le dossier `deezer-cache` du répertoire personnel ;
-    avec la variable `BANC_DATA` (tests, autre machine) ou sans ce dossier : `data/_cache`.
-    """
-    fixe = getattr(cache, "RACINE", None)
-    if fixe:
-        return Path(fixe)
-    locale = Path.home() / "deezer-cache"
-    if os.environ.get("BANC_DATA") or not locale.exists():
-        return cache.dossier_cache()
-    return locale
+    """Le dossier qui contient `candidats/` (gardé pour les appels existants)."""
+    return dossier().parent
 
 
-def chemin(source: str, decoupe: str, dossier: Path | None = None) -> Path:
+def chemin(source: str, decoupe: str, dossier_candidats: Path | None = None) -> Path:
     if decoupe not in DECOUPES:
         raise ValueError(f"Découpe inconnue : {decoupe!r} (attendu : {DECOUPES})")
-    return (Path(dossier) if dossier else racine()) / "candidats" / decoupe / f"{source}.parquet"
+    base = Path(dossier_candidats) if dossier_candidats else dossier()
+    return base / decoupe / f"{source}.parquet"
 
 
 # --------------------------------------------------------------------------------------

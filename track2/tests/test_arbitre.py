@@ -7,7 +7,7 @@ import polars as pl
 import pytest
 
 from banc import candidats, comparer
-from banc.arbitre import melange, reclasseur, table, union, variables
+from banc.arbitre import melange, paires, reclasseur, table, union, variables
 
 
 def _table(lignes):
@@ -223,3 +223,32 @@ def test_reclasseur_apprend_et_complete(tmp_path):
     for i in range(n):
         assert len(set(pred[i].tolist())) == 50 and visibles[i][0] not in pred[i]
     assert reclasseur.importances(booster)[0][1] > 0
+
+
+def test_paires_comptes_a_la_main():
+    """Vue de 4 playlists ; la playlist à compléter a pour visibles [0, 1]."""
+    listes = [[0, 5, 6, 1], [0, 6], [1, 5], [0, 1]]  # la dernière : notre playlist, réduite
+    indptr = np.concatenate([[0], np.cumsum([len(x) for x in listes])]).astype(np.int64)
+    indices = np.array([m for x in listes for m in x], dtype=np.int32)
+    inverse = paires.index_inverse(indptr, indices, 8)
+    assert np.asarray(inverse[1][inverse[0][0] : inverse[0][1]]).tolist() == [0, 1, 3]
+    vis_indptr, vis_indices = np.array([0, 2]), np.array([0, 1])
+    v = paires.calculer([0, 0, 0], [5, 6, 7], vis_indptr, vis_indices, indptr, indices, inverse, 2)
+    # candidat 5 : avec 0 dans 1 playlist (sur 3 qui ont 0), avec 1 dans 2 (sur 3) ; fréquence 2
+    assert v["co_cond_moy"][0] == pytest.approx((1 / 3 + 2 / 3) / 2)
+    assert v["co_cond_max"][0] == pytest.approx(2 / 3)
+    assert v["co_max"][0] == pytest.approx(2 / np.sqrt(2 * 3))
+    assert v["co_dernier"][0] == pytest.approx(2 / np.sqrt(2 * 3))
+    assert v["co_part"][0] == 1.0
+    # 5 vient après 0 dans la playlist 0, après 1 dans la playlist 2 ; jamais après 1 dans la 0
+    assert v["suite_moy"][0] == pytest.approx((1 / 3 + 1 / 3) / 2)
+    assert v["suite_dernier"][0] == pytest.approx(1 / 3)
+    # candidat 6 : avec 0 dans 2 playlists, avec 1 dans 1 (où il est AVANT 1)
+    assert v["co_cond_moy"][1] == pytest.approx((2 / 3 + 1 / 3) / 2)
+    assert v["suite_dernier"][1] == 0.0 and v["suite_max"][1] == pytest.approx(2 / 3)
+    # candidat 7 : jamais vu
+    assert v["co_max"][2] == 0.0 and v["co_part"][2] == 0.0
+    # playlist sans morceau visible : variables vides
+    vide = paires.calculer([0], [5], np.array([0, 0]), np.array([]), indptr, indices, inverse, 1)
+    assert np.isnan(vide["co_max"][0])
+    assert variables.famille_de("suite_max") == "paires"

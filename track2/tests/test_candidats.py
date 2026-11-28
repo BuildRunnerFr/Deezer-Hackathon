@@ -44,7 +44,7 @@ def test_ecrire_puis_lire(tmp_path):
     chemin = candidats.ecrire(
         "essai", "V", [0, 1, 0], [7, 2, 1], [1, 1, 2], e.visibles, {"k": 3}, dossier=tmp_path
     )
-    assert chemin == tmp_path / "candidats" / "V" / "essai.parquet"
+    assert chemin == tmp_path / "V" / "essai.parquet"
     assert chemin.with_suffix(".json").exists()
     table = candidats.lire("essai", "V", dossier=tmp_path)
     assert table.rows() == [(0, 1, 2.0, 1), (1, 2, 1.0, 1)]

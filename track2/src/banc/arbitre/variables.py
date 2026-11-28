@@ -273,6 +273,8 @@ def famille_de(colonne: str) -> str:
         return "artiste"
     if colonne.startswith("cos_"):
         return "vecteurs"
+    if colonne.startswith(("co_", "suite_")):
+        return "paires"
     if colonne in ("version_principale", "oeuvre_visible"):
         return "oeuvres"
     return "sources"

@@ -77,7 +77,7 @@ dire("matrices playlists × morceaux et playlists × artistes")
 x = sparse.csr_matrix((np.ones(len(ind), dtype=np.int8), ind, ptr), shape=(N, n_morceaux))
 xt = x.T.tocsr()  # morceaux × playlists
 colonnes = np.where(artiste[ind] >= 0, artiste[ind], n_artistes).astype(np.int32)
-a = sparse.csr_matrix((np.ones(len(ind), dtype=np.int8), colonnes, ptr), shape=(N, n_artistes + 1))
+a = sparse.csr_matrix((np.ones(len(ind), dtype=np.int8), colonnes, ptr.copy()), shape=(N, n_artistes + 1))
 a.sum_duplicates()
 a.data[:] = 1
 a = a[:, :n_artistes].tocsr().astype(np.int32)

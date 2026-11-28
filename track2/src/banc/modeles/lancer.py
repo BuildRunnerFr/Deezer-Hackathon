@@ -52,7 +52,7 @@ def noter_mesure(nom: str, parametres: dict, decoupe: str, mesure: dict, duree_s
         "decoupe": decoupe,
         "duree_s": round(duree_s, 1),
     } | resume(mesure)
-    chemin = candidats.racine() / "candidats" / "mesures.jsonl"
+    chemin = candidats.dossier() / "mesures.jsonl"
     chemin.parent.mkdir(parents=True, exist_ok=True)
     with chemin.open("a", encoding="utf-8") as sortie:
         sortie.write(json.dumps(ligne, ensure_ascii=False) + "\n")
@@ -189,9 +189,9 @@ def varier(base, **changements):
 
 
 def dossier_soumissions() -> Path:
-    racine = candidats.racine()
-    # Jamais dans le cache des données : à côté (`data/soumissions`) ou dans `deezer-cache`.
-    return (racine.parent if racine.name == "_cache" else racine) / "soumissions"
+    from banc import cache
+
+    return cache.dossier_derive("soumissions")
 
 
 def ecrire_depot(source: str, tables: dict, repli, heure: str | None = None) -> list[Path]:

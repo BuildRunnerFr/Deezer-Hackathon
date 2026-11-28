@@ -18,7 +18,6 @@ def faux_data(data_complet, monkeypatch):  # noqa: F811
     regle = masquage.regle_uniforme("essai", 35)
     masquage.figer_decoupe(data, regle, {"B": 60, "V": 30, "V2": 20}, graine=7)
     monkeypatch.setenv("BANC_DATA", str(data))
-    monkeypatch.setattr(candidats, "racine", lambda: data / "_cache")
     monkeypatch.setattr(lancer, "reserver", lambda *a, **k: contextlib.nullcontext())
     voisins = {"defaut": RV(k=50, poids_titre=0.5), "titre_1": RV(k=20, poids_titre=1.0)}
     monkeypatch.setattr(etapes, "REGLAGES_VOISINS", voisins)
@@ -50,7 +49,7 @@ def test_candidats_mesures_et_depots(faux_data):
     assert mesures["voisins"]["par_scenario"]["titre_seul"]["recall"] > 0.3
 
     etapes.deposer()
-    dossier = faux_data / "soumissions"
+    dossier = faux_data / "_soumissions"
     fichiers = sorted(f.name[5:] for f in dossier.glob("*.csv"))
     assert fichiers == sorted(
         f"{nom}{suffixe}.csv"

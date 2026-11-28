@@ -284,3 +284,8 @@ Même mesure qu'au § 3, entre une écriture minoritaire et l'écriture majorita
 - Le seuil de confiance du marché à 0,7 n'est pas mesuré (0,35 perd, 0,5 est gardé).
 - L'union est mesurée avec `voisins` et `jumeaux` seulement (les autres sources de `t2-candidats` n'étaient pas écrites à 15:00).
 - Aucun fichier de dépôt n'est produit ici (hors mission).
+
+## 11. Ajouts de 15:30
+- **Ce que les agents savent faire quand même** (`cache\etiquettes_agents.parquet`, 300 étiquettes) : leur drapeau « sans signal » trie juste (la famille retrouve 1,0 % d'une playlist quand il est levé, 9,1 % sinon) ; leur « type » prédit la force du titre (artiste 26 %, univers 30 %, sous-genre 12 %, personnel 1 %) ; leur marché concorde à 83 % avec le marché mesuré ; 74 de leurs 95 synonymes passent le contrôle sur les morceaux.
+- **Nombre d'albums lu dans le rang du fichier** (le test est trié par nombre d'albums) : compter dans les playlists de la famille au nombre d'albums comparable ne rapporte rien en titre seul (0,1007 au mieux contre 0,1004 ; 3 ou 5 tranches, deux poids). Rejeté.
+- **Variables pour le reclassement** (`variables.py`) : par playlist dans `cache\variables_titre_<decoupe>.parquet`, par couple (playlist, morceau) dans `cache\variables_titre_paires_<decoupe>.parquet`, et `variables.variables_paires(modele, entree, playlist_idx, track_idx)` pour les candidats des autres sources.

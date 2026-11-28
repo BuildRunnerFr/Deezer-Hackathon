@@ -120,3 +120,44 @@ def noms_variables(decoupe: str, nom: str) -> list[str]:
     """Colonnes de variables de la table (tout sauf les clés et l'étiquette)."""
     premier = lots(decoupe, nom)[0]
     return [c for c in pl.read_parquet_schema(premier) if c not in CLES]
+
+
+def completer(decoupe: str, nom: str, calcul, dire=print) -> list[str]:
+    """Ajoute des variables à une table déjà écrite, lot par lot, sans la reconstruire.
+
+    `calcul(playlist_idx, track_idx)` rend `{nom: tableau}` pour les lignes d'un lot (triées
+    par playlist). Une variable de même nom est remplacée. Renvoie les noms ajoutés."""
+    ajoutes: list[str] = []
+    debut = time.perf_counter()
+    for numero, chemin in enumerate(lots(decoupe, nom)):
+        lot = pl.read_parquet(chemin)
+        nouvelles = calcul(lot["playlist_idx"].to_numpy(), lot["track_idx"].to_numpy())
+        ajoutes = list(nouvelles)
+        lot = lot.drop([c for c in ajoutes if c in lot.columns]).with_columns(
+            [pl.Series(n, v) for n, v in nouvelles.items()]
+        )
+        provisoire = chemin.with_suffix(".tmp")
+        lot.write_parquet(provisoire, compression="zstd")
+        provisoire.replace(chemin)
+        if numero % 5 == 0:
+            dire(f"  {decoupe}/{nom} lot {numero} complété, {time.perf_counter() - debut:.0f} s")
+    return ajoutes
+
+
+def ajouter_paires(decoupe: str, nom: str, n_fils: int = 8, dire=print) -> list[str]:
+    """Ajoute la famille `paires` (candidat face à chaque morceau visible) à une table."""
+    from banc.arbitre import paires
+
+    e = candidats.entree(decoupe)
+    vue = candidats.vue(decoupe)
+    genre = "test" if decoupe in ("test", "controles") else "validation"
+    inverse = paires.index_inverse(
+        vue.indptr, vue.indices, vue.n_morceaux, suivi.dossier() / f"inverse_{genre}"
+    )
+
+    def calcul(p, t):
+        return paires.calculer(
+            p, t, e.visibles_indptr, e.visibles_indices, vue.indptr, vue.indices, inverse, n_fils
+        )
+
+    return completer(decoupe, nom, calcul, dire)

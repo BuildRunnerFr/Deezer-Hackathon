@@ -28,8 +28,11 @@ REGLAGES_COOC: dict = {
 # Paires ordonnées : 0,0775 (réglages de départ) -> 0,1228 sur V ; fenêtre 60 adoptée (+0,0022).
 REGLAGES_SUITES = RS(fenetre=60, delta=0.5, b=0.0, derniers=10, decroissance=0.8)
 REGLAGES_JUMEAUX = RJ()
-REGLAGES_ARTISTE = RG()
-REGLAGES_ALBUM = RG()
+# Artiste : 0,0734 -> 0,0873 avec les artistes voisins (beta 0,3) ; album : 0,0651 -> 0,1241 avec
+# les albums voisins ; popularité Deezer en appoint (+0,002 artiste, +0,006 album), sur V.
+REGLAGES_ARTISTE = RG(beta=0.3, poids_externe=1.0)
+REGLAGES_ALBUM = RG(beta=0.3, poids_externe=1.0)
+TOUTES = ("voisins", "cooc", "suites", "jumeaux", "artiste", "album")
 
 
 def preparer(decoupe: str):
@@ -443,6 +446,17 @@ def _derniers_visibles(e: candidats.Entree, derniers: int) -> np.ndarray:
     return np.asarray(e.visibles_indices)[indptr[playlist + 1] - 1 - recul]
 
 
+def serie3():
+    """Production sous un seul verrou : candidats de toutes les sources pour V et le test,
+    mélange par scénario et son dépôt, puis candidats pour V2 et B."""
+    with lancer.reserver("candidats de toutes les sources", 2.5):
+        produire(["V", "test"], TOUTES)
+        mesurer("V", TOUTES)
+        regler_melange("V", (*TOUTES, "titre"))
+        deposer_melange()
+        produire(["V2", "B"], TOUTES)
+
+
 def serie2(decoupe: str = "V"):
     """Deuxième passe sous un seul verrou : combinaisons des meilleurs réglages (jumelles, paires
     ordonnées), puis sources artiste et album."""
@@ -586,7 +600,7 @@ def regler_melange(decoupe: str = "V", sources: tuple[str, ...] = ("voisins", "c
         dire(f"mélange {scenario:<16} {meilleur:.4f} (meilleure source seule : {depart} "
              f"{seuls[depart]:.4f}) poids {poids[scenario]}")  # fmt: skip
     poids["defaut"] = poids["titre_10"]
-    chemin = candidats.racine() / "candidats" / "melange.json"
+    chemin = candidats.dossier() / "melange.json"
     contenu = {"sources": list(sources), "regle_sur": decoupe, "poids": poids}
     chemin.write_text(json.dumps(contenu, indent=1, ensure_ascii=False), encoding="utf-8")
     fusion = candidats.fusionner_par_scenario(tables, e, poids)
@@ -600,7 +614,7 @@ def deposer_melange(nom: str = "melange"):
     """Fichiers de dépôt du mélange par scénario (poids lus dans `candidats/melange.json`)."""
     import json
 
-    chemin = candidats.racine() / "candidats" / "melange.json"
+    chemin = candidats.dossier() / "melange.json"
     contenu = json.loads(chemin.read_text(encoding="utf-8"))
     repli = candidats.vue("test").populaires()
     tables = {}
@@ -624,7 +638,7 @@ def tableau(decoupe: str = "V", prefixe: str = "") -> str:
     """Tableau markdown des essais mesurés (`mesures.jsonl`), dernier essai de chaque nom."""
     import json
 
-    chemin = candidats.racine() / "candidats" / "mesures.jsonl"
+    chemin = candidats.dossier() / "mesures.jsonl"
     derniers = {}
     for brut in chemin.read_text(encoding="utf-8").splitlines():
         ligne = json.loads(brut)
@@ -693,6 +707,8 @@ def main(arguments: list[str]) -> int:
         serie(*reste[:1])
     elif etape == "serie2":
         serie2(*reste[:1])
+    elif etape == "serie3":
+        serie3()
     else:
         print(__doc__)
         print(

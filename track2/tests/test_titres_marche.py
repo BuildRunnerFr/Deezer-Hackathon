@@ -52,3 +52,33 @@ def test_source_compte_dans_le_marche_des_morceaux_visibles():
     assert 2 < (morceaux[0] < 40).sum() < 9  # sans morceau visible : les deux marchés mêlés
     assert ((morceaux[1] < 40) | (morceaux[1] >= 80)).all()  # France (+ tubes de partout)
     assert (morceaux[2] >= 40).all()  # Brésil (+ tubes de partout)
+
+
+def test_variables_pour_le_reclassement():
+    from types import SimpleNamespace
+
+    from banc.titres import variables
+
+    vue, _ = _vue()
+    modele = source.ajouter_marche(source.construire(vue), vue)
+    class Entree(SimpleNamespace):
+        def __len__(self):
+            return len(self.titres)
+
+    e = Entree(
+        titres=np.array(["rock", "rock", None, "inconnu au bataillon"], dtype=object),
+        visibles_indptr=np.array([0, 0, 2, 2, 2]),
+        visibles_indices=np.array([41, 42], dtype=np.int32),
+    )
+    par_playlist = variables.variables_playlists(modele, e)
+    assert par_playlist["nb_famille"].to_list() == [40, 40, 0, 0]
+    assert par_playlist["marche_visible"].to_list() == ["inconnu", "br", "inconnu", "inconnu"]
+    assert par_playlist["nb_famille_marche"][1] == 20
+    assert par_playlist["etage"].to_list() == [3, 3, -1, 1]
+    paires = variables.variables_paires(modele, e, [0, 1, 1, 3], [45, 45, 5, 45])
+    assert paires["compte_famille"][0] == paires["compte_famille"][1] > 0
+    assert paires["compte_famille_marche"][0] == 0  # marché inconnu sans morceau visible
+    assert paires["compte_famille_marche"][1] == paires["compte_famille"][1]  # morceau brésilien
+    assert paires["compte_famille_marche"][2] == 0  # morceau français, playlist brésilienne
+    assert paires["accord_marche"][1] > 0.5 > paires["accord_marche"][2] >= 0
+    assert paires["compte_famille"][3] == 0 and paires["accord_marche"][3] == -1
