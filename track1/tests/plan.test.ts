@@ -190,6 +190,7 @@ test('une zone inconnue est traduite par Claude local, apprise, puis le calcul r
   const {createZoneMapper} = await import('../src/plan/understand.ts');
   const {mkdtempSync, readFileSync} = await import('node:fs');
   const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
   const cachePath = `${mkdtempSync(`${tmpdir()}/lieux-`)}/lieux.json`;
   const asked: string[] = [];
   const mapZone = createZoneMapper({graph: () => graph, cachePath, run: async (_p, q) => { asked.push(q); return q === 'Zanzibar' ? '« Bossa Nova ».' : 'rien du tout'; }});
@@ -215,6 +216,7 @@ test("chaque artiste joue un titre dont il est l'artiste principal", async () =>
   const {createOwnTrack} = await import('../src/plan/tracks.ts');
   const {mkdtempSync} = await import('node:fs');
   const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
   const dir = mkdtempSync(`${tmpdir()}/titres-`);
   const urls: string[] = [];
   // Le titre phare 20 de Bravo (id 2) est en réalité d'un autre artiste (99) ; son top donne un titre à lui, 21.
@@ -253,4 +255,27 @@ test('le nom exact d\'une zone s\'écrit en minuscules quelle que soit la casse 
   assert.equal(resolve(graph, 'Rap Français')?.label, 'rap français');
   assert.equal(resolve(graph, 'rap US')?.label, 'rap US');
   assert.equal(resolve(graph, 'Paris')?.label, 'Paris');
+});
+
+test('trajet figé : le voyage du pitch est resservi tel quel, un calcul sans underground confirmé n\'est pas gardé', async () => {
+  const {createFrozenPlans, frozenKey} = await import('../src/plan/figes.ts');
+  const {mkdtempSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'figes-'));
+  const graph = {byArtist: new Map([[1, 0], [2, 1]])} as any;
+  const key = frozenKey({from: 'Paris', via: ['drill UK', 'samba'], to: 'São Paulo', avoid: [], end: 9});
+  assert.ok(key);
+  assert.equal(frozenKey({from: 'jazz', via: [], to: 'techno', avoid: []}), null);
+  assert.equal(key, frozenKey({from: 'paris', via: ['Drill UK', 'Samba'], to: 'sao paulo', avoid: [], end: 9}));
+  const t = (artistId: number, extra = {}) => ({id: artistId * 10, artistId, title: '', artist: '', why: '', fans: 1, x: 0, y: 0, ...extra});
+  const degraded = {tracks: [t(1), t(2)], artistIds: [1, 2], stops: [], minutes: 1, askedMinutes: 1} as any;
+  const full = {...degraded, tracks: [t(1), t(2, {underground: true, verified: {source: 'wikidata'}})]} as any;
+  const a = createFrozenPlans({path: join(dir, 'p.json')});
+  a.put(key!, degraded);
+  assert.equal(a.get(key!, graph), null);
+  a.put(key!, full);
+  const b = createFrozenPlans({path: join(dir, 'p.json')}); // relu depuis le disque, comme au redémarrage
+  assert.deepEqual(b.get(key!, graph), full);
+  assert.equal(b.get(key!, {byArtist: new Map([[1, 0]])} as any), null); // un artiste absent de la carte locale : ignoré
 });
