@@ -315,3 +315,57 @@ Même mesure qu'au § 3, entre une écriture minoritaire et l'écriture majorita
 ## 13. Ajouts de 17:00
 - **`titre_passe2`, version 2** (décision de la session principale : la source nourrit le reclasseur, on garde le réglage qui apporte le plus de morceaux cachés nouveaux, pas le meilleur score seul). Titre seul : 25 graines pleines, 2,7 cachés nouveaux par playlist dans les 300 premiers par rapport à `titre`, score seul 0,0994 sur V (0,0961 sur B). Titre + 1 : graines de poids 0,1, 7,7 cachés nouveaux, 0,1508 sur V (0,1428 sur B). Fichiers : `candidats\{V,test,B,V2}\titre_passe2.parquet`.
 - **Le titre nomme-t-il un artiste ou un album ?** (`entites.py`, « titre seul » de V, 1 404 playlists.) 21,2 % des titres sont égaux à un nom d'artiste du catalogue et 27,1 % en contiennent un, mais c'est presque toujours un hasard de vocabulaire : l'artiste ne fait en moyenne que 7,6 % des morceaux cachés, et 30 % ou plus pour 28 playlists seulement (2,0 % ; 2,3 % avec « contient »). Albums : 43 % de titres égaux à un nom d'album, 0,2 % des cachés, aucune playlist à 30 %. La source `titre` fait déjà 0,123 sur ces playlists, et 2,8 % seulement de leurs cachés sont de l'artiste sans figurer dans ses 300 premiers. Sous le seuil de 5 % des playlists : pas de source de candidats. Reste une variable pour le reclassement, `cache\variables_titre_artiste_<decoupe>.parquet` (« le candidat est de l'artiste que le titre nomme »).
+
+## 14. Le type de chaque playlist (`types.py`, 17:19)
+La typologie du rapport H1 devient une variable : `cache\types_playlist_<decoupe>.parquet` (V, test, B, V2). Le type vient des mots du titre (lexiques en cinq langues, partis des 300 titres classés à la main) et des morceaux visibles (un seul artiste, peu d'albums). Aucune règle de complétion n'est appliquée : le reclasseur apprend les poids.
+
+Sur V (14 000 playlists), part de chaque type et score du classement de l'arbitre (`arbitre-b8t`, 0,2017 au global), de `voisins` et de `titre` :
+
+| Type | Part | Arbitre | voisins | titre |
+|---|---|---|---|---|
+| Soirée ou événement | 3,4 % | **0,151** | 0,130 | 0,081 |
+| Fourre-tout de favoris | 7,1 % | **0,157** | 0,137 | 0,050 |
+| Usage (sport, voiture, sommeil, travail) | 3,5 % | 0,159 | 0,139 | 0,054 |
+| Humeur | 4,1 % | 0,162 | 0,139 | 0,066 |
+| Autre (titre personnel ou rare) | 20,3 % | 0,181 | 0,152 | 0,074 |
+| Sans titre | 15,9 % | 0,181 | 0,161 | 0,013 |
+| Liste faite par une machine | 1,0 % | 0,184 | 0,168 | 0,066 |
+| Période de vie (« 2019 », « été 2021 ») | 2,1 % | 0,191 | 0,166 | 0,113 |
+| Genre ou scène locale | 20,7 % | 0,201 | 0,177 | 0,105 |
+| Décennie | 3,3 % | 0,202 | 0,178 | 0,106 |
+| Calendrier (Noël, été) | 1,4 % | 0,203 | 0,176 | 0,107 |
+| Religieux | 1,7 % | 0,226 | 0,196 | 0,121 |
+| Bande originale ou univers | 1,0 % | 0,259 | 0,231 | 0,152 |
+| Un artiste | 9,0 % | **0,273** | 0,219 | 0,107 |
+| Albums recopiés | 5,3 % | **0,356** | 0,242 | 0,079 |
+
+| Marché | Part | Arbitre (Recall) | voisins | titre |
+|---|---|---|---|---|
+| France | 39,9 % | **0,179** (0,149) | 0,146 | 0,062 |
+| Inconnu | 4,5 % | 0,163 (0,139) | 0,132 | 0,037 |
+| Anglophone | 23,8 % | 0,198 (0,168) | 0,169 | 0,078 |
+| Allemagne | 4,3 % | 0,210 (0,178) | 0,180 | 0,091 |
+| Hispanique | 11,7 % | 0,238 (0,204) | 0,206 | 0,097 |
+| Brésil | 15,8 % | **0,246** (0,212) | 0,216 | 0,095 |
+
+- On est bon quand la playlist suit une règle (un artiste, des albums, un univers) et mauvais quand elle n'en a pas : soirée, fourre-tout, usage et humeur font 18 % des playlists entre 0,15 et 0,16.
+- Les deux plus gros réservoirs de points : « autre » (20 % des playlists, 0,181) et la France (40 %, 0,179, contre 0,246 au Brésil). Le constat du rapport Y2 est confirmé.
+- Le type « autre » reste un sac : titres personnels, noms d'œuvres rares, fautes. La colonne `forme_famille` (serrée, éparpillée, sans signal) le découpe pour le reclasseur.
+
+## 15. Pourquoi la France est moins bien servie que le Brésil (V, 17:25)
+| Mesure par marché | France | Anglophone | Allemagne | Hispanique | Brésil |
+|---|---|---|---|---|---|
+| Playlists de V | 5 587 | 3 332 | 595 | 1 640 | 2 218 |
+| Score du classement `arbitre-b8t` | 0,179 | 0,198 | 0,210 | 0,238 | 0,246 |
+| Rappel sur 50 candidats, `voisins` | 0,121 | 0,145 | 0,154 | 0,178 | 0,187 |
+| Rappel sur 300 candidats, `voisins` | 0,267 | 0,309 | 0,319 | 0,384 | 0,405 |
+| Rappel sur 300, union de cinq sources | 0,333 | 0,373 | 0,387 | 0,451 | 0,481 |
+| Artistes différents par morceau | 0,62 | 0,59 | 0,56 | 0,44 | 0,46 |
+| Cachés d'un artiste déjà visible (10 graines) | 13,9 % | 15,3 % | 18,4 % | 22,5 % | 22,1 % |
+| Cachés vus moins de 5 fois | 19,1 % | 17,7 % | 28,0 % | 18,2 % | 11,6 % |
+| Cachés jamais vus | 8,4 % | 6,9 % | 10,5 % | 7,0 % | 3,8 % |
+| Morceaux cachés par playlist | 75,1 | 72,3 | 70,0 | 67,9 | 66,5 |
+| Playlists « sans règle » | 44,8 % | 41,3 % | 45,7 % | 29,1 % | 29,9 % |
+| Playlists « rangées » | 13,5 % | 13,3 % | 18,0 % | 20,4 % | 18,2 % |
+
+Trois chiffres expliquent l'écart : le rappel des candidats (0,267 contre 0,405 à 300), l'éclectisme (13,9 % des cachés d'un artiste déjà visible contre 22,1 %), la part de playlists sans règle (44,8 % contre 29,9 %). Contre-épreuve : sur les playlists « rangées », la France fait 0,312 et le Brésil 0,293 ; sur le genre, 0,164 contre 0,247. À part de morceaux rares égale l'écart demeure (0,186 contre 0,266 dans la tranche la moins rare). La France manque de candidats, pas de tri.

@@ -7,6 +7,10 @@
 2. Aucun fichier de candidats ne propose un morceau visible ni plus de 300 morceaux.
 3. Le taux de morceaux cachés retrouvés par une source est du même ordre sur B, V et V2
    (une source qui aurait vu les cachés d'un jeu y brillerait anormalement).
+4. Candidats JAMAIS VUS par la vue des sources (compte 0) : en validation, un tel morceau n'est
+   dans le catalogue que parce qu'il est caché dans une playlist masquée. Une source qui en
+   propose (par les métadonnées ou les vecteurs) fuit : on affiche leur nombre et leur taux
+   de morceaux cachés. `banc.arbitre.table.retirer_jamais_vus` les écarte des tables.
 Les variables, elles, sont contrôlées par `tests/test_arbitre.py::test_variables_sans_fuite`.
 """
 
@@ -19,7 +23,8 @@ from banc import cache, candidats
 def main() -> None:
     g = cache.charger_generateurs()
     indptr, indices = np.asarray(g.indptr), g.indices
-    fautes = 0
+    compte_vue = g.nb_playlists_par_morceau()
+    fautes = alertes = 0
     for nom in ("B", "V", "V2"):
         d = cache.charger_decoupe(nom)
         vus = caches = mauvaises = 0
@@ -54,10 +59,17 @@ def main() -> None:
                 t["playlist_idx"].to_numpy()[np.isin(cles, cles_masques)], minlength=len(e)
             )
             fautes += visibles + doubles
+            jamais = compte_vue[t["track_idx"].to_numpy()] == 0
+            caches = np.isin(cles[jamais], cles_masques)
+            alertes += int(jamais.sum())
             print(
-                f"  {decoupe:<3}{chemin.stem:<14} {len(t):>9} lignes, rappel {np.mean(trouve / nb):.4f}"
+                f"  {decoupe:<3}{chemin.stem:<18} {len(t):>9} lignes, rappel {np.mean(trouve / nb):.4f}"
                 f", visibles proposés {visibles}, doublons {doubles}, au-delà de 300 : {trop}"
+                f", JAMAIS VUS : {int(jamais.sum())}"
+                + (f" dont {caches.mean():.0%} cachés (FUITE)" if jamais.any() else "")
             )
+    if alertes:
+        print(f"\nALERTE : {alertes} candidats jamais vus par la vue (écartés par l'arbitre).")
     print("\nVERDICT :", "aucune fuite détectée" if fautes == 0 else f"{fautes} ANOMALIES")
     raise SystemExit(0 if fautes == 0 else 1)
 

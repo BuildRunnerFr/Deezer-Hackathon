@@ -24,12 +24,16 @@ rng = np.random.default_rng(17)
 lot = np.sort(rng.choice(np.flatnonzero(np.diff(v.visibles_indptr) > 0), N, replace=False))
 tables = [
     pl.read_parquet(
-        cache.RACINE / "candidats" / "V" / f"{source}.parquet", columns=["playlist_idx", "track_idx"]
+        cache.RACINE / "candidats" / "V" / f"{source}.parquet",
+        columns=["playlist_idx", "track_idx"],
     ).filter(pl.col("playlist_idx").is_in(lot.tolist()))
     for source in SOURCES
 ]
 union = pl.concat(tables).unique().sort(["playlist_idx", "track_idx"])
-p, t = union["playlist_idx"].to_numpy().astype(np.int64), union["track_idx"].to_numpy().astype(np.int64)
+p, t = (
+    union["playlist_idx"].to_numpy().astype(np.int64),
+    union["track_idx"].to_numpy().astype(np.int64),
+)
 bornes = np.searchsorted(p, np.r_[lot, lot[-1] + 1])
 cache_ = np.zeros(len(t), dtype=bool)
 for k, i in enumerate(lot):
@@ -43,7 +47,11 @@ for k in range(N):
     if y[d].any() and (~y[d]).any():
         par_playlist.append(auc(x[d], y[d]))
 print(f"{N} playlists, {len(t)} couples, cosinus défini pour {100 * ok.mean():.1f} % des couples")
-print(f"audio réduit à {signaux.DIMENSIONS} dimensions : AUC globale {auc(cosinus[ok], cache_[ok]):.3f}, "
-      f"par playlist {np.mean(par_playlist):.3f} ({len(par_playlist)} playlists)")
-print(f"durée {time.perf_counter() - debut:.0f} s pour {len(t)} couples "
-      f"({len(t) / (time.perf_counter() - debut):.0f} couples par seconde, centres compris)")
+print(
+    f"audio réduit à {signaux.DIMENSIONS} dimensions : AUC globale {auc(cosinus[ok], cache_[ok]):.3f}, "
+    f"par playlist {np.mean(par_playlist):.3f} ({len(par_playlist)} playlists)"
+)
+print(
+    f"durée {time.perf_counter() - debut:.0f} s pour {len(t)} couples "
+    f"({len(t) / (time.perf_counter() - debut):.0f} couples par seconde, centres compris)"
+)

@@ -12,6 +12,14 @@ que lui dans les playlists (tranches de fréquence qui doublent) : 0 = vieux suc
     r["recence_test"]                    # fréquences comptées sur tout le train (pour le dépôt)
     # NaN : morceau sans métadonnées, ou jamais vu dans une playlist de la vue.
 
+ANNÉE ESTIMÉE (rapport H1). 33 341 playlists portent une année dans leur titre : un morceau vu
+dans au moins 3 d'entre elles reçoit le dixième centile de ces années ; les autres prennent
+l'année médiane de leur album.
+
+    a = cache.charger().annee            # polars, ligne i = morceau i
+    a["annee_validation"], a["annee_test"]       # int16, -1 = inconnue
+    a["directe_validation"], a["directe_test"]   # faux = année héritée de l'album
+
 SON. L'audio d'origine fait 1 024 nombres par morceau et 8,5 Go sur E: : trop lourd pour comparer
 des millions de couples. `audio_reduit` le ramène à 64 nombres par ACP (analyse en composantes
 principales : les 64 directions qui portent le plus de variation), rangés dans le cache, alignés
@@ -21,9 +29,11 @@ sur les entiers de morceaux.
     c = signaux.cos_audio("V", playlist_idx, track_idx)   # un cosinus par couple, NaN sans audio
     t = signaux.table_audio("V")      # par playlist : homogénéité, nombre de visibles avec audio
 
-Construire : `python -X utf8 -m banc.signaux recence` puis `python -X utf8 -m banc.signaux audio`.
+Construire : `python -X utf8 -m banc.signaux recence`, `... annee`, puis `... audio` (une passe
+sur le gros fichier, 8 min), puis `... tables` (centres par playlist de V, B, V2 et du test).
 """
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -72,6 +82,106 @@ def construire_recence(data: Path | None = None) -> dict:
     table.write_parquet(socle.dossier / "recence.parquet", compression="zstd")
     definie = np.isfinite(table["recence_test"].to_numpy())
     return {"morceaux": table.height, "part_definie": round(float(definie.mean()), 4)}
+
+
+# --------------------------------------------------------------------------------------
+# Année estimée (méthode du rapport H1 : les playlists qui portent une année dans leur titre)
+# --------------------------------------------------------------------------------------
+
+ANNEE = re.compile(r"(?<!\d)(19[6-9]\d|20[0-2]\d)(?!\d)")
+ANNEE_MAX = 2026
+MIN_PLAYLISTS_DATEES = 3
+
+
+def annee_du_titre(titre: str | None) -> int:
+    """L'année écrite dans un titre de playlist (« été 2021 » -> 2021), 0 s'il n'y en a pas
+    exactement une ou si elle dépasse 2026."""
+    trouvees = ANNEE.findall(titre or "")
+    if len(trouvees) != 1 or int(trouvees[0]) > ANNEE_MAX:
+        return 0
+    return int(trouvees[0])
+
+
+def annee_estimee(indptr, indices, annee_playlist, album, n_morceaux: int):
+    """Année estimée de chaque morceau : (année int16, -1 si inconnue ; vrai si datée directement).
+
+    Un morceau présent dans au moins 3 playlists à année reçoit le dixième centile de ces années
+    (la plus petite année où il apparaît nettement : une playlist « 2021 » contient aussi des
+    morceaux plus anciens, presque jamais de plus récents). Un morceau non daté prend l'année
+    médiane des morceaux datés de son album.
+    """
+    datees = np.flatnonzero(annee_playlist > 0)
+    if len(datees) == 0:  # aucune playlist à année : rien n'est daté
+        return np.full(n_morceaux, -1, dtype=np.int16), np.zeros(n_morceaux, dtype=bool)
+    longueurs = np.diff(indptr)[datees]
+    morceaux = np.concatenate([indices[indptr[i] : indptr[i + 1]] for i in datees]).astype(np.int64)
+    annees = np.repeat(annee_playlist[datees].astype(np.int16), longueurs)
+    ordre = np.lexsort((annees, morceaux))
+    morceaux, annees = morceaux[ordre], annees[ordre]
+    uniques, debut, compte = np.unique(morceaux, return_index=True, return_counts=True)
+    dixieme = annees[debut + np.floor(0.10 * (compte - 1)).astype(np.int64)]
+    annee = np.full(n_morceaux, -1, dtype=np.int16)
+    assez = compte >= MIN_PLAYLISTS_DATEES
+    annee[uniques[assez]] = dixieme[assez]
+    directe = annee > 0
+    # Extension par l'album : médiane des années des morceaux datés du même album.
+    dates = np.flatnonzero(directe & (album >= 0))
+    ordre = np.lexsort((annee[dates], album[dates]))
+    albums_tries, annees_triees = album[dates][ordre], annee[dates][ordre]
+    albums, debut, compte = np.unique(albums_tries, return_index=True, return_counts=True)
+    mediane = annees_triees[debut + (compte - 1) // 2]
+    annee_de_l_album = np.full(int(album.max()) + 2, -1, dtype=np.int16)
+    annee_de_l_album[albums] = mediane
+    a_etendre = ~directe & (album >= 0)
+    annee[a_etendre] = annee_de_l_album[album[a_etendre]]
+    return annee, directe
+
+
+def construire_annee(data: Path | None = None) -> dict:
+    """Écrit `annee.parquet` dans le cache : `annee_validation`, `annee_test` (int16, -1 =
+    inconnue) et `directe_validation`, `directe_test` (faux = année héritée de l'album)."""
+    import polars as pl
+
+    from banc import cache
+
+    socle = cache.charger(data)
+    album = socle.morceaux["album"].to_numpy()
+    annee_titre = np.array(
+        [annee_du_titre(t) for t in socle.playlists["title"].to_list()], dtype=np.int16
+    )
+    vue = cache.charger_generateurs(data)
+    # Validation : un titre caché par le scénario ne date rien (il serait une fuite).
+    annee_vue = np.where(np.asarray(vue.titre_visible), annee_titre, 0).astype(np.int16)
+    a_val, d_val = annee_estimee(
+        np.asarray(vue.indptr), np.asarray(vue.indices), annee_vue, album, socle.n_morceaux
+    )
+    a_test, d_test = annee_estimee(
+        np.asarray(socle.train_indptr),
+        np.asarray(socle.train_indices),
+        annee_titre,
+        album,
+        socle.n_morceaux,
+    )
+    pl.DataFrame(
+        {
+            "annee_validation": a_val,
+            "annee_test": a_test,
+            "directe_validation": d_val,
+            "directe_test": d_test,
+        }
+    ).write_parquet(socle.dossier / "annee.parquet", compression="zstd")
+    occurrences = socle.morceaux["nb_playlists"].to_numpy().astype(np.int64)
+    return {
+        "playlists_a_annee": int((annee_titre > 0).sum()),
+        "morceaux_dates_directement": int(d_test.sum()),
+        "morceaux_dates_avec_l_album": int((a_test > 0).sum()),
+        "part_des_occurrences_datees_directement": round(
+            float(occurrences[d_test].sum() / occurrences.sum()), 4
+        ),
+        "part_des_occurrences_datees": round(
+            float(occurrences[a_test > 0].sum() / occurrences.sum()), 4
+        ),
+    }
 
 
 # --------------------------------------------------------------------------------------
@@ -228,6 +338,28 @@ def table_audio(nom_decoupe: str, data: Path | None = None):
     )
 
 
+def ecrire_tables_audio(decoupes=("V", "B", "V2", "test"), data: Path | None = None) -> dict:
+    """Écrit `audio_playlists_<decoupe>.parquet` dans le cache : une ligne par playlist, avec
+    `playlist_idx`, `audio_homogeneite`, `audio_nb_visibles` et le centre audio `c00` à `c63`."""
+    import polars as pl
+
+    from banc import cache
+
+    tailles = {}
+    for nom in decoupes:
+        centres, homogeneite, avec_audio = centres_audio(nom, data)
+        colonnes = {
+            "playlist_idx": np.arange(len(centres), dtype=np.int32),
+            "audio_homogeneite": homogeneite,
+            "audio_nb_visibles": avec_audio,
+        }
+        colonnes |= {f"c{j:02d}": centres[:, j] for j in range(centres.shape[1])}
+        chemin = cache.dossier_cache(data) / f"audio_playlists_{nom}.parquet"
+        pl.DataFrame(colonnes).write_parquet(chemin, compression="zstd")
+        tailles[nom] = len(centres)
+    return tailles
+
+
 if __name__ == "__main__":
     quoi = sys.argv[1] if len(sys.argv) > 1 else ""
     if quoi == "recence":
@@ -239,5 +371,9 @@ if __name__ == "__main__":
             "lourd", 1.8, "audio réduit à 64 dimensions", "socle", attendre_s=3600, marge_go=0.4
         ):
             print(construire_audio())
+    elif quoi == "annee":
+        print(construire_annee())
+    elif quoi == "tables":
+        print(ecrire_tables_audio())
     else:
         print(__doc__)

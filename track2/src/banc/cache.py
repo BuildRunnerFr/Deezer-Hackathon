@@ -175,6 +175,15 @@ class Socle:
         return pl.read_parquet(self.dossier / "oeuvres.parquet")
 
     @cached_property
+    def annee(self):
+        """Table polars, ligne i = morceau i : annee_validation, annee_test (int16, -1 =
+        inconnue), directe_validation, directe_test (faux = héritée de l'album).
+        Voir `banc.signaux`."""
+        import polars as pl
+
+        return pl.read_parquet(self.dossier / "annee.parquet")
+
+    @cached_property
     def recence(self):
         """Table polars, ligne i = morceau i : recence_validation, recence_test (0 = vieux
         succès, 1 = sortie récente très écoutée, NaN = inconnu). Voir `banc.signaux`."""

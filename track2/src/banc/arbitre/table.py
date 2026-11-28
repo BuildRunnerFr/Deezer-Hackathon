@@ -46,6 +46,28 @@ def garder_tete(u: pl.DataFrame, n_garde: int | None) -> pl.DataFrame:
     return u.filter(pl.col("_place") <= n_garde).drop("_rrf", "_place")
 
 
+def retirer_jamais_vus(tables: dict, freq: np.ndarray) -> dict:
+    """Retire de chaque source les candidats que la vue des sources ne contient JAMAIS
+    (`freq` nulle), puis renumérote les rangs.
+
+    Pourquoi : en validation, un morceau du catalogue absent de la vue n'existe que parce qu'il
+    est caché dans une playlist masquée de B, V ou V2. Les sources qui passent par les
+    métadonnées (album, artiste) ou par les vecteurs le proposent quand même, et 41 à 55 % de
+    ces candidats sont alors des morceaux cachés : c'est une fuite, absente du vrai test (où
+    un morceau jamais vu n'est pas dans le catalogue). Mesuré le 28 nov. à 17:12."""
+    propres = {}
+    for nom, t in tables.items():
+        vu = freq[t["track_idx"].to_numpy()] > 0
+        if vu.all():
+            propres[nom] = t
+            continue
+        t = t.filter(pl.Series(vu)).sort(["playlist_idx", "rang"])
+        propres[nom] = t.with_columns(
+            pl.int_range(1, pl.len() + 1).over("playlist_idx").cast(pl.Int16).alias("rang")
+        )
+    return propres
+
+
 def construire_lot(tables: dict, e, sit, ctx, playlists, n_garde=None, familles=None):
     """Table polars d'un lot de playlists : clés, étiquette (si la vérité existe), variables."""
     u = garder_tete(union.unir(tables, playlists), n_garde)
@@ -77,7 +99,7 @@ def ecrire(
     e = candidats.entree(decoupe)
     sit = variables.situation(e)
     ctx = variables.contexte(decoupe, suivi.dossier())
-    tables = union.lire_sources(sources, decoupe, plafonds=plafonds)
+    tables = retirer_jamais_vus(union.lire_sources(sources, decoupe, plafonds=plafonds), ctx.freq)
     playlists = np.arange(len(e)) if playlists is None else np.sort(np.asarray(playlists))
     sortie = dossier_table(decoupe, nom)
     sortie.mkdir(parents=True, exist_ok=True)

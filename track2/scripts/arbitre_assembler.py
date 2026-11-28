@@ -65,7 +65,9 @@ def noter(decoupe: str, a, oeuvre) -> None:
     bases = [(f"{REFERENCE} seul", notes_ref)]
     chemin_base = suivi.dossier() / f"pred_{decoupe}_{a.base}.npy"
     if a.base and chemin_base.exists():
-        bases.append((a.base, comparer.noter(np.load(chemin_base), e.masques_indptr, e.masques_indices)))
+        bases.append(
+            (a.base, comparer.noter(np.load(chemin_base), e.masques_indptr, e.masques_indices))
+        )
     for libelle, base in bases:
         print(f"--- contre {libelle} (A)")
         print(comparer.afficher(comparer.comparer(base, notes, scenarios=e.scenario)))
@@ -75,7 +77,10 @@ def noter(decoupe: str, a, oeuvre) -> None:
             for x in (pair, ~pair)
         ]
         print(f"  moitiés {m[0]:+.4f} et {m[1]:+.4f}")
-    print("  par scénario :", {s: round(v["score"], 4) for s, v in notes.par_scenario(e.scenario).items()})
+    print(
+        "  par scénario :",
+        {s: round(v["score"], 4) for s, v in notes.par_scenario(e.scenario).items()},
+    )
     np.save(suivi.dossier() / f"pred_{decoupe}_{a.nom}.npy", pred)
     suivi.resultat(
         f"assemblage_{a.nom}",

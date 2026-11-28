@@ -22,7 +22,7 @@ import numpy as np
 import polars as pl
 
 from banc import candidats, comparer, journal
-from banc.arbitre import depot, reclasseur, suivi, table, union, variables
+from banc.arbitre import depot, reclasseur, signaux_table, suivi, table, union, variables
 from banc.arbitre import melange as melange_mod
 
 REFERENCE = "voisins"
@@ -53,6 +53,10 @@ def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
     if a.oeuvres and "version_part" not in table.noms_variables(decoupe, nom):
         table.ajouter_oeuvres(decoupe, nom, **SILENCE)
         print(f"  variables d'œuvre ajoutées à {decoupe}/{nom}")
+    if a.signaux and "g_rec" not in table.noms_variables(decoupe, nom):
+        with journal.Chrono() as c:
+            signaux_table.ajouter(decoupe, nom, **SILENCE)
+        print(f"  signaux ajoutés à {decoupe}/{nom} en {c.duree_s:.0f} s")
     if a.titres and "t_etage" not in table.noms_variables(decoupe, nom):
         with journal.Chrono() as c:
             table.ajouter_titres(decoupe, nom, **SILENCE)
@@ -140,6 +144,7 @@ def main() -> None:
     p.add_argument("--paires", action="store_true")
     p.add_argument("--titres", action="store_true", help="variables de la session Titres")
     p.add_argument("--oeuvres", action="store_true", help="variables de la table des œuvres")
+    p.add_argument("--signaux", action="store_true", help="récence, année, audio, votes")
     p.add_argument("--refaire", action="store_true")
     p.add_argument("--train-b", type=int, default=0, help="apprendre sur une playlist de B sur N")
     p.add_argument("--v2", action="store_true", help="contrôle unique sur V2")
@@ -151,7 +156,9 @@ def main() -> None:
     p.add_argument("--decalage", type=int, default=0, help="première playlist de B prise")
     p.add_argument("--moyenne", nargs="*", default=[], help="modèles enregistrés à moyenner")
     p.add_argument("--base", help="essai déjà noté auquel se comparer (pred_<découpe>_<base>)")
-    p.add_argument("--scenarios", nargs="*", default=[], help="n'apprendre que sur ces scénarios de B")
+    p.add_argument(
+        "--scenarios", nargs="*", default=[], help="n'apprendre que sur ces scénarios de B"
+    )
     p.add_argument("--etiquette", default="groupe", help="nom court du groupe de scénarios")
     p.add_argument("--classements", action="store_true", help="écrire V2 et test sans les noter")
     p.add_argument("--attendu", default="non précisé")
@@ -221,7 +228,9 @@ def main() -> None:
         if a.v2 and final is not None:
             preparer("V2", a.prefixe, a)
             e2 = candidats.entree("V2")
-            classement2 = reclasseur.predire([(final, colonnes), *autres], table.lots("V2", a.prefixe))
+            classement2 = reclasseur.predire(
+                [(final, colonnes), *autres], table.lots("V2", a.prefixe)
+            )
             print("\n##### CONTRÔLE V2 (à ne regarder qu'une fois par modèle candidat au dépôt)")
             noter("V2", classement2, e2, a, a.melange, garder)
         if a.classements and final is not None:
@@ -237,7 +246,9 @@ def main() -> None:
             return
         preparer("test", a.prefixe, a)
         t = candidats.entree("test")
-        classement_t = reclasseur.predire([(final, colonnes), *autres], table.lots("test", a.prefixe))
+        classement_t = reclasseur.predire(
+            [(final, colonnes), *autres], table.lots("test", a.prefixe)
+        )
         classement_t.filter(pl.col("rang") <= 200).write_parquet(
             suivi.dossier() / f"classement_test_{a.nom}.parquet", compression="zstd"
         )

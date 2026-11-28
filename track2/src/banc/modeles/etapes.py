@@ -672,6 +672,44 @@ def _controle_votes(e, artiste, p, g, rang) -> None:
     dire("contrôle sur V, artiste d'un morceau caché " + " ; ".join(texte))
 
 
+def essai_passage(decoupe: str = "V", grille: dict | None = None, ecrire: bool = False):
+    """Source « vote par passage » (X1, recette 3) : les voisines votent plus fort pour les
+    morceaux rangés près de ceux qu'elles partagent avec nous."""
+    from banc.modeles import voisins_pos
+
+    e, v, repli = preparer(decoupe)
+    with lancer.reserver("vote par passage", 2.5):
+        modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+        base = voisins_pos.Reglages(voisins=REGLAGES_VOISINS["defaut"])
+        grille = (
+            grille
+            if grille is not None
+            else {
+                "sigma": [5.0, 40.0],
+                "epsilon": [0.1, 0.6],
+                "arriere": [0.5, 0.0],
+            }
+        )
+        attendus = {
+            "base": "au-dessus de `voisins` (0,1702) de +0,003 à +0,010 sur les scénarios ordonnés "
+            "(la source d'ordre seule y fait 0,15) ; égal sur titre seul",
+            "sigma": "5 trop étroit (moins de rappel), 40 proche du vote en bloc",
+            "epsilon": "0,1 pousse la proximité : gain en NDCG, perte de rappel@300",
+            "arriere": "compter moins ce qui précède les morceaux communs aide les scénarios "
+            "ordonnés (+0,002) et gêne 25 au hasard",
+        }
+
+        def calculer(e, r):
+            return voisins_pos.candidats(
+                modele, v.indptr, v.indices, *e.visibles, r, e.lignes, e.titres, e.ordonnee
+            )
+
+        reglages, mesures = explorer("passage", base, grille, attendus, calculer, e, repli, decoupe)
+        choix = meilleurs_par_scenario(mesures, "base")
+        dire(f"meilleur essai par scénario : {choix}")
+        return reglages, mesures, choix
+
+
 def froid(decoupe: str = "V") -> dict:
     """Question 3 du plan, côté données : parmi les morceaux cachés, combien sont atteignables ?
 
@@ -837,6 +875,8 @@ def main(arguments: list[str]) -> int:
         premier_depot(sources)
     elif etape == "froid":
         froid(*reste[:1])
+    elif etape == "passage":
+        essai_passage(*reste[:1])
     elif etape == "profondeur":
         profondeur(reste[0] if reste else "V", sources)
     elif etape == "votes-artistes":
