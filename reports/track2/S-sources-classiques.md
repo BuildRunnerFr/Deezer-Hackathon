@@ -8,15 +8,17 @@ Lecture des tableaux : `score` = score officiel (moyenne harmonique du NDCG@50 e
 
 Six rabatteurs, du plus fort au plus faible quand ils travaillent seuls :
 
-| Source | Idée | Score sur V | r@300 | Durée sur V |
+| Source | Idée | Score sur V (fichier écrit) | r@300 | Durée sur V |
 |---|---|---|---|---|
 | `voisins` (playlists jumelles) | les playlists qui partagent nos morceaux, les rares comptant plus, votent ; les mots du titre servent de faux morceaux | **0,1702** | 0,314 | 27 s |
-| `cooc` (morceaux souvent réunis) | les morceaux qui partagent beaucoup de playlists avec les nôtres | 0,1501 | 0,279 | 110 s |
-| `album` (album + albums voisins) | le reste des albums entamés, puis des albums qui vont avec | 0,1241 | 0,215 | 112 s |
+| `cooc` (morceaux souvent réunis) | les morceaux qui partagent beaucoup de playlists avec les nôtres | 0,1515 | 0,280 | 110 s |
+| `album` (album + albums voisins) | le reste des albums entamés, puis des albums qui vont avec | 0,1250 | 0,220 | 112 s |
 | `suites` (paires ordonnées) | ce qui vient APRÈS nos derniers morceaux dans les autres playlists | 0,1228 | 0,224 | 108 s |
-| `artiste` (artiste + artistes voisins) | les autres morceaux des artistes présents, les plus écoutés d'abord | 0,0873 | 0,194 | 38 s |
+| `artiste` (artiste + artistes voisins) | les autres morceaux des artistes présents, les plus écoutés d'abord | 0,0875 | 0,195 | 38 s |
 | `jumeaux` (même début) | les playlists qui commencent par les mêmes morceaux dans le même ordre : on recopie leur suite | 0,0623 | 0,095 | 11 s |
 | morceaux populaires (repère) | les 50 morceaux les plus fréquents | 0,0114 | – | – |
+
+Les scores de ce tableau sont ceux des fichiers de candidats écrits (réglages finaux, cooccurrence avec b par scénario, artiste et album avec la popularité Deezer). Les tableaux du §2 viennent des grilles : cooccurrence avec b = 0,2 partout (0,1501), album et artiste sans popularité Deezer (0,1241 et 0,0873).
 
 Classement public le 28 nov. à 13h30 : 0,180 et 0,172.
 
@@ -160,15 +162,14 @@ Le gros du plafond (0,39) reste donc à prendre par un reclassement appris : c'e
 
 ## 6. Fichiers
 
-- Candidats au format commun (`reports/track2/FORMAT-candidats.md`) : `C:\Users\Adem\deezer-cache\candidats\<decoupe>\<source>.parquet`, sources `voisins`, `cooc`, `suites`, `jumeaux`, `artiste`, `album`. FICHIERS_A_REMPLIR
-- Dépôts (rien n'a été déposé par cette session) : `C:\Users\Adem\deezer-cache\soumissions\`. DEPOTS_A_REMPLIR
+- Candidats au format commun (`reports/track2/FORMAT-candidats.md`) : `C:\Users\Adem\deezer-cache\candidats\<decoupe>\<source>.parquet`, sources `voisins`, `cooc`, `suites`, `jumeaux`, `artiste`, `album`. Écrits le 28 nov. : V, test et controles pour les six sources (fin 15:47) ; V2 et B lancés à 16:00 (état à jour dans `reports/track2/etat/candidats.md`). Chaque parquet a son `<source>.json` (réglages, heure, nombre de lignes).
+- Dépôts (rien n'a été déposé par cette session) : `C:\Users\Adem\deezer-cache\soumissions\`. De cette session, un fichier par source, chacun avec sa variante `-avec-controles` (7 128 playlists) : `1439-voisins.csv` (**0,1702 sur V**), `1608-cooc.csv` (0,1515), `1608-album.csv` (0,1250), `1608-suites.csv` (0,1228), `1608-artiste.csv` (0,0875), `1608-jumeaux.csv` (0,0623). 7 000 playlists et 350 000 lignes chacun. Tous validés par `banc.soumission.valider` ; `1439-voisins.csv` l'a été une seconde fois contre le parquet de test d'origine. Pour le test, le modèle voit tout l'entraînement plus la partie visible des 7 000 playlists du test.
 - Code : `track2/src/banc/candidats.py` (format, mesures, fusions), `track2/src/banc/modeles/` (`voisins_playlists.py`, `cooccurrence.py`, `suites.py`, `groupes.py`, `jumeaux.py`, `mots_titre.py`, `creux.py`, `lancer.py`, `etapes.py`). Tout tourne en `numpy` + `scipy.sparse`, sans matrice dense, sous 2,5 Go.
 - Refaire une mesure : `track2\.venv\Scripts\python.exe -m banc.modeles.lancer grille-voisins V` (ou `grille-cooc`, `suites`, `groupes V album`, `ordre`, `froid`, `mesurer V --sources=voisins,cooc`, `melange V --sources=...`).
 
 ## 7. Limites
 
 - Les réglages par scénario (cooccurrence b, poids du mélange) sont choisis et mesurés sur la même découpe V : chiffres un peu flatteurs. V2 n'a pas été regardée par cette session ; c'est à elle de confirmer.
-- Le tableau de l'album date de la grille (sans popularité Deezer) ; le fichier de candidats inclut la popularité. Les sources `suites`, `artiste` et `album` telles qu'écrites n'ont pas de ligne « finale » séparée au tableau du §2 : leurs scores exacts sont dans `mesures.jsonl` (lignes `final:<source>`).
 - 300 candidats par source : le rappel monte encore entre 100 et 300 (0,205 → 0,314 pour les jumelles) ; aller à 500 ou 1 000 n'a pas été essayé.
 - Non fait : les doublons d'enregistrement (même œuvre sous deux identifiants), une source par vecteurs Deezer (autre session), un réglage des paires ordonnées par scénario, la variante BM25 de la cooccurrence.
 - Machine : 0,6 à 3 Go de mémoire libres pendant tout le travail, deux places « travail lourd » pour quatre sessions ; chaque étape a attendu 5 à 10 minutes.

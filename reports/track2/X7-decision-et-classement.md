@@ -44,18 +44,20 @@ Tous les écarts sont pris contre la même référence (mini) : `lambdarank`, tr
 | `lambdarank_norm=false` (sans renormalisation par groupe) | + 0,0005 | 0,00016 |
 | `rank_xendcg` (entropie croisée par liste, borne du NDCG) | + 0,0008 | 0,0002 |
 | Entropie croisée binaire | − 0,0004 | 0,0002 |
-| Moyenne des rangs de `lambdarank` et du binaire | **+ 0,0009** | 0,00015 |
-| `lambdarank` + poids IDCG(m), troncature 60 ; poids complet, troncature 300 | **+ 0,0015 ; + 0,0015** | 0,0002 |
+| `lambdarank` + poids IDCG(m) : troncature 60 ; troncature 300 | **+ 0,0015 ; + 0,0016** | 0,0002 |
+| `lambdarank` + poids complet (IDCG(m) × valeur), troncature 300 | + 0,0015 | 0,0002 |
+| Moyenne des rangs : référence + binaire | + 0,0009 | 0,00015 |
+| Moyenne des rangs : `lambdarank` pondéré (troncature 300) + binaire ; + `rank_xendcg` ; les trois | + 0,0015 ; + 0,0016 ; + 0,0015 | 0,0002 |
 | 25 % des négatifs gardés, troncature 60 ; troncature réduite à 20 | − 0,0002 ; − 0,0011 | 0,00015 |
 | 3 500 / 1 750 / 875 playlists d'entraînement au lieu de 7 000 | − 0,0019 / − 0,0046 / − 0,0075 | 0,0002 |
 
 - **Troncature** (`lambdarank_truncation_level` : seules les paires dont un membre est dans les T premiers comptent, même lien de code) : la doc conseille « un peu plus que k » (https://lightgbm.readthedocs.io/en/stable/Parameters.html) ; chez nous plus large est mieux, ce qui colle à la remise plate du §2 : ce sont les candidats classés 51 à 150 qui peuvent entrer dans les 50. Même constat pour les réseaux de neurones : tronquer `lambdarank` à K fait moins bien que ne pas tronquer (https://storage.googleapis.com/gweb-research2023-media/pubtools/6613.pdf). Prendre T = nombre maximal de candidats.
 - **`rank_xendcg`** est une borne convexe du NDCG, implantée dans LightGBM, au niveau de LambdaMART (des arbres boostés entraînés en `lambdarank`) ou un peu au-dessus sur Web30K et Yahoo (https://arxiv.org/abs/1911.09798) ; même signe chez nous. Les poids ne lui apportent rien (+ 0,0005 avec, + 0,0008 sans).
-- **Binaire seul : un peu en dessous ; mélangé : utile.** La moyenne des rangs d'un `lambdarank` et d'un binaire gagne + 0,0009 alors que le binaire seul perd : les deux se trompent différemment. La calibration (une probabilité annoncée de 0,2 se réalise 2 fois sur 10) ne sert pas au classement dans une playlist, seulement à la règle des versions (§6) ; les arbres boostés déforment les probabilités et se recalent par régression isotone, une courbe croissante ajustée sur des playlists tenues à part (https://dl.acm.org/doi/10.1145/1102351.1102430).
+- **Binaire seul : un peu en dessous ; mélangé : utile seulement à un `lambdarank` mal réglé.** La moyenne des rangs de la référence et d'un binaire gagne + 0,0009 alors que le binaire seul perd ; mais une fois le `lambdarank` pondéré et sa troncature élargie (+ 0,0016 seul), lui ajouter un binaire, un `rank_xendcg` ou les deux ne donne plus rien (+ 0,0015 à + 0,0016). Les gains de ce tableau ne s'additionnent pas : le plafond de tout ce qui touche à l'objectif est autour de + 0,0015 ici. La calibration (une probabilité annoncée de 0,2 se réalise 2 fois sur 10) ne sert pas au classement dans une playlist, seulement à la règle des versions (§6) ; les arbres boostés déforment les probabilités et se recalent par régression isotone, une courbe croissante ajustée sur des playlists tenues à part (https://dl.acm.org/doi/10.1145/1102351.1102430).
 - **Littérature.** Sur les jeux publics de classement, les arbres boostés en `lambdarank` devancent nettement la plupart des réseaux de neurones récents (https://marc.najork.org/papers/iclr2021.pdf) ; avec assez de données, entraîner sur la mesure visée donne le meilleur résultat (https://dl.acm.org/doi/10.1145/1571941.1572021). Je n'ai trouvé aucune étude sur notre régime exact (top 50 parmi 300 candidats, 4 à 7 % de positifs) `[?]` : d'où les mesures ci-dessus.
 - **Combien de playlists.** Chaque doublement rapporte encore + 0,0028, + 0,0027 puis + 0,0019 entre 875 et 7 000 playlists (mini) : la courbe n'est pas plate à 7 000. Prendre les 60 000 de B, puis B + V pour le dépôt final ; le gain au-delà de 7 000 est une extrapolation `[?]`. C'est le plus gros levier de ce rapport.
 - **Négatifs.** En garder 25 % coûte − 0,0002 ± 0,00015, soit rien de sûr ; ne garder que 5 % des négatifs au hasard dégrade un LambdaMART, mieux vaut alors garder les négatifs les mieux classés (https://ceur-ws.org/Vol-2007/LEARNER2017_short_1.pdf). Si la mémoire manque : couper les négatifs à 25 %, jamais les playlists, et ne pas réduire la troncature en proportion (− 0,0011). Sous-échantillonner fausse les probabilités : p vrai = p / (p + (1 − p)/w) pour une part w de négatifs gardés (https://dl.acm.org/doi/pdf/10.1145/2648584.2648589).
-- **Objectif sur mesure : inutile.** J'ai écrit le gradient par paires de U_q exact (remise log + palier b/n, falaise au rang 50) et son témoin à remise log seule, même valeur par playlist (mini) : + 0,0006 ± 0,0002 et + 0,0005 ± 0,0002 contre la référence. La falaise n'apporte donc que + 0,0001, sous le bruit, et les deux restent sous `lambdarank` pondéré (+ 0,0015 ; les deux chemins n'ont pas la même régularisation, la comparaison est indicative `[?]`). Coût : 9 à 11 minutes par essai contre 40 secondes. Troncature large et poids suffisent.
+- **Objectif sur mesure : inutile.** J'ai écrit le gradient par paires de U_q exact (remise log + palier b/n, falaise au rang 50), son témoin à remise log seule et une version à remise plate (seule compte l'entrée dans les 50), même valeur par playlist (mini) : + 0,0006, + 0,0005 et + 0,0006 contre la référence (± 0,0002). L'exact ne bat son témoin que de + 0,0001 ± 0,00017 : la forme de la remise n'est pas un levier, et les trois restent sous `lambdarank` pondéré (+ 0,0015 ; les deux chemins n'ont pas la même régularisation, la comparaison est indicative `[?]`). Coût : 9 à 11 minutes par essai contre 40 secondes. Troncature large et poids suffisent.
 
 ## 5. L'empilement sans décalage entre entraînement et prédiction
 **Empilement** : le reclasseur apprend sur les sorties des sources. **Vue** : ce qu'une source a le droit de lire. Le reclasseur apprend sur B avec la vue « A + parties visibles » et prédit le test avec la vue « tout l'entraînement + visibles du test ».
@@ -86,12 +88,12 @@ Tous les écarts sont pris contre la même référence (mini) : `lambdarank`, tr
 ## Les réglages à appliquer au reclasseur, dans l'ordre
 1. **Toutes les playlists de B** (60 000), puis B + V pour le dépôt final avec un nombre d'arbres fixé d'avance et V2 en contrôle. Si la mémoire manque : 25 % des négatifs, jamais moins de playlists.
 2. `objective=lambdarank`, **`lambdarank_truncation_level` = nombre maximal de candidats par playlist** (300), pas 30 ni 60.
-3. **Poids de groupe w_q = IDCG(min(m_q, T))**, m_q = nombre de cachés présents parmi les candidats de la playlist, répété sur toutes ses lignes. Essayer ensuite le produit par a/IDCG(min(n_q,50)) + b/(0,295·n_q). **Jamais 1/n seul.**
+3. **Poids de groupe w_q = IDCG(min(m_q, T))**, m_q = nombre de cachés présents parmi les candidats de la playlist, répété sur toutes ses lignes (réglages 2 + 3 ensemble : + 0,0016 ± 0,0002 dans le mini). Essayer ensuite le produit par a/IDCG(min(n_q,50)) + b/(0,295·n_q). **Jamais 1/n seul.**
 4. Sortie : tri par score décroissant, 50 premiers, sans règle de diversité ni dédoublonnage par œuvre.
 5. Variables de chaque source : rang, rapports dans la liste, **quantile du score brut dans son propre jeu** ; validation adverse V contre test avant chaque dépôt.
 6. Variables ajoutées : place dans le fichier, « autre version visible », part de la version dans son œuvre.
 7. Un seul modèle pour tout le fichier et tous les scénarios.
-8. Second modèle (binaire, puis `rank_xendcg`), **moyenne des rangs** avec le premier ; 3 à 5 graines pour le dépôt final.
+8. Pour le dépôt final, moyenner 3 à 5 graines. Un second modèle (binaire ou `rank_xendcg`, moyenne des rangs) seulement s'il passe 0,0005 d'écart apparié sur le vrai reclasseur : ici il n'ajoute rien au `lambdarank` bien réglé.
 9. Toute comparaison se fait en écart apparié ; un écart sous 0,0005 sur V n'est pas un résultat.
 10. Soumission retenue : règle du §8.
 
@@ -105,4 +107,4 @@ Tous les écarts sont pris contre la même référence (mini) : `lambdarank`, tr
 - Lire la remontée de 0,001 d'un dépôt public comme une preuve : c'est une égalité ou une perte affichée une fois sur quatre pour un vrai gain de cette taille.
 - Régler sur V, puis choisir la soumission sur V : V2 seul reste propre.
 - Exclure d'office les autres versions d'un morceau visible, ou dédoublonner par œuvre : la variable fait mieux que la règle.
-- Prendre les écarts du mini-reclasseur pour ceux du vrai : trois sources, 20 variables, 7 000 playlists d'entraînement. Rejouer au moins les réglages 2, 3 et 8 sur B.
+- Prendre les écarts du mini-reclasseur pour ceux du vrai : trois sources, 20 variables, 7 000 playlists d'entraînement. Rejouer au moins les réglages 2 et 3 sur B.

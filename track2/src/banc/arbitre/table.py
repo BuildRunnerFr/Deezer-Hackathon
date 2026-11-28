@@ -163,3 +163,69 @@ def ajouter_paires(decoupe: str, nom: str, n_fils: int = 8, dire=print) -> list[
         )
 
     return completer(decoupe, nom, calcul, dire)
+
+
+FORMES_TITRE = ("serree", "eparpillee", "sans_signal", "moyenne", "petite", "inconnue")
+MARCHES = ("fr", "en", "br", "es", "de", "inconnu")
+
+
+def _code(colonne: str, valeurs: tuple) -> pl.Expr:
+    """Texte -> petit entier stable (le même pour toutes les découpes) ; inconnu = dernier."""
+    return (
+        pl.col(colonne)
+        .replace_strict(dict(zip(valeurs, range(len(valeurs)), strict=True)), default=len(valeurs))
+        .cast(pl.Int8)
+    )
+
+
+def variables_titre(dossier: Path, decoupe: str):
+    """Variables de la session Titres pour une découpe, renommées `t_*` : `(par playlist, par
+    couple playlist-morceau)`. Les comptes passent au logarithme (leur échelle suit la taille du
+    corpus). Lève `FileNotFoundError` si les fichiers n'existent pas encore."""
+    par_playlist = pl.read_parquet(dossier / f"variables_titre_{decoupe}.parquet").select(
+        "playlist_idx",
+        pl.col("etage").cast(pl.Int8).alias("t_etage"),
+        pl.col("nb_etiquette").log1p().cast(pl.Float32).alias("t_nb_etiquette"),
+        pl.col("nb_famille").log1p().cast(pl.Float32).alias("t_nb_famille"),
+        pl.col("part_top50").alias("t_part_top50"),
+        pl.col("entropie_relative").alias("t_entropie"),
+        _code("forme", FORMES_TITRE).alias("t_forme"),
+        _code("marche_famille", MARCHES).alias("t_marche_famille"),
+        pl.col("part_marche_famille").alias("t_part_marche_famille"),
+        _code("marche_visible", MARCHES).alias("t_marche_visible"),
+        pl.col("confiance_marche").alias("t_confiance_marche"),
+        pl.col("nb_famille_marche").log1p().cast(pl.Float32).alias("t_nb_famille_marche"),
+    )
+    par_couple = pl.read_parquet(dossier / f"variables_titre_paires_{decoupe}.parquet").select(
+        "playlist_idx",
+        "track_idx",
+        pl.col("compte_famille").log1p().cast(pl.Float32).alias("t_compte_famille"),
+        pl.col("part_famille").alias("t_part_famille"),
+        pl.col("compte_famille_marche").log1p().cast(pl.Float32).alias("t_compte_marche"),
+        pl.col("part_famille_marche").alias("t_part_marche"),
+        pl.col("accord_marche").alias("t_accord_marche"),
+    )
+    return par_playlist, par_couple
+
+
+def ajouter_titres(decoupe: str, nom: str, dire=print) -> list[str]:
+    """Ajoute la famille `titres` (variables calculées par la session Titres) à une table.
+    Un candidat que la source titre ne propose pas garde des variables de couple vides."""
+    from banc import cache
+
+    par_playlist, par_couple = variables_titre(cache.dossier_cache(), decoupe)
+
+    def calcul(p, t):
+        cles = pl.DataFrame({"playlist_idx": p, "track_idx": t}).with_row_index("_ordre")
+        joint = (
+            cles.join(par_playlist, on="playlist_idx", how="left")
+            .join(par_couple, on=["playlist_idx", "track_idx"], how="left")
+            .sort("_ordre")
+        )
+        if len(joint) != len(cles):
+            raise ValueError("Variables de titre en double pour un même couple.")
+        return {
+            c: joint[c].to_numpy() for c in joint.columns if c.startswith("t_")
+        }
+
+    return completer(decoupe, nom, calcul, dire)

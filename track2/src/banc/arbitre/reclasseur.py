@@ -48,7 +48,7 @@ PARAMETRES_BINAIRE = PARAMETRES | {
 for _cle in ("eval_at", "lambdarank_truncation_level"):
     PARAMETRES_BINAIRE.pop(_cle)
 
-CATEGORIES = ("scenario",)
+CATEGORIES = ("scenario", "t_forme", "t_marche_famille", "t_marche_visible")
 _MEMO: OrderedDict = OrderedDict()
 _MEMO_MAX = 2
 

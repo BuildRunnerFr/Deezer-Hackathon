@@ -276,6 +276,8 @@ ESSAIS = {
     "part1": ("score titre à égalité : +0,002", Reglages(part_titre=1.0)),
     "cooc": ("morceaux souvent réunis à la place du voisinage : un peu moins bien",
              Reglages(moteur="cooc")),  # fmt: skip
+    "p01_part03": ("graines très faibles + un peu du score titre : titre_1 0,152 à 0,156",
+                   Reglages(poids=0.1, part_titre=0.3)),  # fmt: skip
 }
 
 
@@ -311,11 +313,17 @@ def essais(noms: list[str]) -> None:
     print(f"{time.perf_counter() - debut:.0f} s, pic {journal.memoire_max_mo():.0f} Mo")
 
 
-RETENU = Reglages()  # mis à jour après les essais sur V
+# Réglages retenus sur V, par scénario (voir reports/track2/etat/titres.md). Le second passage
+# n'est mesuré, donc écrit, que pour « titre seul » et « titre + 1 ».
+RETENUS = {
+    "titre_seul": Reglages(part_titre=1.0),
+    "titre_1": Reglages(poids=0.1),
+}
 
 
-def produire(decoupes: list[str], r: Reglages = RETENU) -> None:
-    """Écrit `titre_passe2.parquet` pour toutes les playlists titrées de chaque découpe."""
+def produire(decoupes: list[str], retenus: dict | None = None) -> None:
+    """Écrit `titre_passe2.parquet` pour les playlists « titre seul » et « titre + 1 »."""
+    retenus = RETENUS if retenus is None else retenus
     for decoupe in decoupes:
         debut = time.perf_counter()
         with ressources.reserver("lourd", memoire_go=2.5, travail=f"second passage ({decoupe})",
@@ -323,18 +331,25 @@ def produire(decoupes: list[str], r: Reglages = RETENU) -> None:
             e = candidats.entree(decoupe)
             vue = candidats.vue(decoupe)
             titre = candidats.lire("titre", decoupe)
-            lignes = np.flatnonzero(np.array([bool(t) for t in e.titres]))
-            table = calculer(e, lignes, titre, construire_moteur(vue, r.moteur), r)
-            candidats.ecrire(SOURCE, decoupe, table["playlist_idx"].to_numpy(),
-                             table["track_idx"].to_numpy(), table["score"].to_numpy(),
-                             e.visibles, parametres=r.en_dict())  # fmt: skip
+            moteur = construire_moteur(vue, "voisins")
+            tables = []
+            for scenario, r in retenus.items():
+                lignes = np.flatnonzero(e.scenario == scenario)
+                if len(lignes):
+                    tables.append(calculer(e, lignes, titre, moteur, r))
+            table = pl.concat(tables)
+            candidats.ecrire(
+                SOURCE, decoupe, table["playlist_idx"].to_numpy(), table["track_idx"].to_numpy(),
+                table["score"].to_numpy(), e.visibles,
+                parametres={s: r.en_dict() for s, r in retenus.items()},
+            )  # fmt: skip
             print(f"{decoupe} : {len(table)} candidats, {table['playlist_idx'].n_unique()} "
                   f"playlists, {time.perf_counter() - debut:.0f} s, "
                   f"pic {journal.memoire_max_mo():.0f} Mo", flush=True)  # fmt: skip
             if e.masques_indptr is not None:
-                m = mesurer(table, e, vue.populaires(), titre,
-                            ("titre_seul", "titre_1", "titre_10", "titre_25_hasard"))  # fmt: skip
-                print(ligne(SOURCE, m), flush=True)
+                relu = candidats.lire(SOURCE, decoupe)
+                print(ligne(SOURCE, mesurer(relu, e, vue.populaires(), titre)), flush=True)
+            del moteur
 
 
 if __name__ == "__main__":
