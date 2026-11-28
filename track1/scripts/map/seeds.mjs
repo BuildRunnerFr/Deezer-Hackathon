@@ -15,6 +15,17 @@ export const RADIOS = [
   ['Classique', 30661, 'Classique'], ['Classique', 37061, 'Opéra'], ['Films', 30701, 'Musiques de films'],
   ['Metal', 30901, 'Metal'],
   ['Latino', 30941, 'Reggaeton'], ['Latino', 37051, 'Salsa'], ['Latino', 39101, 'Bossa Nova'], ['Latino', 37041, 'Tango'],
+  // Radios « ponts » : styles entre deux continents, pour remplir les vides de la carte (hard rock entre rock et metal,
+  // old school entre rap et soul, Brésil entre samba et funk, etc.).
+  ['Rock', 37031, 'Hard Rock'], ['Rock', 42202, 'Hard Rock'], ['Rock', 30891, 'Rock & Roll'], ['Rock', 30931, 'Pop Rock'],
+  ['Rock', 42182, 'Rock'], ['Rock', 163, 'Rock'], ['Metal', 42222, 'Metal'],
+  ['Rap', 37101, 'Hip-Hop Old School'], ['Rap', 30991, 'Hip-hop'], ['Rap', 42302, 'Rap'],
+  ['R&B', 30811, 'R&B Old School'], ['R&B', 39071, 'Gospel'], ['Soul & Funk', 42402, 'Soul & Funk'],
+  ['Dance', 30951, 'Dance'], ['Electro', 37071, 'Minimal'], ['Electro', 42102, 'Electronic'],
+  ['Reggae', 31111, 'Reggae/Dub'], ['Jazz', 42482, 'Jazz'], ['Blues', 42462, 'Blues'], ['Folk', 37091, 'Folk'],
+  ['Country', 36801, 'Country'], ['Classique', 42502, 'Classique'], ['Pop', 42062, 'Pop'], ['Pop', 38295, 'Années 70'],
+  ['Latino', 34895, 'Musique brésilienne'], ['Latino', 39061, 'Samba'], ['Latino', 39081, 'Axé Forró'],
+  ['Latino', 35285, 'Sertanejo'], ['Latino', 36791, 'Latino'],
 ];
 
 // [grand genre, sous-genre, noms cherchés, poids du vote]. Les groupes marqués « pitch » portent le trajet de la démo
@@ -31,4 +42,29 @@ export const EXTRA = [
   ['Latino', 'MPB', ['Caetano Veloso', 'Gilberto Gil', 'Marisa Monte', 'Chico Buarque'], 40],
   ['Rap', 'Rap parisien', ['Orelsan', 'Ninho', 'PNL', 'Booba', 'Gazo', 'Tiakola', 'SDM'], 40],
   ['Pop', 'Pop française', ['Aya Nakamura', 'Stromae', 'Angèle', 'Clara Luciani'], 40],
+];
+
+// Sons de la démo : chaque titre ou artiste qu'une étape peut jouer ou montrer doit être sur la carte
+// (inventaire du 28 nov. : trajet de démo et trajet par défaut, jeu, soirée, « c'est qui ? », underground du planificateur).
+// [grand genre, sous-genre, titre Deezer]. L'artiste du titre devient une graine et ce titre devient son titre phare.
+export const DEMO_TRACKS = [
+  // trajet de démo (Paris → drill UK → Menina de Vermelho)
+  ['Rap', 'Rap parisien', 4401853961], ['Rap', 'Rap parisien', 2654111972], ['Rap', 'Drill UK', 1824910267],
+  ['Rap', 'Rap parisien', 783257042], ['Rap', 'Rap français', 4395896411], ['Rap', 'Rap français', 4334000982],
+  ['Rap', 'Rap français', 742954212], ['Rap', 'Rap français', 4156337542], ['Latino', 'Funk brésilien', 3045191821],
+  // trajet par défaut (Paris → drill UK → samba)
+  ['Rap', 'Rap US', 4343840912], ['Rap', 'Rap US', 533609232], ['R&B', 'R&B', 908604612], ['Pop', 'Hits', 12724819],
+  ['Pop', 'Hits', 2947516331], ['Pop', 'Années 80', 4603408], ['Soul & Funk', 'Soul', 24967291],
+  ['Jazz', 'Jazz vocal', 62375102], ['Jazz', 'Jazz vocal', 139103745], ['Latino', 'Bossa Nova', 602454222],
+  ['Latino', 'Bossa Nova', 1133394322], ['Latino', 'Samba', 1557927062], ['Latino', 'Samba', 1287412942],
+  ['Latino', 'Samba', 76377926], ['Latino', 'Samba', 717767972], ['Latino', 'Samba', 133103320], ['Latino', 'Samba', 128702397],
+  // jeu « dans quel cadre ? »
+  ['Latino', 'MPB', 4703131], ['Pop', 'Pop française', 576851222], ['Pop', 'Pop française', 6297555],
+  ['Rap', 'Drill UK', 3553677361], ['Rap', 'Rap parisien', 414838132],
+];
+// [grand genre, sous-genre, artiste Deezer] : artistes de la démo sans titre figé (soirée, underground du planificateur).
+export const DEMO_ARTISTS = [
+  ['Electro', 'Electronic', 27], ['Afro', 'Afro', 9440], ['Jazz', 'Jazz vocal', 744],
+  ['Rap', 'Rap français', 4856051], ['Rap', 'Rap français', 58629], ['Rap', 'Grime', 51366592],
+  ['R&B', 'R&B', 11555413], ['Latino', 'Samba', 13726],
 ];

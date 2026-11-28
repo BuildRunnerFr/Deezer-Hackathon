@@ -22,6 +22,9 @@
 - 28 nov., 15h30 (Nicolas, lot carte) : un lot peut fusionner par morceaux ; `tools/fusionner.mjs` ferme le ticket à chaque fusion, on le rouvre tant que le lot n'est pas fini.
 - 28 nov., 15h (Nicolas) : le lot collectif (#7) tourne sur une seule machine, en tour par tour : on se passe le Mac pour ajouter son son. Ni WebSocket ni QR code ni téléphones. Le serveur de la salle est sans état (recherche et mix) ; la proximité du mix est branchable : graphe de la carte (#6) dès que son fichier existe, puis embeddings (#14), sinon les similaires Deezer. En attendant, des goûts éloignés donnent trois blocs honnêtes.
 - 28 nov., 16h (Nicolas) : la démo s'ouvre pendant l'installation des PC. Celui qui installe dit « on est presque prêts, mais j'ai une musique qui me reste dans la tête », appuie sur le bouton et dit « Deezer, c'est quoi cette musique déjà ? » avant de fredonner. Détail dans `kickoff/pitch-fil-rouge.md`, étape 1, et `demo/SCRIPT.md`.
+- 28 nov., 17h (Nicolas, lot carte) : à l'étape 1, on part du menu Deezer, on parle à l'agent, le son trouvé apparaît dans un dialogue avec un bouton « Voir sur la carte » (libellé à confirmer). Au clic, l'étoile du son se pose sur fond noir puis la galaxie apparaît autour, sans autre geste. La galaxie est la même pour tous (les grands genres), rien de personnel à ce moment-là : les étoiles des potes arrivent à l'étape 4, la carte perso à l'étape 6 (story).
+- 28 nov., 17h (Nicolas, lot carte) : le son au survol reste actif pendant la démo. Un seul rendu, celui du pitch (pas de mode démo visuel à part), projeté au projecteur.
+- 28 nov., 17h (Nicolas, lot carte) : l'animation d'apparition de la galaxie (A onde depuis l'étoile, B continents un par un, C zoom arrière depuis l'étoile) et la caméra du trajet (A cadrer puis dessiner, B suivre la tête du trajet, C plan large puis plongée sur les escales) se choisissent sur une page d'essai interactive, `/map/?essai=1`, avec le vrai voyage Paris → drill UK → MC Menor JP. Le gagnant reste, les boutons partent.
 
 ## 28 nov., 17h : la démo se joue dans la réplique Deezer
 La réplique de la web app Deezer connectée (lot socle #10) est sur main. Décision de Nicolas : chaque nouvelle fonction de track 1 se construit directement dedans, branchée par un module `socle.js` dans le dossier du lot (`mount(root, dz)`). Détail dans `track1/public/socle/README.md`.
@@ -32,6 +35,7 @@ Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la quest
 ## 28 nov., fin d'après-midi : le bouton agent et le creuset
 - Le bouton agent Deezer est la pastille violette en bas à droite, avec le cœur du logo en « lueur ». Le mémo vocal reste l'icône de rechange (`?agent-icon=memo`). C'est l'entrée unique des tâches vocales, le fredonnement en premier.
 - Le fond de la soirée (#7) est le creuset de l'alchimie (maquette 6), pas la carte.
+- 28 nov., 18h (Nicolas, lot carte) : parmi les cinq pistes visuelles (toile de design), on garde le « ciel en profondeur » : trois couches d'étoiles de fond en parallaxe et un vignettage. Nébuleuses, scintillement et titres en capitales ne sont pas retenus.
 
 ## 28 nov., soir : le présentateur écrit sa phrase
 Décision de Nicolas (lot jeu, #8) : dans « Que t'évoque ce son ? », le présentateur écrit librement ce que le son lui évoque, au clavier, au lieu d'un souvenir enregistré au micro. Il ne touche aucune tuile : les tuiles sont les devinettes des potes, et la bonne réponse du tour vient du scénario figé de la démo. Sa phrase s'affiche à la révélation et entre dans la playlist de la soirée.
