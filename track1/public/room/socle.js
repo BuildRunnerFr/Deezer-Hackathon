@@ -18,6 +18,7 @@ const SHELF_SLOTS = 7;
 const MAX_SEEDS = 8;
 const MAX_FRIENDS = 12;
 const SIZE = 6;
+const BASE_SIZE = 4; // sur une playlist existante, le mélange ajoute quelques titres sans noyer le voyage
 const RED = '#FF3D3D';
 const DEMO_TRACKS = [3045191821, 70734536, 1824910267]; // MC Menor JP, Stan Getz, Central Cee
 const FRIEND_COLORS = [
@@ -58,9 +59,9 @@ const emptyState = () => ({
   seeds: [], minus: [], words: [], // seeds/minus : {track, memberId} ; words : {word, label, memberId, pending?, refined?}
   result: null, // AlchemyResponse
 });
-function loadState() {
+function loadState(key = STORE_KEY) {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    const saved = JSON.parse(localStorage.getItem(key) || 'null');
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
       const st = {...emptyState(), ...saved};
       for (const k of ['shelf', 'minus', 'words']) if (!Array.isArray(st[k])) st[k] = [];
@@ -80,12 +81,21 @@ function fromApi(t) {
     album: {id: t.album?.id, title: t.album?.title || '', cover: t.album?.cover_big || t.album?.cover || coverOf(t.album?.md5)}, duration: t.duration,
   };
 }
+/** Un titre d'une playlist du socle (album.md5, coverUrl) dans la forme de la salle (album.cover). */
+function fromSocle(t) {
+  if (!t?.id) return null;
+  return {
+    id: t.id, title: t.title || '', artist: {id: t.artist?.id ?? 0, name: t.artist?.name || ''}, preview: t.preview || '',
+    album: {id: t.album?.id ?? 0, title: t.album?.title || '', cover: t.coverUrl || t.album?.cover || coverOf(t.album?.md5)}, duration: t.duration || 0,
+  };
+}
 /** Un titre de la salle dans la forme du socle (album.md5). */
 function toDz(track) {
   const md5 = /\/cover\/([0-9a-f]{32})\//.exec(track.album?.cover || '')?.[1] || '';
   return {
     id: track.id, title: track.title, artist: {id: track.artist.id, name: track.artist.name}, preview: track.preview,
     album: {id: track.album?.id, title: track.album?.title || '', md5, cover: track.album?.cover || ''}, duration: track.duration,
+    ...(track.album?.cover ? {coverUrl: track.album.cover} : {}),
   };
 }
 const fmtDur = (sec) => (Number.isFinite(sec) && sec > 0 ? `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}` : '');
@@ -134,8 +144,14 @@ function warm(trackId) {
 
 export function mount(root, dz) {
   const img = (url) => (url ? dz.data.img(url) : '');
-  let state = loadState();
-  const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* navigation privée */ } };
+  // « Inviter des amis » depuis une playlist (#/soiree?playlist=<id>) : la soirée enrichit cette playlist au lieu d'en
+  // créer une. Son état est rangé à part, la soirée seule ne change pas.
+  const baseId = new URLSearchParams(location.hash.split('?')[1] || '').get('playlist');
+  const basePl = baseId ? dz.playlists?.get?.(baseId) ?? null : null;
+  const baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
+  const storeKey = basePl ? `${STORE_KEY}:${basePl.id}` : STORE_KEY;
+  let state = loadState(storeKey);
+  const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
   const cleanups = [];
   let destroyed = false;
 
@@ -805,13 +821,72 @@ export function mount(root, dz) {
     }
     return '';
   }
+  // ---- Playlist de base : le mélange s'insère dans ses titres, chacun après son plus proche à l'écoute ----
+  const badgeOf = (it) => {
+    if (it.tag?.kind === 'shares' && it.tag.shares?.length) {
+      const top = [...it.tag.shares].sort((a, b) => b.pct - a.pct).find((x) => friendById(x.memberId));
+      if (top) return friendById(top.memberId).name;
+    }
+    return it.tag?.kind === 'word' ? it.tag.label.toLocaleLowerCase('fr') : 'ajouté';
+  };
+  function mergedEntries() {
+    const items = state.result?.items || [];
+    if (!basePl || !baseTracks.length) return items.map((it) => ({track: it.track, item: it}));
+    const after = new Map();
+    const put = (j, it) => { if (!after.has(j)) after.set(j, []); after.get(j).push(it); };
+    const loose = [];
+    for (const it of items) (Number.isInteger(it.after) && it.after >= 0 && it.after < baseTracks.length ? put(it.after, it) : loose.push(it));
+    loose.forEach((it, k) => put(Math.max(0, Math.round(((k + 1) * baseTracks.length) / (loose.length + 1)) - 1), it));
+    const out = [];
+    baseTracks.forEach((t, j) => { out.push({track: t, item: null}); for (const it of after.get(j) || []) out.push({track: it.track, item: it}); });
+    return out;
+  }
+  // La liste du socle n'est refaite que si ses titres ou ses pastilles changent : elle marque seule le titre en cours,
+  // et la refaire à chaque événement du lecteur remettait le défilement en haut.
+  let listKey = '';
+  function setList(tracks, badges) {
+    const key = tracks.map((t, i) => `${t.id}:${badges[i] || ''}`).join(',');
+    if (key === listKey && rowsBox.firstChild) return;
+    listKey = key;
+    rowsBox.replaceChildren(dz.ui.trackList(tracks, {badge: (t, i) => badges[i] || ''}));
+  }
+  function renderBasePanel(items, flash = false) {
+    const entries = mergedEntries();
+    const added = entries.filter((e) => e.item).length;
+    panel.classList.add('is-base');
+    panelSub.textContent = `Playlist collaborative · ${entries.length} titre${entries.length > 1 ? 's' : ''}${added ? ` · +${added}` : ''}`;
+    panelTitle.textContent = `${basePl.title}, à plusieurs`;
+    const tracks = entries.map((e) => toDz(e.track));
+    if (dz.ui?.trackList) setList(tracks, entries.map((e) => (e.item ? badgeOf(e.item) : '')));
+    else rowsBox.replaceChildren(...entries.map((e, i) => h('button', {type: 'button', class: 'al-row', onclick: () => dz.queue(tracks, {play: true, startIndex: i})},
+      h('img', {class: 'al-row__img', src: img(e.track.album?.cover), alt: ''}),
+      h('span', {class: 'al-row__text'}, h('span', {class: 'al-row__title'}, e.track.title),
+        h('span', {class: 'al-row__artist'}, e.track.artist?.name || '', e.item ? h('span', {class: 'al-row__tag'}, `  ·  ${badgeOf(e.item)}`) : null)),
+      h('span', {class: 'al-row__dur'}, fmtDur(e.track.duration)))));
+    renderSave(items);
+    // Les ajouts sont souvent loin dans le voyage : la liste descend jusqu'au premier, sans bouger la page.
+    if (flash && added) requestAnimationFrame(() => {
+      const first = rowsBox.querySelector('.track__badge')?.closest('.track') || rowsBox.querySelector('.al-row__tag')?.closest('.al-row');
+      const wrap = rowsBox.parentElement;
+      if (first && wrap) wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - wrap.clientHeight / 3), behavior: 'smooth'});
+    });
+    const placed = items.some((it) => Number.isInteger(it.after));
+    summary.textContent = added
+      ? `${added} titre${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} pour plaire à tout le monde, ${placed ? 'chacun à côté du titre du voyage qui lui ressemble le plus' : 'répartis dans la playlist'}.`
+      : 'Chacun glisse ses sons dans le creuset : le mélange s’insère dans la playlist.';
+    summary.dataset.kind = '';
+  }
+
   function renderPanel(flash = false) {
     const items = state.result?.items || [];
+    if (basePl) return renderBasePanel(items, flash);
     // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
     panelSub.textContent = items.length ? `Playlist collaborative · ${items.length} titre${items.length > 1 ? 's' : ''}` : 'Playlist collaborative';
     renderSave(items);
     panelTitle.textContent = items.length ? 'Ton mélange' : panel.classList.contains('is-mixing') ? 'Le mélange se prépare…' : 'Le résultat apparaît ici';
-    rowsBox.replaceChildren(...items.map((it, i) => {
+    // Les lignes de la page playlist du socle, en réduit (même rendu que la colonne de #/voyage), pastille « 63 % Bia ».
+    if (dz.ui?.trackList) { setList(items.map((it) => toDz(it.track)), items.map((it) => tagText(it.tag))); }
+    else rowsBox.replaceChildren(...items.map((it, i) => {
       const on = it.track.id === currentId && dz.isPlaying();
       const tag = tagText(it.tag);
       return h('button', {
@@ -853,7 +928,14 @@ export function mount(root, dz) {
     saving = true; renderSave(items);
     try {
       const open = (id) => () => dz.playlists?.open?.(id);
-      if (dz.playlists?.create) {
+      if (basePl && dz.playlists?.update) {
+        // La MÊME playlist, enrichie : elle garde son id et son titre, devient « Collaborative » avec les membres.
+        const updated = dz.playlists.update(basePl.id, {tracks: dzTracks(), collaborative: true, members});
+        saved = {key, id: updated ? basePl.id : null};
+        if (!updated) throw new Error('playlist inconnue');
+        const added = items.length;
+        dz.fx?.banner?.('Playlist enrichie', {sub: `${basePl.title} · +${added} titre${added > 1 ? 's' : ''}`, cover, action: {label: 'Ouvrir', onClick: open(basePl.id)}});
+      } else if (dz.playlists?.create) {
         // Une seule entrée et une seule animation : create range la playlist, playlistCreated la fait tomber et voler
         // vers son entrée de la barre latérale (même id). On reste sur la soirée ; le bandeau propose « Ouvrir ».
         const created = dz.playlists.create({title, tracks, sub: state.result.summary || '', kind: 'soiree', collaborative: true, members});
@@ -960,7 +1042,7 @@ export function mount(root, dz) {
   // Le mélange prépare la file sans lancer la lecture ; un clic sur une ligne la joue. Une fois un titre du mélange
   // en cours, un geste qui recompose le garde et remplace ce qui suit.
   let queueOwned = false;
-  const dzTracks = () => (state.result?.items || []).map((it) => toDz(it.track));
+  const dzTracks = () => mergedEntries().map((e) => toDz(e.track));
   async function playAt(index) {
     const tracks = dzTracks();
     if (!tracks[index]) return;
@@ -983,7 +1065,8 @@ export function mount(root, dz) {
     if (preview && dz.isPlaying()) return;
     if (preview) cancelPreview();
     const current = dz.current();
-    if (queueOwned && current && dz.isPlaying()) {
+    // Un titre du mélange lancé depuis la liste du socle compte comme la file du mélange.
+    if (current && dz.isPlaying() && (queueOwned || tracks.some((t) => t.id === current.id))) {
       dz.queue([current, ...tracks.filter((t) => t.id !== current.id)], {startIndex: 0});
       return;
     }
@@ -1017,7 +1100,8 @@ export function mount(root, dz) {
           seeds: state.seeds.map((x) => ({trackId: x.track.id, memberId: x.memberId})),
           minus: state.minus.map((x) => ({trackId: x.track.id, memberId: x.memberId})),
           words: confirmedWords().map((w) => ({word: w.word, memberId: w.memberId})),
-          size: SIZE,
+          size: basePl ? BASE_SIZE : SIZE,
+          ...(basePl ? {base: baseTracks.slice(0, 60)} : {}),
         }),
       });
       const data = await response.json().catch(() => ({}));
