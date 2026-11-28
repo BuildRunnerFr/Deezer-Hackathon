@@ -100,7 +100,7 @@ export function heightField(data, model, gw = 96, gh = 72, sigma = 55) {
 }
 
 /** Hauteur du champ en (x, y) monde, interpolée. */
-function sampleField(F, x, y) {
+export function sampleField(F, x, y) {
   const fx = (x - F.x0) / F.sx, fy = (y - F.y0) / F.sy;
   if (fx < 0 || fy < 0 || fx >= F.gw - 1 || fy >= F.gh - 1) return 0;
   const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy, k = iy * F.gw + ix;
