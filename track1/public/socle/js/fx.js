@@ -222,9 +222,10 @@ export async function found(track, fromElement) {
  * le bandeau « Playlist créée » monte, puis la mosaïque rejoint la liste « Playlists » de la barre latérale.
  * L'entrée est celle de dz.playlists (js/playlists.js) : la playlist d'id `opts.id`, sinon celle du même titre,
  * sinon une nouvelle (dz.playlists.create). Un clic sur l'entrée ouvre la page playlist.
- * opts : { title, tracks, cover?, sub?, from?, id?, kind?, collaborative?, members? }. Renvoie l'élément <li>.
+ * opts : { title, tracks, cover?, sub?, from?, id?, kind?, collaborative?, members?, action? }. Renvoie l'élément <li>.
+ * action : { label, onClick } remplace le bouton « Écouter » du bandeau (par exemple « Ouvrir » la page playlist).
  */
-export async function playlistCreated({ title = 'Nouvelle playlist', tracks = [], cover = '', sub = '', from = null, id: givenId, kind, collaborative, members } = {}) {
+export async function playlistCreated({ title = 'Nouvelle playlist', tracks = [], cover = '', sub = '', from = null, id: givenId, kind, collaborative, members, action } = {}) {
   const ts = list(tracks);
   const id = linkForFx({ id: givenId, title, tracks: ts, cover, kind, collaborative, members });
   const covers = playlistCovers({ cover, tracks: ts });
@@ -266,7 +267,7 @@ export async function playlistCreated({ title = 'Nouvelle playlist', tracks = []
 
   // 2. Le bandeau, et l'entrée qui s'ouvre dans la barre latérale.
   const li = ensureSidebarEntry(id, { animate: true });
-  banner('Playlist créée', { sub: `${title} · ${ts.length} titre${ts.length > 1 ? 's' : ''}`, cover: covers[0] || '', action: ts.length ? { label: 'Écouter', onClick: () => dzRef?.queue(ts, { play: true }) } : null });
+  banner('Playlist créée', { sub: `${title} · ${ts.length} titre${ts.length > 1 ? 's' : ''}`, cover: covers[0] || '', action: action?.label && typeof action.onClick === 'function' ? { label: String(action.label), onClick: action.onClick } : ts.length ? { label: 'Écouter', onClick: () => dzRef?.queue(ts, { play: true }) } : null });
   await wait(R ? 600 : 1300);
 
   // 3. La mosaïque rejoint sa place dans la liste.

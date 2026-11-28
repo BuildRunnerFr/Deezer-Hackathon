@@ -29,7 +29,8 @@ export function compactTrack(t) {
     duration: Number(t.duration) || 0,
     preview: t.preview || '',
   };
-  const coverUrl = t.coverUrl || t.cover || album.cover_medium || '';
+  // album.cover* : la forme des titres de l'API publique Deezer (cover_medium, cover, cover_big…)
+  const coverUrl = t.coverUrl || t.cover || album.cover_medium || album.cover_big || album.cover || album.cover_small || '';
   if (coverUrl) out.coverUrl = coverUrl;
   if (t.explicit) out.explicit = true;
   if (t.contributors?.length) out.contributors = t.contributors.slice(0, 3);
