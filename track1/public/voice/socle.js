@@ -118,6 +118,18 @@ let closeFiche = () => {};
 // --- Conseil : des titres proposés selon les goûts de l'auditeur, chacun avec sa raison ---
 let closeConseil = () => {};
 const SUGGEST_TIMEOUT_MS = 15000;
+/**
+ * Les goûts avec les titres aimés et les playlists. Tant que personne n'est connecté à Deezer, ce sont ceux du profil
+ * de démo ; s'ils ne sont pas déjà dans voice.tastes(), on les lit dans le même fichier.
+ */
+export async function fullTastes(fetcher = fetch) {
+  const tastes = (await voice.tastes().catch(() => null)) || {};
+  if (tastes.likes?.length || (tastes.source && tastes.source !== 'demo')) return tastes;
+  try {
+    const demo = await fetcher('/voice/gouts-demo.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null));
+    return { ...tastes, likes: Array.isArray(demo?.likes) ? demo.likes.slice(0, 300) : [], playlists: Array.isArray(demo?.playlists) ? demo.playlists.slice(0, 20) : [] };
+  } catch { return tastes; }
+}
 /** Demande au serveur des titres pour cette personne : { title, why, tracks: [{ id, title, artist, album, why }] }. */
 export async function suggestTracks(text, envie, tastes, fetcher = fetch) {
   const response = await fetcher('/api/voice/suggest', {
@@ -128,6 +140,8 @@ export async function suggestTracks(text, envie, tastes, fetcher = fetch) {
   const found = await response.json();
   return { title: String(found?.title || 'Pour toi'), why: String(found?.why || ''), tracks: Array.isArray(found?.tracks) ? found.tracks.filter((t) => t?.id && t?.title) : [] };
 }
+// La page n'affiche que des images servies par elle-même : celles de Deezer passent par le relais du socle (dz.data.img).
+const picture = (dz, url) => (typeof dz.data?.img === 'function' ? dz.data.img(url) : url);
 /** Le panneau des propositions : la raison d'ensemble, puis chaque titre avec la sienne ; écouter le tout, ou en faire une playlist. */
 function conseilPanel(dz) {
   const panel = el('aside', 'vx-conseil'); panel.hidden = true; panel.tabIndex = -1;
@@ -156,14 +170,32 @@ function conseilPanel(dz) {
       button.setAttribute('aria-label', `Écouter ${track.title}, de ${track.artist?.name || ''}`);
       const cover = el('img', 'vx-conseil__cover'); cover.alt = ''; cover.loading = 'lazy';
       const src = track.album?.cover_medium || track.album?.cover_small || track.album?.cover || '';
-      if (/^https:\/\//.test(src)) cover.src = src; else cover.hidden = true;
+      if (/^https:\/\//.test(src)) cover.src = picture(dz, src); else cover.hidden = true;
       const text = el('span', 'vx-conseil__text');
       text.append(el('span', 'vx-conseil__name', track.title), el('span', 'vx-conseil__artist', track.artist?.name || ''), el('span', 'vx-conseil__why', track.why || ''));
       button.append(cover, text); button.addEventListener('click', () => dz.play(track, current.tracks, index));
       row.append(button); return row;
     }));
     panel.hidden = false; panel.dataset.open = 'true';
+    void complete(current);
   });
+  // Les titres tirés de la carte n'ont ni pochette ni durée : on les complète un par un par le relais du socle (qui garde
+  // ses réponses), sans bloquer l'affichage. L'objet du titre est complété sur place : la lecture en profite aussi.
+  const complete = async (shown) => {
+    for (const [index, track] of shown.tracks.entries()) {
+      if (shown !== current || panel.hidden) return;
+      if (track.album?.cover_medium) continue;
+      try {
+        const full = await dz.data.api(`track/${track.id}`);
+        if (!full?.album) continue;
+        track.album = { ...full.album, ...track.album, cover_medium: full.album.cover_medium, cover_small: full.album.cover_small, cover: full.album.cover, cover_big: full.album.cover_big };
+        track.duration ??= full.duration; track.preview ??= full.preview; track.rank ??= full.rank;
+        const cover = list.children[index]?.querySelector('.vx-conseil__cover');
+        if (cover && shown === current && /^https:\/\//.test(track.album.cover_medium || '')) { cover.src = picture(dz, track.album.cover_medium); cover.hidden = false; }
+      } catch { /* quota ou réseau : la ligne reste sans pochette */ }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  };
   closeConseil = shut;
   return panel;
 }
@@ -467,7 +499,7 @@ export function wireAgent(dz) {
       // « Propose-moi des sons » : des titres choisis d'après ses goûts, la raison dite et affichée pour chacun.
       if (intent.intent === 'conseil') {
         dz.agent.state('cherche', heard.text);
-        const tastes = await voice.tastes().catch(() => null);
+        const tastes = await fullTastes();
         let found = null;
         try { found = await suggestTracks(heard.text, intent.envie, tastes); } catch { /* dit juste après */ }
         if (!still()) return;
@@ -475,7 +507,8 @@ export function wireAgent(dz) {
         const letGo = keepMusicLow(); // le rideau se ferme : la musique reste basse jusqu'à la fin de la phrase
         dz.agent.close();
         emit('conseil:open', found);
-        voice.say(found.why || `Voici ${found.tracks.length} titres pour toi.`).catch(() => {}).finally(letGo);
+        // À l'oreille : le début de la raison (ses goûts, puis la proposition), une quinzaine de secondes au plus. Le panneau la montre en entier.
+        voice.say(shortBio(found.why, 260) || `Voici ${found.tracks.length} titres pour toi.`).catch(() => {}).finally(letGo);
         return;
       }
       if (intent.intent === 'fiche') {

@@ -5,6 +5,7 @@
 //   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
 //   POST /api/voice/live → {id} ; POST /api/voice/live/:id (PCM 16 bits mono 24 kHz) → {text, quiet} ; POST /api/voice/live/:id/end → {text, words}
 //        (transcription en direct : le texte est prêt 0,3 s après la fin de la phrase, au lieu de 2,5 à 4,5 s)
+//   POST /api/voice/suggest {text?, envie?, tastes, count?} → {title, why, tracks} : des titres selon les goûts, chacun avec sa raison (conseil.ts)
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
 //   GET  /api/voice/status                   → {configured, brain, voice, voices}
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
@@ -21,6 +22,7 @@ import {join} from 'node:path';
 import {forSpeech, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
+import type {AdvisorTastes, Suggestion} from './conseil.ts';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -44,6 +46,8 @@ export type VoiceOptions = {
   customVoiceId?: string;
   fiches?: {fiche(artistId: string, options?: {cachedOnly?: boolean}): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string, facts?: Facts | null): Promise<Fiche>; catalog?(artistId: string): Promise<Catalog | null>; rememberCatalog?(artistId: string, name: string, facts: Facts): Catalog};
   brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
+  /** Le conseiller : des titres proposés d'après les goûts, chacun avec sa raison (conseil.ts). */
+  advisor?: {suggest(input: {tastes: AdvisorTastes; envie?: string | null; count?: number}): Promise<Suggestion>};
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -269,6 +273,28 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         }
         catch (error) { log('cerveau : aucun modèle ne répond', error); throw new HttpError(503, 'brain_unavailable'); } // l'appelant garde son analyse locale
       }
+      // Propositions de titres selon les goûts : { text?, envie?, tastes, count? } → { title, why, tracks: [{ …, why }] }.
+      if (path === '/api/voice/suggest') {
+        if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
+        if (!options.advisor) throw new HttpError(503, 'advisor_unavailable');
+        let body: any;
+        try { body = JSON.parse((await readBody(req, 8 * LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        // Tout ce qui vient de la page est borné : nombre d'éléments, longueur des textes, types.
+        const text = (v: unknown, max: number) => (typeof v === 'string' ? normalizeText(v).replace(/[<>]/g, ' ').slice(0, max) : '');
+        const list = (v: unknown, max: number): any[] => (Array.isArray(v) ? v.slice(0, max) : []);
+        const raw = body?.tastes && typeof body.tastes === 'object' ? body.tastes : {};
+        const tastes: AdvisorTastes = {
+          artists: list(raw.artists, 60).map(a => text(a, 120)).filter(Boolean),
+          genres: list(raw.genres, 12).map(g => text(g, 80)).filter(Boolean),
+          likes: list(raw.likes, 300).map(l => ({...(Number.isInteger(l?.id) && l.id > 0 ? {id: l.id as number} : {}), title: text(l?.title, 120), artist: text(l?.artist, 120), ...(text(l?.genre, 60) ? {genre: text(l?.genre, 60)} : {})})).filter(l => l.title && l.artist),
+          playlists: list(raw.playlists, 20).map(p => ({title: text(p?.title, 120)})).filter(p => p.title),
+        };
+        const envie = text(body?.envie, 200) || text(body?.text, 200) || null;
+        const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
+        const suggestion = await options.advisor.suggest({tastes, envie, count});
+        log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
+        return send(200, suggestion);
+      }
       // Transcription en direct, en trois temps : ouvrir, envoyer le son par petits morceaux pendant qu'on parle, conclure.
       if (path === '/api/voice/live') {
         if (!options.gradium?.asrLive) throw new HttpError(503, 'live_unavailable');
@@ -328,6 +354,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   const {createFiches} = await import('../fiche/fiche.ts');
   const data = fileURLToPath(new URL('../../../data/', import.meta.url));
   const {createBrain} = await import('./brain.ts');
+  const {createAdvisor} = await import('./conseil.ts');
   const key = (env.GRADIUM_API_KEY || '').trim();
   const fiches = createFiches({cacheDir: join(data, 'fiches')});
   const log = (message: string, error?: unknown) => console.error(message, error instanceof Error ? error.message : '');
@@ -354,6 +381,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     // Rythme par défaut : un peu plus vif, et jamais plus de 0,28 s de blanc entre deux phrases. VOICE_PADDING_BONUS=0 et VOICE_MAX_PAUSE=0 rendent le rythme d'origine.
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
+    advisor: createAdvisor({}),
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never, zones, zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
