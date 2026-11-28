@@ -79,19 +79,19 @@ function fakeRes() {
   return res;
 }
 
-test('route /game/ : sert la page et ses modules, refuse ce qui sort du dossier, ignore le reste', () => {
+test('route /game/ : sert la page et ses modules, refuse ce qui sort du dossier, ignore le reste', async () => {
   let res = fakeRes();
-  assert.equal(serve('/game/', root, res), true);
+  assert.equal(await serve({path: '/game/', root, res: res}), true);
   assert.match(res.headers['content-type'], /text\/html/);
   assert.match(String(res.body), /Pourquoi ce son/);
   res = fakeRes();
-  assert.equal(serve('/game/engine.js', root, res), true);
+  assert.equal(await serve({path: '/game/engine.js', root, res: res}), true);
   assert.match(res.headers['content-type'], /javascript/);
   assert.match(res.headers['content-security-policy'], /img-src[^;]*cdn-images\.dzcdn\.net/);
   for (const bad of ['/game/../src/app.ts', '/game/%2e%2e/package.json', '/game/nope.js']) {
     res = fakeRes();
-    assert.equal(serve(bad, root, res), true);
+    assert.equal(await serve({path: bad, root, res: res}), true);
     assert.equal(res.statusCode, 404, bad);
   }
-  assert.equal(serve('/api/session', root, fakeRes()), false);
+  assert.equal(await serve({path: '/api/session', root, res: fakeRes()}), false);
 });

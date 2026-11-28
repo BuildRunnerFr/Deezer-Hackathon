@@ -8,6 +8,7 @@ import { createVoice, speechMs, canRecord, startRecording, playNote } from './vo
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (ms) => `0:${String(Math.round(ms / 1000)).padStart(2, '0')}`;
+const pts = (n) => `${n} pt${n > 1 ? 's' : ''}`;
 const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} et ${list.at(-1)}`);
 
 export function mountGame(root, { say, player } = {}) {
@@ -44,6 +45,7 @@ export function mountGame(root, { say, player } = {}) {
     game.on('game:turn', onTurn);
     game.on('game:guess', render);
     game.on('game:reveal', onReveal);
+    game.on('game:add', () => { ui.fresh = game.state.playlist.length - 1; render(); });
     game.on('game:add', (entry) => root.dispatchEvent(new CustomEvent('game:add', { detail: entry, bubbles: true })));
     game.on('game:end', () => { host(`Fin de la partie. ${winnerLine()}`); render(); });
     for (const t of ['game:turn', 'game:guess', 'game:reveal']) game.on(t, (detail) => root.dispatchEvent(new CustomEvent(t, { detail, bubbles: true })));
@@ -149,7 +151,7 @@ export function mountGame(root, { say, player } = {}) {
       const pct = total ? Math.round((100 * talk) / total) : 0;
       return `<li class="seat ${s?.chooser === p.id && s.phase !== 'end' ? 'is-turn' : ''}" data-c="${p.color}" data-player="${p.id}">
         ${avatar(p)}<span class="seat__name">${esc(p.name)}${p.bot ? '' : ' <span class="dz-caption">(toi)</span>'}</span>
-        <span class="seat__pts" data-testid="score-${p.id}">${s ? s.scores.get(p.id) : 0} pts</span>
+        <span class="seat__pts" data-testid="score-${p.id}">${pts(s ? s.scores.get(p.id) : 0)}</span>
         <span class="seat__talk" title="Temps de parole"><i data-w="${pct}"></i></span>
       </li>`;
     }).join('');
@@ -184,7 +186,7 @@ export function mountGame(root, { say, player } = {}) {
     if (s.phase === 'end') {
       const ranked = [...players].sort((a, b) => s.scores.get(b.id) - s.scores.get(a.id));
       return `<div class="end dz-enter-up"><p class="dz-eyebrow">Fin de la partie</p><h1 class="dz-h1">${esc(winnerLine())}</h1>
-        <ol class="ranking">${ranked.map((p) => `<li>${avatar(p)}<span>${esc(p.name)}</span><b>${s.scores.get(p.id)} pts</b></li>`).join('')}</ol>
+        <ol class="ranking">${ranked.map((p) => `<li>${avatar(p)}<span>${esc(p.name)}</span><b>${pts(s.scores.get(p.id))}</b></li>`).join('')}</ol>
         <button id="again" class="dz-btn dz-btn--ghost">Rejouer</button></div>`;
     }
     const head = `<p class="dz-eyebrow">Tour ${s.round} · ${esc(chooser.name)}</p><h2 class="prompt">« ${esc(s.prompt.text)} »</h2>`;
@@ -228,9 +230,9 @@ export function mountGame(root, { say, player } = {}) {
   function playlistHtml() {
     const list = game?.state.playlist || [];
     return `<header><p class="dz-eyebrow">Playlist du groupe</p><h2 class="dz-h2">Soirée chez ${esc(me().name)}</h2></header>
-      <ol class="group-list" data-testid="playlist">${list.map((e, k) => `<li class="dz-row added" data-entry="${k}">${cover(e.track)}
+      <ol class="group-list" data-testid="playlist">${list.map((e, k) => `<li class="dz-row added ${k === ui.fresh ? 'fresh' : ''}" data-entry="${k}" title="${esc(e.reason)}">${cover(e.track)}
         <span class="dz-module__text"><span class="dz-module__title">${esc(e.track.title)}</span><span class="dz-module__artist">${esc(e.track.artist)}</span>
-        <span class="tag" data-c="${byId(e.by).color}">${esc(byId(e.by).name)} · ${esc(e.reason)}${e.note ? ` · note ${secs(e.note.ms)}` : ''}</span></span>
+        <span class="tag" data-c="${byId(e.by).color}">${esc(byId(e.by).name)}${e.note ? ` · note ${secs(e.note.ms)}` : ' · sans note'}</span></span>
         <button class="dz-play play-entry" data-entry="${k}" aria-label="Écouter la note puis le titre"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg></button></li>`).join('')
         || '<li class="dz-caption empty">Les titres arrivent ici, chacun avec sa note.</li>'}</ol>
       ${player?.play ? '' : '<p class="dz-caption">Lecteur Deezer absent sur cette page : seules les notes jouent.</p>'}`;
@@ -244,6 +246,7 @@ export function mountGame(root, { say, player } = {}) {
       <ul class="seats">${playersHtml()}</ul>
       <section class="stage">${stageHtml()}</section>
       <aside class="group">${playlistHtml()}</aside>`;
+    ui.fresh = null; // l'arrivée d'un titre ne s'anime qu'une fois
     // La CSP refuse les attributs style : couleurs et largeurs passent par le CSSOM.
     for (const el of root.querySelectorAll('[data-c]')) el.style.setProperty('--c', el.dataset.c);
     for (const el of root.querySelectorAll('[data-w]')) el.style.width = `${el.dataset.w}%`;

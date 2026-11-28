@@ -1,4 +1,5 @@
-// Sert la page du jeu (public/game/) sous /game/. Seuls les fichiers de ce dossier sortent, jamais au-dessus.
+// Sert la page du jeu (public/game/) sous /game/, avec une CSP qui laisse passer les pochettes du CDN Deezer
+// (la CSP commune de src/app.ts ne les autorise pas). Seuls les fichiers de ce dossier sortent, jamais au-dessus.
 import type {ServerResponse} from 'node:http';
 import {readFileSync, existsSync, statSync} from 'node:fs';
 import {join, normalize, extname, sep} from 'node:path';
@@ -17,8 +18,8 @@ const TYPES: Record<string, string> = {
 // Les pochettes viennent du CDN Deezer et les notes vocales sont des blob: créés par le navigateur.
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: https://cdn-images.dzcdn.net; media-src 'self' blob: https://*.dzcdn.net; connect-src 'self' https://*.deezer.com https://*.dzcdn.net; frame-ancestors 'none'; base-uri 'none'";
 
-/** Renvoie true si la requête concernait /game/ (servie ou refusée), false sinon. */
-export function serve(path: string, root: string, res: ServerResponse): boolean {
+/** Monté par le chargeur des lots (src/app.ts). Renvoie true si la requête concernait /game/ (servie ou refusée). */
+export async function serve({path, root, res}: {path: string; root: string; res: ServerResponse}): Promise<boolean> {
   if (path !== '/game' && !path.startsWith('/game/')) return false;
   if (path === '/game') {res.statusCode = 308; res.setHeader('Location', '/game/'); res.end(); return true;}
   const base = join(root, 'public', 'game');

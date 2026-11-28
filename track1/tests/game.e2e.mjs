@@ -1,33 +1,22 @@
 // Lot jeu (#8) : joue l'étape 5 de bout en bout dans Chromium headless (micro simulé), captures comprises.
 // Usage (depuis track1/) : node tests/game.e2e.mjs [dossier-des-captures]     (hors de npm test : il faut Chromium)
 //                         node tests/game.e2e.mjs --serve                     (laisse l'aperçu ouvert sur le port 3101)
-// L'aperçu sert /game/ par src/game/routes.ts et /brand/ depuis la racine du dépôt, comme le fera l'application
-// une fois la route statique générique du lot carte fusionnée.
+// Le serveur est la vraie application (createApp) : /game/ passe par le chargeur des lots, /brand/ par sa route statique.
 import {createServer} from 'node:http';
-import {readFileSync, existsSync, mkdirSync} from 'node:fs';
-import {join, normalize, extname, sep} from 'node:path';
+import {mkdirSync} from 'node:fs';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
-import {serve} from '../src/game/routes.ts';
+import {createApp} from '../src/app.ts';
 
 const track1 = fileURLToPath(new URL('../', import.meta.url));
-const repo = join(track1, '..');
 const PORT = 3101;
-const TYPES = {'.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.woff': 'font/woff', '.otf': 'font/otf', '.ttf': 'font/ttf', '.png': 'image/png', '.svg': 'image/svg+xml'};
+const keep = process.argv.includes('--serve');
+const server = createServer(createApp({clientId: '', hosts: [`localhost:${PORT}`, `k8:${PORT}`]}));
+await new Promise(r => server.listen(PORT, keep ? '0.0.0.0' : '127.0.0.1', r));
+if (keep) { console.log(`Aperçu : http://localhost:${PORT}/game/ (Ctrl+C pour arrêter)`); await new Promise(() => {}); }
 
-const server = createServer((req, res) => {
-  const path = new URL(req.url || '/', 'http://x').pathname;
-  if (serve(path, track1, res)) return;
-  const file = normalize(join(repo, decodeURIComponent(path)));
-  if (path.startsWith('/brand/') && file.startsWith(join(repo, 'brand') + sep) && existsSync(file) && TYPES[extname(file)]) {
-    res.setHeader('Content-Type', TYPES[extname(file)]); return res.end(readFileSync(file));
-  }
-  res.statusCode = 404; res.end();
-});
-await new Promise(r => server.listen(PORT, process.argv.includes('--serve') ? '0.0.0.0' : '127.0.0.1', r));
-if (process.argv.includes('--serve')) { console.log(`Aperçu : http://localhost:${PORT}/game/ (Ctrl+C pour arrêter)`); await new Promise(() => {}); }
-
-const out = process.argv[2] || join(track1, '..', 'captures', 'jeu');
+const out = process.argv.slice(2).find(a => !a.startsWith('--')) || join(track1, '..', 'captures', 'jeu');
 mkdirSync(out, {recursive: true});
 const {chromium} = await import('playwright');
 const browser = await chromium.launch({
