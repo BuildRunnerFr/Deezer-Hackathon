@@ -157,11 +157,14 @@ def essais(grille=None, references=("voisins", "titre", "jumeaux")) -> None:
 
 
 def produire(mode: str, beta: float, decoupes: list[str]) -> None:
-    groupes = [[d for d in decoupes if d != "test"], [d for d in decoupes if d == "test"]]
+    groupes = [
+        [d for d in decoupes if d != "test" and not d.startswith("B2")],
+        [d for d in decoupes if d == "test"],
+    ] + [[d] for d in decoupes if d.startswith("B2")]  # un pli B2 : sa propre vue
     for groupe in groupes:
         if not groupe:
             continue
-        vue = "test" if groupe[0] == "test" else "V"
+        vue = groupe[0] if groupe[0] in ("test",) or groupe[0].startswith("B2") else "V"
         v, frequence, vecteurs, cat = charger(vue, beta)
         for d in groupe:
             e = candidats.entree(d)

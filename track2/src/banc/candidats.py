@@ -26,7 +26,7 @@ from banc import cache, comparer
 
 N_MAX = 300  # candidats au plus par playlist et par source
 PALIERS = (50, 100, 300)
-DECOUPES = ("V", "V2", "B", "test", "controles")
+DECOUPES = ("V", "V2", "B", "test", "controles", "B2a", "B2b", "B2c", "B2d")  # + plis B2
 SCHEMA = {
     "playlist_idx": pl.Int32,
     "track_idx": pl.Int32,
@@ -167,7 +167,7 @@ def vue(decoupe: str) -> Vue:
         indices = np.concatenate([socle.train_indices, socle.test_indices]).astype(np.int32)
         titres = np.concatenate([titres, socle.test["title"].to_numpy()])
         return Vue(indptr, indices, titres, socle.n_morceaux)
-    g = cache.charger_generateurs()
+    g = cache.charger_generateurs(decoupe=decoupe)  # un pli B2 a SA vue (sinon : fuite totale)
     titres = np.where(np.asarray(g.titre_visible), titres, None)
     return Vue(np.asarray(g.indptr), np.asarray(g.indices), titres, g.n_morceaux)
 

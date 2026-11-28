@@ -303,9 +303,9 @@ def produire(decoupes: list[str], sources: tuple[str, ...] = ("voisins", "cooc")
     """
     demandees = list(dict.fromkeys(decoupes))
     groupes = [
-        [d for d in demandees if d not in ("test", "controles")],
+        [d for d in demandees if d not in ("test", "controles") and not d.startswith("B2")],
         ["test", "controles"] if "test" in demandees else [],
-    ]
+    ] + [[d] for d in demandees if d.startswith("B2")]  # un pli B2 = sa propre vue
     connues = sources_connues()
     for groupe in groupes:
         if not groupe:
