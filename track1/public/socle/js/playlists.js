@@ -88,8 +88,8 @@ export function linkForFx(opts) {
 // ---------------------------------------------------------------- « Créer une playlist » : les deux choix
 let menuEl = null, menuBtn = null;
 const CHOICES = [
-  { href: '#/voyage', icon: 'playlistAdd', title: 'Nouvelle playlist', line: 'Dis d’où tu pars, Deezer trace la route' },
-  { href: '#/soiree', icon: 'credits', title: 'Playlist collaborative', line: 'Chacun met un son, Deezer fait le pont' },
+  { href: '#/voyage', icon: 'playlistAdd', title: 'Nouvelle playlist', line: 'Un trajet d’un genre à un autre' },
+  { href: '#/soiree', icon: 'credits', title: 'Playlist collaborative', line: 'À plusieurs, en direct' },
 ];
 export function openCreateMenu(button) {
   if (menuEl && menuBtn === button) return closeCreateMenu();

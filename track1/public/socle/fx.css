@@ -24,7 +24,7 @@ div.fx-flyer, span.fx-flyer { overflow: hidden; }
 .fx-banner__text { display: grid; min-width: 0; flex: 1; line-height: 1.25; }
 .fx-banner__text strong { font-size: 15px; font-weight: 700; }
 .fx-banner__text span { font-size: 13.5px; color: #4e4c51; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fx-banner__action { flex: none; padding: 8px 14px; border-radius: 999px; background: #A238FF; color: #fff; font-weight: 700; font-size: 14px; }
+.fx-banner__action { flex: none; padding: 8px 14px; border-radius: 999px; background: var(--accent, #ad47ff); color: #fff; font-weight: 700; font-size: 14px; }
 .fx-banner__action:hover { background: #8a1ff0; }
 
 /* Son trouvé ailleurs : la petite carte qui jaillit */
@@ -37,10 +37,10 @@ div.fx-flyer, span.fx-flyer { overflow: hidden; }
 
 /* Playlist créée : la mosaïque qui se forme au centre */
 .fx-plc { position: fixed; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-.fx-plc__veil { position: absolute; inset: 0; background: radial-gradient(circle at 50% 46%, rgba(162,56,255,.32), rgba(0,0,0,.88) 58%); }
+.fx-plc__veil { position: absolute; inset: 0; background: rgba(0,0,0,.92); }
 .fx-plc .fx-mosaic { position: relative; width: 248px; height: 248px; border-radius: 16px; background: transparent; overflow: visible; }
 .fx-plc .fx-mosaic img { border-radius: 4px; box-shadow: 0 12px 30px rgba(0,0,0,.5); }
-.fx-plc .fx-mosaic.is-full { overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,.6), 0 0 0 3px #A238FF; transition: box-shadow .25s; }
+.fx-plc .fx-mosaic.is-full { overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,.6); transition: box-shadow .25s; }
 .fx-plc .fx-mosaic.is-full img { border-radius: 0; box-shadow: none; }
 .fx-plc__title { position: relative; margin-top: 14px; font: 800 44px/1 var(--font-head); color: #fff; text-align: center; max-width: 80%; }
 .fx-plc__sub { position: relative; font-size: 16px; color: #a19fa4; }
