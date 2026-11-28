@@ -22,7 +22,8 @@ function fichePanel() {
   close.addEventListener('click', () => { voice.stop(); panel.hidden = true; delete panel.dataset.open; });
   document.addEventListener('fiche:open', (event) => {
     const { fiche, why: reason } = event.detail;
-    eyebrow.textContent = ['Humain vérifié', fiche.country].filter(Boolean).join(' · ');
+    const byDeezer = (fiche.sources || []).some((url) => url.includes('deezer.com/artist'));
+    eyebrow.textContent = [byDeezer ? 'Biographie Deezer' : 'Humain vérifié', fiche.country].filter(Boolean).join(' · ');
     name.textContent = fiche.name; bio.textContent = fiche.bio20s;
     why.textContent = reason || ''; why.hidden = !reason;
     const facts = fiche.facts || {};
