@@ -1,5 +1,6 @@
 // Routes serveur du lot « carte », chargées par le chargeur générique de app.ts (src/<lot>/routes.ts).
 // - GET /map/data/map.json et /map/data/covers/<albumId>.jpg : lus dans data/map/ à la racine du dépôt.
+// - GET /map/data/covers-atlas.jpg et covers-atlas.json : planche de vignettes de la vue de loin (build-atlas.mjs).
 //   Rien d'autre de data/map/ n'est servi (surtout pas cache/, qui garde les réponses brutes de l'API).
 // - GET /map/api/preview/<trackId> : relais vers l'API publique Deezer (pas de CORS côté navigateur),
 //   qui renvoie { preview, title, artist, cover }. L'URL d'extrait est signée et expire au bout d'environ
@@ -110,9 +111,12 @@ export function createMapRoutes(options: MapRoutesOptions = {}) {
       catch (error) {sendJson(res, error instanceof RouteError ? error.status : 502, {error: error instanceof RouteError ? error.message : 'upstream_failed'});}
       return true;
     }
-    // Liste fermée : map.json, ou une pochette nommée par un id d'album numérique. Tout le reste répond 404.
+    // Liste fermée : map.json, la planche de vignettes et son index, ou une pochette nommée par un id d'album numérique.
+    // Tout le reste répond 404.
     let parts: string[] | null = null, type = '';
     if (path === '/map/data/map.json') {parts = ['map.json']; type = 'application/json; charset=utf-8';}
+    else if (path === '/map/data/covers-atlas.json') {parts = ['covers-atlas.json']; type = 'application/json; charset=utf-8';}
+    else if (path === '/map/data/covers-atlas.jpg') {parts = ['covers-atlas.jpg']; type = 'image/jpeg';}
     else {
       const m = /^\/map\/data\/covers\/([1-9]\d{0,15})\.jpg$/.exec(path);
       if (m) {parts = ['covers', `${m[1]}.jpg`]; type = 'image/jpeg';}
@@ -121,8 +125,9 @@ export function createMapRoutes(options: MapRoutesOptions = {}) {
     if (!body) {sendJson(res, 404, {error: 'not_found'}); return true;}
     res.statusCode = 200;
     res.setHeader('Content-Type', type);
-    // Une pochette ne change pas pour un id d'album donné ; map.json, lui, peut être régénéré.
-    res.setHeader('Cache-Control', parts![0] === 'covers' ? 'public, max-age=86400' : 'no-store');
+    // Une pochette ne change pas pour un id d'album donné ; map.json et la planche, eux, peuvent être régénérés
+    // (la planche, lourde, est gardée 5 minutes).
+    res.setHeader('Cache-Control', parts![0] === 'covers' ? 'public, max-age=86400' : parts![0] === 'covers-atlas.jpg' ? 'public, max-age=300' : 'no-store');
     res.setHeader('Content-Length', body.length);
     res.end(req.method === 'HEAD' ? undefined : body);
     return true;

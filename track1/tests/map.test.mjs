@@ -22,6 +22,8 @@ function dataFixture(t) {
   mkdirSync(join(dir, 'cache'), { recursive: true });
   writeFileSync(join(dir, 'map.json'), JSON.stringify({ nodes: [] }));
   writeFileSync(join(dir, 'covers', '123.jpg'), Buffer.from([0xff, 0xd8, 0xff]));
+  writeFileSync(join(dir, 'covers-atlas.jpg'), Buffer.from([0xff, 0xd8, 0xfe]));
+  writeFileSync(join(dir, 'covers-atlas.json'), JSON.stringify({ tile: 32, cols: 1, albums: [123] }));
   writeFileSync(join(dir, 'cache', 'secret.json'), '{"token":"x"}');
   writeFileSync(join(top, 'outside.jpg'), 'outside');
   symlinkSync(join(top, 'outside.jpg'), join(dir, 'covers', '666.jpg')); // lien qui sort du dossier
@@ -69,6 +71,15 @@ test('les données de la carte et les pochettes sont servies avec le bon type', 
   assert.deepEqual([...cover.body], [0xff, 0xd8, 0xff]);
   assert.equal((await raw(port, '/map/data/covers/123.jpg', { method: 'HEAD' })).status, 200);
   assert.equal((await raw(port, '/map/data/covers/999.jpg')).status, 404);
+  // planche de vignettes de la vue de loin et son index
+  const atlas = await raw(port, '/map/data/covers-atlas.jpg');
+  assert.equal(atlas.status, 200);
+  assert.equal(atlas.headers['content-type'], 'image/jpeg');
+  assert.deepEqual([...atlas.body], [0xff, 0xd8, 0xfe]);
+  const index = await raw(port, '/map/data/covers-atlas.json');
+  assert.match(index.headers['content-type'], /^application\/json/);
+  assert.deepEqual(JSON.parse(index.body.toString()).albums, [123]);
+  assert.equal((await raw(port, '/map/data/covers-atlas.png')).status, 404);
   assert.equal((await raw(port, '/map/data/map.json', { method: 'POST' })).status, 405);
   assert.equal((await raw(port, '/map/')).status, 418, 'le reste de /map/ est laissé à app.ts');
 });
