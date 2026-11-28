@@ -1,0 +1,40 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+captures/
+*.log
+.DS_Store
+.claude/settings.local.json
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+
+# Web
+.next/
+build/
+.vercel/
+
+# Données Deezer : réservées au hackathon, jamais redistribuées (règle 4). Le dépôt est public.
+data/
+dataset/
+datasets/
+submissions/
+soumissions/
+*.parquet
+*.npy
+*.npz
+*.pkl
+*.pickle
+*.pt
+*.pth
+*.safetensors
+*.faiss
+*.feather
+*.arrow
