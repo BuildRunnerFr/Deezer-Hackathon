@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createVoice, cacheKey, normalizeText, VOICES, LIMITS} from '../src/voice/voice.ts';
 import {createGradium, parseTranscript, fixHeard, tightenPauses, type Gradium} from '../src/voice/gradium.ts';
-import {createFiches, spokenBio, BIO_MAX, type Fiche} from '../src/fiche/fiche.ts';
+import {createFiches, spokenBio, spokenDigits, sameName, BIO_MAX, type Fiche} from '../src/fiche/fiche.ts';
 
 const WAV = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVEfmt '), Buffer.alloc(40)]);
 const ORIGIN = 'http://localhost:3000';
@@ -344,4 +344,26 @@ test('le rythme part vers Gradium, raccourcit les pauses et change la clé de ca
   assert.equal(raw.body.length, long.length);
   assert.deepEqual(seen[1], ['Une phrase. Une autre.', VOICES.clemence]);
   assert.equal((await readdir(cacheDir)).length, 2);
+});
+
+test('nom dicté : chiffres en toutes lettres, et un résultat de recherche n\'est gardé que si le nom concorde', async () => {
+  assert.equal(spokenDigits('ma deux x'), 'ma2x');
+  assert.equal(spokenDigits('Daft Punk'), 'Daft Punk');
+  assert.ok(sameName('MA2X', 'ma 2 x') && sameName('Angèle', 'angele') && !sameName('Maes', 'ma2x') && !sameName('', ''));
+  const asked: string[] = [];
+  const reply = (data: unknown) => new Response(JSON.stringify(data), {headers: {'Content-Type': 'application/json'}});
+  const fetcher = (async (input: any) => {
+    const url = new URL(String(input)); const q = url.searchParams.get('q') || ''; asked.push(url.pathname + (q ? '?' + q : ''));
+    if (url.pathname === '/search/artist') return reply({data: q === 'ma2x' ? [{id: 1651095, name: 'RIDSA'}, {id: 4346637, name: 'MA2X'}] : [{id: 4448630, name: 'Maes'}]});
+    if (url.pathname === '/artist/4346637') return reply({id: 4346637, name: 'MA2X', nb_fan: 85687});
+    if (url.pathname === '/artist/4346637/top') return reply({data: [{id: 9, title: 'Te quiero'}]});
+    if (url.pathname === '/artist/4346637/related') return reply({data: [{id: 1651095, name: 'RIDSA'}]});
+    if (url.pathname === '/artist/4346637/albums') return reply({data: []});
+    return reply({error: {code: 800}});
+  }) as typeof fetch;
+  const fiches = createFiches({fetcher, prepared: {}});
+  assert.equal(await fiches.findArtist('ma deux x'), '4346637', 'ni Maes (premier résultat), ni RIDSA');
+  assert.equal(await fiches.findArtist('inconnu au bataillon'), null);
+  assert.deepEqual(await fiches.catalog('4346637'), {artistId: '4346637', name: 'MA2X', facts: {fans: 85687, genres: [], topTracks: [{id: 9, title: 'Te quiero'}], related: [{id: 1651095, name: 'RIDSA'}], firstRelease: null, lastRelease: null}});
+  assert.equal(await fiches.catalog('5'), null);
 });

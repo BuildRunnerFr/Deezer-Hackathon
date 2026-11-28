@@ -216,8 +216,9 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     fiches,
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never,
-      ficheById: id => fiches.fiche(id),
-      lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? fiches.fiche(id) : null; },
+      // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
+      ficheById: async id => (await fiches.fiche(id)) || fiches.catalog(id),
+      lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? (await fiches.fiche(id)) || fiches.catalog(id) : null; },
     }) : undefined,
     cacheDir: join(data, 'voix'),
     log,
