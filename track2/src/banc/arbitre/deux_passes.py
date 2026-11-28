@@ -123,6 +123,8 @@ def calculateur(decoupe: str, n_fils: int = 8):
     n_playlists = len(candidats.entree(decoupe))
     vue = candidats.vue(decoupe)
     genre = "test" if decoupe in ("test", "controles") else "validation"
+    if decoupe.startswith("B2"):  # un pli B2 : index inverse de SA vue (sinon fuite)
+        genre = decoupe
     inverse = paires.index_inverse(
         vue.indptr, vue.indices, vue.n_morceaux, suivi.dossier() / f"inverse_{genre}"
     )

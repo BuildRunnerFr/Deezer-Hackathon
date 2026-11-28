@@ -45,6 +45,29 @@ def dire(message: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
 
 
+def familles_g(d: str) -> list:
+    """ORDRE 37 : familles `contexte` (l_*) et `deux_passes` (k2_*, cos2_*) de l'arbitre,
+    calculées sur la liste ENTIÈRE avant le tirage des négatifs (MAC_ETHAN_FAMILLES_G=1)."""
+    if __import__("os").environ.get("MAC_ETHAN_FAMILLES_G") != "1":
+        return []
+    from banc import cache
+    from banc.arbitre import contexte, deux_passes
+
+    m = pl.read_parquet(cache.charger().dossier / "morceaux.parquet", columns=["artiste", "album"])
+    artiste, album = m["artiste"].to_numpy(), m["album"].to_numpy()
+
+    def calcul_contexte(lot):
+        cols = [
+            "playlist_idx",
+            "track_idx",
+            "rrf",
+            *[c for c in contexte.RANGS if c in lot.columns],
+        ]
+        return contexte.calculer(lot.select(cols), artiste, album)
+
+    return [calcul_contexte, deux_passes.calculateur(d)]
+
+
 def tables(decoupes: list[str]) -> None:
     for d in decoupes:
         e = candidats.entree(d)
@@ -55,7 +78,8 @@ def tables(decoupes: list[str]) -> None:
         else:
             playlists, part = None, PART_NEGATIFS
         with journal.Chrono() as c:
-            r = table.ecrire(d, SOURCES, playlists, NOM, part_negatifs=part, dire=lambda _: None)
+            r = table.ecrire(d, SOURCES, playlists, NOM, part_negatifs=part, dire=lambda _: None,
+                             avant_tirage=familles_g(d))  # fmt: skip
         dire(f"table {d} : {r['playlists']} playlists, {r['lignes']} lignes, {r['positifs']} cachés, "
              f"{c.duree_s:.0f} s, pic {pic_memoire_mo():.0f} Mo")  # fmt: skip
 
