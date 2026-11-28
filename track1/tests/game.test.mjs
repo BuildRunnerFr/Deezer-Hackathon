@@ -112,3 +112,17 @@ test('extrait : téléchargé une fois depuis Deezer, puis relu depuis le cache 
     assert.match(res.headers['content-security-policy'], /media-src blob: 'self'/);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
+
+test('tour du présentateur : sa phrase écrite remplace la vraie réponse, les potes devinent ensuite', () => {
+  const game = createGame({players: PLAYERS, prompts: PROMPTS});
+  game.nextTurn();
+  const p = PROMPTS[0];
+  assert.throws(() => game.choose('me', PICKABLE[0], ['a', 'b']), /réponses invalides/);
+  const mine = 'Mes potes de São Paulo, le son du voyage';
+  game.choose('me', PICKABLE[0], p.choices.map((c, k) => (k === p.bot.answer ? mine : c)));
+  for (const g of game.guessers()) game.guess(g.id, p.guesses[g.id]);
+  const {points} = game.reveal('me', p.bot.answer, {kind: 'text', text: mine, ms: 2000});
+  assert.deepEqual(points, {thiago: 1, sam: 1});
+  assert.equal(game.state.playlist[0].reason, mine);
+  assert.equal(PROMPTS[1].choices[0], 'Le dimanche au bar du coin', 'les tours suivants gardent leurs réponses');
+});

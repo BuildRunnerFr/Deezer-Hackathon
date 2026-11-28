@@ -80,23 +80,50 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     ui = {};
     const p = byId(who);
     render();
-    await host(`${p.name}, ${quietest ? 'à toi, tu as le moins parlé ce soir' : 'ajoute un son'}. Les autres, devinez ce qu’il lui évoque.`);
+    await host(p.bot
+      ? `${p.name}, ${quietest ? 'à toi, tu as le moins parlé ce soir' : 'ajoute un son'}. Les autres, devinez ce qu’il lui évoque.`
+      : `${p.name}, ajoute un son et écris ce qu’il t’évoque.`);
     if (p.bot && !stopped) {
       await wait(T.botChooseMs);
       pick(game.state.prompt.bot.track);
     }
   }
 
+  // Un pote simulé choisit et les devinettes partent. Le présentateur, lui, choisit le son puis écrit ce qu'il lui
+  // évoque (writeNote) : les autres ne devinent qu'ensuite, parmi sa phrase et deux leurres.
   function pick(track) {
-    const { chooser, prompt } = game.state;
-    game.choose(chooser, track);
     beatLevels();
     if (player?.play) beat.follow(levels);
     music.play(track).then(render);
+    if (!byId(game.state.chooser).bot) {
+      ui.picked = track;
+      render();
+      $('note')?.focus();
+      return;
+    }
+    game.choose(game.state.chooser, track);
+    startGuesses();
+  }
+
+  function startGuesses() {
+    const { prompt } = game.state;
     render();
     game.guessers().filter((p) => p.bot).forEach((p, k) => {
       setTimeout(() => { if (stopped) return; game.guess(p.id, prompt.guesses[p.id]); afterGuess(); }, T.botGuessMs[k % T.botGuessMs.length]);
     });
+  }
+
+  // Le présentateur écrit librement ce que le son lui évoque (décision de Nicolas, 28 nov.). Sa phrase devient l'une des
+  // trois tuiles, à la place de la vraie réponse du scénario ; les deux autres sont des leurres (content.js).
+  function writeNote() {
+    const text = (ui.text || '').trim().slice(0, T.noteMaxChars);
+    if (!text || !ui.picked || game.state.phase !== 'choose') { $('note')?.focus(); return; }
+    const { prompt } = game.state;
+    const choices = prompt.choices.map((c, k) => (k === prompt.bot.answer ? text : c));
+    ui.note = { kind: 'text', text, ms: speechMs(text) };
+    game.choose(me().id, ui.picked, choices);
+    startGuesses();
+    host(`Les autres, laquelle est la phrase de ${me().name} ?`);
   }
 
   function afterGuess() {
@@ -104,6 +131,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     if (game.state.phase !== 'answer') return;
     const chooser = byId(game.state.chooser);
     if (chooser.bot) botAnswer(chooser);
+    else game.reveal(chooser.id, game.state.prompt.bot.answer, ui.note);
   }
 
   async function botAnswer(chooser) {
@@ -127,14 +155,6 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     const ranked = [...players].sort((a, b) => s.scores.get(b.id) - s.scores.get(a.id));
     const top = ranked.filter((p) => s.scores.get(p.id) === s.scores.get(ranked[0].id));
     return top.length > 1 ? `Égalité entre ${names(top.map((p) => p.name))}.` : `${top[0].name} gagne.`;
-  }
-
-  // Le présentateur écrit librement ce que le son lui évoque (décision de Nicolas, 28 nov.) : pas de tuile à toucher.
-  // Les tuiles sont les devinettes des potes ; la bonne réponse du tour vient du scénario figé de la démo (content.js).
-  function finishAnswer() {
-    if (game.state.phase !== 'answer') return;
-    const text = (ui.text || '').trim().slice(0, T.noteMaxChars);
-    game.reveal(me().id, game.state.prompt.bot.answer, text ? { kind: 'text', text, ms: speechMs(text) } : null);
   }
 
   // La note passe avant le titre (maquette 5).
@@ -189,7 +209,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
       const state = revealed ? (k === s.answer ? 'is-answer' : 'is-out') : mine ? 'is-mine' : '';
       return `<button class="tile tile--${TILES[k % TILES.length]} ${state}" data-choice="${k}" ${interactive ? '' : 'disabled'}>
         ${stickers(k + s.round, TILES[k % TILES.length])}
-        <span class="tile__label">${esc(c)}</span>
+        <span class="tile__label ${c.length > 24 ? 'tile__label--long' : ''}">${esc(c)}</span>
         <span class="tile__by">${by.map((p) => avatar(p, 'sm')).join('')}</span>
         ${revealed && k === s.answer ? '<span class="tile__badge">Bonne réponse</span>' : ''}</button>`;
     }).join('')}</div>`;
@@ -223,6 +243,15 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
         return `${head}<h2 class="question">${esc(chooser.name)} choisit un son…</h2>
           <div class="waiting tile tile--blue">${stickers(s.round, 'blue')}${avatar(chooser, 'xl pulse')}</div>`;
       }
+      if (ui.picked) {
+        return `${head}<h2 class="question song">${cover(ui.picked, 'song__cover')}<span>${esc(ui.picked.title)}<span class="song__artist">${esc(ui.picked.artist)}</span></span></h2>
+          <form class="answer" id="note-form" autocomplete="off">
+            <label class="sr-only" for="note">Ce que ce son t’évoque</label>
+            <input id="note" class="field answer__field" maxlength="${T.noteMaxChars}" placeholder="Écris ce que ce son t’évoque" value="${esc(ui.text || '')}">
+            <button id="send-note" class="dz-btn" type="submit">Valider</button>
+          </form>
+          <p class="dz-caption">Les autres chercheront ta phrase parmi trois réponses.</p>`;
+      }
       return `<p class="dz-eyebrow">Tour ${s.round} · ${esc(chooser.name)} · les ${PICKABLE.length} sons du voyage, préparés pour la démo</p><h2 class="question">Ajoute un son</h2>
         <ul class="picks">${PICKABLE.map((t) => `<li><button class="pick" data-track="${t.id}">${cover(t)}<span class="pick__title">${esc(t.title)}</span><span class="pick__artist">${esc(t.artist)}</span></button></li>`).join('')}</ul>`;
     }
@@ -237,15 +266,10 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
       if (!iChoose) {
         return `${head}${question}${tilesHtml(false)}<p class="status quote">${avatar(chooser, 'sm')} ${ui.speaking ? esc(ui.speaking) : `${esc(chooser.name)} raconte…`}</p>`;
       }
-      return `${head}${question}${tilesHtml(false)}
-        <form class="answer" id="note-form" autocomplete="off">
-          <label class="sr-only" for="note">Ce que ce son t’évoque</label>
-          <input id="note" class="field answer__field" maxlength="${T.noteMaxChars}" placeholder="Écris ce que ce son t’évoque" value="${esc(ui.text || '')}">
-          <button id="send-note" class="dz-btn" type="submit">Valider</button>
-        </div>`;
+      return `${head}${question}${tilesHtml(false)}`;
     }
     const won = [...s.guesses].filter(([, g]) => g === s.answer).map(([id]) => id);
-    const said = s.note?.kind === 'text' ? `<p class="status quote" data-testid="note">${avatar(chooser, 'sm')} « ${esc(s.note.text)} »</p>` : '';
+    const said = s.note?.kind === 'text' && s.note.text !== s.prompt.choices[s.answer] ? `<p class="status quote" data-testid="note">${avatar(chooser, 'sm')} « ${esc(s.note.text)} »</p>` : '';
     return `${head}${question}${tilesHtml(false)}${said}
       <div class="reveal-row"><p class="result" data-testid="result">${won.length ? `${esc(names(won.map((id) => byId(id).name)))} : +${T.points.rightGuess} point` : 'Personne n’a trouvé'}</p>
       <button id="next" class="dz-btn" ${line.at ? 'disabled' : ''}>${s.round >= players.length ? 'Voir les scores' : 'Tour suivant'}</button></div>`;
@@ -305,7 +329,7 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
     }
   });
   root.addEventListener('input', (e) => { if (e.target.id === 'note') ui.text = e.target.value; });
-  root.addEventListener('submit', (e) => { if (e.target.id === 'note-form') { e.preventDefault(); finishAnswer(); } });
+  root.addEventListener('submit', (e) => { if (e.target.id === 'note-form') { e.preventDefault(); writeNote(); } });
 
   render();
   if (demo) start();
