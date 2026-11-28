@@ -31,7 +31,8 @@ $('say-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = event.submitter; button.disabled = true;
   const text = $('say-text').value;
-  try { await voice.say(text, { voice: $('say-voice').value, onWord: ui.showSaid(text) }); status.textContent = 'Phrase dite.'; }
+  const show = ui.showSaid(text);
+  try { await voice.say(text, { voice: $('say-voice').value, onWord: show }); show(Infinity); status.textContent = 'Phrase dite.'; }
   catch (error) { status.textContent = explain(error); }
   finally { button.disabled = false; }
 });
