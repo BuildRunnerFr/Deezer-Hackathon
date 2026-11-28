@@ -8,15 +8,17 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {loadGraph, type Graph} from './graph.ts';
 import {createVerifier, type Verifier} from './humans.ts';
 import {plan, why, PlanError} from './plan.ts';
+import {createOwnTrack, type OwnTrack} from './tracks.ts';
 import {createUnderstand, createZoneMapper, type Understand, type ZoneMapper} from './understand.ts';
 
 export type RouteReply = {status: number; data: unknown};
 
 // mapZone : une zone inconnue est traduite par Claude en local puis le calcul reprend (trois fois au plus).
-export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null} = {}) {
+export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null} = {}) {
   const graph = options.graph || (() => loadGraph());
   let verify = options.verify;
   let mapZone = options.mapZone;
+  const own = options.own === undefined ? createOwnTrack() : options.own ?? undefined;
   return async (path: string, url: URL): Promise<RouteReply | null> => {
     if (path !== '/plan/api/plan' && path !== '/plan/api/why') return null;
     let g: Graph;
@@ -33,7 +35,7 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     const input = {from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), end: Number(q.get('end')) || undefined};
     for (let attempt = 0; ; attempt++) {
       try {
-        return {status: 200, data: await plan(input, {graph: g, verify})};
+        return {status: 200, data: await plan(input, {graph: g, verify, own})};
       } catch (error) {
         if (!(error instanceof PlanError)) throw error;
         const learned = error.message === 'zone_inconnue' && error.query && attempt < 3 && mapZone ? await mapZone(error.query) : null;

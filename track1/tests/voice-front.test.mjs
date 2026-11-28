@@ -164,3 +164,13 @@ test("l'indice d'humeur de la page couvre chaque famille de la table du serveur"
   const { MOODS } = await import('../src/voice/humeur.ts');
   for (const mood of MOODS) for (const word of mood.words) assert.ok(speaksOfMood(`une playlist ${word}`), `${mood.key} : ${word}`);
 });
+
+test('« Proche de » s’élide devant une voyelle', async () => {
+  const { closeTo } = await import('../public/voice/voice.js');
+  assert.equal(closeTo('Arma Jackson'), 'Proche d’Arma Jackson');
+  assert.equal(closeTo('Élise Mélinand'), 'Proche d’Élise Mélinand');
+  assert.equal(closeTo('Yseult'), 'Proche d’Yseult');
+  assert.equal(closeTo('Damso'), 'Proche de Damso');
+  assert.equal(closeTo('Hamza'), 'Proche de Hamza');
+  assert.equal(closeTo('Youssoupha'), 'Proche de Youssoupha');
+});
