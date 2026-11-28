@@ -1,6 +1,6 @@
 # Ce que l'API GraphQL de Deezer dit des goûts d'un auditeur
 
-Relevé le 28 nov. 2026 par introspection du schéma de `https://pipe.deezer.com/api` : la description des types se lit sans connexion. **Vérifié : les champs existent. Pas encore vérifié : ce qu'ils renvoient avec le jeton du compte de l'équipe**, car il faut se connecter sur `http://localhost:3000`, puis tester dans le bac à sable `http://localhost:3000/playground`.
+Relevé le 28 nov. 2026 par introspection du schéma de `https://pipe.deezer.com/api` : la description des types se lit sans connexion. Les champs existent tous. Testé ensuite avec le compte de l'équipe, connecté par le kit (28 nov., 15h30) : voir « Testé avec le compte de l'équipe » plus bas.
 
 Limite connue : un seul compte Premium par équipe, neuf, donc à l'historique presque vide (`reports/guide-technique.md`). Pour un vrai goût, il faut écouter avec ce compte pendant le hackathon, ou lire le profil public d'un autre compte (`user(id)`).
 
@@ -34,6 +34,14 @@ Limite connue : un seul compte Premium par équipe, neuf, donc à l'historique p
 ## Le blind test de Deezer
 
 `blindTest(id, type)`, `blindTestsByType`, mutations `blindTestStartSession` et `blindTestMakeAGuess`. Proche de l'étape 5 (jeu). À regarder avant de réinventer les manches.
+
+## Testé avec le compte de l'équipe (28 nov., 15h30)
+
+- `me.charts` et `me.recentlyPlayed` : vides, le compte n'a encore rien écouté.
+- `me.userFavorites` : 4 titres et 10 artistes (Soprano, Keen' V, Souf…), ajoutés par quelqu'un de l'équipe ou par l'IT.
+- `me.recommendations` : répond déjà (artistes : Sexion D'Assaut, Carla, Zbig… ; `hotTracks` : Ninho, Souf, Médine…), tiré de ces favoris.
+- `me.flow` : erreur. `me.personalStats` : répond, avec une campagne nommée « playground », sans contenu utile.
+- **`trackMix` marche, et fait de vrais ponts.** Avec Daft Punk « One More Time » (3135553), Fela Kuti « Water No Get Enemy » (72367278) et Nina Simone « Feeling Good » (62375102), il rend les trois titres puis 40 titres funk, soul et afrobeat qui les relient : Manu Dibango, Ebo Taylor, Cymande, Tony Allen, Gil Scott-Heron, Mulatu Astatke, Miriam Makeba, Betty Davis… Le mix penche vers Fela Kuti ; pour équilibrer, alterner les sources ou appeler `trackMix` par paires.
 
 ## Prudence
 

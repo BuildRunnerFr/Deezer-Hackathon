@@ -1,0 +1,3 @@
+/* Page autonome de la carte : plein écran, fond de la marque. Le socle intégrera la carte dans sa zone #map. */
+html, body { margin: 0; height: 100%; background: #0A090D; overflow: hidden; overscroll-behavior: none; }
+#map { position: fixed; inset: 0; }
