@@ -36,6 +36,7 @@ export function initFound(dz) { dzRef = dz; }
 export const currentFound = () => card;
 
 /** Ressemblance affichée : track.confidence (0 à 1, ou déjà en %), sinon rien. */
+const scoreWords = (s) => (s >= 90 ? 'Pile dessus' : s >= 75 ? 'Très proche' : s >= 55 ? 'Ça y ressemble' : 'Pas sûr');
 function score(t) {
   const c = Number(t?.confidence);
   if (!Number.isFinite(c) || c <= 0) return null;
@@ -83,14 +84,17 @@ function build(initial, opts) {
   const info = el('div', 'trc-info');
   const h2 = el('h2'); const artist = el('p', 'tr-artist');
   const progress = el('div', 'trc-progress'); const fill = el('div'); progress.append(fill);
-  const scoreP = el('p', 'trc-score'); const scoreB = el('b'); scoreP.append(scoreB, document.createTextNode(' de ressemblance avec ton air'));
-  info.append(h2, artist, progress, scoreP);
+  // Sous le titre : l'onde du son (les barres suivent la musique) et la confiance dite en mots, pas en pourcentage.
+  const waveRow = el('div', 'trc-wave');
+  const scoreP = el('p', 'trc-score'); const scoreB = el('b'); scoreP.append(scoreB);
+  info.append(h2, artist, waveRow, progress);
   const stage = el('div', 'trc-stage');
   const beatL = el('div', 'tr-beat trc-beat'), beatR = el('div', 'tr-beat trc-beat');
-  for (const b of [beatL, beatR]) for (let i = 0; i < 5; i++) b.append(el('i'));
+  for (const b of [beatL, beatR]) for (let i = 0; i < 8; i++) b.append(el('i'));
   const coverImg = el('img', 'trc-cover'); coverImg.alt = '';
   coverImg.addEventListener('error', () => { coverImg.removeAttribute('src'); coverImg.classList.add('is-empty'); });
-  stage.append(beatL, coverImg, beatR);
+  stage.append(coverImg);
+  waveRow.append(beatL, beatR, scoreP);
 
   const tools = el('nav', 'trc-tools'); tools.setAttribute('aria-label', 'Actions');
   const tool = (act, label, done, icons, main = false) => {
@@ -122,14 +126,19 @@ function build(initial, opts) {
     coverImg.classList.toggle('is-empty', !src); if (src) coverImg.src = src; else coverImg.removeAttribute('src');
     tint.style.backgroundImage = src ? `url("${src}")` : 'none';
     const s = score(main);
-    scoreP.hidden = s == null; if (s != null) scoreB.textContent = `${s} %`;
+    scoreP.hidden = s == null; if (s != null) { scoreB.textContent = scoreWords(s); scoreP.title = `${s} % de ressemblance avec ton air`; }
     fill.style.width = '0%'; dur = 0;
     likeB.classList.toggle('is-on', !!dzRef?.isLiked?.(main));
     queueB.classList.remove('is-on');
     galaxyB.disabled = false;
-    const others = cands.filter((t) => !sameId(t, main)).slice(0, 3);
+    // Les prétendants 2 et 3, avec leur pochette : un clic les met à la place du premier.
+    const others = cands.filter((t) => !sameId(t, main)).slice(0, 2);
     alts.replaceChildren(...(others.length ? [el('span', '', 'Ou peut-être'), ...others.map((t) => {
-      const c = el('button', 'trc-chip', `${t.title} · ${t.artist?.name || ''}`); c.type = 'button';
+      const c = el('button', 'trc-chip'); c.type = 'button'; c.setAttribute('aria-label', `Plutôt ${t.title}, ${t.artist?.name || ''}`);
+      const im = el('img'); im.alt = ''; const src2 = coverOf(t, 120); if (src2) im.src = src2; else im.classList.add('is-empty');
+      im.addEventListener('error', () => { im.removeAttribute('src'); im.classList.add('is-empty'); });
+      const tx = el('span', 'trc-chip__text'); tx.append(el('b', '', t.title), el('small', '', t.artist?.name || ''));
+      c.append(im, tx);
       c.addEventListener('click', () => choose(t));
       return c;
     })] : []));
@@ -251,9 +260,9 @@ function build(initial, opts) {
   const loop = (now) => {
     if (closed) return;
     const playing = sameId(dzRef?.current?.(), main) && dzRef?.isPlaying?.();
-    const b = bands(5, now);
+    const b = bands(8, now);
     if (sameId(dzRef?.current?.(), main) && dur && dzRef.position) fill.style.width = `${Math.min(100, dzRef.position() / 10 / dur).toFixed(1)}%`;
-    bars.forEach((it, k) => { const v = playing ? b[k % 5] : 0.12 + 0.06 * Math.sin(now / 400 + k); it.style.setProperty('--h', v.toFixed(3)); });
+    bars.forEach((it, k) => { const v = playing ? b[k % 8] : 0.12 + 0.06 * Math.sin(now / 400 + k); it.style.setProperty('--h', v.toFixed(3)); });
     raf = requestAnimationFrame(loop);
   };
 
@@ -356,7 +365,7 @@ function build(initial, opts) {
     enter(info, 'translateX(-56px)', U + 100, 480);
     [...tools.children].forEach((b, i) => enter(b, 'translateX(32px) scale(.8)', U + 140 + i * 60, 380));
     [beatL, beatR].forEach((side) => [...side.children].forEach((bar, i) => {
-      const k = side === beatL ? 4 - i : i; // les barres naissent contre la pochette puis vers l'extérieur
+      const k = side === beatL ? side.children.length - 1 - i : i; // les barres naissent contre la pochette puis vers l'extérieur
       bar.animate([{ opacity: 0, transform: 'scaleY(0)' }, { opacity: 1, transform: 'none' }], { duration: 300, delay: U + 120 + k * 50, easing: EASE, fill: 'backwards' });
     }));
     enter(head, 'translateY(-10px)', U + 220, 360);

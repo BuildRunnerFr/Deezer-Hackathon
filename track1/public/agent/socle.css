@@ -1,72 +1,47 @@
-/* Page « Voyage » dans la réplique Deezer (#/voyage). Mise en page seulement : le panneau du voyage
-   vient de voyage.css, les couleurs et polices de brand/kit/tokens.css. */
+/* Page « Voyage » dans la réplique Deezer (#/voyage) : la galaxie occupe toute la page ; l'aperçu de playlist
+   du voyage entre à droite, par-dessus, une fois le trajet tracé. Couleurs et polices : brand/kit/tokens.css. */
 .voyage-page {
   display: grid;
-  grid-template-rows: auto auto auto auto minmax(0, 1fr);
-  gap: 12px;
-  padding: 0 32px 24px;
+  grid-template-rows: minmax(0, 1fr);
+  padding: 8px 32px 24px;
   height: calc(100vh - var(--topbar-h, 80px) - var(--player-h, 81px) - 24px);
-  min-height: 560px;
+  min-height: 520px;
   color: var(--dz-white);
 }
 
-.voyage-page__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
-.voyage-page__eyebrow { margin: 0 0 4px; font-family: var(--dz-font-small); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dz-purple-300); }
-.voyage-page__title { margin: 0; font-family: var(--dz-font-title); font-weight: 800; font-size: 2rem; line-height: 1.05; }
-
-.voyage-page__form { display: flex; gap: 10px; }
-.voyage-page__input {
-  flex: 1; min-width: 0; height: 48px; padding: 0 20px;
-  border-radius: 999px; border: 1px solid var(--dz-line); background: var(--dz-surface-2);
-  color: var(--dz-white); font: 500 1rem var(--dz-font-ui);
+.voyage-page__stage { position: relative; min-height: 0; }
+.voyage-page__map { position: absolute; inset: 0; border-radius: var(--dz-radius-card, 22px); overflow: hidden; background: var(--dz-black); box-shadow: inset 0 0 0 1px var(--dz-line); }
+.voyage-page__playlist {
+  position: absolute; top: 14px; right: 14px; bottom: 14px; width: 360px; z-index: 2;
+  min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 14px 8px 0 14px;
+  border-radius: 18px; background: var(--n190, var(--dz-surface)); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  font-family: "Inter", var(--dz-font-ui), system-ui, sans-serif;
+  animation: voyage-column-in 520ms var(--dz-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
-.voyage-page__input::placeholder { color: var(--dz-mute); }
-.voyage-page__input:focus { outline: none; border-color: var(--dz-purple); }
-.voyage-page__send {
-  height: 48px; padding: 0 28px; border: 0; border-radius: 999px;
-  background: var(--dz-purple); color: var(--dz-white); font: 700 1rem var(--dz-font-ui); cursor: pointer;
-}
-.voyage-page__send:hover { background: #B055FF; }
-
-.voyage-page__phrases { display: flex; flex-wrap: wrap; gap: 8px; }
-.voyage-page__chip {
-  height: 34px; padding: 0 16px; border-radius: 999px; cursor: pointer;
-  border: 1.5px solid var(--dz-line); background: transparent; color: var(--dz-white); font: 600 0.875rem var(--dz-font-ui);
-}
-.voyage-page__chip:hover { border-color: var(--dz-purple); }
-#phrase-voyage { border-color: var(--dz-purple); }
-
-.voyage-page__said { margin: 0; min-height: 1.4em; font-size: 1.05rem; font-weight: 500; color: var(--dz-mute); }
-
-.voyage-page__stage { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; min-height: 0; }
-.voyage-page__map { position: relative; min-height: 360px; border-radius: var(--dz-radius-card, 22px); overflow: hidden; background: var(--dz-black); box-shadow: inset 0 0 0 1px var(--dz-line); }
-.voyage-page__playlist { min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 14px 8px 0 14px; border-radius: var(--dz-radius-card, 22px); background: var(--n190, var(--dz-surface)); }
-.voyage-page__playlist:empty::before { content: "La playlist du voyage apparaîtra ici."; color: var(--dz-mute); font-size: 0.9rem; padding: 4px 4px 18px; }
+.voyage-page__playlist[hidden] { display: none; }
 /* L'aperçu de playlist du socle remplit la colonne ; sa liste défile seule (overflow-y du socle). */
 .voyage-page__playlist > .pl-mini { flex: 1; min-height: 0; }
-.voyage-page__playlist .track.voyage-in { animation: voyage-in 360ms var(--dz-ease-out) both; }
+.voyage-page__playlist .pl-mini__list .track { animation: voyage-in 360ms var(--dz-ease-out, ease-out) both; }
+.voyage-page__playlist .pl-mini__list .track:nth-child(n+2) { animation-delay: 60ms; }
+.voyage-page__playlist .pl-mini__list .track:nth-child(n+3) { animation-delay: 110ms; }
+.voyage-page__playlist .pl-mini__list .track:nth-child(n+4) { animation-delay: 160ms; }
+.voyage-page__playlist .pl-mini__list .track:nth-child(n+5) { animation-delay: 210ms; }
+.voyage-page__playlist .pl-mini__list .track:nth-child(n+6) { animation-delay: 260ms; }
+/* « Voir la playlist » : un lien discret sous le nombre de titres. */
 .voyage-page__open {
-  flex: none; height: 44px; padding: 0 24px; border: 0; border-radius: 999px; cursor: pointer;
-  background: var(--dz-purple); color: var(--dz-white); font: 700 1rem var(--dz-font-ui);
-  box-shadow: var(--dz-glow); animation: voyage-pop 420ms var(--dz-ease-out) both;
+  margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--dz-purple-300, #C99BFF); font: 600 13px "Inter", var(--dz-font-ui), system-ui, sans-serif;
 }
-.voyage-page__open:hover { background: #B055FF; }
+.voyage-page__open:hover { text-decoration: underline; color: var(--dz-white); }
 .voyage-page__open:disabled { opacity: 0.6; cursor: progress; }
 .voyage-page__empty { margin: 0; padding: 24px; color: var(--dz-mute); }
 
+@keyframes voyage-column-in { from { opacity: 0; transform: translateX(24px) scale(0.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .voyage-page__playlist, .voyage-page__playlist .track { animation: none; }
+}
 @media (max-width: 1100px) {
   .voyage-page { height: auto; }
-  .voyage-page__stage { grid-template-columns: 1fr; }
-  .voyage-page__map { height: 420px; }
+  .voyage-page__stage { height: 640px; }
+  .voyage-page__playlist { top: auto; left: 14px; width: auto; height: 46%; }
 }
-
-/* Texte lisible : la police de texte de la réplique (Inter), comme la page playlist. La police titre condensée
-   reste au grand titre de la page. */
-.voyage-page .voyage,
-.voyage-page__input,
-.voyage-page__said,
-.voyage-page__chip,
-.voyage-page__send,
-.voyage-page__open { font-family: "Inter", var(--dz-font-ui), system-ui, sans-serif; word-spacing: normal; }
-.voyage-page__input { font-size: 1.05rem; }
-.voyage-page__playlist .track[hidden] { display: none; }

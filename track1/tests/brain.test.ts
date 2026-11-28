@@ -228,3 +228,65 @@ test('une fiche relue à la main ne se remplace pas : ni par la biographie Deeze
   assert.equal((await fiches.fiche('121890'))?.bio20s, PREPARED['121890'].bio20s);
   assert.deepEqual(after.sources, PREPARED['121890'].sources);
 });
+
+// --- Choix d'outil sur des phrases dictées réelles (pièges relevés au banc d'essai du 28 nov.) ---
+
+test('la consigne tranche les pièges du banc d\'essai', async () => {
+  const {fetcher, seen} = gemini(() => call('fredonner'));
+  await createBrain({apiKey: 'k', fetcher}).understand({text: "c'est quoi cette musique déjà"});
+  const system = seen[0].body.systemInstruction.parts[0].text;
+  assert.match(system, /c'est quoi cet article/); // « c'est qui cet artiste » mal transcrit → fiche_courante
+  assert.match(system, /pour l'artiste en cours, laisse "artiste" vide/); // « il vient d'où lui », « il ressemble à qui »
+  assert.match(system, /« c'est quel style ça \? » est une "question_artiste"/); // le modèle choisissait pourquoi_ce_titre
+  assert.match(system, /emmène-moi dans la galaxie/);
+  assert.match(system, /« ma deux x » reste « ma deux x »/);
+  const declarations = seen[0].body.tools[0].functionDeclarations;
+  assert.match(declarations.find((f: any) => f.name === 'question_artiste').parameters.properties.artiste.description, /mot pour mot/);
+});
+
+test('un nom dicté part tel quel vers la recherche du catalogue, sans correction', async () => {
+  const looked: string[] = [];
+  const {fetcher} = gemini((_m, body) => (body.contents.length === 1 ? call('question_artiste', {artiste: ' ma 2X '}) : say('Je ne peux pas te le présenter.')));
+  const out = await createBrain({apiKey: 'k', fetcher, lookupArtist: async name => { looked.push(name); return null; }}).understand({text: "c'est qui ma 2X"});
+  assert.deepEqual(looked, ['ma 2X']);
+  assert.deepEqual(out.intent, {intent: 'question', artistId: null, artist: 'ma 2X', verified: false, answer: 'Je ne peux pas te le présenter.'});
+});
+
+test('question sur l\'artiste en cours : un nom vide ou blanc lit la fiche par identifiant ; sans titre en cours, rien à chercher', async () => {
+  for (const args of [{}, {artiste: '   '}]) {
+    const byId: string[] = [], byName: string[] = [];
+    const {fetcher} = gemini((_m, body) => (body.contents.length === 1 ? call('question_artiste', args) : say('Il vient du Brésil.')));
+    const out = await createBrain({apiKey: 'k', fetcher, ficheById: async id => { byId.push(id); return FICHE; }, lookupArtist: async n => { byName.push(n); return null; }})
+      .understand({text: "il vient d'où lui", context: {current: {artist: 'Moreira da Silva', artistId: 13726}}});
+    assert.deepEqual([byId, byName], [['13726'], []]);
+    assert.deepEqual(out.intent, {intent: 'question', artistId: '13726', artist: 'Moreira da Silva', verified: true, answer: 'Il vient du Brésil.'});
+  }
+  const lonely = gemini((_m, body) => (body.contents.length === 1 ? call('question_artiste', {}) : say('Je ne sais pas de qui tu parles.')));
+  const out = await createBrain({apiKey: 'k', fetcher: lonely.fetcher, ficheById: async () => FICHE}).understand({text: 'il ressemble à qui ce mec'});
+  assert.equal(lonely.seen[1].body.contents[2].parts[0].functionResponse.response.trouve, false);
+  assert.deepEqual(out.intent, {intent: 'question', artistId: null, artist: null, verified: false, answer: 'Je ne sais pas de qui tu parles.'});
+});
+
+test('une activité (« un truc pour courir ») donne un trajet marqué humeur ; un trajet entre styles ne l\'est pas', async () => {
+  const run = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'Rap français', to: 'Dance', minutes: 30})).fetcher, zones: ZONES}).understand({text: 'mets-moi un truc pour courir'});
+  assert.deepEqual(run.intent, {intent: 'plan', from: 'Rap français', via: [], to: 'Dance', avoid: [], minutes: 30, mood: true});
+  const styles = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {to: 'bossa nova', from: 'jazz'})).fetcher, zones: ZONES}).understand({text: 'emmène-moi du jazz à la bossa nova'});
+  assert.deepEqual(styles.intent, {intent: 'plan', from: 'jazz', via: [], to: 'bossa nova', avoid: []});
+});
+
+test('fredonner reste fredonner pendant une écoute, ouvrir sans page ne passe pas, une réponse libre perd sa mise en forme', async () => {
+  const hum = await createBrain({apiKey: 'k', fetcher: gemini(() => call('fredonner')).fetcher}).understand({text: "c'est quoi cette musique déjà", context: {current: {artist: 'Cartola', artistId: 1}}});
+  assert.deepEqual(hum.intent, {intent: 'hum'});
+  assert.deepEqual((await createBrain({apiKey: 'k', fetcher: gemini(() => call('ouvrir', {})).fetcher}).understand({text: 'ouvre'})).intent, {intent: 'inconnu'});
+  const chat = await createBrain({apiKey: 'k', fetcher: gemini(() => say('**Je ne connais pas** la météo, mais je peux te faire une playlist.')).fetcher}).understand({text: 'il fait quel temps demain'});
+  assert.deepEqual(chat, {intent: {intent: 'inconnu'}, say: 'Je ne connais pas la météo, mais je peux te faire une playlist.', model: DEFAULT_MODELS[0]});
+});
+
+test("compte connecté : les styles aimés se déduisent des artistes favoris, par leur quartier sur la carte", async () => {
+  const zoneOf: Record<string, string> = {damso: 'Rap français', ninho: 'Rap français', 'stan getz': 'Jazz'};
+  const {fetcher, seen} = gemini(() => call('trajet', {from: 'quelque chose de triste', to: 'quelque chose de tonique'}));
+  const brain = createBrain({apiKey: 'k', fetcher, zones: ['Blues', 'Soul', 'Jazz', 'Jazz vocal', 'Dance', 'Rap français', 'Funk'], zoneOfArtist: name => zoneOf[name.toLowerCase()] ?? null});
+  const out = await brain.understand({text: 'pars de quelque chose de triste et va vers quelque chose de tonique', tastes: {artists: ['Damso', 'Ninho', 'Stan Getz', 'Inconnu']}});
+  assert.match(seen[0].body.contents[0].parts[0].text, /Ses styles préférés : Rap français, Jazz\./);
+  assert.deepEqual(out.intent, {intent: 'plan', from: 'Jazz vocal', via: [], to: 'Rap français', avoid: [], mood: true});
+});

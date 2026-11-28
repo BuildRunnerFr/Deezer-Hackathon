@@ -54,7 +54,7 @@ export function spokenDigits(text: string): string {
 const DIGIT_WORDS = Object.fromEntries(Object.entries(NUMBERS).map(([word, digit]) => [digit, word]));
 /** Un nom tel qu'on le prononce, collé : « MA2X », « ma deux x » et « ma 2 X » donnent tous « madeuxx ». */
 export function spokenKey(name: string): string {
-  return fold(name).replace(/\d/g, d => DIGIT_WORDS[d] ?? d).replace(/ /g, '');
+  return fold(name.replace(/&/g, ' et ')).replace(/\d/g, d => DIGIT_WORDS[d] ?? d).replace(/ /g, '');
 }
 /**
  * Un nom entendu peut-il être cet artiste ? Oui s'ils se prononcent pareil, ou si l'un n'est que le début de l'autre à
@@ -246,9 +246,18 @@ export function createFiches(options: FicheOptions = {}) {
   }
 
   /** La fiche d'un artiste Deezer, ou `null` si son identité n'est pas vérifiable (ni Wikidata, ni MusicBrainz). */
+  const refreshing = new Set<string>();
   async function fiche(artistId: string, {cachedOnly = false}: {cachedOnly?: boolean} = {}): Promise<Fiche | null> {
     if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
-    if (memory.has(artistId)) return memory.get(artistId)!;
+    if (memory.has(artistId)) {
+      const kept = memory.get(artistId)!;
+      // Fiche trouvée pendant un quota Deezer : gardée sans chiffres. On les redemande en arrière-plan, pour la fois suivante.
+      if (kept && !kept.facts && !refreshing.has(artistId)) {
+        refreshing.add(artistId);
+        void deezerFacts(artistId).then(facts => { if (facts) kept.facts = facts; }).catch(() => {}).finally(() => refreshing.delete(artistId));
+      }
+      return kept;
+    }
     const file = options.cacheDir ? join(options.cacheDir, `${artistId}.json`) : null;
     // Une fiche préparée passe avant le cache du disque : un fichier gardé d'un essai précédent ne doit pas la masquer.
     if (file && !prepared[artistId]) {
@@ -283,7 +292,7 @@ export function createFiches(options: FicheOptions = {}) {
     const variants = [...new Set([query, spokenDigits(query), glued, inner])];
     const near: {id: number; fans: number; exact: boolean}[] = [];
     for (const variant of variants) {
-      const found = await getJson('https://api.deezer.com/search/artist?limit=5&q=' + encodeURIComponent(variant)).catch(() => null);
+      const found = await deezerGet('search/artist?limit=5&q=' + encodeURIComponent(variant)); // patiente si le quota est dépassé
       const list = (Array.isArray(found?.data) ? found.data : []).filter((a: any) => Number.isInteger(a?.id) && a.id > 0);
       // Même nom à l'écrit, pour une forme réellement dite : c'est lui. Les formes collées, elles, ne servent qu'à élargir la recherche.
       const hit = variant === query || variant === spokenDigits(query) ? list.find((a: any) => sameName(String(a?.name || ''), variant)) : null;
@@ -326,7 +335,8 @@ export function createFiches(options: FicheOptions = {}) {
     if (prepared[artistId]) return (await fiche(artistId))!;
     const found: Fiche = {artistId, name, country: null, bio20s, human: true, sources: [`https://www.deezer.com/artist/${artistId}`]};
     // Les chiffres lus par le navigateur connecté évitent l'API publique et son quota ; sans eux, on la consulte.
-    const facts = given || await deezerFacts(artistId).catch(() => null);
+    // Les chiffres lus par GraphQL n'ont pas de genre : on complète par l'API publique quand elle répond.
+    const facts = given?.genres.length ? given : (await deezerFacts(artistId).catch(() => null)) || given;
     if (facts) found.facts = facts;
     memory.set(artistId, found);
     if (options.cacheDir) {
