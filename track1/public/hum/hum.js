@@ -20,7 +20,7 @@ import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
 import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition, takeProgress } from './audio.js';
-import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull } from './lecture.js';
+import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull, socleTrack } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
 const ASK_HELP = 'Je n\'ai pas trouvé. Tu te souviens de l\'artiste, d\'un mot des paroles, ou d\'un passage que tu peux chanter avec les mots ?';
@@ -122,6 +122,18 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     firstResolve(detail);
   }
 
+  // Fiche « son trouvé » du socle (dz.agent.found), alimentée avec les candidats et leur score (track.confidence).
+  // Seulement une liste de 2 ou 3 : un titre seul y déclencherait sa propre lecture et le départ vers la galaxie.
+  // Un choix fait dans cette fiche est repris ici comme un clic sur la carte.
+  let agentSeq = 0;
+  async function syncAgent(pool) {
+    if (typeof dz?.agent?.found !== 'function' || pool.length < 2) return;
+    const seq = ++agentSeq;
+    const tracks = await Promise.all(pool.slice(0, 3).map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
+    if (seq === agentSeq) { try { dz.agent.found(tracks); } catch (e) { console.warn('dz.agent.found', e); } }
+  }
+  const offAgent = dz?.agent?.on ? dz.agent.on('choose', (t) => { if (t?._hum) ui.pick(t._hum); }) : null;
+
   ui.onInterrupt(() => stopPlaying()); // « Pas ça » / « Préciser » : la musique s'arrête tout de suite, même en plein chargement
 
   async function run() {
@@ -158,10 +170,12 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
         const top = pool[0];
         fil.fade();
         ui.cards(pool, { label: refined ? 'Avec ta précision' : 'Trouvé du premier coup', bars, mode: 'auto' });
+        syncAgent(pool);
         await speak(foundPhrase(top), { fallbackFile: top.trackId === DEMO_TRACK ? here('./demo-voix.wav') : undefined });
         await launch(top, res);
       } else {
         ui.cards(pool, { label: 'Mes meilleures pistes', bars, mode: 'choose' });
+        syncAgent(pool);
         await speak(`Je ne suis pas sûr. ${pool[0].title}, de ${pool[0].artist} ?`);
       }
       // la suite dépend de l'utilisateur : un autre candidat, ou « Pas ça »
@@ -196,7 +210,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
 
   run().catch((e) => { console.error(e); fil.destroy(); });
   // démontage (changement de page dans la réplique) : on coupe le micro, la voix et le fil ; le lecteur du bas continue
-  first.cancel = () => { try { currentRec?.stop(); } catch {} speaker.audio.pause(); fil.destroy(); if (playing?.ctl.source !== 'socle') playing?.ctl.stop(); };
+  first.cancel = () => { try { offAgent?.(); } catch {} try { currentRec?.stop(); } catch {} speaker.audio.pause(); fil.destroy(); if (playing?.ctl.source !== 'socle') playing?.ctl.stop(); };
   return first;
 }
 
@@ -364,6 +378,7 @@ function mountUi(mount, panelHost, dz) {
       aside.classList.toggle('is-choisi', Boolean(c && ctl));
       syncPlay();
     },
+    pick(c) { emit({ type: 'pick', candidate: c }); },
     next() { return queued.length ? Promise.resolve(queued.shift()) : new Promise((r) => { waiter = r; }); },
   };
 }

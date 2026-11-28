@@ -65,11 +65,18 @@ async function voiceFromRoute(text) {
  */
 export async function speakText(text, speaker, opts = {}) {
   const dz = opts.dz;
-  const vol = dz?.audio ? dz.audio.volume : null;
-  if (dz?.audio && !dz.audio.paused) dz.audio.volume = 0.25; // la musique baisse pendant la phrase
+  // la musique baisse pendant la phrase : dz.duck() du socle s'il existe (il couvre aussi le SDK, dont dz.audio reste en pause),
+  // sinon le volume de dz.audio, remis ensuite à sa valeur d'avant
+  const socleDuck = typeof dz?.duck === 'function';
+  const vol = !socleDuck && dz?.audio && !dz.audio.paused ? dz.audio.volume : null;
+  if (socleDuck) { try { dz.duck(true); } catch {} } else if (vol != null) dz.audio.volume = Math.min(vol, 0.25);
   duckFull(true);
-  try { return await speakInner(text, speaker, opts); } finally { if (dz?.audio && vol != null) dz.audio.volume = 1; duckFull(false); }
+  try { return await speakInner(text, speaker, opts); } finally {
+    if (socleDuck) { try { dz.duck(false); } catch {} } else if (vol != null) dz.audio.volume = vol;
+    duckFull(false);
+  }
 }
+
 async function speakInner(text, speaker, { say, fallbackFile, onLevels } = {}) {
   try { if (say) { await say(text); return 'injected'; } } catch (e) { console.error(e); }
   try { if (window.voice?.say) { await window.voice.say(text); return 'voice'; } } catch (e) { console.warn('voice.say', e); }
