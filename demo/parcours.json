@@ -1,0 +1,12 @@
+{
+ "url": "http://localhost:3000",
+ "_lisezmoi": "Le parcours joué par node tools/capture.mjs, une étape par ligne de demo/SCRIPT.md. Chaque lot remplit les actions de SON étape dès qu'un morceau marche, même avec des réponses figées, et le fait fusionner. etat : vide → fige (réponses préparées) → vrai. Les actions possibles : goto, click, fill {selector, texte}, attendre (sélecteur), pause (ms), api (chemin).",
+ "etapes": [
+  {"n": 1, "nom": "fredonnement", "lots": ["fredonnement #13", "voix #15", "carte #6", "socle #10"], "etat": "vide", "actions": [{"goto": "/"}]},
+  {"n": 2, "nom": "trajet", "lots": ["trajet #11", "carte #6", "voix #15", "socle #10"], "etat": "vide", "actions": [{"goto": "/"}]},
+  {"n": 3, "nom": "fiche artiste", "lots": ["voix #15", "trajet #11", "carte #6"], "etat": "vide", "actions": [{"goto": "/"}]},
+  {"n": 4, "nom": "soiree", "lots": ["collectif #7", "carte #6", "embeddings #14"], "etat": "vide", "actions": [{"goto": "/"}]},
+  {"n": 5, "nom": "jeu", "lots": ["jeu #8"], "etat": "vide", "actions": [{"goto": "/"}]},
+  {"n": 6, "nom": "story", "lots": ["story, ensemble à la fin"], "etat": "vide", "actions": [{"goto": "/"}]}
+ ]
+}
