@@ -140,6 +140,8 @@ export const playlistsApi = Object.freeze({
   get: (id) => store.get(id),
   /** Ouvre la page de la playlist (#/playlist/<id>). */
   open: (id) => { location.hash = `#/playlist/${id}`; },
+  /** update(id, { title?, tracks?, sub?, cover?, collaborative?, members? }) : modifie une playlist créée ici (null si inconnue). */
+  update: (id, patch) => store.update(id, patch),
   remove: (id) => store.remove(id),
   /** Événements : create, update, remove (la playlist en argument). Renvoie le désabonnement. */
   on: (event, fn) => store.on(event, fn),
