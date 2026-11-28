@@ -2,7 +2,7 @@
 
 Huit maquettes vidéo explorent les idées du track 1. Chacune montre un geste de l'utilisateur et sa conséquence, en 20 à 54 s, à 1920×1080 et 30 images/s, avec le son des extraits Deezer. Elles sont rendues avec Remotion, une bibliothèque qui fabrique des vidéos à partir de composants React.
 
-Les vidéos ne sont pas dans ce dépôt. Elles contiennent des extraits audio et des pochettes Deezer, qui ne se redistribuent pas, et elles dépassent la limite de 2 Mo du crochet de commit. Nicolas les a sur sa machine.
+Les vidéos et leurs images sont attachées à la release [`maquettes-video`](https://github.com/BuildRunnerFr/Deezer-Hackathon/releases/tag/maquettes-video) du dépôt, hors de l'historique git (elles dépassent la limite de 2 Mo du crochet de commit). Elles contiennent des extraits et des pochettes Deezer : elles ne se partagent pas hors du dépôt. Pour les récupérer : `gh release download maquettes-video -D maquettes-video`.
 
 Cette fiche sert aux agents qui construisent `track1/` : elle décrit ce que chaque maquette montre et les techniques qui l'ont rendue possible, pour qu'on les réécrive dans l'application. Le code du projet de maquettes est dans [`kickoff/maquettes/remotion/`](maquettes/remotion/) : `scripts/` prépare les données (graphe, carte, extraits, énergie, CLAP, trajets), `src/map/` dessine la carte, `src/ui/` porte les composants, `src/demos/` contient une composition par maquette (`Demo1.tsx` à `Demo7.tsx`, `Final.tsx`). Les données qu'il produit (`public/`, `cache/`) restent hors du dépôt.
 
