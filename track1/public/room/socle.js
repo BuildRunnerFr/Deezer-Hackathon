@@ -201,7 +201,7 @@ export function mount(root, dz) {
   const summary = h('p', {class: 'al-summary'});
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
   const saveBtn = h('button', {type: 'button', class: 'al-save', hidden: true}, 'Enregistrer la playlist');
-  const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, reset, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), saveBtn, summary);
+  const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), h('div', {class: 'al-panel__foot'}, saveBtn, reset), summary);
 
   stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
   page.append(panel);
@@ -808,7 +808,7 @@ export function mount(root, dz) {
   function renderPanel(flash = false) {
     const items = state.result?.items || [];
     // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
-    panelSub.textContent = `Playlist collaborative · ${items.length || SIZE} titres`;
+    panelSub.textContent = items.length ? `Playlist collaborative · ${items.length} titre${items.length > 1 ? 's' : ''}` : 'Playlist collaborative';
     renderSave(items);
     panelTitle.textContent = items.length ? 'Ton mélange' : panel.classList.contains('is-mixing') ? 'Le mélange se prépare…' : 'Le résultat apparaît ici';
     rowsBox.replaceChildren(...items.map((it, i) => {
@@ -939,7 +939,22 @@ export function mount(root, dz) {
     cancelAnimationFrame(fadeRaf);
     dz.audio.volume = baseVolume;
   }
-  cleanups.push(() => { if (preview) { preview = null; dz.pause(); } cancelAnimationFrame(fadeRaf); dz.audio.volume = baseVolume; });
+  // En quittant la soirée (« Ouvrir » la playlist, la galaxie…), la musique ne s'arrête jamais (recette du fil, 28 nov. :
+  // la fin de la démo se jouait muette). Ce qui joue continue et le mélange prend la suite ; si rien ne joue et que la
+  // playlist est enregistrée, elle démarre.
+  cleanups.push(() => {
+    cancelAnimationFrame(fadeRaf);
+    dz.audio.volume = baseVolume;
+    preview = null;
+    const tracks = dzTracks();
+    if (!tracks.length) return;
+    const current = dz.current();
+    if (current && dz.isPlaying()) {
+      if (!(queueOwned && tracks.some((t) => t.id === current.id))) dz.queue([current, ...tracks.filter((t) => t.id !== current.id)], {startIndex: 0});
+    } else if (saved) {
+      dz.queue(tracks, {play: true, startIndex: 0});
+    }
+  });
 
   // ---- La file d'attente du socle ----
   // Le mélange prépare la file sans lancer la lecture ; un clic sur une ligne la joue. Une fois un titre du mélange
