@@ -36,3 +36,6 @@ Décision de Nicolas (grill du lot jeu, #8). Le titre du mode est aussi la quest
 - Le bouton agent Deezer est la pastille violette en bas à droite, avec le cœur du logo en « lueur ». Le mémo vocal reste l'icône de rechange (`?agent-icon=memo`). C'est l'entrée unique des tâches vocales, le fredonnement en premier.
 - Le fond de la soirée (#7) est le creuset de l'alchimie (maquette 6), pas la carte.
 - 28 nov., 18h (Nicolas, lot carte) : parmi les cinq pistes visuelles (toile de design), on garde le « ciel en profondeur » : trois couches d'étoiles de fond en parallaxe et un vignettage. Nébuleuses, scintillement et titres en capitales ne sont pas retenus.
+
+## 28 nov., soir : le présentateur écrit sa phrase
+Décision de Nicolas (lot jeu, #8) : dans « Que t'évoque ce son ? », le présentateur écrit librement ce que le son lui évoque, au clavier, au lieu d'un souvenir enregistré au micro. Il touche la bonne tuile pour les points, sa phrase s'affiche à la révélation et entre dans la playlist de la soirée.
