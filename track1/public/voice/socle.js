@@ -1,0 +1,109 @@
+// La voix dans la réplique de la web app Deezer (lot « voix », ticket #15).
+//   setup(dz)        à appeler une fois au démarrage de l'appli : pose le bouton micro sur toutes les pages,
+//                    l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
+//   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
+// Aucun fichier du socle n'est modifié : tout passe par window.dz.
+import { voice } from '/voice/voice.js';
+
+const DUCKED = 0.25; // volume de la musique pendant que la voix parle ou écoute
+const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste underground du trajet du pitch (étape 3)
+let ready = null;
+
+const el = (tag, className, text) => { const n = document.createElement(tag); if (className) n.className = className; if (text != null) n.textContent = text; return n; };
+const fans = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M de fans` : n >= 1000 ? `${Math.round(n / 1000)} k fans` : `${n} fans`);
+
+function fichePanel() {
+  const panel = el('aside', 'vx-fiche');
+  panel.setAttribute('aria-live', 'polite'); panel.hidden = true;
+  const close = el('button', 'vx-fiche__close', '×'); close.type = 'button'; close.setAttribute('aria-label', 'Fermer la fiche');
+  const eyebrow = el('p', 'vx-fiche__eyebrow'), name = el('h2', 'vx-fiche__name'), bio = el('p', 'vx-fiche__bio');
+  const chips = el('div', 'vx-fiche__chips'), why = el('p', 'vx-fiche__why'), sources = el('p', 'vx-fiche__sources');
+  panel.append(close, eyebrow, name, bio, why, chips, sources);
+  close.addEventListener('click', () => { voice.stop(); panel.hidden = true; delete panel.dataset.open; });
+  document.addEventListener('fiche:open', (event) => {
+    const { fiche, why: reason } = event.detail;
+    eyebrow.textContent = ['Humain vérifié', fiche.country].filter(Boolean).join(' · ');
+    name.textContent = fiche.name; bio.textContent = fiche.bio20s;
+    why.textContent = reason || ''; why.hidden = !reason;
+    const facts = fiche.facts || {};
+    chips.replaceChildren(...[...(facts.genres || []).slice(0, 2), facts.fans != null ? fans(facts.fans) : null, ...(facts.related || []).slice(0, 2).map((a) => `Proche de ${a.name}`)].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
+    sources.replaceChildren(...fiche.sources.flatMap((url, i) => { const a = el('a', null, new URL(url).host.replace(/^www\./, '')); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; return i ? [' · ', a] : ['Sources : ', a]; }));
+    panel.hidden = false; panel.dataset.open = fiche.artistId; panel.dataset.speaking = 'true';
+  });
+  document.addEventListener('fiche:close', () => { delete panel.dataset.speaking; });
+  return panel;
+}
+
+/** Lit la fiche d'un artiste ; dit pourquoi quand il n'y en a pas (artiste non vérifiable, ou source indisponible). */
+async function cestQui(artistId, options) {
+  try {
+    const found = await voice.openFiche(artistId, options);
+    if (!found) await voice.say('Je ne trouve pas de source fiable sur cet artiste, alors je préfère ne rien inventer.');
+    return found;
+  } catch { toast('La fiche est indisponible pour le moment.'); return null; }
+}
+
+let toastTimer = 0;
+function toast(text) {
+  let node = document.querySelector('.vx-toast');
+  if (!node) { node = el('p', 'vx-toast'); node.setAttribute('role', 'status'); document.body.append(node); }
+  node.textContent = text; node.dataset.show = 'true';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { delete node.dataset.show; }, 4000);
+}
+
+/** Ce que la phrase entendue déclenche. Les intentions des autres lots partent en événement `voice:intent` sur window. */
+async function onHeard(heard, dz) {
+  const current = dz.current?.();
+  const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
+  const understood = await voice.understand(heard.text, { context });
+  window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
+  const intent = understood?.intent;
+  if (!intent) return toast('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
+  if (intent.intent === 'question') { if (intent.artistId) cestQuiPanelOnly(intent.artistId); return voice.say(intent.answer || 'Je ne sais pas.'); }
+  if (intent.intent === 'fiche') return current?.artist?.id ? cestQui(current.artist.id) : voice.say('Lance un titre, puis redemande-moi qui c’est.');
+  if (intent.intent === 'plan') { if (!location.hash.startsWith('#/voyage')) dz.navigate('#/voyage'); return; } // la page du voyage (lot trajet) écoute voice:intent
+  if (intent.intent === 'hum') { window.dispatchEvent(new CustomEvent('agent:hum')); return; } // lot fredonnement
+  if (intent.intent === 'why') return; // lot trajet
+  if (understood.say) return voice.say(understood.say);
+}
+
+// Pour une question libre : on montre la fiche sans la lire, c'est la réponse du modèle qui est dite.
+async function cestQuiPanelOnly(artistId) {
+  try { const found = await voice.fiche(artistId); if (found) document.dispatchEvent(new CustomEvent('fiche:open', { detail: { fiche: found, why: null } })), document.dispatchEvent(new CustomEvent('fiche:close', { detail: { artistId: String(artistId) } })); } catch { /* la réponse parlée suffit */ }
+}
+
+export function setup(dz = window.dz) {
+  if (ready) return ready;
+  const link = el('link'); link.rel = 'stylesheet'; link.href = '/voice/socle.css'; document.head.append(link);
+
+  // La musique baisse pendant que la voix écoute, réfléchit ou parle, puis revient à son volume.
+  let before = null;
+  document.addEventListener('voice:state', (event) => {
+    const busy = event.detail.state !== 'idle';
+    if (busy && before === null) { before = dz.audio.volume; dz.audio.volume = Math.min(before, DUCKED); }
+    else if (!busy && before !== null) { dz.audio.volume = before; before = null; }
+  });
+
+  const dock = el('div', 'vx-dock');
+  document.body.append(dock, fichePanel());
+  const ui = voice.mount(dock, { keyboard: false, onHeard: (heard) => onHeard(heard, dz) });
+  document.addEventListener('voice:word', (event) => { if (event.detail.source === 'said') ui.transcript.textContent = ''; });
+
+  dz.menu.add({ id: 'cest-qui', label: "C'est qui ?", icon: 'mix', onClick: (track) => track?.artist?.id && cestQui(track.artist.id) });
+  ready = { voice, cestQui };
+  window.cestQui = cestQui; // pour les autres lots (file du voyage, carte)
+  return ready;
+}
+
+export function mount(root, dz) {
+  setup(dz);
+  const page = el('div', 'vx-page');
+  page.append(el('p', 'vx-page__eyebrow', 'Deezer · la voix'), el('h1', 'vx-page__title', 'Parle, Deezer répond.'));
+  page.append(el('p', 'vx-page__text', 'Maintiens le micro en bas de l’écran. Demande un voyage, qui est l’artiste que tu écoutes, ou cherche un son en le fredonnant.'));
+  const examples = el('ul', 'vx-page__examples');
+  for (const phrase of ['« Je pars de Paris et je rejoins mes potes à São Paulo. »', '« C’est qui, lui ? »', '« Il fait quel style, et il ressemble à qui ? »', '« C’est quoi cette musique déjà ? »']) examples.append(el('li', null, phrase));
+  const demo = el('button', 'vx-page__btn', `C'est qui, ${DEMO_ARTIST.name} ?`); demo.type = 'button'; demo.dataset.demoFiche = String(DEMO_ARTIST.id);
+  demo.addEventListener('click', () => cestQui(DEMO_ARTIST.id));
+  page.append(examples, demo);
+  root.replaceChildren(page);
+}

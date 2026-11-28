@@ -272,3 +272,13 @@ test('le chargeur de lots de l\'application monte la voix (src/voice/routes.ts)'
   assert.equal((await get('/api/voice/say', 'POST', {'content-type': 'application/json'})).status, 403, 'sans origine : refusé');
   assert.equal((await get('/api/session')).status, 200, 'les routes de base restent à l\'application');
 });
+
+test('les fichiers de la voix pour la réplique Deezer sont servis, et le module exporte setup et mount', async t => {
+  const {call} = await serve(createVoice({}), t);
+  const js = await call('GET', '/voice/socle.js');
+  assert.equal(js.status, 200);
+  assert.match(String(js.headers['content-type']), /javascript/);
+  assert.match(js.body.toString(), /export function setup\(/);
+  assert.match(js.body.toString(), /export function mount\(root, dz\)/);
+  assert.match(String((await call('GET', '/voice/socle.css')).headers['content-type']), /text\/css/);
+});
