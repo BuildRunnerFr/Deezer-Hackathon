@@ -198,18 +198,30 @@ test('createFiches : fiche préparée, puis Wikidata + Wikipédia FR, puis Music
     if (url.host === 'fr.wikipedia.org') return reply({type: 'standard', extract: 'Daft Punk est un groupe français de musique électronique (French touch), originaire de Paris. Le duo est actif entre 1993 et 2021.'});
     if (url.host === 'musicbrainz.org' && url.pathname === '/ws/2/url') return (url.searchParams.get('resource') || '').endsWith('/31') ? reply({relations: [{artist: {id: 'mb-31', name: 'Les Inconnus du Coin'}}]}) : reply({error: 'Not Found'}, 404);
     if (url.host === 'musicbrainz.org') return reply({type: 'Group', area: {name: 'France'}, 'life-span': {begin: '2019-03'}, disambiguation: ''});
+    if (url.host === 'api.deezer.com') {
+      if (!url.pathname.startsWith('/artist/27') && !url.pathname.startsWith('/album/')) return reply({error: {type: 'DataException', code: 800}});
+      if (url.pathname === '/artist/27') return reply({id: 27, name: 'Daft Punk', nb_fan: 5246087});
+      if (url.pathname === '/artist/27/top') return reply({data: [{id: 3135553, title: 'One More Time'}, {id: 67238735, title: 'Get Lucky'}]});
+      if (url.pathname === '/artist/27/related') return reply({data: [{id: 1513, name: 'Justice'}]});
+      if (url.pathname === '/artist/27/albums') return reply({data: [{id: 1, record_type: 'album', fans: 9, release_date: '2001-03-07'}, {id: 2, record_type: 'album', fans: 5, release_date: '1997-01-20'}, {id: 3, record_type: 'single', fans: 99, release_date: '2013-04-19'}]});
+      if (url.pathname === '/album/1') return reply({genres: {data: [{name: 'Electro'}, {name: 'Dance'}]}});
+      if (url.pathname === '/album/2') return reply({genres: {data: [{name: 'Electro'}]}});
+    }
     throw new Error('appel imprévu ' + url);
   }) as typeof fetch;
   const prepared: Record<string, Fiche> = {'7': {artistId: '7', name: 'Préparé', country: null, bio20s: 'Fiche relue.', human: true, sources: []}};
   const {fiche} = createFiches({cacheDir, fetcher, prepared});
 
+  // Fiche préparée : aucune vérification en ligne (ni Wikidata ni MusicBrainz), seuls les faits Deezer sont tentés.
   assert.equal((await fiche('7'))!.name, 'Préparé');
-  assert.equal(calls.length, 0);
+  assert.ok(calls.length > 0 && calls.every(c => c.startsWith('api.deezer.com')), calls.join(' '));
+  assert.equal((await fiche('7'))!.facts, undefined, 'artiste inconnu du catalogue simulé : pas de faits');
 
   assert.deepEqual(await fiche('27'), {
     artistId: '27', name: 'Daft Punk', country: 'France', human: true,
     bio20s: 'Daft Punk est un groupe français de musique électronique, originaire de Paris. Le duo est actif entre 1993 et 2021.',
     sources: ['https://www.wikidata.org/wiki/Q185828', 'https://fr.wikipedia.org/wiki/Daft_Punk'],
+    facts: {fans: 5246087, genres: ['Electro', 'Dance'], topTracks: [{id: 3135553, title: 'One More Time'}, {id: 67238735, title: 'Get Lucky'}], related: [{id: 1513, name: 'Justice'}], firstRelease: '1997', lastRelease: '2013'},
   });
   const afterFirst = calls.length;
   await fiche('27');
@@ -224,8 +236,14 @@ test('createFiches : fiche préparée, puis Wikidata + Wikipédia FR, puis Music
   assert.equal(await fiche('999'), null);
   await assert.rejects(fiche('../etc'), /invalid_artist/);
   // Source saturée : une erreur à réessayer, jamais un « non vérifiable » mis en cache.
-  const busy = createFiches({cacheDir, fetcher: (async () => new Response('trop de requêtes', {status: 429})) as typeof fetch, prepared: {}});
+  let attempts = 0;
+  const busy = createFiches({cacheDir, retryMs: 5, fetcher: (async () => {attempts++; return new Response('trop de requêtes', {status: 429, headers: {'Retry-After': '7'}});}) as typeof fetch, prepared: {}});
   await assert.rejects(busy.fiche('555'), /upstream_busy/);
+  assert.equal(attempts, 2, 'un seul nouvel essai après l\'attente');
+  // Saturée une fois puis disponible : la fiche sort au second essai.
+  let first = true;
+  const flaky = createFiches({retryMs: 5, prepared: {}, fetcher: (async (input: any, init: any) => {if (first) {first = false; return new Response('', {status: 429});} return fetcher(input, init);}) as typeof fetch});
+  assert.equal((await flaky.fiche('27'))!.name, 'Daft Punk');
   assert.deepEqual((await readdir(cacheDir)).sort(), ['27.json', '31.json', '999.json']);
 });
 

@@ -6,6 +6,16 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {PREPARED} from './preparees.ts';
 
+/** Faits tirés du catalogue Deezer : de quoi répondre à « c'est quel style ? », « il ressemble à qui ? », « depuis quand ? ». */
+export type Facts = {
+  fans: number | null;
+  genres: string[]; // genres Deezer de ses albums, du plus fréquent au moins fréquent
+  topTracks: {id: number; title: string}[];
+  related: {id: number; name: string}[];
+  firstRelease: string | null; // année de la plus ancienne sortie connue
+  lastRelease: string | null;
+};
+
 export type Fiche = {
   artistId: string;
   name: string;
@@ -14,16 +24,19 @@ export type Fiche = {
   bio20s: string;
   human: true;
   sources: string[];
+  /** Absent si le catalogue Deezer n'a pas répondu : la fiche reste lisible sans. */
+  facts?: Facts;
 };
 
 export type FicheOptions = {
   cacheDir?: string; // data/fiches/ ; sans dossier, pas de cache disque
   fetcher?: typeof fetch;
   prepared?: Record<string, Fiche>;
+  retryMs?: number; // attente maximale avant de réessayer une source saturée (0 : ne pas réessayer)
 };
 
 const USER_AGENT = 'hackathon-music-app/0.1 (local dev)';
-const HOSTS = new Set(['www.wikidata.org', 'fr.wikipedia.org', 'musicbrainz.org']);
+const HOSTS = new Set(['www.wikidata.org', 'fr.wikipedia.org', 'musicbrainz.org', 'api.deezer.com']);
 export const BIO_MAX = 350;
 
 /** Coupe un texte à la dernière phrase entière qui tient dans `max` caractères, sans les parenthèses (illisibles à voix haute). */
@@ -49,14 +62,22 @@ export function spokenBio(extract: string, max = BIO_MAX): string {
 export function createFiches(options: FicheOptions = {}) {
   const fetcher = options.fetcher || fetch;
   const prepared = options.prepared || PREPARED;
+  const retryMs = options.retryMs ?? 8000;
   const memory = new Map<string, Fiche | null>();
 
   async function getJson(url: string): Promise<any | null> {
     if (!HOSTS.has(new URL(url).host)) throw new Error('invalid_upstream');
-    const response = await fetcher(url, {
+    const request = () => fetcher(url, {
       redirect: 'follow', signal: AbortSignal.timeout(10_000),
       headers: {'User-Agent': USER_AGENT, Accept: 'application/json'},
     });
+    let response = await request();
+    // Limite de débit : la source dit combien attendre (quelques secondes). On patiente une fois, pas plus.
+    if (response.status === 429 && retryMs > 0) {
+      const asked = Number(response.headers.get('retry-after')) * 1000;
+      await new Promise(resolve => setTimeout(resolve, Math.min(Number.isFinite(asked) && asked > 0 ? asked : retryMs, retryMs)));
+      response = await request();
+    }
     if (response.status === 404) return null;
     // Wikimedia limite les appels par adresse IP, et tout le hackathon partage la même : on le dit, on ne met rien en cache.
     if (response.status === 429) throw new Error('upstream_busy');
@@ -110,16 +131,42 @@ export function createFiches(options: FicheOptions = {}) {
     return {artistId, name: artist.name, country: area, bio20s: spokenBio(bio), human: true, sources: [`https://musicbrainz.org/artist/${artist.id}`]};
   }
 
+  /** Faits du catalogue Deezer (API publique, sans clé). `null` si l'artiste est inconnu ou si l'API ne répond pas. */
+  async function deezerFacts(artistId: string): Promise<Facts | null> {
+    // L'API publique répond 200 même en erreur, avec un champ `error`.
+    const get = async (path: string) => { const d = await getJson('https://api.deezer.com/' + path).catch(() => null); return d && !d.error ? d : null; };
+    const [artist, top, related, albums] = await Promise.all([get(`artist/${artistId}`), get(`artist/${artistId}/top?limit=3`), get(`artist/${artistId}/related?limit=5`), get(`artist/${artistId}/albums?limit=50`)]);
+    if (!artist) return null;
+    const list = (d: any): any[] => (Array.isArray(d?.data) ? d.data : []);
+    const years = list(albums).map(a => String(a?.release_date || '').slice(0, 4)).filter(y => /^(19|20)\d\d$/.test(y)).sort();
+    // Le genre est porté par l'album, pas par l'artiste : on lit ses trois albums les plus suivis.
+    const main = list(albums).filter(a => a?.record_type === 'album' || a?.record_type === 'ep').sort((a, b) => (b?.fans || 0) - (a?.fans || 0)).slice(0, 3);
+    const details = await Promise.all(main.map(a => get(`album/${Number(a.id)}`)));
+    const count = new Map<string, number>();
+    for (const album of details) for (const g of list(album?.genres)) if (typeof g?.name === 'string') count.set(g.name, (count.get(g.name) || 0) + 1);
+    return {
+      fans: Number.isFinite(artist.nb_fan) ? artist.nb_fan : null,
+      genres: [...count].sort((a, b) => b[1] - a[1]).map(([name]) => name),
+      topTracks: list(top).filter(t => t?.id && t?.title).map(t => ({id: Number(t.id), title: String(t.title)})),
+      related: list(related).filter(a => a?.id && a?.name).map(a => ({id: Number(a.id), name: String(a.name)})),
+      firstRelease: years[0] || null,
+      lastRelease: years[years.length - 1] || null,
+    };
+  }
+
   /** La fiche d'un artiste Deezer, ou `null` si son identité n'est pas vérifiable (ni Wikidata, ni MusicBrainz). */
   async function fiche(artistId: string): Promise<Fiche | null> {
     if (!/^\d{1,12}$/.test(artistId)) throw new Error('invalid_artist');
-    if (prepared[artistId]) return prepared[artistId];
     if (memory.has(artistId)) return memory.get(artistId)!;
     const file = options.cacheDir ? join(options.cacheDir, `${artistId}.json`) : null;
     if (file) {
       try { const cached = JSON.parse(await readFile(file, 'utf8')); memory.set(artistId, cached); return cached; } catch { /* pas en cache */ }
     }
-    const found = (await fromWikidata(artistId)) || (await fromMusicBrainz(artistId));
+    // Une fiche préparée ne demande aucune vérification en ligne ; les faits Deezer s'y ajoutent si le réseau répond.
+    const found = prepared[artistId] ? {...prepared[artistId]} : (await fromWikidata(artistId)) || (await fromMusicBrainz(artistId));
+    if (found) { const facts = await deezerFacts(artistId).catch(() => null); if (facts) found.facts = facts; }
+    // Fiche préparée sans faits (hors ligne) : on la rend, sans la figer, pour réessayer les faits plus tard.
+    if (prepared[artistId] && !found!.facts) return found;
     memory.set(artistId, found);
     if (file) {
       try { await mkdir(options.cacheDir!, {recursive: true}); await writeFile(file, JSON.stringify(found, null, 1)); } catch { /* cache facultatif */ }
