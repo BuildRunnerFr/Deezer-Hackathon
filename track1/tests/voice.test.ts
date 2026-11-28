@@ -252,3 +252,23 @@ test('normalizeText rend la clé de cache stable', () => {
   assert.equal(cacheKey('v', 'a  b'), cacheKey('v', ' a b '));
   assert.notEqual(cacheKey('v', 'a b'), cacheKey('w', 'a b'));
 });
+
+test('le chargeur de lots de l\'application monte la voix (src/voice/routes.ts)', async t => {
+  const {createApp} = await import('../src/app.ts');
+  const server = createServer(createApp({clientId: 'client'}));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = (server.address() as AddressInfo).port;
+  const get = (path: string, method = 'GET', headers: Record<string, string> = {}) => new Promise<Reply>((resolve, reject) => {
+    const req = request({host: '127.0.0.1', port, method, path, headers: {host: 'localhost:3000', ...headers}}, res => {
+      const chunks: Buffer[] = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve({status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks)}));
+    });
+    req.on('error', reject); req.end();
+  });
+  const status = await get('/api/voice/status');
+  assert.equal(status.status, 200);
+  assert.deepEqual(Object.keys(JSON.parse(status.body.toString())), ['configured', 'voice', 'voices']);
+  assert.equal((await get('/voice/')).headers['permissions-policy'], 'microphone=(self)');
+  assert.equal((await get('/api/voice/say', 'POST', {'content-type': 'application/json'})).status, 403, 'sans origine : refusé');
+  assert.equal((await get('/api/session')).status, 200, 'les routes de base restent à l\'application');
+});

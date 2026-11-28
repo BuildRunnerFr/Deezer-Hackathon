@@ -1,5 +1,5 @@
 // Les routes du lot « voix » (ticket #15) : parler, écouter, et la fiche « c'est qui ? ».
-// Même forme que la salle du lot collectif : `handleRequest` rend `true` s'il a pris la requête.
+// `handleRequest` rend `true` s'il a pris la requête ; src/voice/routes.ts le branche sur le chargeur de lots de src/app.ts.
 //
 //   POST /api/voice/say      {text, voice?}  → audio/wav   (chaque phrase est gardée sur disque : rejouable sans réseau)
 //   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
