@@ -20,6 +20,8 @@ import { arrive, fakeHandoff } from './arrivee.js';
 const DUCK = 0.15;
 /** Apparition par défaut tant que Nicolas n'a pas choisi sur la page d'essai : A, l'onde qui part de l'étoile. */
 export const DEFAULT_VARIANT = 'A';
+/** « Ma galaxie » (#/galaxie?moi=1) : la galaxie personnelle montrée, en attendant le choix de Nicolas (A, B, C ou D). */
+export const MOI_KIND = 'D';
 const ARRIVAL_WINDOW_S = 8; // un son trouvé il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
 const FALLBACK_MS = 3000;
 const GUEST_MS = 3000; // délai maximal de la recherche d'une place pour un artiste absent de la carte
@@ -36,6 +38,15 @@ const GENRES = {
 };
 const plain = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 const mapGenre = (names) => names.map((x) => GENRES[plain(x)]).find(Boolean) || '';
+
+/** Le son trouvé joue sur la galaxie : il continue s'il joue, reprend s'il est en pause, démarre si un autre titre est là. */
+function keepPlaying(dz, track) {
+  if (!track?.id || !dz) return;
+  try {
+    if (Number(dz.current?.()?.id) === Number(track.id)) { if (!dz.isPlaying?.()) dz.resume?.(); }
+    else dz.play?.(track);
+  } catch (e) { console.warn('Carte : lecture du son trouvé impossible.', e); }
+}
 
 /** Met l'artiste du son sur la carte s'il n'y est pas (invité). Résout true si l'artiste est sur la carte. */
 async function placeGuest(map, dz, track) {
@@ -101,12 +112,13 @@ export async function mount(root, dz) {
   const revealId = Number(params.get('reveal')) || null;
   const variant = (params.get('variant') || DEFAULT_VARIANT).toUpperCase();
   const essai = params.get('essai') === '1';
+  const moi = params.get('moi') === '1' && !params.get('perso');
   const replay = params.get('arrivee') === '1';
   const trajet = (params.get('trajet') || 'A').toUpperCase();
   // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
   const tuning = { zoom: Number(params.get('zoom')) || 0, plongee: Number(params.get('plongee')) || 0, nom: params.get('nom') || '' };
   // arrivée de l'agent sans paramètre : il vient de trouver un son
-  let pendingId = !revealId && !essai && !replay && !params.get('perso') ? arrivingArtist(dz) : null;
+  let pendingId = !revealId && !essai && !replay && !moi && !params.get('perso') ? arrivingArtist(dz) : null;
   const arrivingTrack = !pendingId ? null : lastFound?.id === pendingId ? lastFound.track : dz?.current?.() || null;
   lastFound = null;
 
@@ -194,6 +206,7 @@ export async function mount(root, dz) {
     if (!id) return;
     pendingId = id; born = null; delete box.dataset.etoile;
     map.hide(); watch();
+    keepPlaying(dz, e.detail.track); // « Placer sur la galaxie » : le son trouvé joue pendant l'arrivée
     const ready = place(e.detail.track); // artiste absent de la carte : il y entre comme invité avant l'arrivée
     // la fiche a laissé sa pochette (handoff) : elle devient l'astéroïde qui file se poser sur l'étoile
     if (e.detail.handoff) birth(id, arrive(map, box, e.detail, { trajet, ...tuning, signal, ready }));
@@ -231,10 +244,34 @@ export async function mount(root, dz) {
       .catch((e) => console.warn('carte : essai de la galaxie personnelle indisponible', e));
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
-  const showPlaylist = (p) => {
-    // un artiste qui revient dans la playlist n'est visité qu'une fois (sinon le chemin fait des allers-retours)
-    const ids = [...new Set((p?.tracks || []).map((t) => Number(t?.artist?.id ?? t?.artistId ?? t?.ART_ID)))].filter((id) => id && map.artist(id));
-    if (ids.length) map.showRoute(ids, { camera: 'A', ghost: false, title: p.title ? `Playlist : ${p.title}` : undefined });
+  // « Ma galaxie » : la variante MOI_KIND sans barre d'essai, un seul bouton pour passer à toute la galaxie et revenir
+  let moiBtn = null;
+  const setMoi = async (on) => {
+    if (!moiBtn) return;
+    moiBtn.textContent = on ? 'Toute la galaxie' : 'Ma galaxie';
+    moiBtn.title = on ? 'Revenir à la galaxie de pochettes' : 'Voir ma galaxie personnelle';
+    await map.setPerso(on ? MOI_KIND : null);
+  };
+  if (moi) {
+    map.ready.then((ok) => {
+      if (!ok || gone) return;
+      moiBtn = document.createElement('button');
+      moiBtn.type = 'button'; moiBtn.className = 'map-moi';
+      moiBtn.addEventListener('click', () => setMoi(!map.perso));
+      (box.querySelector('.map-root') || box).append(moiBtn);
+      setMoi(true);
+    });
+  }
+  const showPlaylist = async (p) => {
+    if (map.perso) await setMoi(false); // le relief couvrirait le chemin de la playlist
+    // un artiste qui revient dans la playlist n'est visité qu'une fois (sinon le chemin fait des allers-retours) ;
+    // les artistes absents de la carte y entrent comme invités (pochette de leur titre), près de leurs similaires
+    const first = new Map();
+    for (const t of p?.tracks || []) { const id = Number(t?.artist?.id ?? t?.artistId ?? t?.ART_ID); if (id && !first.has(id)) first.set(id, t); }
+    const ids = [...first.keys()];
+    const absent = ids.filter((id) => !map.has(id) && first.get(id)?.artist?.name);
+    if (absent.length) await Promise.race([Promise.all(absent.map((id) => placeGuest(map, dz, first.get(id)))), new Promise((r) => setTimeout(r, GUEST_MS + 1000))]);
+    if (!gone && ids.length) map.showRoute(ids, { camera: 'A', ghost: false, title: p.title ? `Playlist : ${p.title}` : undefined });
   };
   map.ready.then((ok) => { if (ok && !gone && pendingPlaylist) { const p = pendingPlaylist; pendingPlaylist = null; showPlaylist(p); } });
   playlistSink = (p) => { pendingPlaylist = null; map.ready.then((ok) => { if (ok && !gone) showPlaylist(p); }); };
@@ -251,7 +288,7 @@ export async function mount(root, dz) {
     clearTimeout(fallback); clearTimeout(guard);
     window.removeEventListener('dz:agent-found', onAgentFound);
     for (const off of offs) { try { off?.(); } catch {} }
-    essaiOff?.(); persoOff?.(); playlistSink = null;
+    essaiOff?.(); persoOff?.(); playlistSink = null; moiBtn?.remove();
     cancelAnimationFrame(fade);
     if (ducked) { if (typeof dz?.duck === 'function') dz.duck(false); else if (dz?.audio) dz.audio.volume = before; }
     map.destroy();
