@@ -174,3 +174,23 @@ test('la radio d’un artiste est figée : la première vraie réponse est resse
   const down = createDeezerCatalog({fetch: (async () => {throw new Error('hors ligne');}) as typeof fetch, store, minIntervalMs: 0});
   await assert.rejects(down.artistRadio!(10));
 });
+
+test('catalogue : un geste passe devant le préchauffage, même pour un appel déjà en file sur la voie lente', async () => {
+  const order: string[] = [];
+  const fetch = (async (url: string) => {
+    order.push(new URL(url).pathname);
+    return new Response(JSON.stringify({id: 1, title: 'T', artist: {id: 2, name: 'A'}, album: {id: 3}, preview: 'p', duration: 1, data: []}));
+  }) as unknown as typeof globalThis.fetch;
+  const cat = createDeezerCatalog({fetch, minIntervalMs: 20});
+  const slow = cat.background!();
+  const warm = [1, 2, 3, 4, 5].map((id) => slow.topTracks(id));
+  const shared = slow.relatedArtists(9); // en file sur la voie lente…
+  const gesture = cat.track(42);
+  const promoted = cat.relatedArtists(9); // …puis demandé par un geste : il est promu
+  await Promise.all([gesture, promoted]);
+  const done = order.slice();
+  await Promise.all([...warm, shared]);
+  // Le premier appel lent était déjà parti ; ensuite les deux appels du geste passent avant le reste du préchauffage.
+  assert.ok(done.includes('/track/42') && done.includes('/artist/9/related'), `ordre : ${done.join(' ')}`);
+  assert.ok(done.length <= 3, `le geste a attendu le préchauffage : ${done.join(' ')}`);
+});

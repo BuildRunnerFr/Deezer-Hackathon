@@ -1,18 +1,4 @@
-/* La voix dans la réplique Deezer : bouton micro flottant, transcription, fiche artiste. Plat, violet réservé aux actions. */
-.vx-dock { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); z-index: 60; display: grid; gap: 12px; justify-items: center; pointer-events: none; max-width: min(92vw, 720px); }
-.vx-dock > * { pointer-events: auto; }
-.vx-dock .dz-transcript { margin: 0; font-family: var(--font-head, 'Deezer Headline', Impact, sans-serif); font-weight: 800; font-size: clamp(1.5rem, 3.2vw, 2.4rem); line-height: 1; text-align: center; color: #fdfcfe; text-wrap: balance; text-shadow: 0 2px 18px rgba(0, 0, 0, .9); }
-.vx-dock .dz-transcript:empty { display: none; }
-.vx-dock .dz-transcript .is-now { color: #d09aff; }
-.vx-dock .dz-voice { display: inline-flex; align-items: center; gap: 14px; background: #0f0d13; border: 1px solid #555257; border-radius: 999px; padding: 8px 20px 8px 8px; }
-.vx-dock .dz-voice[data-state="idle"] .dz-voice__label { display: none; }
-.vx-dock .dz-voice[data-state="idle"] { padding-right: 8px; }
-.vx-dock .dz-voice__mic { width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; background: #a238ff; touch-action: none; }
-.vx-dock .dz-voice__mic:focus-visible { outline: 3px solid #d09aff; outline-offset: 3px; }
-.vx-dock .dz-voice[data-state="listening"] .dz-voice__mic { animation: vx-pulse 1.1s ease-in-out infinite; }
-.vx-dock .dz-voice__label { color: #a9a6aa; font-size: .875rem; white-space: nowrap; }
-@keyframes vx-pulse { 50% { box-shadow: 0 0 0 10px rgba(162, 56, 255, .25); } }
-
+/* La voix dans la réplique Deezer : fiche artiste et messages. On parle par le bouton agent du socle, la voix n'a pas de barre à elle. */
 .vx-fiche { position: fixed; right: 24px; bottom: 112px; z-index: 61; width: min(380px, calc(100vw - 48px)); background: #191922; color: #fdfcfe; border: 1px solid #555257; border-radius: 8px; padding: 24px; }
 .vx-fiche[hidden] { display: none; }
 .vx-fiche[data-speaking] { border-color: #a238ff; }
@@ -37,4 +23,4 @@
 .vx-page__examples { margin: 0 0 32px; padding: 0; list-style: none; display: grid; gap: 10px; color: #a9a6aa; }
 .vx-page__btn { font: inherit; font-weight: 500; color: #fdfcfe; background: #a238ff; border: 0; border-radius: 12px; padding: 14px 28px; cursor: pointer; }
 .vx-page__btn:focus-visible { outline: 3px solid #d09aff; outline-offset: 3px; }
-@media (prefers-reduced-motion: reduce) { .vx-dock .dz-voice[data-state="listening"] .dz-voice__mic { animation: none; } .vx-toast { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .vx-toast { transition: none; } }

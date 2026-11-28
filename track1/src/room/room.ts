@@ -207,7 +207,9 @@ export function createRoom(options: RoomOptions): Room {
   const {space} = options;
   const lexicon = options.lexicon ?? createLexicon();
   const team = options.team ?? createTeam({log});
-  const alchemy: Alchemy = createAlchemy({catalog, mixes: pairMixes, space, team, neighbors: options.neighbors, log, budgetMs: options.alchemyBudgetMs});
+  // Voie lente du catalogue pour tout ce qui est préchauffage : les gestes de la salle passent toujours devant.
+  const lowCatalog: Catalog = catalog.background?.() ?? catalog;
+  const alchemy: Alchemy = createAlchemy({catalog, background: lowCatalog, mixes: pairMixes, space, team, neighbors: options.neighbors, log, budgetMs: options.alchemyBudgetMs});
 
   /** Les mots de la requête, avec leur définition (déjà validés par parseMixRequest). */
   const tunedWords = (words: WordRef[]): TunedWord[] => words.flatMap((w) => {
@@ -391,9 +393,12 @@ export function createRoom(options: RoomOptions): Room {
     let id = NaN;
     try { id = Number(JSON.parse(text ?? '')?.trackId); } catch {}
     if (!Number.isSafeInteger(id) || id <= 0) return json(res, 400, {error: 'Son inconnu.'});
-    const track = await catalog.track(id).catch(() => null);
-    if (track) alchemy.warm(track);
-    json(res, 200, {ok: Boolean(track)});
+    // Réponse immédiate : le préchauffage passe en arrière-plan, sur la voie lente du catalogue. Attendre ici bloquait
+    // le navigateur (6 connexions par hôte) et le geste suivant derrière des dizaines d'appels Deezer (bug du 28 nov.).
+    res.statusCode = 204; // sans corps : rien à lire côté page, la connexion se libère tout de suite
+    res.setHeader('Cache-Control', 'no-store');
+    res.end();
+    void lowCatalog.track(id).then((track) => { if (track) alchemy.warm(track); }).catch(() => {});
   }
 
   // GET /room/api/word?q= : un mot tapé, compris tout de suite (dictionnaire, cache, sinon repli et traduction en

@@ -19,7 +19,10 @@ function fichePanel() {
   const eyebrow = el('p', 'vx-fiche__eyebrow'), name = el('h2', 'vx-fiche__name'), bio = el('p', 'vx-fiche__bio');
   const chips = el('div', 'vx-fiche__chips'), why = el('p', 'vx-fiche__why'), sources = el('p', 'vx-fiche__sources');
   panel.append(close, eyebrow, name, bio, why, chips, sources);
-  close.addEventListener('click', () => { voice.stop(); panel.hidden = true; delete panel.dataset.open; });
+  const shut = () => { voice.stop(); panel.hidden = true; delete panel.dataset.open; delete panel.dataset.speaking; };
+  close.addEventListener('click', shut);
+  // La fiche appartient à la page où on l'a ouverte : en changeant de page, elle se ferme et la voix se tait.
+  window.addEventListener('hashchange', () => { if (!panel.hidden) shut(); });
   document.addEventListener('fiche:open', (event) => {
     const { fiche, why: reason } = event.detail;
     const byDeezer = (fiche.sources || []).some((url) => url.includes('deezer.com/artist'));
@@ -50,24 +53,6 @@ function toast(text) {
   if (!node) { node = el('p', 'vx-toast'); node.setAttribute('role', 'status'); document.body.append(node); }
   node.textContent = text; node.dataset.show = 'true';
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { delete node.dataset.show; }, 4000);
-}
-
-/** Ce que la phrase entendue déclenche. Les intentions des autres lots partent en événement `voice:intent` sur window. */
-async function onHeard(heard, dz) {
-  // Sur la page du voyage, c'est l'agent du lot trajet qui comprend et agit (il appelle lui-même voice.understand).
-  if (location.hash.startsWith('#/voyage') && window.agentVoyage?.send) return window.agentVoyage.send(heard.text);
-  const current = dz.current?.();
-  const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
-  const understood = await voice.understand(heard.text, { context });
-  window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
-  const intent = understood?.intent;
-  if (!intent) return toast('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
-  if (intent.intent === 'question') { if (intent.artistId) cestQuiPanelOnly(intent.artistId); return voice.say(intent.answer || 'Je ne sais pas.'); }
-  if (intent.intent === 'fiche') return current?.artist?.id ? cestQui(current.artist.id) : voice.say('Lance un titre, puis redemande-moi qui c’est.');
-  if (intent.intent === 'plan') return toVoyage(heard.text, dz);
-  if (intent.intent === 'hum') { window.dispatchEvent(new CustomEvent('agent:hum')); return; } // lot fredonnement
-  if (intent.intent === 'why') return; // lot trajet
-  if (understood.say) return voice.say(understood.say);
 }
 
 /** Un voyage demandé depuis une autre page : on ouvre #/voyage, puis on remet la phrase à l'agent du lot trajet dès qu'il est monté. */
@@ -204,14 +189,8 @@ export function setup(dz = window.dz) {
   });
 
   document.body.append(fichePanel());
+  // La voix n'a plus de barre à elle : on lui parle par le bouton « agent Deezer » du socle (décision de Nicolas).
   if (dz.agent?.on) wireAgent(dz);
-  else {
-    // Socle sans bouton agent : notre barre « Maintiens pour parler », au-dessus du lecteur.
-    const dock = el('div', 'vx-dock');
-    document.body.append(dock);
-    const ui = voice.mount(dock, { keyboard: false, onHeard: (heard) => onHeard(heard, dz) });
-    document.addEventListener('voice:word', (event) => { if (event.detail.source === 'said') ui.transcript.textContent = ''; });
-  }
 
   dz.menu.add({ id: 'cest-qui', label: "C'est qui ?", icon: 'mix', onClick: (track) => track?.artist?.id && cestQui(track.artist.id) });
   ready = { voice, cestQui };
