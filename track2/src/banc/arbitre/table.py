@@ -224,8 +224,21 @@ def ajouter_titres(decoupe: str, nom: str, dire=print) -> list[str]:
         )
         if len(joint) != len(cles):
             raise ValueError("Variables de titre en double pour un même couple.")
-        return {
-            c: joint[c].to_numpy() for c in joint.columns if c.startswith("t_")
-        }
+        return {c: joint[c].to_numpy() for c in joint.columns if c.startswith("t_")}
+
+    return completer(decoupe, nom, calcul, dire)
+
+
+def ajouter_oeuvres(decoupe: str, nom: str, dire=print) -> list[str]:
+    """Ajoute la famille `oeuvres` à une table (il faut `cache/oeuvres.parquet`)."""
+    e = candidats.entree(decoupe)
+    sit = variables.situation(e)
+    ctx = variables.contexte(decoupe, suivi.dossier())
+    if ctx.oeuvre is None:
+        raise FileNotFoundError("Table des œuvres absente ou incomplète (cache/oeuvres.parquet).")
+
+    def calcul(p, t):
+        u = pl.DataFrame({"playlist_idx": p, "track_idx": t})
+        return dict(variables.calculer(u, sit, ctx, familles=("oeuvres",)))
 
     return completer(decoupe, nom, calcul, dire)

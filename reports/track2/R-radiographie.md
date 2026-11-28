@@ -124,7 +124,7 @@ Méthode : appliquer une règle au train, trier par `nb_distinct_albums`, puis c
 - **Morceaux cachés estimés pour le test** (mesurés sur V) : médiane 53 pour « titre + 10 » (déciles 16 et 154), 52 pour « 10 morceaux » et « 25 au hasard », 58 pour « 5 morceaux », 59 et 62 pour « titre seul » et « titre + 1 ». La moitié des playlists cachent plus de 50 morceaux : **le Recall@50 ne peut pas dépasser 0,761 en moyenne** (0,73 à 0,77 selon le scénario) (cle_de_tri).
 
 ## 11. Point zéro (point_zero, A16)
-Les 50 morceaux les plus fréquents, comptés sur ce que les générateurs voient, notés sur V : **score 0,0114, NDCG@50 0,0154, Recall@50 0,0091** ; par scénario de 0,0109 (titre + 10) à 0,0130 (titre + 1). Les 50 morceaux au plus haut `popularity_rank` font 0,0004 : écart −0,0110, intervalle à 95 % [−0,0114 ; −0,0105] (exemple_comparaison). Journalisé dans `data/_journal/experiences.jsonl`. La « Référence » du classement (0,036) n'est donc pas la simple popularité.
+Les 50 morceaux les plus fréquents, comptés sur ce que les générateurs voient, notés sur V : **score 0,0114, NDCG@50 0,0154, Recall@50 0,0091** ; par scénario de 0,0109 (titre + 10) à 0,0130 (titre + 1). Les 50 morceaux au plus haut `popularity_rank` font 0,0004 : écart −0,0110, intervalle à 95 % [−0,0114 ; −0,0105] (exemple_comparaison). Journalisé dans `C:\Users\Adem\deezer-cache\journal\experiences.jsonl`. La « Référence » du classement (0,036) n'est donc pas la simple popularité.
 
 ## Ce que ça change pour le plan
 1. Le numéro de ligne du test est une variable de premier ordre : il donne le nombre d'albums, donc la longueur (corrélation 0,83) et le nombre de cachés. `decoupe.rang_relatif` la fournit en validation.

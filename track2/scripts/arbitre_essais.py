@@ -102,14 +102,22 @@ def main(arguments: list[str]) -> None:
                 continue
             c = comparer.comparer(base, notes, scenarios=e.scenario)
             v, bas, haut = c["ecart"]["score"]
-            sa = [comparer.Notes(base.ndcg[m], base.recall[m]).score()["score"] for m in (pair, ~pair)]
-            sb = [comparer.Notes(notes.ndcg[m], notes.recall[m]).score()["score"] for m in (pair, ~pair)]
+            sa = [
+                comparer.Notes(base.ndcg[m], base.recall[m]).score()["score"] for m in (pair, ~pair)
+            ]
+            sb = [
+                comparer.Notes(notes.ndcg[m], notes.recall[m]).score()["score"]
+                for m in (pair, ~pair)
+            ]
             print(
                 f"  contre {libelle} : {c['a']['score']:.4f} -> {c['b']['score']:.4f} "
                 f"({v:+.4f} [{bas:+.4f} ; {haut:+.4f}]) ; NDCG {c['b']['ndcg']:.4f}, Recall "
                 f"{c['b']['recall']:.4f} ; moitiés {sb[0] - sa[0]:+.4f} et {sb[1] - sa[1]:+.4f}"
             )
-        print("  par scénario :", {s: round(v["score"], 4) for s, v in notes.par_scenario(e.scenario).items()})
+        print(
+            "  par scénario :",
+            {s: round(v["score"], 4) for s, v in notes.par_scenario(e.scenario).items()},
+        )
         premier = premier or notes
 
 
