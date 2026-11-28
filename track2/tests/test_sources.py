@@ -488,3 +488,30 @@ def test_cooc_pleine_egale_la_formule_dense():
     interdit = np.array([0 * base + t[p == 0][0]], dtype=np.int64)
     p2, t2, _ = modele.candidats(*csr(requetes), pseudo=pseudo, n_candidats=40, exclure=interdit)
     assert t2[p2 == 0].tolist() == t[p == 0][1:].tolist()
+
+
+# ------------------------------------------------------------------ graines décorrélées
+
+
+def test_poids_decorreles_et_vote_pondere():
+    from banc.modeles import decorr
+
+    # Trois graines : deux identiques (même vecteur), une orthogonale, une sans vecteur.
+    v = np.array([[1, 0], [1, 0], [0, 1], [0, 0]], dtype=np.float32)
+    w = decorr.poids(np.array([0, 4]), np.arange(4), v, lam=1.0)
+    assert w.mean() == pytest.approx(1.0)
+    assert w[0] == pytest.approx(w[1]) and w[2] > w[0]  # l'isolée vote plus que chaque jumelle
+    assert w[3] == pytest.approx(w[2])  # sans vecteur : traitée comme isolée
+    grand = decorr.poids(np.array([0, 4]), np.arange(4), v, lam=1e6)
+    assert grand.tolist() == pytest.approx([1.0] * 4, rel=1e-4)  # lam grand : poids uniformes
+    # Une seule graine : poids 1.
+    assert decorr.poids(np.array([0, 1]), np.arange(1), v[:1], lam=1.0).tolist() == [1.0]
+    # Dans `Voisinage`, des poids de 1 redonnent exactement la source d'origine.
+    train = [[0, 1, 2], [0, 3], [2, 4], [1, 5]]
+    modele = Voisinage(*csr(train), n_morceaux=6)
+    req = csr([[0, 2]])
+    a = modele.candidats(*req, Reglages(k=5))
+    b = modele.candidats(*req, Reglages(k=5), graines=np.ones(2))
+    assert a[1].tolist() == b[1].tolist() and a[2].tolist() == pytest.approx(b[2].tolist())
+    c = modele.candidats(*req, Reglages(k=5, puissance=1.0), graines=np.array([1.0, 0.0]))
+    assert 4 not in c[1].tolist()  # la graine 2 ne vote plus : la ligne [2, 4] ne compte plus

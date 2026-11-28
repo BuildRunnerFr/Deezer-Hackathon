@@ -101,12 +101,17 @@ class Voisinage:
             None if cible is None else cible.astype(np.float32),
         )
 
-    def _requetes(self, indptr, indices, r: Reglages, requete, titres, ordonnee):
-        """Matrice requêtes × colonnes, pondérée (rareté, position, titre)."""
+    def _requetes(self, indptr, indices, r: Reglages, requete, titres, ordonnee, graines=None):
+        """Matrice requêtes × colonnes, pondérée (rareté, position, titre, et `graines` : un
+        poids par morceau visible, aligné sur `indices`, par exemple `decorr.poids`)."""
         indptr = np.asarray(indptr, dtype=np.int64)
         indices = np.asarray(indices[indptr[0] : indptr[-1]])
+        if graines is not None:
+            graines = np.asarray(graines, dtype=np.float32)[indptr[0] : indptr[-1]]
         indptr = indptr - indptr[0]
         position = poids_position(indptr, r.lambda_position, ordonnee)
+        if graines is not None:
+            position = position * graines
         if r.poids_titre > 0 and self.vocab and titres is not None:
             mots_indptr, mots_indices = mots_titre.encoder(titres, self.vocab)
             large_indptr, large = mots_titre.coller(
@@ -141,6 +146,7 @@ class Voisinage:
         ordonnee=None,
         n_candidats: int = 300,
         lot: int | None = None,
+        graines=None,
     ):
         """Comme `candidats`, mais rend les triplets lot par lot (générateur) : pour les listes
         longues (1 000 ou 3 000 candidats par playlist) qu'on ne veut pas toutes en mémoire.
@@ -152,7 +158,7 @@ class Voisinage:
         n = len(visibles_indptr) - 1
         soi = np.full(n, -1, dtype=np.int64) if lignes is None else np.asarray(lignes)
         requete, inverse, cible = self._poids(r)
-        q = self._requetes(visibles_indptr, visibles_indices, r, requete, titres, ordonnee)
+        q = self._requetes(visibles_indptr, visibles_indices, r, requete, titres, ordonnee, graines)
         lot = lot or max(50, min(300, 400_000 // max(r.k, 1)))
         marge = int(np.diff(visibles_indptr).max()) if n else 0
         for debut in range(0, n, lot):
@@ -180,6 +186,7 @@ class Voisinage:
         n_candidats: int = 300,
         lot: int | None = None,
         dire=None,
+        graines=None,
     ):
         """Candidats de chaque playlist : (playlist_idx, track_idx, score), triés.
 
@@ -191,8 +198,9 @@ class Voisinage:
         n = len(visibles_indptr) - 1
         sorties = []
         for morceau in self.par_lots(
-            visibles_indptr, visibles_indices, reglages, lignes, titres, ordonnee, n_candidats, lot
-        ):
+            visibles_indptr, visibles_indices, reglages, lignes, titres, ordonnee, n_candidats,
+            lot, graines,
+        ):  # fmt: skip
             sorties.append(morceau)
             if dire and len(morceau[0]):
                 dire(f"voisins : {int(morceau[0][-1]) + 1}/{n} playlists")
