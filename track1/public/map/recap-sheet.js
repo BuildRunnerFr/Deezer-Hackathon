@@ -6,7 +6,7 @@
 // ordinateur, aucun site ne peut ouvrir un brouillon de story (le partage vers une story passe par l'appli native),
 // donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment ; la musique de
 // l'appli se met en pause pendant le récap et reprend après.
-import { createRecap, TOTAL_MS } from './recap.js';
+import { createRecap, urlVariant, TOTAL_MS } from './recap.js';
 
 const VIDEO = '/map/data/recap.mp4';
 const FILE_NAME = 'mon-recap-deezer-2026.mp4';
@@ -26,7 +26,7 @@ const ICONS = {
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
 
-let recapP = null; // le récap ne se prépare qu'une fois par page (scène WebGL, sol, pochettes)
+let recapP = null, recapKey = ''; // le récap ne se prépare qu'une fois par page et par variante (scène WebGL, sol, pochettes)
 
 /** Le fichier vidéo est là ? (HEAD, sans le télécharger) */
 const videoExists = () => fetch(VIDEO, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
@@ -101,6 +101,7 @@ export function openRecapSheet(root, map, o = {}) {
   };
   replay.addEventListener('click', play);
 
+  { const key = JSON.stringify(urlVariant()); if (key !== recapKey) { recapKey = key; recapP = null; } } // variante de l'adresse (?ouverture=, ?textes=)
   recapP ||= map.persoModel().then(({ model, data }) => createRecap(model, data));
   recapP.then(async (r) => {
     if (gone) return;
