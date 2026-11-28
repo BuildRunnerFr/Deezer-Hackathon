@@ -164,6 +164,11 @@ export function playlistPreview({ title = 'Playlist', tracks = [], sub = '', cov
 }
 
 // ================= Playlist =================
+// « Inviter des amis » : sur la page de toute playlist (locale, Deezer, Coups de cœur), même gabarit et même place,
+// juste avant la recherche. Le lien ouvre la soirée du lot collectif sur cette playlist (#/soiree?playlist=<id>) ;
+// pour une playlist Deezer, l'id est numérique et c'est la soirée qui la charge et en fait une copie collaborative.
+const INVITE_LABEL = 'Inviter des amis';
+const inviteBtn = (id, collaborative = false) => `<a class="pill-btn actions__invite" href="#/soiree?playlist=${encodeURIComponent(id)}">${icon('credits')}${collaborative ? 'Continuer à plusieurs' : INVITE_LABEL}</a>`;
 export async function playlist(id) {
   if (/^local-\d+$/.test(String(id))) return localPlaylist(id);
   const p = await D.getPlaylist(id);
@@ -187,6 +192,7 @@ export async function playlist(id) {
       <button class="icon-btn" type="button" aria-label="Partager">${icon('share')}</button>
       <button class="icon-btn" type="button" aria-label="Pourquoi cette playlist">${icon('ask')}</button>
       <button class="icon-btn" type="button" aria-label="Plus d'options">${icon('more')}</button>
+      ${inviteBtn(p.id ?? id)}
       <label class="filter-box actions__search">${icon('search')}<input type="search" data-filter placeholder="Rechercher parmi les titres" aria-label="Rechercher parmi les titres"></label>
     </div>
     ${trackTable(p.list)}
@@ -196,8 +202,6 @@ export async function playlist(id) {
 // Une playlist créée dans la réplique (dz.playlists) : même gabarit, pochette en mosaïque, retour vers la liste
 // et passage vers la galaxie.
 const AVATAR_COLORS = ['', 'hero__avatar--violet', 'hero__avatar--acid', 'hero__avatar--turquoise'];
-// Le bouton qui ouvre la playlist à plusieurs : #/soiree?playlist=<id> (lot collectif), qui l'enrichit par dz.playlists.update.
-const INVITE_LABEL = 'Inviter des amis';
 function localPlaylist(id) {
   const p = PL.asPlaylist(id);
   if (!p) return notFound('Playlist introuvable');
@@ -223,7 +227,7 @@ function localPlaylist(id) {
       <button class="icon-btn" type="button" aria-label="Partager">${icon('share')}</button>
       <button class="icon-btn" type="button" aria-label="Plus d'options">${icon('more')}</button>
       <button class="pill-btn actions__galaxy" type="button" data-action="playlist-on-map" data-id="${esc(p.id)}">${icon('galaxy')}Voir sur la galaxie</button>
-      <a class="pill-btn actions__invite" href="#/soiree?playlist=${encodeURIComponent(p.id)}">${icon('credits')}${p.collaborative ? 'Continuer à plusieurs' : INVITE_LABEL}</a>
+      ${inviteBtn(p.id, p.collaborative)}
       <label class="filter-box actions__search">${icon('search')}<input type="search" data-filter placeholder="Rechercher parmi les titres" aria-label="Rechercher parmi les titres"></label>
     </div>
     ${n ? trackTable(p.list, { addedLabel: "Aujourd'hui" }) : '<p class="search-empty">Aucun titre pour l’instant.</p>'}
@@ -258,6 +262,7 @@ export async function favorites() {
     <div class="actions actions--fav">
       <button class="play-btn" type="button" data-action="play-list" data-list="${key}" aria-label="Écouter">${icon('play')}</button>
       <button class="icon-btn" type="button" aria-label="Partager">${icon('share')}</button>
+      ${inviteBtn(fav.id || 'favorites')}
       <label class="filter-box filter-box--sm actions__search">${icon('search')}<input type="search" data-filter placeholder="Rechercher parmi les titres" aria-label="Rechercher parmi les titres"></label>
     </div>
     ${trackTable(fav.list, { addedLabel: "Aujourd'hui" })}
