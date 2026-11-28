@@ -13,6 +13,13 @@ const deezerTrack = (id: number, artistId = 1) => ({
 });
 const json = (body: unknown) => new Response(JSON.stringify(body), {headers: {'Content-Type': 'application/json'}});
 
+/** Une fausse horloge : attendre avance le temps tout de suite, sans délai réel (tests déterministes). */
+function fakeTime() {
+  let t = 1_000;
+  // L'attente rend la main un tour de boucle (setImmediate, aucun délai réel) : l'appel libéré part avant que le temps avance.
+  return {clock: () => t, sleep: (ms: number) => new Promise<void>((r) => setImmediate(() => { t += ms; r(); })), now: () => t};
+}
+
 /** Un faux fetch : `reply(url, n)` répond à chaque appel ; on garde les URL appelées. */
 function fakeFetch(reply: (url: string, n: number) => unknown | Promise<unknown>) {
   const urls: string[] = [];
@@ -59,15 +66,16 @@ test('les quatre appels visent la bonne adresse et rendent le type Track du cont
 });
 
 test('les appels passent un par un, espacés d’au moins minIntervalMs', async () => {
+  const time = fakeTime();
   const times: number[] = [];
   const f = fakeFetch(() => {
-    times.push(performance.now());
+    times.push(time.now());
     return {data: []};
   });
-  const cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 40});
+  const cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 40, clock: time.clock, sleep: time.sleep});
   await Promise.all([cat.relatedArtists(1), cat.relatedArtists(2), cat.topTracks(3), cat.search('a')]);
   assert.equal(times.length, 4);
-  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 38, `écart ${times[i] - times[i - 1]} ms`);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 40, `écart ${times[i] - times[i - 1]} ms`);
 });
 
 test('l’erreur de quota (code 4) est relancée une fois, pas deux', async () => {
@@ -148,7 +156,7 @@ test('les requêtes identiques simultanées ne font qu’un appel', async () => 
   });
   const cat = createDeezerCatalog({fetch: f.fetch, minIntervalMs: 0});
   const all = Promise.all([cat.search('nina'), cat.search('nina'), cat.relatedArtists(3), cat.relatedArtists(3)]);
-  await new Promise(r => setTimeout(r, 10));
+  while (f.urls.length < 2) await new Promise(r => setImmediate(r)); // les deux appels sont partis, retenus par la barrière
   release();
   const [a, b] = await all;
   assert.deepEqual(a, b);
@@ -176,21 +184,20 @@ test('la radio d’un artiste est figée : la première vraie réponse est resse
 });
 
 test('catalogue : un geste passe devant le préchauffage, même pour un appel déjà en file sur la voie lente', async () => {
+  const time = fakeTime();
   const order: string[] = [];
   const fetch = (async (url: string) => {
     order.push(new URL(url).pathname);
     return new Response(JSON.stringify({id: 1, title: 'T', artist: {id: 2, name: 'A'}, album: {id: 3}, preview: 'p', duration: 1, data: []}));
   }) as unknown as typeof globalThis.fetch;
-  const cat = createDeezerCatalog({fetch, minIntervalMs: 20});
+  const cat = createDeezerCatalog({fetch, minIntervalMs: 20, clock: time.clock, sleep: time.sleep});
   const slow = cat.background!();
-  const warm = [1, 2, 3, 4, 5].map((id) => slow.topTracks(id));
+  const warm = [1, 2, 3, 4, 5].map((id) => slow.topTracks(id)); // le premier part tout de suite, les autres attendent
   const shared = slow.relatedArtists(9); // en file sur la voie lente…
   const gesture = cat.track(42);
   const promoted = cat.relatedArtists(9); // …puis demandé par un geste : il est promu
-  await Promise.all([gesture, promoted]);
-  const done = order.slice();
-  await Promise.all([...warm, shared]);
-  // Le premier appel lent était déjà parti ; ensuite les deux appels du geste passent avant le reste du préchauffage.
-  assert.ok(done.includes('/track/42') && done.includes('/artist/9/related'), `ordre : ${done.join(' ')}`);
-  assert.ok(done.length <= 3, `le geste a attendu le préchauffage : ${done.join(' ')}`);
+  await Promise.all([gesture, promoted, shared, ...warm]);
+  // L'ordre des appels ne dépend d'aucun délai réel : le préchauffage déjà parti, puis le geste, puis le reste.
+  assert.deepEqual(order.slice(0, 3), ['/artist/1/top', '/artist/9/related', '/track/42'], order.join(' '));
+  assert.deepEqual(order.slice(3), ['/artist/2/top', '/artist/3/top', '/artist/4/top', '/artist/5/top']);
 });
