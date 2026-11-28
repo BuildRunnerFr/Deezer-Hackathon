@@ -177,7 +177,7 @@ export function createMap(container, options = {}) {
     if (scene.star) { lit.add(scene.star.idx); prio.add(scene.star.idx); } // l'étoile du son garde sa pochette
     if (scene.perso?.kind === 'A') { const M = scene.perso.model; for (const i of M.idxs) lit.add(i); for (const i of M.idxs.slice(0, 12)) prio.add(i); }
     if (F && !F.leaving) { lit.add(F.idx); prio.add(F.idx); for (const i of F.nb) lit.add(i); for (const i of F.mix) lit.add(i); }
-    if (scene.filter && scene.filter.fade.to > 0) for (const i of scene.filter.set) { lit.add(i); prio.add(i); } // filtre : pochettes forcées
+    if (scene.filter && scene.filter.fade.to > 0) for (const i of scene.filter.set) lit.add(i); // filtre : placées à part (draw.js, placeFiltered)
     scene.lit = lit; scene.priority = prio;
     scene.layers = [...layers.values()];
   }
