@@ -114,6 +114,59 @@ const fans = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M de 
 const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 
 let closeFiche = () => {};
+
+// --- Conseil : des titres proposés selon les goûts de l'auditeur, chacun avec sa raison ---
+let closeConseil = () => {};
+const SUGGEST_TIMEOUT_MS = 15000;
+/** Demande au serveur des titres pour cette personne : { title, why, tracks: [{ id, title, artist, album, why }] }. */
+export async function suggestTracks(text, envie, tastes, fetcher = fetch) {
+  const response = await fetcher('/api/voice/suggest', {
+    method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, envie: envie || null, tastes: tastes || {} }), signal: AbortSignal.timeout(SUGGEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error('suggest_failed');
+  const found = await response.json();
+  return { title: String(found?.title || 'Pour toi'), why: String(found?.why || ''), tracks: Array.isArray(found?.tracks) ? found.tracks.filter((t) => t?.id && t?.title) : [] };
+}
+/** Le panneau des propositions : la raison d'ensemble, puis chaque titre avec la sienne ; écouter le tout, ou en faire une playlist. */
+function conseilPanel(dz) {
+  const panel = el('aside', 'vx-conseil'); panel.hidden = true; panel.tabIndex = -1;
+  panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('aria-label', 'Propositions pour toi');
+  const close = el('button', 'vx-fiche__close', '×'); close.type = 'button'; close.setAttribute('aria-label', 'Fermer les propositions');
+  const eyebrow = el('p', 'vx-fiche__eyebrow', 'Pour toi · selon tes goûts'), title = el('h2', 'vx-conseil__title'), why = el('p', 'vx-fiche__bio');
+  const list = el('ol', 'vx-conseil__list'), actions = el('div', 'vx-conseil__actions');
+  const playAll = el('button', 'vx-conseil__btn', 'Tout écouter'); playAll.type = 'button';
+  const save = el('button', 'vx-conseil__btn vx-conseil__btn--ghost', 'Enregistrer la playlist'); save.type = 'button';
+  actions.append(playAll, save); panel.append(close, eyebrow, title, why, list, actions);
+  let current = null;
+  const shut = () => { if (panel.hidden) return; panel.hidden = true; delete panel.dataset.open; };
+  close.addEventListener('click', shut);
+  panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); shut(); } });
+  playAll.addEventListener('click', () => { if (current?.tracks.length) dz.play(current.tracks[0], current.tracks, 0); });
+  save.addEventListener('click', () => {
+    if (!current?.tracks.length || !dz.playlists?.create) return;
+    const { id } = dz.playlists.create({ title: current.title, tracks: current.tracks, sub: current.why, kind: 'playlist' });
+    shut(); dz.playlists.open?.(id);
+  });
+  document.addEventListener('conseil:open', (event) => {
+    current = event.detail; closeFiche();
+    title.textContent = current.title; why.textContent = current.why;
+    list.replaceChildren(...current.tracks.map((track, index) => {
+      const row = el('li', 'vx-conseil__row'), button = el('button', 'vx-conseil__play'); button.type = 'button';
+      button.setAttribute('aria-label', `Écouter ${track.title}, de ${track.artist?.name || ''}`);
+      const cover = el('img', 'vx-conseil__cover'); cover.alt = ''; cover.loading = 'lazy';
+      const src = track.album?.cover_medium || track.album?.cover_small || track.album?.cover || '';
+      if (/^https:\/\//.test(src)) cover.src = src; else cover.hidden = true;
+      const text = el('span', 'vx-conseil__text');
+      text.append(el('span', 'vx-conseil__name', track.title), el('span', 'vx-conseil__artist', track.artist?.name || ''), el('span', 'vx-conseil__why', track.why || ''));
+      button.append(cover, text); button.addEventListener('click', () => dz.play(track, current.tracks, index));
+      row.append(button); return row;
+    }));
+    panel.hidden = false; panel.dataset.open = 'true';
+  });
+  closeConseil = shut;
+  return panel;
+}
 function fichePanel() {
   // Un panneau non modal : la page reste utilisable derrière. Il porte le nom de l'artiste comme titre, prend le focus à
   // l'ouverture pour qu'un lecteur d'écran l'annonce, se ferme par × ou Échap, et rend le focus là où il était.
@@ -147,6 +200,7 @@ function fichePanel() {
   let pageNow = location.hash.split('?')[0];
   window.addEventListener('hashchange', () => { const next = location.hash.split('?')[0]; if (next !== pageNow) { pageNow = next; shut(); } });
   document.addEventListener('fiche:open', (event) => {
+    closeConseil();
     const { fiche, why: reason } = event.detail;
     const links = fiche.sources || [];
     const byDeezer = links.some((url) => url.includes('deezer.com/artist'));
@@ -405,8 +459,24 @@ export function wireAgent(dz) {
         if (!window.dispatchEvent(event)) { dz.agent.close(); return; }
         // Demande d'Ethan (28 nov., 22 h 40) : une playlist d'humeur se dessine sur la galaxie, comme tout voyage, et
         // n'ouvre plus la page du lot humeur. Ce lot peut toujours prendre la main par l'événement `agent:mood` ci-dessus.
+        // La raison du choix, fondée sur ses goûts, est dite avant : la page du voyage coupe toute voix en cours quand elle parle.
+        if (intent.why) { dz.agent.state('parle', intent.why); await voice.say(intent.why).catch(() => {}); if (!still()) return; }
         dz.agent.close();
         return await toVoyage(planSentence(intent) || heard.text, dz);
+      }
+      // « Propose-moi des sons » : des titres choisis d'après ses goûts, la raison dite et affichée pour chacun.
+      if (intent.intent === 'conseil') {
+        dz.agent.state('cherche', heard.text);
+        const tastes = await voice.tastes().catch(() => null);
+        let found = null;
+        try { found = await suggestTracks(heard.text, intent.envie, tastes); } catch { /* dit juste après */ }
+        if (!still()) return;
+        if (!found?.tracks.length) return await reply('Je n’arrive pas à te préparer des propositions pour le moment. Réessaie dans un instant.');
+        const letGo = keepMusicLow(); // le rideau se ferme : la musique reste basse jusqu'à la fin de la phrase
+        dz.agent.close();
+        emit('conseil:open', found);
+        voice.say(found.why || `Voici ${found.tracks.length} titres pour toi.`).catch(() => {}).finally(letGo);
+        return;
       }
       if (intent.intent === 'fiche') {
         if (!current?.artist?.id) return await reply('Lance un titre, puis redemande-moi qui c’est.');
@@ -445,7 +515,7 @@ export function setup(dz = window.dz) {
   dz.audio?.addEventListener?.('volumechange', () => music.onVolumeChange());
   document.addEventListener('voice:state', (event) => holdMusic('voice', event.detail.state !== 'idle'));
 
-  document.body.append(fichePanel());
+  document.body.append(fichePanel(), conseilPanel(dz));
   // La voix n'a plus de barre à elle : on lui parle par le bouton « agent Deezer » du socle (décision de Nicolas).
   if (dz.agent?.on) wireAgent(dz);
 
