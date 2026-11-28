@@ -3,21 +3,32 @@
 // score 0..1 en texte) et `metadata.music[]` (enregistrement original, score 70..100), puis on ne garde que ceux
 // qui ont un identifiant Deezer : fourni par ACRCloud (`external_metadata.deezer.track.id`) ou retrouvé par la
 // recherche publique Deezer. Pochette et artistId viennent de `https://api.deezer.com/track/{id}`.
+// Un fredonnement envoyé tel quel (data_type=audio) renvoie le code 2004 « Can't generate fingerprint » : ACRCloud attend
+// une empreinte de fredonnement (champ sample_hum, data_type=fingerprint), calculée sur la machine par la bibliothèque
+// officielle pyacrcloud via scripts/hum/acr_empreinte.py. Si ce calcul est impossible (pas d'uv, pas de réseau pour
+// l'installer), on retombe sur l'envoi audio, qui reconnaît encore un enregistrement original.
 // Les clés et la signature ne sont jamais journalisées ni renvoyées dans un message d'erreur.
 import {createHmac} from 'node:crypto';
+import {execFile} from 'node:child_process';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; confidence: number; source: 'acr' | 'local'};
-type Options = {transport?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number};
+export type Fingerprints = {sampleHum?: Buffer; sample?: Buffer};
+type Options = {transport?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number; fingerprint?: (wav: Buffer, env: NodeJS.ProcessEnv) => Promise<Fingerprints | null>};
 type Raw = {title: string; artist: string; confidence: number; deezerId?: number};
 
 const PATH = '/v1/identify';
 const DEEZER = 'https://api.deezer.com';
 const MAX = 5;
 const NO_RESULT = 1001;
+const TRACK1 = fileURLToPath(new URL('../../', import.meta.url));
+const SCRIPT = join(TRACK1, 'scripts', 'hum', 'acr_empreinte.py');
 
 // Chaîne signée : méthode, chemin, clé, type de donnée, version de signature, horodatage, séparés par « \n ».
-export function signAcr(secret: string, accessKey: string, timestamp: string): string {
-  const toSign = ['POST', PATH, accessKey, 'audio', '1', timestamp].join('\n');
+export function signAcr(secret: string, accessKey: string, timestamp: string, dataType: 'audio' | 'fingerprint' = 'audio'): string {
+  const toSign = ['POST', PATH, accessKey, dataType, '1', timestamp].join('\n');
   return createHmac('sha1', secret).update(toSign, 'utf8').digest('base64');
 }
 
@@ -53,11 +64,45 @@ export function parseAcrResponse(body: any): Raw[] {
   ].sort((a, b) => b.confidence - a.confidence);
 }
 
-async function getJson(transport: typeof fetch, url: string): Promise<any> {
+// Lance scripts/hum/acr_empreinte.py par uv (ACRCLOUD_UV, sinon uv du PATH, ~/bin, ~/.local/bin, Homebrew).
+// Le premier lancement installe pyacrcloud dans le cache d'uv. Renvoie null si aucun uv ne marche.
+function runUv(uv: string, wav: Buffer): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(uv, ['run', '-q', '-p', '3.12', '--no-project', '--with', 'pyacrcloud', 'python', SCRIPT],
+      {cwd: TRACK1, timeout: 90_000, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8'},
+      (error, stdout) => error ? reject(error) : resolve(stdout));
+    child.stdin?.end(wav);
+  });
+}
+let warned = false;
+export async function fingerprintWithSdk(wav: Buffer, env: NodeJS.ProcessEnv): Promise<Fingerprints | null> {
+  const home = homedir();
+  const uvs = [env.ACRCLOUD_UV, 'uv', join(home, 'bin', 'uv'), join(home, '.local', 'bin', 'uv'), '/opt/homebrew/bin/uv'].filter((u): u is string => !!u);
+  for (const uv of uvs) {
+    try {
+      const out = JSON.parse((await runUv(uv, wav)).trim().split('\n').pop() ?? '{}');
+      const decode = (v: unknown) => typeof v === 'string' && v ? Buffer.from(v, 'base64') : undefined;
+      const prints = {sampleHum: decode(out.sample_hum), sample: decode(out.sample)};
+      return prints.sampleHum || prints.sample ? prints : null;
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') continue; // cet uv n'existe pas, on essaie le suivant
+      break;
+    }
+  }
+  if (!warned) {warned = true; console.warn('Empreinte de fredonnement ACRCloud impossible (uv ou pyacrcloud indisponible) : envoi audio brut, les fredonnements risquent le code 2004.');}
+  return null;
+}
+
+// Deezer limite à 50 requêtes par 5 s (erreur code 4 « Quota limit exceeded ») : on attend et on réessaie deux fois.
+async function getJson(transport: typeof fetch, url: string, retries = 2): Promise<any> {
   try {
     const res = await transport(url, {headers: {Accept: 'application/json'}});
     if (!res.ok) return undefined;
     const data: any = await res.json();
+    if (data?.error?.code === 4 && retries > 0) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      return getJson(transport, url, retries - 1);
+    }
     return data?.error ? undefined : data;
   } catch {return undefined;}
 }
@@ -68,21 +113,41 @@ async function searchDeezer(transport: typeof fetch, title: string, artist: stri
   const first = artist.split(',')[0]?.trim() ?? '';
   const q = first ? `artist:"${quote(first)}" track:"${quote(title)}"` : `track:"${quote(title)}"`;
   const data = await getJson(transport, `${DEEZER}/search?limit=1&q=${encodeURIComponent(q)}`);
-  return toId(data?.data?.[0]?.id);
+  const id = toId(data?.data?.[0]?.id);
+  if (id) return id;
+  // Titre trop précis (« Volta La Carta (Live Tour …) ») : nouvel essai sans parenthèses ni crochets.
+  const short = title.replace(/\s*[([][^)\]]*[)\]]/g, '').trim();
+  if (short && short !== title) return searchDeezer(transport, short, artist);
+  // Recherche stricte vide (accents, artistes multiples) : recherche libre, gardée seulement si le titre concorde
+  // (sans accents, casse ni parenthèses) ; une reprise du même titre est acceptée.
+  const loose = await getJson(transport, `${DEEZER}/search?limit=5&q=${encodeURIComponent(`${first} ${title}`.trim())}`);
+  const norm = (v: unknown) => String(v ?? '').replace(/\s*[([][^)\]]*[)\]]/g, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const hit = (Array.isArray(loose?.data) ? loose.data : []).find((t: any) => norm(t?.title) === norm(title));
+  return toId(hit?.id);
 }
 
 export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<Candidate[]> {
   const transport = opts.transport ?? fetch;
-  const {host, key, secret} = config(opts.env ?? process.env);
+  const env = opts.env ?? process.env;
+  const {host, key, secret} = config(env);
   if (!wav.length) throw new Error('Enregistrement vide : rien à envoyer à ACRCloud.');
+  const prints = await (opts.fingerprint ?? fingerprintWithSdk)(wav, env).catch(() => null);
+  const dataType = prints ? 'fingerprint' : 'audio';
   const timestamp = String(Math.floor((opts.now ?? Date.now)() / 1000));
   const form = new FormData();
-  form.append('sample', new Blob([new Uint8Array(wav)], {type: 'audio/wav'}), 'sample.wav');
-  form.append('sample_bytes', String(wav.length));
+  const file = (name: string, bytes: Buffer, type: string) => {
+    form.append(name, new Blob([new Uint8Array(bytes)], {type}), name);
+    form.append(`${name}_bytes`, String(bytes.length));
+  };
+  if (!prints) file('sample', wav, 'audio/wav');
+  else {
+    if (prints.sample) file('sample', prints.sample, 'application/octet-stream');
+    if (prints.sampleHum) file('sample_hum', prints.sampleHum, 'application/octet-stream');
+  }
   form.append('access_key', key);
-  form.append('data_type', 'audio');
+  form.append('data_type', dataType);
   form.append('signature_version', '1');
-  form.append('signature', signAcr(secret, key, timestamp));
+  form.append('signature', signAcr(secret, key, timestamp, dataType));
   form.append('timestamp', timestamp);
 
   let body: any;

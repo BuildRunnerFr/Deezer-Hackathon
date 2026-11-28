@@ -1,6 +1,8 @@
 // Essai manuel d'ACRCloud sur un fichier : depuis track1/,
 //   node --env-file-if-exists=.env src/hum/essai-acr.ts <fichier.wav>
 // Affiche titre, artiste, identifiant Deezer et confiance. N'affiche aucune clé.
+// L'empreinte de fredonnement passe par uv et pyacrcloud (scripts/hum/acr_empreinte.py) : le premier essai installe
+// pyacrcloud dans le cache d'uv. Sans uv, l'envoi est audio brut et un fredonnement renvoie souvent le code 2004.
 import {readFileSync} from 'node:fs';
 import {identifyWithAcr} from './acr.ts';
 
