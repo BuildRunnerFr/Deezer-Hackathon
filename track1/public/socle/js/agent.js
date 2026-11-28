@@ -4,8 +4,9 @@
 //
 // Les lots pilotent l'agent par dz.agent (voir README) ; tant qu'aucun lot n'écoute 'open', l'appui joue une démo figée.
 // Le rideau a une hauteur fixe : seuls la vague et le texte bougent d'un état à l'autre, sans saut.
-// Le son trouvé s'affiche dans la fiche E (js/found.js) : dz.agent.found(tracks) ferme le rideau et ouvre la fiche,
-// le premier candidat joue, les autres sont proposés en pastilles (« Ou peut-être »).
+// Le son trouvé s'affiche dans la fiche E (js/found.js) : dz.agent.found(tracks) ouvre la fiche, le premier candidat
+// joue, les autres sont proposés en pastilles (« Ou peut-être »). Rideau ouvert, c'est un seul mouvement : la vague se
+// resserre en un carré lumineux, le rideau s'efface, et le carré devient la pochette de la fiche (found.js).
 
 import { img } from '../data.js';
 import { showFound, currentFound } from './found.js';
@@ -45,18 +46,20 @@ function simLevel(state, t) {
 // En mode candidats (cut = 1), les ovales du haut et du bas s'effacent et il reste le « beat » : un ovale par
 // colonne, de hauteur variable, comme un égaliseur. scan > 0 : une bande claire balaie les colonnes (« je cherche »).
 // Tous les réglages glissent d'un état à l'autre (wave.* suit target.* à chaque image).
-const wave = { amp: 0.1, cut: 0, scan: 0, alpha: 1, y: 0, h: 0, intro: 0 };
+const wave = { amp: 0.1, cut: 0, scan: 0, alpha: 1, y: 0, h: 0, intro: 0, squeeze: 0, size: 0 };
 const target = { cut: 0, scan: 0, alpha: 1 };
 const VIOLET = [162, 56, 255], LIGHT = [208, 154, 255];
 const mix = (a, b, k) => `rgb(${Math.round(a[0] + (b[0] - a[0]) * k)},${Math.round(a[1] + (b[1] - a[1]) * k)},${Math.round(a[2] + (b[2] - a[2]) * k)})`;
 
 function drawWave(ctx, w, now) {
-  const { amp, cut, scan, alpha, y: top, h, intro } = wave;
+  const { amp, cut, scan, alpha, y: top, h, intro, squeeze, size } = wave;
   if (h < 6) return;
-  const cols = Math.max(12, Math.round(w / 22)), cw = w / cols, rx = cw * 0.38, c = top + h / 2, pad = 3;
+  const cols = Math.max(12, Math.round(w / 22)), cw = w / cols, rx0 = cw * 0.38, c = top + h / 2, pad = 3;
+  // squeeze (0 à 1) : les colonnes se resserrent vers le centre et s'égalisent en un carré plein de côté `size`.
+  const e = squeeze * squeeze * (3 - 2 * squeeze), rxS = (size / cols) * 0.62, rx = rx0 + (rxS - rx0) * e;
   const scanPos = 0.5 + 0.5 * Math.sin(now / 520); // aller-retour de la bande claire
   for (let i = 0; i < cols; i++) {
-    const x = i * cw + cw / 2, u = (i + 0.5) / cols;
+    const u = (i + 0.5) / cols, x0 = i * cw + cw / 2, x = x0 + (w / 2 + (u - 0.5) * (size - rxS * 2) - x0) * e;
     const grow = Math.max(0, Math.min(1, intro * 1.7 - Math.abs(u - 0.5) * 1.4)); // les colonnes naissent du centre
     if (grow <= 0) continue;
     const lit = scan * Math.exp(-Math.pow((u - scanPos) * 9, 2));
@@ -66,9 +69,10 @@ function drawWave(ctx, w, now) {
     // beat : un ovale par colonne, de hauteur douce et vivante
     const eq = 0.42 + 0.45 * smooth(now / 380 + i * 0.37, i % 7) * (0.6 + 0.4 * amp) + 0.15 * Math.sin(now / 260 + i * 0.6);
     const aB = (h / 2 - pad) * Math.min(1, eq);
-    const a = Math.min(h / 2 - pad, (aX * (1 - cut) + aB * cut) * (1 + lit * 0.5)) * grow + (1 - grow) * 2;
+    const a0 = Math.min(h / 2 - pad, (aX * (1 - cut) + aB * cut) * (1 + lit * 0.5)) * grow + (1 - grow) * 2;
+    const a = a0 + (size / 2 + 3 - a0) * e;
     ctx.globalAlpha = alpha * (0.4 + 0.6 * grow);
-    ctx.fillStyle = mix(VIOLET, LIGHT, Math.min(1, lit * 1.4));
+    ctx.fillStyle = mix(VIOLET, LIGHT, Math.min(1, lit * 1.4 * (1 - e) + e * 0.35));
     const segs = [[c - a + 3, c + a - 3, 1]];
     if (cut < 0.99) segs.push([top + pad, c - a - 3, 1 - cut], [c + a + 3, top + h - pad, 1 - cut]);
     for (const [y0, y1, o] of segs) {
@@ -142,7 +146,7 @@ function open() {
   ui.panel.hidden = false; document.body.classList.add('agent-open'); ui.button.setAttribute('aria-expanded', 'true');
   wire(); // le geste de l'appui autorise l'analyse du son : le beat de la révélation suivra l'extrait
   duck(true);
-  openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0;
+  openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0; ui.condenseAt = 0; wave.squeeze = 0;
   sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
   setState('ecoute', 'Parle ou fredonne, je m’occupe du reste.');
   // Le rideau se découvre de bas en haut (clip-path) en montant un peu : il ne passe jamais sur le lecteur.
@@ -168,22 +172,51 @@ function close() {
 // La musique baisse pendant que l'agent écoute (dz.duck : morceau complet du SDK ou extrait).
 function duck(on) { if (ui.ducked !== on) { ui.ducked = on; dzRef.duck(on, 0.2); } }
 
-// Le son trouvé : le rideau descend, la fiche E apparaît et le premier candidat joue (found.js).
+// Le son trouvé. Rideau ouvert : un seul mouvement. La vague se resserre en un carré lumineux (CONDENSE ms), la fiche
+// prend le relais avec ce carré comme point de départ (opts.intro.from), et le rideau s'efface sous elle au lieu de
+// descendre. Rideau fermé (fredonnement sur sa page, dz.fx.reveal) : la fiche fait éclore le carré sur place.
 // Appelé à nouveau pendant que la fiche est ouverte (après « Préciser »), il la met à jour sur place.
+const CONDENSE = 380;
 function found(tracks) {
   const list = (Array.isArray(tracks) ? tracks : [tracks]).filter(Boolean);
   if (!list.length) return Promise.resolve(null);
   clearTimers();
-  const wasOpen = ui && !ui.panel.hidden && !currentFound();
-  close(); // rend le volume et prévient les lots (la voix arrête d'écouter)
   const opts = {
     onChoose: (t) => listeners.choose.forEach((fn) => fn(t)),
     onRefine: listeners.refine.size ? (t, cands) => Promise.all([...listeners.refine].map((fn) => fn(t, cands))) : null,
     onReject: (t) => listeners.reject.forEach((fn) => fn(t)),
   };
-  // Le rideau descend d'abord (320 ms), la fiche monte derrière lui : on ne voit pas les deux mêlés.
-  if (wasOpen && !reduced()) return new Promise((r) => setTimeout(() => r(showFound(list, opts)), 220));
-  return Promise.resolve(showFound(list, opts));
+  const isOpen = ui && !ui.panel.hidden && !ui.panel.classList.contains('is-closing');
+  if (!isOpen || currentFound() || reduced()) { close(); return Promise.resolve(showFound(list, opts)); }
+  if (dzRef.isPlaying()) dzRef.pause(); // la musique d'avant ne remonte pas pendant la transition
+  release(); // tout de suite : volume rendu, lots prévenus (la voix peut parler sans être coupée ensuite)
+  swapLabel(STATES.trouve); say('');
+  target.cut = 1; target.scan = 0; target.alpha = 1;
+  wave.size = Math.max(60, Math.min(190, wave.h - 24)); ui.condenseAt = performance.now();
+  return new Promise((resolve) => setTimeout(() => {
+    const pr = ui.panel.getBoundingClientRect(), br = ui.waveBox.getBoundingClientRect(), sz = wave.size;
+    const cx = br.left + br.width / 2, cy = pr.top + wave.y + wave.h / 2;
+    resolve(showFound(list, { ...opts, intro: { from: { left: cx - sz / 2, top: cy - sz / 2, width: sz, height: sz } } }));
+    dissolve();
+  }, CONDENSE));
+}
+// La partie « logique » de close() : sans animer le rideau, qui reste à l'écran le temps de la transition.
+function release() {
+  document.body.classList.remove('agent-open'); ui.button.setAttribute('aria-expanded', 'false');
+  ui.panel.classList.add('is-closing');
+  duck(false);
+  listeners.close.forEach((fn) => fn());
+}
+// Le rideau s'efface en fondu sous le voile de la fiche (pas de descente).
+function dissolve() {
+  const done = () => {
+    ui.panel.hidden = true; ui.panel.classList.remove('is-closing'); ui.panel.getAnimations().forEach((a) => a.cancel());
+    ui.condenseAt = 0; wave.squeeze = 0; state = 'repos'; document.body.dataset.agent = 'repos';
+    target.cut = 0; target.scan = 0; target.alpha = 1; sayText = ''; ui.say.replaceChildren();
+  };
+  // Il attend que le voile de la fiche soit posé (300 ms) : la page ne transparaît jamais entre les deux.
+  ui.panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, delay: 200, easing: 'ease-out', fill: 'forwards' })
+    .finished.then(() => { if (ui.panel.classList.contains('is-closing')) done(); }, () => {});
 }
 function choose(trackOrIndex) {
   const f = currentFound();
@@ -219,7 +252,7 @@ function build() {
   stage.append(waveBox, sayEl);
   panel.append(canvas, head, stage);
   document.body.append(button, panel);
-  ui = { button, panel, state: stateEl, say: sayEl, canvas, waveBox, ducked: false };
+  ui = { button, panel, state: stateEl, say: sayEl, canvas, waveBox, ducked: false, condenseAt: 0 };
   setIcon(new URLSearchParams(location.search).get('agent-icon') || 'coeur');
 
   button.addEventListener('click', () => (panel.hidden || panel.classList.contains('is-closing') ? open() : close()));
@@ -233,6 +266,7 @@ function build() {
       wave.amp += (goal - wave.amp) * 0.12;
       for (const k of ['cut', 'scan', 'alpha']) wave[k] += (target[k] - wave[k]) * 0.08;
       wave.intro = reduced() ? 1 : Math.min(1, (now - openedAt) / 650);
+      wave.squeeze = ui.condenseAt ? Math.min(1, (now - ui.condenseAt) / CONDENSE) : 0;
       const pr = panel.getBoundingClientRect(), br = waveBox.getBoundingClientRect(), d = devicePixelRatio || 1;
       const ty = br.top - pr.top, th = br.height;
       if (!wave.h) { wave.y = ty; wave.h = th; } else { wave.y += (ty - wave.y) * 0.18; wave.h += (th - wave.h) * 0.18; }

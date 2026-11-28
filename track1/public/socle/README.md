@@ -61,7 +61,14 @@ Le rideau a une hauteur fixe : d'un état à l'autre, seuls la vague et la phras
 
 ### La fiche « son trouvé » (proposition E)
 
-`dz.agent.found(tracks)` descend le rideau et ouvre la fiche au centre de la page (module `js/found.js`, styles `found.css`). La musique part à l'apparition. La fiche fait 860 px de large :
+`dz.agent.found(tracks)` ouvre la fiche au centre de la page (module `js/found.js`, styles `found.css`). L'apparition est un seul mouvement d'environ 1,4 s :
+
+1. rideau ouvert, la vague se resserre vers le centre et se condense en un carré lumineux (0,4 s) ; rideau fermé (fredonnement sur sa page, `dz.fx.reveal`), le carré éclot sur place ;
+2. le carré, où le cœur Deezer s'allume, glisse jusqu'à la place de la pochette pendant que le rideau s'efface sous le voile ;
+3. la vraie pochette se révèle dans le carré, et la musique monte en fondu (0,9 s) ; ce qui jouait avant s'arrête ;
+4. la carte se déplie autour de la pochette : titre depuis la gauche, actions depuis la droite, beats qui naissent contre la pochette, en-tête et pied, puis la couleur de la pochette qui déborde.
+
+Avec `prefers-reduced-motion`, la fiche apparaît en fondu de 0,2 s et la musique part tout de suite. Le fondu du son passe par `dz.audio.volume` et s'arrête dès qu'un autre lot change le volume. La fiche fait 860 px de large :
 
 - à gauche, le titre, l'artiste, la progression du morceau et la ressemblance en violet (si `track.confidence` est fourni) ;
 - au centre, la pochette entre deux beats qui suivent le son réel (analyse Web Audio de `meter.js`, simulée si l'analyse est impossible) ;
