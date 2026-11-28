@@ -205,3 +205,13 @@ test('un nom dicté retrouve son artiste : MA2X sous toutes ses formes', () => {
   for (const other of ['Maes', 'Mareux', 'Damso', 'MA']) assert.ok(!soundsLike(other, 'ma deux x'), other);
   assert.ok(!soundsLike('Jul', 'Ju')); // trop court pour deviner
 });
+
+test('artiste connu du seul catalogue : une fiche dite à partir des chiffres de Deezer, sans rien sur sa vie', async () => {
+  const {spokenCatalog, catalogFiche} = await import('../src/fiche/fiche.ts');
+  const ma2x = {artistId: '4346637', name: 'MA2X', facts: {fans: 85912, genres: ['Pop', 'Rap/Hip Hop'], topTracks: [{id: 1, title: 'Rappelle-Toi'}, {id: 2, title: 'Reste Avec Moi'}, {id: 3, title: 'Autre'}], related: [{id: 4, name: 'RIDSA'}, {id: 5, name: 'Souf'}, {id: 6, name: 'Djena Della'}], firstRelease: null, lastRelease: null}};
+  assert.equal(spokenCatalog(ma2x), "MA2X est classé en pop sur Deezer, avec plus de 85 000 fans. Ses titres les plus écoutés : Rappelle-Toi et Reste Avec Moi. Si tu aimes RIDSA ou Souf, ça devrait te parler. Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
+  const fiche = catalogFiche(ma2x);
+  assert.equal(fiche.human, false); assert.equal(fiche.catalog, true); assert.equal(fiche.country, null); assert.deepEqual(fiche.sources, []);
+  const bare = spokenCatalog({artistId: '1', name: 'Inconnu', facts: {fans: 12, genres: [], topTracks: [], related: [], firstRelease: null, lastRelease: null}});
+  assert.equal(bare, "Inconnu est sur Deezer. Je n'ai pas de biographie vérifiée, alors je m'en tiens au catalogue.");
+});

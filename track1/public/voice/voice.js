@@ -212,7 +212,9 @@ async function fiche(artistId) {
   const viaDeezer = await ficheFromDeezer(artistId).catch(() => null);
   if (viaDeezer) return viaDeezer;
   if (kept) return kept; // pas de bio chez Deezer (ou pas connecté) : la fiche Wikipédia déjà en cache
-  const response = await fetch(`/api/fiche/${id}`, { cache: 'no-store' });
+  // Dernier recours compris dans la demande : sans fiche vérifiée, le serveur rend ce que le catalogue Deezer montre
+  // de l'artiste (style, fans, titres, proches), marqué `catalog`. On ne répond « je ne trouve pas » que s'il n'y a rien.
+  const response = await fetch(`/api/fiche/${id}?catalog=1`, { cache: 'no-store' });
   if (response.ok) return response.json();
   if (response.status === 404) return null;
   throw new Error('fiche_failed');
@@ -227,7 +229,7 @@ async function prepare(artistIds, onStep) {
   for (let i = 0; i < artistIds.length; i++) {
     const found = await fiche(artistIds[i]).catch(() => null);
     if (found) await post('/api/voice/say', JSON.stringify({ text: found.bio20s }), { 'Content-Type': 'application/json' }).catch(() => null);
-    done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
+    done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (found.catalog ? 'Catalogue' : fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
     onStep?.(i + 1, artistIds.length, found?.name || null);
     await new Promise((r) => setTimeout(r, 400));
   }
