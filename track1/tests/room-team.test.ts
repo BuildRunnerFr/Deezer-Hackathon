@@ -28,7 +28,8 @@ test('jeton d’équipe : gardé sur disque en 0600, relu au redémarrage, jamai
   assert.deepEqual(team.status(), {connected: false, expiresAt: null});
   const saved = team.save(TOKEN, now + 3_600_000);
   assert.deepEqual(saved, {ok: true, expiresAt: now + 3_600_000});
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  // Windows n'a pas de droits Unix (il rend 0666) : le mode ne se vérifie que hors Windows.
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).token, TOKEN);
   assert.ok(!JSON.stringify(team.status()).includes(TOKEN));
   assert.ok(logs.every((l) => !l.includes(TOKEN)), 'le jeton n’est jamais dans un log');
