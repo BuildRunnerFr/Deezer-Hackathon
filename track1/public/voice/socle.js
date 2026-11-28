@@ -3,7 +3,7 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice, trimWav } from '/voice/voice.js';
+import { voice, trimWav, shortcut } from '/voice/voice.js';
 
 const DUCKED = 0.25; // volume de la musique pendant que la voix parle ou écoute
 const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste underground du trajet du pitch (étape 3)
@@ -160,7 +160,8 @@ function wireAgent(dz) {
       if (location.hash.startsWith('#/voyage') && window.agentVoyage?.send) { dz.agent.close(); return window.agentVoyage.send(heard.text); }
       const current = dz.current?.();
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
-      const understood = await voice.understand(heard.text, { context });
+      // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
+      const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
       const intent = understood?.intent;
