@@ -1,7 +1,11 @@
 // Routes du lot fredonnement (chargées par loadLotRoutes dans src/app.ts, qui a déjà vérifié l'origine des POST).
 //   POST /api/hum         multipart, champ `audio` (WAV PCM 16 bits)
-//        → { kind: 'hum', candidates (5 au plus), found }  ou, si on a parlé au lieu de fredonner, { kind: 'speech', transcript, candidates: [], found: false }
-//   POST /api/hum/refine  multipart `audio` + champ `candidates` (JSON), ou JSON { text, candidates }
+//        La reconnaissance musicale passe toujours d'abord (en parallèle de la transcription) :
+//        - 1er candidat sûr (found) : { kind: 'hum', candidates (5 au plus), found: true, lyrics? } même si on a chanté des paroles ;
+//        - rien de sûr et la transcription est une consigne (« plutôt un funk récent ») : { kind: 'speech', transcript, candidates: [], found: false } ;
+//        - rien de sûr mais des paroles chantées : refine() avec ces paroles → { kind: 'hum', candidates, found, why, lyrics } ;
+//        - sinon { kind: 'hum', candidates, found: false }.
+//   POST /api/hum/refine  multipart `audio` + champs `candidates` (JSON) et `lyrics`, ou JSON { text, candidates, lyrics? }
 //        → { kind: 'refine', transcript, candidates (3 au plus, chacun avec `why`), found, why }
 // ACRCloud, la mélodie locale et la transcription tournent en parallèle. Seuls des identifiants de titres Deezer sortent.
 // Chaque réponse réussie est enregistrée dans <dépôt>/data/hum/cache/ ; HUM_DEMO=1 répond depuis ce cache d'abord.
@@ -10,7 +14,7 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {join} from 'node:path';
 import {decodeWav} from './wav.ts';
 import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
-import {refine, FOUND_THRESHOLD, type RefineDeps} from './refine.ts';
+import {refine, parseHints, FOUND_THRESHOLD, type RefineDeps} from './refine.ts';
 import * as contracts from './contracts.ts';
 import type {Candidate, Deezer} from './contracts.ts';
 
@@ -41,6 +45,15 @@ const HUM_SYLLABLE = /^(?:[lndtbpm][aiouye]+|h+m+|m+h*|a+h*|o+h*|e+u*h*|hum)+$/;
 export function isSpeech(transcript: string): boolean {
   const words = transcript.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[a-z']+/g) || [];
   return words.filter(w => w.replace(/'/g, '').length >= 2 && !HUM_SYLLABLE.test(w.replace(/'/g, ''))).length >= 2;
+}
+
+// Une consigne (précision) plutôt que des paroles : mots de style, d'époque, de voix, « c'était », « plutôt »…
+const INSTRUCTION = /\b(c ?etait|plutot|non|pas (ca|celle|celui|cette)|genre|style|epoque|annees|voix|chanteu(r|se)|rappeu(r|se)|ressembl\w*|sorti\w*|cherche|un son|une chanson|le titre|morceau|recent|ancien|vieux)\b/;
+export function isInstruction(transcript: string): boolean {
+  if (!isSpeech(transcript)) return false;
+  const h = parseHints(transcript);
+  if (h.genres.length || h.years.length || h.recent || h.old || h.voice || h.languages.length) return true;
+  return INSTRUCTION.test(transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' '));
 }
 
 // Fusion sans doublons, uniquement des identifiants Deezer. Deux sources d'accord renforcent la confiance : 1 − (1−a)(1−b).
@@ -150,6 +163,8 @@ function parseCandidates(raw: unknown): Candidate[] {
 
 const header = (req: IncomingMessage, name: string) => {const v = req.headers[name]; return Array.isArray(v) ? v[0] : v;};
 
+const refineDepsOf = (deps: HumDeps): RefineDeps => ({deezer: deps.deezer, apiKey: deps.env.ANTHROPIC_API_KEY || undefined, fetch: deps.fetch, now: deps.now});
+
 export function createHumServe(overrides: Partial<HumDeps> = {}) {
   const deps: HumDeps = {...defaults, ...overrides};
   return async function serve({path, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
@@ -179,41 +194,46 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
           deps.transcribe(audio, demoTranscript).catch(() => ''),
         ]);
-        const reply = isSpeech(transcript)
-          ? {kind: 'speech', transcript, candidates: [], found: false}
-          : await (async () => {
-            const candidates = await keepOriginals(await complete(mergeCandidates([acr, local]).slice(0, MAX_CANDIDATES * 2), deps.deezer), deps.deezer);
-            const top = candidates.slice(0, MAX_CANDIDATES);
-            return {kind: 'hum', candidates: top, found: (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD};
-          })();
+        const candidates = await keepOriginals(await complete(mergeCandidates([acr, local]).slice(0, MAX_CANDIDATES * 2), deps.deezer), deps.deezer);
+        const top = candidates.slice(0, MAX_CANDIDATES);
+        const found = (top[0]?.confidence ?? 0) >= FOUND_THRESHOLD;
+        const lyrics = isSpeech(transcript) ? transcript : '';
+        let reply: Record<string, unknown>;
+        if (found) reply = {kind: 'hum', candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
+        else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', transcript, candidates: [], found: false};
+        else if (lyrics) {
+          const r = await refine('', top, refineDepsOf(deps), lyrics).catch(() => null);
+          reply = r?.candidates.length ? {kind: 'hum', candidates: r.candidates, found: r.found, why: r.why, lyrics} : {kind: 'hum', candidates: top, found: false, lyrics};
+        } else reply = {kind: 'hum', candidates: top, found: false};
         writeCache(dir, key, withoutPreviews(reply as Reply));
         const out = await withPreviews(reply as Reply, deps.deezer);
         return keep(audio, out), send(200, out), true;
       }
 
       // /api/hum/refine
-      let text = '', candidates: Candidate[] = [], audio: Buffer | undefined;
+      let text = '', lyrics = '', candidates: Candidate[] = [], audio: Buffer | undefined;
       const type = String(req.headers['content-type'] || '');
       if (type.startsWith('application/json')) {
         let json: any;
         try {json = JSON.parse(body.toString('utf8'));} catch {throw new BadRequest('invalid_json');}
         if (!json || typeof json !== 'object' || Array.isArray(json)) throw new BadRequest('invalid_json');
         text = typeof json.text === 'string' ? json.text.trim().slice(0, 500) : '';
+        lyrics = typeof json.lyrics === 'string' ? json.lyrics.trim().slice(0, 500) : '';
         candidates = parseCandidates(json.candidates);
       } else {
         const form = await readForm(req, body);
         audio = form.audio; candidates = parseCandidates(form.fields.candidates);
         text = (form.fields.text || '').trim().slice(0, 500);
-        if (!text && !audio?.length) throw new BadRequest('missing_audio');
+        lyrics = (form.fields.lyrics || '').trim().slice(0, 500);
+        if (!text && !lyrics && !audio?.length) throw new BadRequest('missing_audio');
       }
-      const key = cacheKey('refine', audio || Buffer.alloc(0), text, demoTranscript || '', JSON.stringify(candidates.map(c => c.trackId)));
+      const key = cacheKey('refine', audio || Buffer.alloc(0), text, lyrics, demoTranscript || '', JSON.stringify(candidates.map(c => c.trackId)));
       const cached = demo ? readCache(dir, key) : null;
       if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
       if (!text && audio) text = await deps.transcribe(audio, demoTranscript).catch(() => '');
-      if (!text) throw new BadRequest('empty_transcript');
-      const refineDeps: RefineDeps = {deezer: deps.deezer, apiKey: deps.env.ANTHROPIC_API_KEY || undefined, fetch: deps.fetch, now: deps.now};
-      const result = await refine(text, candidates, refineDeps);
-      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine};
+      if (!text && !lyrics) throw new BadRequest('empty_transcript');
+      const result = await refine(text, candidates, refineDepsOf(deps), lyrics);
+      const reply = {kind: 'refine', transcript: text, candidates: result.candidates, found: result.found, why: result.why, engine: result.engine, ...(lyrics ? {lyrics} : {})};
       writeCache(dir, key, withoutPreviews(reply as Reply));
       const out = await withPreviews(reply as Reply, deps.deezer);
       return keep(audio, out), send(200, out), true;

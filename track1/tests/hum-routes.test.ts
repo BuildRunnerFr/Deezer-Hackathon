@@ -6,7 +6,7 @@ import {Readable} from 'node:stream';
 import {mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHumServe, isSpeech, mergeCandidates, workKey, type HumDeps} from '../src/hum/routes.ts';
+import {createHumServe, isSpeech, isInstruction, mergeCandidates, workKey, type HumDeps} from '../src/hum/routes.ts';
 import {parseHints} from '../src/hum/refine.ts';
 import {decodeWav, encodeWav} from '../src/hum/wav.ts';
 import {createDeezer, DEEZER_MEMO_MS, type Candidate, type Deezer, type TrackInfo} from '../src/hum/contracts.ts';
@@ -102,15 +102,53 @@ test('seuil : found à partir de 0,75 ; ACRCloud en panne → mélodie locale se
   assert.deepEqual(none.json, {kind: 'hum', candidates: [], found: false});
 });
 
-test('bascule : de vrais mots sont une précision, « la la la » reste un fredonnement', async t => {
+test('bascule : la reconnaissance musicale d’abord ; une consigne n’est une précision que si rien n’est sûr', async t => {
   const {root} = fakeRoot(t);
-  const serve = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.9, 'acr')]}));
+  const consigne = {'x-demo-transcript': encodeURIComponent('plutôt un funk brésilien récent')};
   const {body, type} = await multipart({audio: wav()});
-  const speech = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('plutôt un funk brésilien récent')});
+  // Rien de sûr + consigne → précision.
+  const weak = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.3, 'acr')]}));
+  const speech = await call(weak, root, '/api/hum', body, {'content-type': type, ...consigne});
   assert.deepEqual(speech.json, {kind: 'speech', transcript: 'plutôt un funk brésilien récent', candidates: [], found: false});
-  const hum = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': 'la la lalala hmm tadada'});
-  assert.equal(hum.json.kind, 'hum');
+  // Candidat sûr : c'est un chant, même avec des mots ; la transcription est gardée dans lyrics.
+  const sure = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.9, 'acr')]}));
+  const sung = await call(sure, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('menina de vermelho tu me deixa louco')});
+  assert.equal(sung.json.kind, 'hum'); assert.equal(sung.json.found, true); assert.equal(sung.json.lyrics, 'menina de vermelho tu me deixa louco');
+  const hum = await call(sure, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': 'la la lalala hmm tadada'});
+  assert.equal(hum.json.kind, 'hum'); assert.equal(hum.json.lyrics, undefined);
   assert.equal(isSpeech(''), false); assert.equal(isSpeech('na na na'), false); assert.equal(isSpeech('non plutôt samba'), true);
+  assert.equal(isInstruction('c’était une chanson des années 2000'), true);
+  assert.equal(isInstruction('menina de vermelho tu me deixa louco'), false);
+});
+
+test('paroles chantées sans candidat sûr : refine avec les paroles (sans clé, recherche Deezer libre)', async t => {
+  const {root} = fakeRoot(t);
+  const calls: string[] = [];
+  const deezer: Deezer = {...fakeDeezer(calls), async search(q) {calls.push(`search:${q}`); return q.startsWith('menina de vermelho') ? [TRACKS[MENINA]] : [];}};
+  const serve = createHumServe(deps({deezer, identifyWithAcr: async () => [cand(7, 0.4, 'acr', {title: 'Vieux Tube', artist: 'Quelqu’un'})]}));
+  const {body, type} = await multipart({audio: wav(31)});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('Menina de vermelho, tu me deixa louco')});
+  assert.equal(r.json.kind, 'hum'); assert.equal(r.json.lyrics, 'Menina de vermelho, tu me deixa louco');
+  assert.equal(r.json.candidates[0].trackId, MENINA);
+  assert.match(r.json.why, /paroles/);
+  assert.ok(calls.includes('search:menina de vermelho tu me deixa louco'));
+  // /api/hum/refine accepte aussi lyrics seules.
+  const rr = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify({lyrics: 'menina de vermelho', candidates: []})), {'content-type': 'application/json'});
+  assert.equal(rr.json.kind, 'refine'); assert.equal(rr.json.candidates[0].trackId, MENINA); assert.equal(rr.json.lyrics, 'menina de vermelho');
+});
+
+test('paroles avec clé : Claude reçoit les paroles', async t => {
+  const {root} = fakeRoot(t);
+  const bodies: any[] = [];
+  const fakeFetch = (async (_u: string, init: any) => {
+    bodies.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({content: [{type: 'text', text: `{"top":[{"trackId":${MENINA},"confidence":0.8,"why":"Les paroles « menina de vermelho » sont le titre de MC Menor JP."}]}`}]}), {status: 200});
+  }) as unknown as typeof fetch;
+  const serve = createHumServe(deps({env: {ANTHROPIC_API_KEY: 'k'}, fetch: fakeFetch, identifyWithAcr: async () => [cand(MENINA, 0.3, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})]}));
+  const {body, type} = await multipart({audio: wav(32)});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('menina de vermelho tu me deixa louco')});
+  assert.equal(JSON.parse(bodies[0].messages[0].content).paroles, 'menina de vermelho tu me deixa louco');
+  assert.equal(r.json.kind, 'hum'); assert.equal(r.json.found, true); assert.equal(r.json.candidates[0].trackId, MENINA);
 });
 
 test('précision sans clé : reclassement déterministe (récent, funk brésilien) parmi des titres Deezer', async t => {

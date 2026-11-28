@@ -12,15 +12,17 @@ export const MODEL = 'claude-haiku-5-5';
 const MAX_TOOL_CALLS = 3;
 const TOP = 3;
 
-export async function refine(text: string, candidates: Candidate[], deps: RefineDeps): Promise<RefineResult> {
+// lyrics : paroles chantées (transcription approximative) quand la personne a chanté au lieu de fredonner. Avec une clé, Claude
+// devine le titre à partir des paroles ; sans clé, recherche Deezer libre avec ces mots.
+export async function refine(text: string, candidates: Candidate[], deps: RefineDeps, lyrics = ''): Promise<RefineResult> {
   const pool = candidates.filter(c => Number.isInteger(c.trackId) && c.trackId > 0);
   if (deps.apiKey) {
     try {
-      const result = await refineWithClaude(text, pool, deps);
+      const result = await refineWithClaude(text, pool, deps, lyrics);
       if (result.candidates.length) return result;
     } catch {} // jamais le détail de l'erreur : il pourrait contenir l'en-tête de la requête
   }
-  return refineWithRules(text, pool, deps);
+  return refineWithRules(text, pool, deps, lyrics);
 }
 
 // --- Avec Claude ---
@@ -34,16 +36,17 @@ const TOOLS = [
 ];
 
 const SYSTEM = `Tu aides à retrouver un titre qu'une personne a fredonné. Tu reçois des candidats (titres Deezer) et la précision qu'elle a dite à voix haute.
+Tu peux aussi recevoir des paroles chantées (transcription approximative, parfois sans précision) : devine le titre à partir de ces paroles et vérifie-le avec deezer_search avant de le proposer.
 Tu peux appeler au plus ${MAX_TOOL_CALLS} outils Deezer. Ne propose QUE des identifiants de titres vus dans les candidats ou renvoyés par les outils.
 Attention : Deezer classe mal certains genres (un funk brésilien peut être rangé en « Rap/Hip Hop »). Fie-toi d'abord à la date de sortie, à l'artiste et à la langue du titre, ensuite au genre.
 Réponds pour finir par un seul objet JSON, sans autre texte : {"top":[{"trackId":123,"confidence":0.0,"why":"une ligne en français fondée sur les données Deezer (date, artiste, genre…)"}]} avec au plus ${TOP} titres, du plus probable au moins probable. confidence entre 0 et 1.`;
 
 type Message = {role: 'user' | 'assistant'; content: any};
 
-async function refineWithClaude(text: string, pool: Candidate[], deps: RefineDeps): Promise<RefineResult> {
+async function refineWithClaude(text: string, pool: Candidate[], deps: RefineDeps, lyrics: string): Promise<RefineResult> {
   const seen = new Map<number, TrackInfo | Candidate>(pool.map(c => [c.trackId, c]));
   const remember = (t: TrackInfo | null) => {if (t && Number.isInteger(t.trackId) && t.trackId > 0) seen.set(t.trackId, {...seen.get(t.trackId), ...t});};
-  const messages: Message[] = [{role: 'user', content: JSON.stringify({precision: text, candidats: pool.map(({trackId, title, artist, confidence}) => ({trackId, title, artist, confidence}))})}];
+  const messages: Message[] = [{role: 'user', content: JSON.stringify({precision: text, ...(lyrics ? {paroles: lyrics} : {}), candidats: pool.map(({trackId, title, artist, confidence}) => ({trackId, title, artist, confidence}))})}];
   let calls = 0;
   for (let turn = 0; turn <= MAX_TOOL_CALLS; turn++) {
     const exhausted = calls >= MAX_TOOL_CALLS;
@@ -143,16 +146,23 @@ export function parseHints(text: string): Hints {
   };
 }
 
-async function refineWithRules(text: string, pool: Candidate[], deps: RefineDeps): Promise<RefineResult> {
+const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+async function refineWithRules(text: string, pool: Candidate[], deps: RefineDeps, lyrics = ''): Promise<RefineResult> {
   const hints = parseHints(text);
   const year = (deps.now?.() || new Date()).getFullYear();
-  // La recherche Deezer : genres et années dits, sinon le texte tel quel.
+  // La recherche Deezer : genres et années dits, sinon le texte tel quel (aucune recherche sans précision).
   const query = [...hints.genres, ...(hints.years.length && hints.years.length <= 2 ? hints.years : [])].join(' ') || text.slice(0, 80);
-  const searched = await deps.deezer.search(query, 10).catch(() => [] as TrackInfo[]);
+  const searched = query ? await deps.deezer.search(query, 10).catch(() => [] as TrackInfo[]) : [];
   const fromSearch = new Set(searched.map(t => t.trackId));
+  // Paroles chantées : recherche Deezer libre avec les premiers mots.
+  const lyricsWords = plain(lyrics).split(' ').filter(Boolean);
+  const lyricsQuery = lyricsWords.slice(0, 8).join(' ');
+  const byLyrics = lyricsQuery ? await deps.deezer.search(lyricsQuery, 10).catch(() => [] as TrackInfo[]) : [];
+  const fromLyrics = new Set(byLyrics.map(t => t.trackId));
   const entries = new Map<number, {base: number; info: Partial<TrackInfo>; source: Candidate['source']}>();
   for (const c of pool) entries.set(c.trackId, {base: c.confidence, info: c, source: c.source});
-  for (const t of searched) if (!entries.has(t.trackId)) entries.set(t.trackId, {base: 0, info: t, source: 'acr'});
+  for (const t of [...byLyrics, ...searched]) if (!entries.has(t.trackId)) entries.set(t.trackId, {base: 0, info: t, source: 'acr'});
 
   const scored: Refined[] = [];
   for (const [id, entry] of [...entries].slice(0, 15)) {
@@ -170,6 +180,9 @@ async function refineWithRules(text: string, pool: Candidate[], deps: RefineDeps
     const genre = GENRES.find(([, name, words]) => hints.genres.includes(name) && words.some(w => genreText.includes(w)));
     if (genre) {score += 0.15; reasons.push(`genre Deezer « ${(info.genres || [])[0]} »`);}
     if (fromSearch.has(id)) {score += 0.1; reasons.push(`trouvé par la recherche Deezer « ${query} »`);}
+    const titleWords = plain(info.title.replace(/\([^)]*\)|\[[^\]]*\]|\s[-–—]\s.*$/g, ''));
+    if (titleWords && ` ${lyricsWords.join(' ')} `.includes(` ${titleWords} `)) {score += 0.3; reasons.push(`le titre « ${info.title} » est dans les paroles chantées`);}
+    if (fromLyrics.has(id)) {score += 0.25; reasons.push(`trouvé par la recherche Deezer des paroles « ${lyricsQuery} »`);}
     scored.push({
       trackId: id, title: info.title, artist: info.artist || '', artistId: info.artistId, cover: info.cover,
       confidence: clamp(score), source: entry.source, why: `${info.title} (${info.artist}) : ${reasons.join(', ') || 'aucun indice de la précision ne correspond'}.`,
