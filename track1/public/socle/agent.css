@@ -10,20 +10,13 @@
 /* Cœur « lueur » : les barres s'allument une à une, aucune ne bouge ni ne se déforme (seule l'opacité varie) */
 .ag-heart { overflow: visible; }
 .ag-heart--glow { width: 34px; height: 34px; color: #fff; }
-.ag-heart--glow ellipse, .ag-heart--head ellipse { animation: ag-lueur 1.8s ease-in-out infinite; }
+.ag-heart--glow ellipse { animation: ag-lueur 1.8s ease-in-out infinite; }
 .ag-heart ellipse:nth-child(2) { animation-delay: .1s; } .ag-heart ellipse:nth-child(3) { animation-delay: .2s; }
 .ag-heart ellipse:nth-child(4) { animation-delay: .3s; } .ag-heart ellipse:nth-child(5) { animation-delay: .4s; }
 .ag-heart ellipse:nth-child(6) { animation-delay: .5s; } .ag-heart ellipse:nth-child(7) { animation-delay: .6s; }
 .ag-heart ellipse:nth-child(8) { animation-delay: .7s; } .ag-heart ellipse:nth-child(9) { animation-delay: .8s; }
 @keyframes ag-lueur { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 .ag-button:hover .ag-heart--glow ellipse { animation-duration: .9s; }
-/* « je cherche » : la lueur du cœur de l'en-tête court plus vite, comme un indicateur d'activité */
-[data-agent="cherche"] .ag-heart--head ellipse { animation: ag-lueur-vive .9s ease-in-out infinite; }
-[data-agent="cherche"] .ag-heart--head ellipse:nth-child(2) { animation-delay: .05s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(3) { animation-delay: .1s; }
-[data-agent="cherche"] .ag-heart--head ellipse:nth-child(4) { animation-delay: .15s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(5) { animation-delay: .2s; }
-[data-agent="cherche"] .ag-heart--head ellipse:nth-child(6) { animation-delay: .25s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(7) { animation-delay: .3s; }
-[data-agent="cherche"] .ag-heart--head ellipse:nth-child(8) { animation-delay: .35s; } [data-agent="cherche"] .ag-heart--head ellipse:nth-child(9) { animation-delay: .4s; }
-@keyframes ag-lueur-vive { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 
 /* Icône de rechange : le mémo vocal */
 .ag-memo { width: 38px; height: 38px; color: #fff; }
@@ -32,33 +25,39 @@
 .ag-memo ellipse:nth-child(5) { animation-delay: -1.12s; } .ag-memo ellipse:nth-child(6) { animation-delay: -1.4s; } .ag-memo ellipse:nth-child(7) { animation-delay: -1.68s; }
 @keyframes ag-breathe { 0%, 100% { transform: scaleY(.55); } 50% { transform: scaleY(1); } }
 
-/* L'agent à l'écoute : une carte dans le coin bas droit, à la place du cœur, qui laisse toute la page visible.
+/* L'agent à l'écoute, variante 1 « la carte sobre » (décision de Nicolas du 29 nov., notes/revue-ui-canevas/AgentEcoute.dc.html) :
+   coin bas droit, cadre gris, surface de l'appli, aucune lueur violette. Une ligne d'état (point violet + « À l'écoute »),
+   l'onde en barres blanches, la transcription en direct (mots confirmés en blanc, mot en cours en gris), « Terminer ».
    Elle ne grandit que vers le haut, quand la phrase passe sur plusieurs lignes. */
-.ag-curtain { position: fixed; z-index: 61; right: 24px; bottom: calc(var(--player-h) + 20px); width: min(380px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px 18px; border-radius: 22px; border: 1px solid rgba(162,56,255,.5); background: rgba(12,9,18,.94); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 18px 50px rgba(0,0,0,.6), 0 0 0 6px rgba(162,56,255,.08); color: #fff; overflow: hidden; transform-origin: calc(100% - 32px) calc(100% - 32px); }
+.ag-curtain { position: fixed; z-index: 61; right: 24px; bottom: calc(var(--player-h) + 20px); width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 14px 16px; border-radius: 16px; background: var(--n190); box-shadow: 0 0 0 1px var(--n140), 0 18px 50px rgba(0,0,0,.6); color: var(--white); font-family: var(--font); overflow: hidden; transform-origin: calc(100% - 32px) calc(100% - 32px); }
 .ag-curtain[hidden], .ag-curtain [hidden] { display: none !important; }
 .ag-wave { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.ag-head { position: relative; display: flex; align-items: center; gap: 10px; flex: none; }
-.ag-heart--head { width: 20px; height: 20px; color: var(--purple, #A238FF); }
-.ag-who { font: 800 18px/1 var(--font-head); }
-.ag-state { color: #D09AFF; font-size: 13px; display: inline-block; }
-.ag-x { margin-left: auto; width: 28px; height: 28px; border-radius: 50%; border: 0; color: #fff; display: grid; place-items: center; padding: 0; background: rgba(255,255,255,.08); cursor: pointer; transition: background-color .15s; }
-.ag-x svg { width: 16px; height: 16px; }
-.ag-x:hover { background: rgba(255,255,255,.16); }
+.ag-head { position: relative; display: flex; align-items: center; gap: 8px; flex: none; }
+.ag-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+/* Le point bat doucement pendant l'écoute et plus vite pendant la recherche (opacité seule) */
+[data-agent="ecoute"] .ag-dot, [data-agent="fredonne"] .ag-dot { animation: ag-point 1.6s ease-in-out infinite; }
+[data-agent="cherche"] .ag-dot { animation: ag-point .8s ease-in-out infinite; }
+@keyframes ag-point { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.ag-state { font-size: 13.5px; font-weight: 550; line-height: 1; display: inline-block; }
+.ag-x { margin-left: auto; width: 32px; height: 32px; border-radius: 50%; color: var(--n70); display: grid; place-items: center; padding: 0; transition: background-color .15s, color .15s; }
+.ag-x svg { width: 20px; height: 20px; }
+.ag-x:hover { background: var(--n180); color: var(--white); }
 
-.ag-stage { position: relative; display: flex; flex-direction: column; gap: 10px; }
-/* La boîte de la vague : la vague s'y dessine (canvas plein rideau) et suit sa taille en douceur */
-.ag-wavebox { flex: none; height: 46px; transition: height .5s cubic-bezier(.2,.9,.3,1); }
-[data-agent="candidats"] .ag-wavebox { height: 40px; }
-[data-agent="trouve"] .ag-wavebox { height: 40px; }
-.ag-say { position: relative; margin: 0; font: 800 21px/1.15 var(--font-head); text-wrap: pretty; min-height: 1.15em; max-height: 4.6em; overflow: hidden; transform-origin: 0 100%; }
-.ag-done { align-self: flex-end; padding: 9px 18px; border: 0; border-radius: 99px; background: #fff; color: #0f0d13; font: 700 13px/1 var(--font-body, Inter, system-ui, sans-serif); cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .25s cubic-bezier(.2,.9,.3,1), visibility 0s .2s, background-color .15s; }
-[data-agent="ecoute"] .ag-done { opacity: 1; visibility: visible; transform: none; transition-delay: .9s, .9s, .9s, 0s; }
-.ag-done:hover { background: #D09AFF; }
+.ag-stage { position: relative; display: flex; flex-direction: column; gap: 12px; }
+/* La boîte de la vague : la vague s'y dessine (canvas plein carte) et suit sa taille en douceur */
+.ag-wavebox { flex: none; height: 36px; transition: height .5s cubic-bezier(.2,.9,.3,1); }
+.ag-say { position: relative; margin: 0; font-size: 17px; line-height: 1.3; font-weight: 550; text-wrap: pretty; min-height: 1.3em; max-height: 5.2em; overflow: hidden; transform-origin: 0 100%; }
+.ag-say:empty { display: none; }
+.ag-say .ag-word--live { color: var(--n110); transition: color .3s; }
+.ag-done { align-self: flex-end; height: 36px; padding: 0 16px; border-radius: 12px; background: var(--white); color: var(--black); font-size: 13.5px; font-weight: 550; line-height: 1; cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .25s cubic-bezier(.2,.9,.3,1), visibility 0s .2s, background-color .15s; }
+[data-agent="ecoute"] .ag-done { opacity: 1; visibility: visible; transform: none; transition-delay: .6s, .6s, .6s, 0s; }
+.ag-curtain.is-closing .ag-done { opacity: 0; visibility: hidden; transition-delay: 0s; }
+.ag-done:hover { background: var(--n20); }
 .ag-done:active { transform: scale(.96); }
 .ag-say .ag-line, .ag-say .ag-word { display: inline-block; transform-origin: 50% 100%; white-space: pre-wrap; }
 
-@media (max-width: 700px) { .ag-curtain { right: 16px; } .ag-say { font-size: 19px; } }
+@media (max-width: 700px) { .ag-curtain { right: 16px; } }
 @media (prefers-reduced-motion: reduce) {
-  .ag-heart ellipse, .ag-memo ellipse, .ag-button::after { animation: none !important; }
+  .ag-heart ellipse, .ag-memo ellipse, .ag-button::after, .ag-dot { animation: none !important; }
   .ag-wavebox, .ag-button { transition: none; }
 }
