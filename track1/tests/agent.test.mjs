@@ -287,3 +287,18 @@ test('une durée en tête de phrase n\'avale pas le départ', async () => {
   assert.equal(i.to, 'Londres');
   assert.equal(i.minutes, 30);
 });
+
+test('avec l\'avance du trait, chaque titre entre quand le trait atteint son étape', async () => {
+  const { animate } = await import('../public/agent/voyage.js');
+  const tracks = [{ id: 1, artistId: 1 }, { id: 2, artistId: 2 }, { id: 3, artistId: 3 }];
+  let p = null;
+  const seen = [];
+  const view = { start() {}, reveal: (i) => seen.push(i), done() {} };
+  const run = animate({ tracks }, { camera: 'B', stops: [0, 0.5, 1], progress: () => p, view, map: { showRoute() {} }, window: undefined, document: undefined });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(80); assert.deepEqual(seen, []);
+  p = 0.1; await wait(80); assert.deepEqual(seen, [0]);
+  p = 0.6; await wait(80); assert.deepEqual(seen, [0, 1]);
+  p = 1; assert.equal(await run, true);
+  assert.deepEqual(seen, [0, 1, 2]);
+});
