@@ -1,6 +1,6 @@
-# Hack Deezer : comment on travaille (à lire en 3 minutes)
+# Travailler à quatre sur ce dépôt (à lire en 3 minutes)
 
-Tu clones, tu ouvres Claude Code dans le dossier, et c'est tout. Le harnais fait le reste : au premier démarrage il branche les crochets git, crée ton `.env` depuis le modèle, installe les dépendances, et t'affiche les tickets prêts.
+Tu clones, tu ouvres Claude Code dans le dossier, et c'est tout. Le harnais fait le reste : au premier démarrage il branche les crochets git, crée `.env` à la racine (outillage) et `track1/.env` (clés de l'application) depuis leurs modèles, installe les dépendances, et t'affiche les tickets prêts.
 
 ```bash
 git clone https://github.com/BuildRunnerFr/Deezer-Hackathon.git
@@ -8,7 +8,7 @@ cd Deezer-Hackathon
 claude
 ```
 
-Il faut sur ta machine : Node 20 ou plus, uv pour le Python du track 2 (https://docs.astral.sh/uv/), git avec ton nom (`git config --global user.name "Prénom"`), et `gh` connecté (`gh auth login`, une fois). Si quelque chose manque, le message « Préparation : … » en début de session te dit quoi faire.
+Il faut sur ta machine : Node 22.18 ou plus, uv pour le Python du track 2 (https://docs.astral.sh/uv/), git avec ton nom (`git config --global user.name "Prénom"`), et `gh` connecté (`gh auth login`, une fois). Si quelque chose manque, le message « Préparation : … » en début de session te dit quoi faire.
 
 ## Les règles, en une image
 Un **lot** = un **ticket GitHub** + une **branche `lot/<nom>`** + des **dossiers** à toi + une **commande de vérification** + une **étape du script de démo**. Tout le reste en découle :
@@ -24,14 +24,13 @@ Le détail : `CLAUDE.md` (règles et boucle de travail), `GLOSSARY.md` (les mots
 ## Ta journée, en 5 commandes
 1. **Prendre un ticket** (Claude le fait quand tu lui dis « prends le ticket #N ») :
    `gh issue edit N --add-label in-progress --remove-label ready-for-agent --add-assignee @me` puis `git switch -c lot/<nom>`.
-2. **Construire** : dis à Claude « implémente le ticket #N » ; il lance ses sous-agents (Sonnet), coche les critères du ticket avec la preuve, et applique `implement` / `tdd` / `code-review`.
+2. **Construire** : dis à Claude « implémente le ticket #N » ; il lance ses sous-agents (Opus), coche les critères du ticket avec la preuve, et applique `implement` / `tdd` / `code-review`.
 3. **Vérifier** : `node tools/verif.mjs` (Claude le lance tout seul à chaque fin de réponse).
-4. **Voir la démo** : `node tools/capture.mjs --demo` (captures du parcours dans `captures/`).
+4. **Voir la démo** : `node tools/capture.mjs --demo` joue `demo/parcours.json` et range les captures dans `captures/`. Ce fichier n'existe pas encore : il sera écrit avec le script de démo.
 5. **Fusionner** : `node tools/fusionner.mjs` (vert obligatoire ; ferme le ticket).
 
 ## Suivre l'équipe
-- Discord `#agents` : « État du build » toutes les 10 min (qui est sur quoi, critères cochés, vérification rouge, lots sans signe de vie, étapes de démo couvertes). Il est publié par la machine d'Adem (`node tools/journal-push.mjs` dans un terminal, avec `ETAT_BUILD=1` dans son `.env`) ; une seule machine le fait. `node tools/etat-build.mjs` l'affiche à la main sur n'importe quelle machine.
-- Discord `#tickets` : chaque ticket, commentaire, branche poussée, fusion (GitHub en direct).
+- Discord `#agents` : « État du build » toutes les 10 min, si le webhook est réglé dans `.env` (qui est sur quoi, critères cochés, vérification rouge, lots sans signe de vie, étapes de démo couvertes). Il est publié par la machine d'Adem (`node tools/journal-push.mjs` dans un terminal, avec `ETAT_BUILD=1` dans son `.env`) ; une seule machine le fait. `node tools/etat-build.mjs` l'affiche à la main sur n'importe quelle machine.
 - Besoin de quelqu'un ? Commente son ticket, son Claude le voit à sa prochaine session.
 
 ## Les agents critiques (dis juste leur nom à Claude)
@@ -43,5 +42,5 @@ Les mêmes règles tiennent par les crochets git : pas de `.env`, pas de donnée
 ## Si ça bloque
 - Le garde-fou refuse quelque chose : lis son message, il dit la manip.
 - GitHub injoignable : les hooks laissent passer en prévenant ; continue, pousse plus tard.
-- Playwright absent pour `capture` : `npm i -D playwright && npx playwright install chromium`.
+- Playwright absent pour `capture` : dans `track1/`, sur une branche de lot (il modifie `track1/package.json`), `npm i -D playwright && npx playwright install chromium`.
 - Tu es bloqué plus de 15 min sur une décision qui n'est pas la tienne : étiquette `bloque` sur le ticket, commentaire, et prends-en un autre.

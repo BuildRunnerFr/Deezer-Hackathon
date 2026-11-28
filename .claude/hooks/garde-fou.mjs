@@ -5,7 +5,7 @@
 //    sont libres ; tout le reste est du code. Vaut aussi pour le code écrit par Bash (>, >>, tee, cp, mv, sed -i, Set-Content, Out-File).
 //    La branche est lue à la racine git du fichier touché (les sous-agents travaillent dans des worktrees).
 // 3) Garde de lot : le ticket dit quels dossiers le lot peut toucher ; en dehors, refus.
-// 4) Sous-agents : l'outil Agent doit nommer son modèle, sonnet ou haiku, jamais opus ni hérité.
+// 4) Sous-agents : l'outil Agent doit nommer son modèle, et ce modèle est opus (décision d'Adem, 28 nov.). Jamais hérité.
 // Cache 30 min du ticket trouvé dans journal/lot-<nom>.json ; un ticket absent n'est jamais mis en cache. GitHub injoignable → on laisse passer en prévenant.
 import { readFileSync, existsSync } from 'node:fs';
 import { join, relative, dirname, resolve } from 'node:path';
@@ -28,11 +28,11 @@ function cheminLot() {
 }
 const { trouverTicket, estLibre, estPartage } = await import(pathToFileURL(cheminLot()).href);
 
-// 4) sous-agents : modèle nommé, sonnet ou haiku seulement (liste blanche)
+// 4) sous-agents : modèle nommé, opus seulement
 if (outil === 'Agent') {
   const m = String(i.model || '').toLowerCase();
-  if (!m) refus('un sous-agent doit nommer son modèle : ajoute model: "sonnet" (ou "haiku" pour le mécanique). Jamais d’héritage.');
-  if (!/^(sonnet|haiku)$/.test(m)) refus(`modèle « ${m} » refusé en sous-agent : seule la session principale est en Opus. Mets model: "sonnet" ou "haiku".`);
+  if (!m) refus('un sous-agent doit nommer son modèle : ajoute model: "opus". Jamais d’héritage.');
+  if (m !== 'opus') refus(`modèle « ${m} » refusé en sous-agent : tous les sous-agents tournent en Opus (décision d’Adem, 28 nov.). Mets model: "opus".`);
   process.exit(0);
 }
 
@@ -64,9 +64,11 @@ if (/^(Bash|PowerShell)$/.test(outil)) {
   // code écrit par la commande ?
   // La cible doit suivre immédiatement l'opérateur (pas le texte d'un heredoc).
   for (const seg of segments) {
-    const ecrit = seg.match(/(?:>>?|\btee\b|\bcp\b|\bmv\b|\bsed\s+-i\S*(?:\s+-e\s+\S+|\s+'[^']*'|\s+"[^"]*")?|\bgit\s+apply\b|Set-Content|Out-File|Add-Content)\s+(?:-\w+\s+)*["']?([\w./\\-]+\.(?:ts|tsx|js|mjs|cjs|jsx|py|sql|json|ya?ml|toml|html|css|svelte|vue|prisma|patch|diff))\b/);
+    const ecrit = seg.match(/(?:>>?|\btee\b|\bcp\b|\bmv\b|\bsed\s+-i\S*(?:\s+-e\s+\S+|\s+'[^']*'|\s+"[^"]*")?|\bgit\s+apply\b|Set-Content|Out-File|Add-Content)\s+(?:-\w+\s+)*["']?([\w./\\-]+\.(?:ts|tsx|js|mjs|cjs|jsx|py|ipynb|sql|json|ya?ml|toml|lock|cfg|ini|txt|html|css|svelte|vue|prisma|patch|diff))\b/);
     if (ecrit) verifierCode(ecrit[1], cwdCmd);
     if (/^(npm|pnpm|yarn)\s+(i|install|add|remove|uninstall)\b.*\S/.test(seg) && !/^(npm|pnpm|yarn)\s+(i|install)\s*(--[\w-]+\s*)*$/.test(seg)) verifierCode('package.json', cwdCmd);
+    // uv (Python, track2) : ajouter ou retirer une dépendance réécrit pyproject.toml et uv.lock
+    if (/^uv\s+(add|remove|lock)\b/.test(seg)) verifierCode('pyproject.toml', cwdCmd);
   }
   process.exit(0);
 }
@@ -87,7 +89,7 @@ function verifierCode(cheminBrut, base0) {
   const chemin = relative(racine, abs).replace(/\\/g, '/');
   if (chemin.startsWith('..')) return;
   if (estLibre(chemin)) {
-    if (/^(\.claude\/hooks|\.githooks)\/|^tools\/(verif|fusionner|lot)\.mjs$/.test(chemin) && !/^(Adem|adembnn)$/i.test(prenom())) {
+    if (/^(\.claude\/hooks|\.githooks)\/|^\.claude\/settings\.json$|^tools\/(verif|fusionner|lot)\.mjs$/.test(chemin) && !/^(Adem|adembnn)$/i.test(prenom())) {
       refus(`${chemin} fait partie des verrous du harnais : on ne modifie pas sa propre vérification. Commente un ticket ou demande à Adem.`);
     }
     return;

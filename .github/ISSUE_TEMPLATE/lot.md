@@ -4,7 +4,7 @@ about: Un lot = une branche + des dossiers + une vérification + une étape du s
 labels: ready-for-agent
 ---
 
-**Lot** : `lot/<nom>` · **Dossiers** : `app/<dossier>/` ou `ml/<dossier>/` · **Étape de démo** : <numéros, ex. 2, 3>
+**Lot** : `lot/<nom>` · **Dossiers** : `track1/<dossier>/` ou `track2/<dossier>/` · **Étape de démo** : <numéros, ex. 2, 3>
 **Vérification** : `node tools/verif.mjs` (et la commande propre au lot s'il y en a une)
 
 ## Ce que ça fait marcher de bout en bout

@@ -5,18 +5,20 @@
 // Sans Playwright : explique quoi installer, ne plante pas. Les agents (testeur-parcours, jury-simule) regardent ensuite les images.
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 
 const dir = process.cwd();
 const args = process.argv.slice(2);
 const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 let parcours;
 try { parcours = JSON.parse(readFileSync(join(dir, 'demo', 'parcours.json'), 'utf8')); }
-catch { console.log('demo/parcours.json manquant ou invalide : écris le parcours (modèle fourni) avant de capturer.'); process.exit(0); }
+catch { console.log('demo/parcours.json manquant ou invalide : écris le parcours à partir de demo/SCRIPT.md avant de capturer (format : { url, etapes: [...] }, lu plus bas dans ce script).'); process.exit(0); }
 if (!parcours.etapes?.length) { console.log('demo/parcours.json n’a aucune étape : remplis-le à partir de demo/SCRIPT.md.'); process.exit(0); }
 
+// Playwright vit dans track1/node_modules (le seul projet npm du dépôt) : on le charge depuis là.
 let chromium;
-try { ({ chromium } = await import('playwright')); }
-catch { console.log('Playwright absent. Installe-le une fois : npm i -D playwright && npx playwright install chromium'); process.exit(0); }
+try { ({ chromium } = createRequire(join(dir, 'track1', 'package.json'))('playwright')); }
+catch { console.log('Playwright absent. Installe-le une fois, dans track1/ et sur une branche lot/ (il modifie track1/package.json) : npm i -D playwright && npx playwright install chromium'); process.exit(0); }
 
 const base = (opt('--url') || parcours.url || 'http://localhost:3000').replace(/\/$/, '');
 const demo = args.includes('--demo') ? '?demo=1' : '';

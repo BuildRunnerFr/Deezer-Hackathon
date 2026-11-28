@@ -1,6 +1,6 @@
 # Guide technique Deezer du hackathon : ce qu'il faut retenir
 
-Lu le 28 nov. 2026 sur https://unaite.deezer.events/docs, `/reference/graphql-api`, `/reference/sdk-for-music-streaming`, et sur les deux kits publics (https://github.com/PaulCailly/unaite-deezer-sample-typescript et `…-sample-python`, licence MIT, version 1.1.1). Décision débloquée : la pile technique de `app/` et ce que la démo peut montrer.
+Lu le 28 nov. 2026 sur https://unaite.deezer.events/docs, `/reference/graphql-api`, `/reference/sdk-for-music-streaming`, et sur les deux kits publics (https://github.com/PaulCailly/unaite-deezer-sample-typescript et `…-sample-python`, licence MIT, version 1.1.1). Décision débloquée : la pile technique de `track1/` et ce que la démo peut montrer.
 Trois passages de la page `/docs` n'ont pas pu être lus (l'outil de lecture les a masqués) : l'URL d'autorisation OAuth, la fin de l'exemple de première requête, le corps du renouvellement de session. Le code des kits les contient.
 
 ## Les accès, dans l'ordre

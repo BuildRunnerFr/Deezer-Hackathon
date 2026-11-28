@@ -2,7 +2,7 @@
 
 Mesurer un modèle en local, comme le fera le classement, avant de dépenser une soumission horaire.
 
-**Installer** (depuis `ml/`, Python 3.12 et [uv](https://docs.astral.sh/uv/) requis) :
+**Installer** (depuis `track2/`, Python 3.12 et [uv](https://docs.astral.sh/uv/) requis) :
 `uv sync`
 
 **Évaluer** : cache une partie des playlists d'entraînement selon les six scénarios du test,
