@@ -1,0 +1,61 @@
+/* L'agent Deezer : pastille, rideau, candidats, révélation. Couleurs de la marque uniquement. */
+.ag-button { position: fixed; z-index: 60; right: 24px; bottom: calc(var(--player-h) + 20px); width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--purple, #A238FF); color: #fff; display: grid; place-items: center; cursor: pointer; box-shadow: 0 8px 30px rgba(162,56,255,.5); transition: transform .25s cubic-bezier(.2,.9,.3,1.2), opacity .2s; }
+.ag-button:hover { transform: scale(1.06); }
+.ag-button:focus-visible { outline: 3px solid #D09AFF; outline-offset: 3px; }
+.ag-button::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid rgba(162,56,255,.5); animation: ag-ring 2.4s ease-out infinite; pointer-events: none; }
+@keyframes ag-ring { 0% { transform: scale(.9); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }
+.agent-open .ag-button { opacity: 0; pointer-events: none; }
+
+/* Cœur « lueur » : les barres s'allument une à une, aucune ne bouge */
+.ag-heart { overflow: visible; }
+.ag-heart--glow { width: 34px; height: 34px; color: #fff; }
+.ag-heart--glow ellipse { animation: ag-lueur 1.8s ease-in-out infinite; }
+.ag-heart--glow ellipse:nth-child(2) { animation-delay: .1s; } .ag-heart--glow ellipse:nth-child(3) { animation-delay: .2s; }
+.ag-heart--glow ellipse:nth-child(4) { animation-delay: .3s; } .ag-heart--glow ellipse:nth-child(5) { animation-delay: .4s; }
+.ag-heart--glow ellipse:nth-child(6) { animation-delay: .5s; } .ag-heart--glow ellipse:nth-child(7) { animation-delay: .6s; }
+.ag-heart--glow ellipse:nth-child(8) { animation-delay: .7s; } .ag-heart--glow ellipse:nth-child(9) { animation-delay: .8s; }
+@keyframes ag-lueur { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+.ag-button:hover .ag-heart--glow ellipse { animation-duration: .9s; }
+
+/* Icône de rechange : le mémo vocal */
+.ag-memo { width: 38px; height: 38px; color: #fff; }
+.ag-memo ellipse { transform-box: fill-box; transform-origin: center; animation: ag-breathe 1.6s ease-in-out infinite; }
+.ag-memo ellipse:nth-child(2) { animation-delay: -.28s; } .ag-memo ellipse:nth-child(3) { animation-delay: -.56s; } .ag-memo ellipse:nth-child(4) { animation-delay: -.84s; }
+.ag-memo ellipse:nth-child(5) { animation-delay: -1.12s; } .ag-memo ellipse:nth-child(6) { animation-delay: -1.4s; } .ag-memo ellipse:nth-child(7) { animation-delay: -1.68s; }
+@keyframes ag-breathe { 0%, 100% { transform: scaleY(.55); } 50% { transform: scaleY(1); } }
+
+/* Le rideau : monte du bas sur toute la largeur du contenu */
+.ag-curtain { position: fixed; z-index: 61; left: var(--sidebar-w); right: 0; bottom: var(--player-h); padding: 22px 40px 28px; border-radius: 28px 28px 0 0; background: linear-gradient(to top, #000 70%, rgba(0,0,0,.92)); box-shadow: 0 -30px 80px rgba(0,0,0,.6); color: #fff; animation: ag-rise .45s cubic-bezier(.2,.9,.3,1); }
+.ag-curtain[hidden], .ag-curtain [hidden] { display: none !important; }
+@keyframes ag-rise { from { transform: translateY(100%); } }
+.ag-head { display: flex; align-items: center; gap: 10px; }
+.ag-heart--head { width: 26px; height: 26px; color: var(--purple, #A238FF); }
+.ag-who { font: 800 24px/1 var(--font-head); }
+.ag-state { color: #D09AFF; font-size: 14px; }
+.ag-x { margin-left: auto; width: 34px; height: 34px; border-radius: 50%; border: 0; color: #fff; font-size: 22px; background: rgba(255,255,255,.08); cursor: pointer; }
+.ag-wave { display: block; width: 100%; height: 200px; margin: 12px 0 4px; transition: height .4s; }
+[data-agent="candidats"] .ag-wave, [data-agent="trouve"] .ag-wave { height: 56px; opacity: .6; }
+.ag-say { margin: 4px 0 0; font: 800 52px/1.05 var(--font-head); text-align: center; text-wrap: balance; min-height: 1.05em; }
+
+/* Trois candidats */
+.ag-cands { display: flex; justify-content: center; gap: 18px; margin-top: 22px; flex-wrap: wrap; }
+.ag-cand { display: flex; align-items: center; gap: 14px; width: 300px; padding: 10px 16px 10px 10px; border-radius: 18px; border: 2px solid transparent; background: #1c1a20; color: #fff; text-align: left; cursor: pointer; animation: ag-pop .4s cubic-bezier(.2,.9,.3,1.2) both; }
+.ag-cand:nth-child(2) { animation-delay: .08s; } .ag-cand:nth-child(3) { animation-delay: .16s; }
+.ag-cand:hover, .ag-cand:focus-visible { border-color: var(--purple, #A238FF); }
+.ag-cand img { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; }
+.ag-cand__n { font: 800 28px/1 var(--font-head); color: #D09AFF; width: 18px; }
+.ag-cand__text { display: grid; min-width: 0; } .ag-cand__text strong { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ag-cand__text span { color: #a9a6aa; font-size: 14px; }
+@keyframes ag-pop { from { opacity: 0; transform: translateY(16px) scale(.94); } }
+
+/* « Ah oui, c'est ce son » : la pochette en grand au centre, puis elle part vers la galaxie */
+.ag-reveal { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 14px; }
+.ag-reveal img { width: 220px; height: 220px; border-radius: 18px; object-fit: cover; box-shadow: 0 0 0 4px var(--purple, #A238FF), 0 30px 80px rgba(162,56,255,.45); }
+.ag-reveal.is-in img { animation: ag-reveal .7s cubic-bezier(.2,.9,.3,1.25) both; }
+.ag-reveal__text { display: grid; justify-items: center; } .ag-reveal__text strong { font: 800 34px/1.05 var(--font-head); } .ag-reveal__text span { color: #a9a6aa; font-size: 16px; }
+@keyframes ag-reveal { 0% { opacity: 0; transform: scale(.4) rotate(-8deg); } 60% { opacity: 1; transform: scale(1.06) rotate(2deg); } 100% { transform: scale(1); } }
+.ag-reveal.is-flying img { animation: ag-fly .7s cubic-bezier(.6,0,.4,1) forwards; }
+.ag-reveal.is-flying .ag-reveal__text { opacity: 0; transition: opacity .3s; }
+@keyframes ag-fly { to { transform: translateY(-38vh) scale(.12); border-radius: 50%; opacity: .2; } }
+
+@media (max-width: 700px) { .ag-curtain { left: 0; padding: 18px 16px 22px; } .ag-say { font-size: 32px; } .ag-cand { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .ag-heart--glow ellipse, .ag-memo ellipse, .ag-button::after { animation: none; } }
