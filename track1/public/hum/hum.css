@@ -117,3 +117,13 @@
 .hum-source__tag.is-full { box-shadow: inset 0 0 0 1px var(--dz-purple-300); color: var(--dz-purple-300); }
 .hum-connexion { margin: 0; }
 .hum-connexion .hum-lien { padding: 4px 0; font-size: 0.875rem; }
+
+/* Prise : petite barre jusqu'à la durée minimale (8 s pour un air) */
+.hum-progression { position: relative; width: 72px; height: 4px; border-radius: 99px; background: var(--dz-line); overflow: hidden; }
+.hum-progression i { position: absolute; inset: 0 auto 0 0; width: calc(var(--p, 0) * 100%); background: var(--dz-purple-300); border-radius: inherit; transition: width 120ms linear; }
+.hum-progression.is-ok i { background: var(--dz-purple); }
+/* Échec guidé : exemples de réponse */
+.hum-puces { display: flex; flex-wrap: wrap; gap: var(--dz-space-2); }
+.hum-puces[hidden] { display: none; }
+.hum-puce { cursor: pointer; border-style: dashed; }
+.hum-puce.is-on { border-style: solid; background: rgba(162, 56, 255, 0.22); }

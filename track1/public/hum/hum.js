@@ -19,11 +19,13 @@
 import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
-import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition } from './audio.js';
+import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition, takeProgress } from './audio.js';
 import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
-const ASK_HELP = 'Je ne trouve pas… dis-moi un style, une époque, une voix.';
+const ASK_HELP = 'Je n\'ai pas trouvé. Tu te souviens de l\'artiste, d\'un mot des paroles, ou d\'un passage que tu peux chanter avec les mots ?';
+const HELP_CHIPS = ['C\'est de…', 'Ça dit…', 'Le titre ressemble à…'];
+const HUM_MIN_MS = 8000, SPEECH_MIN_MS = 4000;
 const ASK_PRECISE = 'Vas-y : dis-moi un style, une époque, une voix.';
 const HEART = '/brand/logo-coeur-violet.png';
 const here = (f) => new URL(f, import.meta.url).href;
@@ -52,14 +54,15 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
   }
 
   async function capture(hint, { listen = false } = {}) {
+    const minMs = listen ? SPEECH_MIN_MS : HUM_MIN_MS; // un air demande au moins 8 s ; une réponse parlée, 4 s
     hushAll();
     fil.clear();
     ui.hint(hint, { stop: true });
-    const tick = (t) => ui.time(t);
+    const tick = (t) => ui.time(t, minMs);
     let rec;
     try {
       if (demo || !navigator.mediaDevices?.getUserMedia) throw new Error('pas de micro');
-      rec = await startRecorder({ onFrame: (f) => { fil.push(f); tick(f.t); } });
+      rec = await startRecorder({ minMs, onFrame: (f) => { fil.push(f); tick(f.t); } });
     } catch {
       usedDemo = true; // pas de micro (refus, page file://, démo) : on rejoue un air enregistré pour garder la scène
       rec = simulateHum((f) => { fil.push(f); tick(f.t); });
@@ -130,9 +133,11 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       if (!res.found && !refined) {
         refined = true;
         stopPlaying(); ui.clearCards();
+        ui.chips(askText === ASK_HELP ? HELP_CHIPS : null); // exemples de réponse, visibles avant et pendant l'écoute
         await speak(askText); // le micro ne s'ouvre qu'après la fin de la phrase
         askText = ASK_HELP;
         const help = await capture('Je t\'écoute', { listen: true });
+        ui.chips(null);
         res = await ask(`${endpoint}/refine`, help, res.candidates);
         pool = res.candidates;
         continue;
@@ -214,10 +219,12 @@ function mountUi(mount, panelHost, dz) {
   bubble.setAttribute('role', 'status'); bubble.setAttribute('aria-live', 'polite');
   const hint = el('div', 'hum-consigne'); hint.hidden = true;
   const hintText = el('span', 'dz-caption hum-consigne__texte'), hintTime = el('span', 'dz-caption hum-consigne__temps');
+  const bar = el('span', 'hum-progression'); bar.setAttribute('aria-hidden', 'true'); const barFill = el('i'); bar.append(barFill);
   const stopBtn = el('button', 'hum-lien', 'J\'ai fini'); stopBtn.type = 'button';
-  hint.append(hintText, hintTime, stopBtn);
+  hint.append(hintText, bar, hintTime, stopBtn);
+  const chipRow = el('div', 'hum-puces'); chipRow.hidden = true;
   const badge = el('span', 'dz-chip dz-chip--acid hum-demo', 'Mode démo · réponse enregistrée'); badge.hidden = true;
-  agent.append(bubble, hint, badge);
+  agent.append(bubble, chipRow, hint, badge);
   const aside = el('aside', panelHost ? 'hum-panneau hum-panneau--dans' : 'hum-panneau'); aside.hidden = true;
   aside.setAttribute('aria-label', 'Sons proposés');
   root.append(agent);
@@ -326,8 +333,17 @@ function mountUi(mount, panelHost, dz) {
 
   return {
     say(t) { text.textContent = t; bubble.classList.remove('dz-enter-up'); void bubble.offsetWidth; bubble.classList.add('dz-enter-up'); },
-    hint(t, { stop = false } = {}) { hint.hidden = !t; hintText.textContent = t || ''; hintTime.textContent = ''; stopBtn.hidden = !stop; },
-    time(ms) { const s = Math.floor(ms / 1000); hintTime.textContent = `0:${String(s).padStart(2, '0')}`; },
+    hint(t, { stop = false } = {}) { hint.hidden = !t; hintText.textContent = t || ''; hintTime.textContent = ''; barFill.style.setProperty('--p', '0'); bar.classList.remove('is-ok'); stopBtn.hidden = !stop; },
+    // petite barre jusqu'à la durée minimale, et « encore 3 s… » pour inviter à continuer
+    time(ms, minMs = HUM_MIN_MS) { const p = takeProgress(ms, minMs); barFill.style.setProperty('--p', String(p.ratio)); bar.classList.toggle('is-ok', p.ratio >= 1); hintTime.textContent = p.label; },
+    chips(list) {
+      chipRow.replaceChildren(); chipRow.hidden = !list;
+      for (const label of list || []) {
+        const b = el('button', 'dz-chip hum-puce', label); b.type = 'button';
+        b.addEventListener('click', () => { chipRow.querySelectorAll('.hum-puce').forEach((x) => x.classList.toggle('is-on', x === b)); hintText.textContent = `Commence par « ${label} »`; });
+        chipRow.append(b);
+      }
+    },
     onStop(fn) { onStop = fn; },
     onInterrupt(fn) { onInterrupt = fn; },
     thinking(on) { think.hidden = !on; if (on) bubbleBeat().follow(levelsFake(96)); else thinkBeat?.stop(); },
