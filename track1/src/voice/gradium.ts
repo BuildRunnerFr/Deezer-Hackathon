@@ -31,12 +31,70 @@ async function readCapped(response: Response, max: number): Promise<Buffer> {
 // sinon le planificateur du lot trajet reçoit un lieu qu'il ne connaît pas (« San Paolo »).
 const HEARD_FIXES: [RegExp, string][] = [
   [/\bs[aã][on]\s+pa[ou]l[oa]\b/gi, 'São Paulo'],
-  [/\bmenina\s+d[eé]\s+verm[eé]l[hi]?[ao]\b/gi, 'Menina de Vermelho'],
+  // Entendus par la boucle voix → transcription (28 nov.) : « Ménina de Vermelio », « Menina de Vermello ».
+  [/\bm[eé]nina\s+d[eé]\s+verm[eé]ll?[hiy]?[ao]\b/gi, 'Menina de Vermelho'],
+  // « Mets du Damso » → « Mets du damseau » ; aucun de ces mots n'existe en français.
+  [/\bdams(?:eau|ot|au)\b/gi, 'Damso'],
+  // « Mets Cartola » → « Mekartola » : le verbe et le nom collés. « kartola » n'est pas un mot français.
+  [/\bm(?:e|é|è|ai)kartola\b/gi, 'mets Cartola'],
+  [/\bkartola\b/gi, 'Cartola'],
+  // « Elizeth Cardoso » → « Elisette Cardozo » : corrigé seulement quand les deux mots se suivent (Cardozo seul est un vrai nom).
+  [/\b[eé]li[sz]ett?h?e?\s+cardo[sz]o\b/gi, 'Elizeth Cardoso'],
   // Entendu en vrai (essai d'Ethan, 28 nov.) : « c'est quoi cet article » pour « c'est qui cet artiste ». Dans une appli de musique, on ne parle jamais d'article.
   [/\bcet(te)? article\b/gi, 'cet artiste'],
   [/\bc['’ ]?est quoi cet artiste\b/gi, "c'est qui cet artiste"],
 ];
 export const fixHeard = (text: string) => HEARD_FIXES.reduce((t, [pattern, right]) => t.replace(pattern, right), text);
+
+// Prononciation. La synthèse lit mal les noms à chiffres (« MA2X » entendu « Monsieur A de X »), les sigles
+// (« PNL et SCH » entendu « PN, elle et Sacha »), « R&B », « feat. » et « / » (dit « slash »). `forSpeech` réécrit le
+// texte juste avant l'appel à Gradium ; le texte affiché, lui, ne change pas.
+const LETTERS: Record<string, string> = {
+  A: 'a', B: 'bé', C: 'cé', D: 'dé', E: 'e', F: 'èf', G: 'gé', H: 'ache', I: 'i', J: 'ji', K: 'ka', L: 'èl', M: 'èm',
+  N: 'ène', O: 'o', P: 'pé', Q: 'ku', R: 'ère', S: 'èss', T: 'té', U: 'u', V: 'vé', W: 'double-vé', X: 'iks', Y: 'i-grec', Z: 'zèd',
+};
+// Sigles sans voyelle qui se disent autrement que lettre à lettre.
+const SAID_AS_WORD = new Set(['DJ']);
+const UNITS = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize'];
+const TENS = ['', 'dix', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante'];
+/** Un nombre de 0 à 999 en toutes lettres (orthographe de 1990, avec traits d'union) ; au-delà, les chiffres un à un. */
+export function frenchNumber(n: number): string {
+  if (!Number.isInteger(n) || n < 0) return String(n);
+  if (n > 999) return String(n).split('').map(d => UNITS[Number(d)]).join(' ');
+  if (n <= 16) return UNITS[n];
+  if (n < 100) {
+    const ten = Math.floor(n / 10), unit = n % 10;
+    if (ten === 7 || ten === 9) { const base = ten === 7 ? 'soixante' : 'quatre-vingt'; const rest = n - ten * 10 + 10; return base + (rest === 11 && ten === 7 ? '-et-' : '-') + frenchNumber(rest); }
+    if (ten === 8) return unit ? 'quatre-vingt-' + UNITS[unit] : 'quatre-vingts';
+    return TENS[ten] + (unit === 0 ? '' : unit === 1 ? '-et-un' : '-' + UNITS[unit]);
+  }
+  const hundred = Math.floor(n / 100), rest = n % 100;
+  const head = hundred === 1 ? 'cent' : UNITS[hundred] + '-cent' + (rest ? '' : 's');
+  return rest ? head + '-' + frenchNumber(rest) : head;
+}
+const spell = (letters: string) => letters.split('').map(l => LETTERS[l] ?? l).join('-');
+/** Un morceau de lettres d'un nom à chiffres : une lettre seule ou sans voyelle s'épelle, sinon elle se lit comme un mot (« MA » → « Ma »). */
+const letterPart = (part: string) => (part.length === 1 || !/[AEIOUY]/i.test(part) ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1).toLowerCase());
+const VOWEL = /[AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜ]/;
+
+/** Le texte tel que la voix doit le lire. Fonction pure ; un texte sans nom à chiffres, sigle ni symbole est rendu tel quel. */
+export function forSpeech(text: string): string {
+  return text
+    // R&B, RnB, R'n'B, R’n’B : « R'n'B » est entendu « Rennes B » ; « ère-ène-bi » est transcrit « R'n'B ».
+    .replace(/\bR\s*(?:&|n|'n'|’n’)\s*B\b/g, 'ère-ène-bi')
+    // « feat. », « ft. », « featuring » → « avec ».
+    .replace(/(^|[\s(])(?:feat\.?|ft\.|featuring)(?=\s)/gi, '$1avec')
+    // « Rap/Hip Hop » → « Rap et Hip Hop » (entre deux mots seulement : pas dans une date ni une adresse ; « AC/DC » reste tel quel).
+    .replace(/([\p{L}'’]+)\s*\/\s*(?=(\p{L}+))/gu, (all, left: string, right: string) => (/^[A-Z]{1,3}$/.test(left) && /^[A-Z]{1,3}$/.test(right) ? all : left + ' et '))
+    // « Simon & Garfunkel » → « Simon et Garfunkel ».
+    .replace(/(\p{L})\s*&\s*(?=\p{L})/gu, '$1 et ')
+    // Noms où lettres et chiffres se collent, avec au moins une majuscule (MA2X, U2, M83, 2Pac ; pas « 20h » ni « 3e »).
+    .replace(/(?<![\p{L}\d'’])(?=[A-Za-z]*\d)(?=\d*[A-Za-z])(?=[a-z\d]*[A-Z])[A-Za-z\d]+(?![\p{L}\d])/gu, token =>
+      token.match(/\d+|[A-Za-z]+/g)!.map(part => (/\d/.test(part) ? frenchNumber(Number(part)) : letterPart(part)))
+        .map(part => (part.length > 1 && part === part.toUpperCase() && !VOWEL.test(part) ? spell(part) : part)).join(' '))
+    // Sigles de deux à cinq majuscules sans voyelle (PNL, SCH, NTM, MHD) : épelés avec des traits d'union, « pé-ène-èl », que la transcription rend « PNL » (séparées par des espaces, les lettres sont entendues « PN, L »).
+    .replace(/(?<![\p{L}\d'’&/])[B-DF-HJ-NP-TV-XZ]{2,5}(?![\p{L}\d'’&/])/gu, sigle => (SAID_AS_WORD.has(sigle) ? sigle : spell(sigle)));
+}
 
 /** Lit la réponse de transcription : une ligne JSON par événement (`text` puis `end_text` pour chaque mot). */
 export function parseTranscript(body: string): Transcript {

@@ -16,7 +16,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {tightenPauses, type Gradium} from './gradium.ts';
+import {forSpeech, tightenPauses, type Gradium} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 
@@ -93,7 +93,13 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   // Le rythme fait partie de la clé de cache : une phrase gardée à l'ancien rythme n'est pas resservie.
   const paceTag = bonus || maxPause ? `|${bonus}|${maxPause}` : '';
 
-  async function speech(text: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
+  async function speech(shown: string, voiceId: string): Promise<{audio: Buffer; cached: boolean}> {
+    // La clé de cache est bâtie sur le texte DIT (après forSpeech), pas sur le texte affiché :
+    // - un texte que forSpeech ne change pas (presque toutes les phrases) garde exactement sa clé d'avant : les voix déjà
+    //   gardées pour la démo restent servies, sans nouvel appel ;
+    // - un texte qu'il change reçoit une nouvelle clé : l'ancien fichier, mal prononcé, n'est plus resservi ;
+    // - deux textes qui se disent pareil (« MA2X » et « Ma deux X ») partagent le même fichier.
+    const text = normalizeText(forSpeech(normalizeText(shown)));
     const key = cacheKey(voiceId + paceTag, text);
     const file = options.cacheDir ? join(options.cacheDir, `${key}.wav`) : null;
     if (file) {
