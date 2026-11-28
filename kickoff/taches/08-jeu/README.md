@@ -25,6 +25,6 @@ Dans la salle de la playlist entre amis, chacun justifie son choix. L'animateur 
 ## Plan d'attaque
 
 1. Une banque de 5 consignes (« Le bac », « Une personne », « Un été »…).
-2. Un tour de jeu complet sur deux téléphones, réponses figées.
+2. Un tour de jeu complet avec joueurs simulés sur l'écran de démo, réponses figées (le jury n'agit pas).
 3. Voix de l'animateur et note vocale.
 4. Seulement si les tâches cœur sont vertes samedi 22 h.
