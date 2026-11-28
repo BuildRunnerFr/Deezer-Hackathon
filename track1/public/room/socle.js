@@ -153,7 +153,8 @@ export function mount(root, dz) {
   // comme une soirée seule, sans en-tête ni message.
   let basePl = baseId ? dz.playlists?.get?.(baseId) ?? null : null;
   let baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
-  const remoteId = !basePl && /^\d+$/.test(baseId || '') ? baseId : null;
+  // « Coups de cœur » arrive en `favorites` ; tout autre identifiant inconnu donne une soirée simple.
+  const remoteId = !basePl && (/^\d+$/.test(baseId || '') || baseId === 'favorites') ? baseId : null;
   const storeKey = basePl || remoteId ? `${STORE_KEY}:${baseId}` : STORE_KEY;
   let state = loadState(storeKey);
   const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
@@ -1106,13 +1107,16 @@ export function mount(root, dz) {
   /** Playlist Deezer invitée : titre, pochette et titres par l'API du socle (getPlaylist, sinon api brut). */
   async function loadRemoteBase(id) {
     try {
-      let pl = dz.data?.getPlaylist ? await dz.data.getPlaylist(id) : null;
+      const favorites = id === 'favorites';
+      let pl = dz.data?.getPlaylist ? await dz.data.getPlaylist(id).catch(() => null) : null;
+      // Coups de cœur : les titres aimés si le socle les donne, sinon l'en-tête seul (jamais l'API publique).
+      if (favorites && !pl?.title) pl = {title: 'Coups de cœur', list: []};
       if (!pl && dz.data?.api) {
         const [p, tr] = await Promise.all([dz.data.api(`playlist/${id}`), dz.data.api(`playlist/${id}/tracks?limit=100`)]);
         pl = {id: p.id, title: p.title, cover: p.picture_medium || '', list: (tr.data || []).map((t) => dz.data.mapTrack ? dz.data.mapTrack(t) : t).filter(Boolean)};
       }
       const tracks = (pl?.list || []).filter((t) => t?.id);
-      if (destroyed || !pl?.title || !tracks.length) return;
+      if (destroyed || !pl?.title || (!tracks.length && !favorites)) return;
       const cover = pl.cover || (pl.md5 && dz.data.playlistPicture ? dz.data.playlistPicture(pl, 500) : '');
       basePl = {id: String(id), title: pl.title, cover, tracks, remote: true};
       baseTracks = tracks.map(fromSocle).filter(Boolean);

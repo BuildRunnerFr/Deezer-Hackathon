@@ -11,13 +11,20 @@ export const title = () => 'Mon récap 2026';
 export const stats = (model) => `${model.idxs.length} artistes`;
 export const loopMs = () => TOTAL_MS;
 
-let recap = null, preparing = null, forModel = null;
+let recap = null, preparing = null, forModel = null, forData = null, opts = {};
 
 function start(model, data) {
   if (forModel === model && preparing) return preparing;
-  forModel = model;
-  preparing = createRecap(model, data).then((r) => { recap = r; return r; }, (e) => { console.error('récap :', e); preparing = null; throw e; });
+  recap = null;
+  forModel = model; forData = data;
+  preparing = createRecap(model, data, opts).then((r) => { recap = r; return r; }, (e) => { console.error('récap :', e); preparing = null; throw e; });
   return preparing;
+}
+
+/** Pour le script d'export : choisit une variante ({ opening: 'A' | 'B' | 'C', texts: 'v7' }) et relance le récap. */
+export function configure(o = {}) {
+  opts = o; recap = null; preparing = null;
+  if (forModel) start(forModel, forData);
 }
 
 /** Pour le script d'export : attend que le récap soit prêt. */
