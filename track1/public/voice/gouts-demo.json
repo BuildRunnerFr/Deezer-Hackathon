@@ -1,5 +1,1278 @@
 {
-  "note": "Profil de démo, tiré du profil qui a rempli le compte Deezer de l'équipe (lot profil) : artistes suivis et goûts déclarés. Seulement des noms publics.",
-  "artists": ["Damso", "Booba", "Ninho", "Hamza", "Laylow", "PNL", "SCH", "Nekfeu", "Alpha Wann", "Tiakola", "Kendrick Lamar", "Travis Scott", "J. Cole", "Drake", "Future", "Metro Boomin", "Kanye West", "21 Savage", "Tyler, The Creator", "A$AP Rocky", "MC Kevin o Chris", "Anitta", "Pedro Sampaio", "DENNIS", "MC Fioti", "MC Ryan SP", "MC Hariel", "Michael Jackson", "Prince", "Bruno Mars", "Silk Sonic", "Stevie Wonder", "Jamiroquai", "The Weeknd", "Daft Punk", "Miles Davis", "Robert Glasper", "Kamasi Washington", "BadBadNotGood", "Herbie Hancock", "John Coltrane", "Roy Hargrove", "Nujabes"],
-  "genres": ["Rap Français", "Rap US", "Funk Brésilienne", "Funk-Pop", "Soul", "Jazz", "Jazz-Rap"]
+ "note": "Profil de démo, tiré du profil qui a rempli le compte Deezer de l'équipe (lot profil) : artistes suivis et goûts déclarés. Seulement des noms publics. Titres aimés et playlists : même profil, voir profil-demo.json.",
+ "artists": [
+  "Damso",
+  "Booba",
+  "Ninho",
+  "Hamza",
+  "Laylow",
+  "PNL",
+  "SCH",
+  "Nekfeu",
+  "Alpha Wann",
+  "Tiakola",
+  "Kendrick Lamar",
+  "Travis Scott",
+  "J. Cole",
+  "Drake",
+  "Future",
+  "Metro Boomin",
+  "Kanye West",
+  "21 Savage",
+  "Tyler, The Creator",
+  "A$AP Rocky",
+  "MC Kevin o Chris",
+  "Anitta",
+  "Pedro Sampaio",
+  "DENNIS",
+  "MC Fioti",
+  "MC Ryan SP",
+  "MC Hariel",
+  "Michael Jackson",
+  "Prince",
+  "Bruno Mars",
+  "Silk Sonic",
+  "Stevie Wonder",
+  "Jamiroquai",
+  "The Weeknd",
+  "Daft Punk",
+  "Miles Davis",
+  "Robert Glasper",
+  "Kamasi Washington",
+  "BadBadNotGood",
+  "Herbie Hancock",
+  "John Coltrane",
+  "Roy Hargrove",
+  "Nujabes"
+ ],
+ "genres": [
+  "Rap Français",
+  "Rap US",
+  "Funk Brésilienne",
+  "Funk-Pop",
+  "Soul",
+  "Jazz",
+  "Jazz-Rap"
+ ],
+ "likes": [
+  {
+   "title": "Macarena",
+   "artist": "Damso",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Θ. Macarena",
+   "artist": "Damso",
+   "genre": "Rap français"
+  },
+  {
+   "title": "911",
+   "artist": "Damso",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Smog",
+   "artist": "Damso",
+   "genre": "Rap français"
+  },
+  {
+   "title": "BruxellesVie",
+   "artist": "Damso",
+   "genre": "Rap français"
+  },
+  {
+   "title": "92i veyron",
+   "artist": "Booba",
+   "genre": "Rap français"
+  },
+  {
+   "title": "DKR",
+   "artist": "Booba",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Boulbi",
+   "artist": "Booba",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Scarface",
+   "artist": "Booba",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Petite fille",
+   "artist": "Booba",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Lettre à une femme",
+   "artist": "Ninho",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Jefe",
+   "artist": "Ninho",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Goutte d'eau",
+   "artist": "Ninho",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Maman ne le sait pas (feat. Niska)",
+   "artist": "Ninho",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Mamacita",
+   "artist": "Ninho",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Life",
+   "artist": "Hamza",
+   "genre": "Rap français"
+  },
+  {
+   "title": "God Bless (feat. Damso)",
+   "artist": "Hamza",
+   "genre": "Rap français"
+  },
+  {
+   "title": "HS (feat. SCH)",
+   "artist": "Hamza",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Nocif",
+   "artist": "Hamza",
+   "genre": "Rap français"
+  },
+  {
+   "title": "SPECIAL (feat. Nekfeu & Fousheé)",
+   "artist": "Laylow",
+   "genre": "Rap français"
+  },
+  {
+   "title": "MEGATRON",
+   "artist": "Laylow",
+   "genre": "Rap français"
+  },
+  {
+   "title": "TRINITYVILLE",
+   "artist": "Laylow",
+   "genre": "Rap français"
+  },
+  {
+   "title": "IVERSON",
+   "artist": "Laylow",
+   "genre": "Rap français"
+  },
+  {
+   "title": "UNE HISTOIRE ÉTRANGE",
+   "artist": "Laylow",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Au DD",
+   "artist": "PNL",
+   "genre": "Rap français"
+  },
+  {
+   "title": "91's",
+   "artist": "PNL",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Naha",
+   "artist": "PNL",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Onizuka",
+   "artist": "PNL",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Bené",
+   "artist": "PNL",
+   "genre": "Rap français"
+  },
+  {
+   "title": "A7",
+   "artist": "SCH",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Champs-Élysées",
+   "artist": "SCH",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Otto",
+   "artist": "SCH",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Marché noir",
+   "artist": "SCH",
+   "genre": "Rap français"
+  },
+  {
+   "title": "On verra",
+   "artist": "Nekfeu",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Tempête",
+   "artist": "Nekfeu",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Ma dope",
+   "artist": "Nekfeu",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Tricheur",
+   "artist": "Nekfeu",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Galatée",
+   "artist": "Nekfeu",
+   "genre": "Rap français"
+  },
+  {
+   "title": "STUPÉFIANT ET NOIR",
+   "artist": "Alpha Wann",
+   "genre": "Rap français"
+  },
+  {
+   "title": "UNE MAIN LAVE L'AUTRE",
+   "artist": "Alpha Wann",
+   "genre": "Rap français"
+  },
+  {
+   "title": "ny à fond",
+   "artist": "Alpha Wann",
+   "genre": "Rap français"
+  },
+  {
+   "title": "philly flingo",
+   "artist": "Alpha Wann",
+   "genre": "Rap français"
+  },
+  {
+   "title": "ÇA VA ENSEMBLE",
+   "artist": "Alpha Wann",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Meuda",
+   "artist": "Tiakola",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Gasolina (feat. Rsko)",
+   "artist": "Tiakola",
+   "genre": "Rap français"
+  },
+  {
+   "title": "La clé",
+   "artist": "Tiakola",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Si j'savais",
+   "artist": "Tiakola",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Mode AV (feat. Niska & Gazo)",
+   "artist": "Tiakola",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Problèmes",
+   "artist": "PLK",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Un peu de haine",
+   "artist": "PLK",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Pilote",
+   "artist": "PLK",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Émotif (Booska 1H)",
+   "artist": "PLK",
+   "genre": "Rap français"
+  },
+  {
+   "title": "Demain",
+   "artist": "PLK",
+   "genre": "Rap français"
+  },
+  {
+   "title": "DIE",
+   "artist": "Gazo",
+   "genre": "Rap français"
+  },
+  {
+   "title": "HAINE&SEX",
+   "artist": "Gazo",
+   "genre": "Rap français"
+  },
+  {
+   "title": "CELINE 3X",
+   "artist": "Gazo",
+   "genre": "Rap français"
+  },
+  {
+   "title": "RAPPEL",
+   "artist": "Gazo",
+   "genre": "Rap français"
+  },
+  {
+   "title": "KASSAV (feat. Tiakola)",
+   "artist": "Gazo",
+   "genre": "Rap français"
+  },
+  {
+   "title": "HUMBLE.",
+   "artist": "Kendrick Lamar",
+   "genre": "Rap US"
+  },
+  {
+   "title": "DNA.",
+   "artist": "Kendrick Lamar",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Money Trees",
+   "artist": "Kendrick Lamar",
+   "genre": "Rap US"
+  },
+  {
+   "title": "N95",
+   "artist": "Kendrick Lamar",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Not Like Us",
+   "artist": "Kendrick Lamar",
+   "genre": "Rap US"
+  },
+  {
+   "title": "SICKO MODE",
+   "artist": "Travis Scott",
+   "genre": "Rap US"
+  },
+  {
+   "title": "goosebumps",
+   "artist": "Travis Scott",
+   "genre": "Rap US"
+  },
+  {
+   "title": "HIGHEST IN THE ROOM",
+   "artist": "Travis Scott",
+   "genre": "Rap US"
+  },
+  {
+   "title": "FE!N (feat. Playboi Carti)",
+   "artist": "Travis Scott",
+   "genre": "Rap US"
+  },
+  {
+   "title": "90210 (feat. Kacy Hill)",
+   "artist": "Travis Scott",
+   "genre": "Rap US"
+  },
+  {
+   "title": "No Role Modelz",
+   "artist": "J. Cole",
+   "genre": "Rap US"
+  },
+  {
+   "title": "MIDDLE CHILD",
+   "artist": "J. Cole",
+   "genre": "Rap US"
+  },
+  {
+   "title": "G.O.M.D",
+   "artist": "J. Cole",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Wet Dreamz",
+   "artist": "J. Cole",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Love Yourz",
+   "artist": "J. Cole",
+   "genre": "Rap US"
+  },
+  {
+   "title": "God's Plan",
+   "artist": "Drake",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Hotline Bling",
+   "artist": "Drake",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Passionfruit",
+   "artist": "Drake",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Nonstop",
+   "artist": "Drake",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Jimmy Cooks",
+   "artist": "Drake",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Mask Off",
+   "artist": "Future",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Low Life (feat. The Weeknd)",
+   "artist": "Future",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Life Is Good (feat. Drake)",
+   "artist": "Future",
+   "genre": "Rap US"
+  },
+  {
+   "title": "March Madness",
+   "artist": "Future",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Type Shit",
+   "artist": "Future",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Superhero (Heroes & Villains)",
+   "artist": "Metro Boomin",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Creepin'",
+   "artist": "Metro Boomin",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Space Cadet",
+   "artist": "Metro Boomin",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Too Many Nights",
+   "artist": "Metro Boomin",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Stronger",
+   "artist": "Kanye West",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Flashing Lights",
+   "artist": "Kanye West",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Heartless",
+   "artist": "Kanye West",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Runaway",
+   "artist": "Kanye West",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Father Stretch My Hands Pt. 1",
+   "artist": "Kanye West",
+   "genre": "Rap US"
+  },
+  {
+   "title": "a lot",
+   "artist": "21 Savage",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Bank Account",
+   "artist": "21 Savage",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Runnin",
+   "artist": "21 Savage",
+   "genre": "Rap US"
+  },
+  {
+   "title": "redrum",
+   "artist": "21 Savage",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Glock In My Lap",
+   "artist": "21 Savage",
+   "genre": "Rap US"
+  },
+  {
+   "title": "EARFQUAKE",
+   "artist": "Tyler, The Creator",
+   "genre": "Rap US"
+  },
+  {
+   "title": "See You Again (feat. Kali Uchis)",
+   "artist": "Tyler, The Creator",
+   "genre": "Rap US"
+  },
+  {
+   "title": "NEW MAGIC WAND",
+   "artist": "Tyler, The Creator",
+   "genre": "Rap US"
+  },
+  {
+   "title": "WUSYANAME (feat. Youngboy Never Broke Again & Ty Dolla $ign)",
+   "artist": "Tyler, The Creator",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Praise The Lord (Da Shine) (feat. Skepta)",
+   "artist": "A$AP Rocky",
+   "genre": "Rap US"
+  },
+  {
+   "title": "L$D",
+   "artist": "A$AP Rocky",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Everyday (feat. Rod Stewart, Miguel & Mark Ronson)",
+   "artist": "A$AP Rocky",
+   "genre": "Rap US"
+  },
+  {
+   "title": "F**kin' Problems (feat. Drake, 2 Chainz & Kendrick Lamar)",
+   "artist": "A$AP Rocky",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Sundress",
+   "artist": "A$AP Rocky",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Magnolia",
+   "artist": "Playboi Carti",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Sky",
+   "artist": "Playboi Carti",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Shoota",
+   "artist": "Playboi Carti",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Stop Breathing",
+   "artist": "Playboi Carti",
+   "genre": "Rap US"
+  },
+  {
+   "title": "fukumean",
+   "artist": "Gunna",
+   "genre": "Rap US"
+  },
+  {
+   "title": "pushin P (feat. Young Thug)",
+   "artist": "Gunna",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Sold Out Dates (feat. Lil Baby)",
+   "artist": "Gunna",
+   "genre": "Rap US"
+  },
+  {
+   "title": "one of wun",
+   "artist": "Gunna",
+   "genre": "Rap US"
+  },
+  {
+   "title": "Tá Ok (Ao Vivo)",
+   "artist": "MC Kevin o Chris",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Evoluiu",
+   "artist": "MC Kevin o Chris",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Vamos pra Gaiola",
+   "artist": "MC Kevin o Chris",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Tipo Gin (Ao Vivo)",
+   "artist": "MC Kevin o Chris",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Ela É do Tipo",
+   "artist": "MC Kevin o Chris",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Envolver",
+   "artist": "Anitta",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Vai malandra (feat. Tropkillaz & DJ Yuri Martins)",
+   "artist": "Anitta",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Downtown",
+   "artist": "Anitta",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Funk Rave",
+   "artist": "Anitta",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "DANÇARINA",
+   "artist": "PEDRO SAMPAIO",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "GALOPA",
+   "artist": "PEDRO SAMPAIO",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "SENTADÃO",
+   "artist": "PEDRO SAMPAIO",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "POCPOC",
+   "artist": "PEDRO SAMPAIO",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "ATENÇÃO",
+   "artist": "PEDRO SAMPAIO",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Malandramente",
+   "artist": "DENNIS",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Deixa de Onda (Porra Nenhuma)",
+   "artist": "DENNIS",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Te Prometo",
+   "artist": "DENNIS",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Modo Avião",
+   "artist": "DENNIS",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Isso Que é Vida",
+   "artist": "DENNIS",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Bum Bum Tam Tam",
+   "artist": "MC Fioti",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Baile de Favela",
+   "artist": "Mc Joao",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Maçã Verde",
+   "artist": "Mc Hariel",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Cracolândia (Ao Vivo)",
+   "artist": "Mc Hariel",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Ilusão (Cracolândia)",
+   "artist": "Mc Hariel",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Lei do Retorno",
+   "artist": "Mc Hariel",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Tempo Perdido",
+   "artist": "Mc Hariel",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Socadona",
+   "artist": "LUDMILLA",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Verdinha",
+   "artist": "LUDMILLA",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Rainha da Favela",
+   "artist": "LUDMILLA",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Maldivas",
+   "artist": "LUDMILLA",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "MODO TURBO",
+   "artist": "Luísa Sonza",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "CACHORRINHAS",
+   "artist": "Luísa Sonza",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "BRABA",
+   "artist": "Luísa Sonza",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Automotivo Bibi Fogosa",
+   "artist": "Bibi Babydoll",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Rabetão",
+   "artist": "Mc Lan",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Olha a Explosão",
+   "artist": "Mc Kevinho",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Vai Embrazando",
+   "artist": "ZAAC",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Bola Rebola",
+   "artist": "Tropkillaz",
+   "genre": "Funk brésilien"
+  },
+  {
+   "title": "Billie Jean",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Beat It",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Thriller",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Smooth Criminal (Remastered Radio Edit)",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Don't Stop 'Til You Get Enough",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Rock with You (Single Version)",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "The Way You Make Me Feel (2012 Remaster)",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Bad (2012 Remaster)",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Man in the Mirror (Remastered Version)",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Remember the Time",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Black or White",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Dirty Diana (2012 Remaster)",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Human Nature",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "P.Y.T. (Pretty Young Thing)",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Off the Wall",
+   "artist": "Michael Jackson",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Kiss",
+   "artist": "Prince",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Purple Rain (2015 Paisley Park Remaster)",
+   "artist": "Prince",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "When Doves Cry",
+   "artist": "Prince",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "1999",
+   "artist": "Prince",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Raspberry Beret",
+   "artist": "Prince",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "24K Magic",
+   "artist": "Bruno Mars",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Treasure",
+   "artist": "Bruno Mars",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Finesse",
+   "artist": "Bruno Mars",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Superstition",
+   "artist": "Stevie Wonder",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Sir Duke",
+   "artist": "Stevie Wonder",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Isn't She Lovely",
+   "artist": "Stevie Wonder",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "I Wish",
+   "artist": "Stevie Wonder",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Signed, Sealed, Delivered (I'm Yours)",
+   "artist": "Stevie Wonder",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Virtual Insanity",
+   "artist": "Jamiroquai",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Cosmic Girl (Remastered 2006)",
+   "artist": "Jamiroquai",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Canned Heat (Remastered 2006)",
+   "artist": "Jamiroquai",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Love Foolosophy (Radio Edit)",
+   "artist": "Jamiroquai",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Little L",
+   "artist": "Jamiroquai",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "September",
+   "artist": "Earth, Wind & Fire",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Let's Groove",
+   "artist": "Earth, Wind & Fire",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Boogie Wonderland (with The Emotions Album Version)",
+   "artist": "Earth, Wind & Fire",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Get Down On It",
+   "artist": "Kool & The Gang",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Celebration",
+   "artist": "Kool & The Gang",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "I Feel It Coming",
+   "artist": "The Weeknd",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "In Your Eyes",
+   "artist": "The Weeknd",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Sacrifice",
+   "artist": "The Weeknd",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Out of Time",
+   "artist": "The Weeknd",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Blinding Lights",
+   "artist": "The Weeknd",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Get Lucky (Radio Edit - feat. Pharrell Williams and Nile Rodgers)",
+   "artist": "Daft Punk",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Lose Yourself to Dance (feat. Pharrell Williams)",
+   "artist": "Daft Punk",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Give Life Back to Music",
+   "artist": "Daft Punk",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "One More Time",
+   "artist": "Daft Punk",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "Around the World",
+   "artist": "Daft Punk",
+   "genre": "Funk-Pop"
+  },
+  {
+   "title": "So What (Studio Sequence 1)",
+   "artist": "Miles Davis",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Blue in Green (Studio Sequence)",
+   "artist": "Miles Davis",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Freddie Freeloader (Studio Sequence 2)",
+   "artist": "Miles Davis",
+   "genre": "Jazz"
+  },
+  {
+   "title": "All Blues (feat. John Coltrane, Cannonball Adderley & Bill Evans)",
+   "artist": "Miles Davis",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Afro Blue",
+   "artist": "Robert Glasper Experiment",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Ah Yeah",
+   "artist": "Robert Glasper Experiment",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Find You",
+   "artist": "Robert Glasper Experiment",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Shine",
+   "artist": "Robert Glasper",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Truth",
+   "artist": "Kamasi Washington",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Fists of Fury",
+   "artist": "Kamasi Washington",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Street Fighter Mas",
+   "artist": "Kamasi Washington",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Change of the Guard",
+   "artist": "Kamasi Washington",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Re Run",
+   "artist": "Kamasi Washington",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Time Moves Slow",
+   "artist": "Badbadnotgood",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Lavender",
+   "artist": "Badbadnotgood",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Confessions",
+   "artist": "Badbadnotgood",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Can't Leave the Night",
+   "artist": "Badbadnotgood",
+   "genre": "Jazz"
+  },
+  {
+   "title": "In Your Eyes",
+   "artist": "Badbadnotgood",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Cantaloupe Island (Remastered 1999/Rudy Van Gelder Edition)",
+   "artist": "Herbie Hancock",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Chameleon",
+   "artist": "Herbie Hancock",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Watermelon Man",
+   "artist": "Herbie Hancock",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Maiden Voyage (Remastered 1999/Rudy Van Gelder Edition)",
+   "artist": "Herbie Hancock",
+   "genre": "Jazz"
+  },
+  {
+   "title": "My Favorite Things",
+   "artist": "John Coltrane",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Giant Steps",
+   "artist": "John Coltrane",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Naima",
+   "artist": "John Coltrane",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Blue Train",
+   "artist": "John Coltrane",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Equinox",
+   "artist": "John Coltrane",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Strasbourg / St. Denis",
+   "artist": "Roy Hargrove",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Roy Allan",
+   "artist": "Roy Hargrove",
+   "genre": "Jazz"
+  },
+  {
+   "title": "I'm Not So Sure",
+   "artist": "Roy Hargrove",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Bring It On Home To Me",
+   "artist": "Roy Hargrove",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Feather",
+   "artist": "Nujabes",
+   "genre": "Jazz"
+  },
+  {
+   "title": "aruarian dance",
+   "artist": "Nujabes",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Luv (sic.) pt3",
+   "artist": "Nujabes",
+   "genre": "Jazz"
+  },
+  {
+   "title": "reflection eternal",
+   "artist": "Nujabes",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Counting Stars",
+   "artist": "Nujabes",
+   "genre": "Jazz"
+  },
+  {
+   "title": "10% (feat. Kali Uchis)",
+   "artist": "KAYTRANADA",
+   "genre": "Jazz"
+  },
+  {
+   "title": "GLOWED UP",
+   "artist": "KAYTRANADA",
+   "genre": "Jazz"
+  },
+  {
+   "title": "LITE SPOTS",
+   "artist": "KAYTRANADA",
+   "genre": "Jazz"
+  },
+  {
+   "title": "YOU'RE THE ONE",
+   "artist": "KAYTRANADA",
+   "genre": "Jazz"
+  },
+  {
+   "title": "Vex Oh (feat. GoldLink)",
+   "artist": "KAYTRANADA",
+   "genre": "Jazz"
+  }
+ ],
+ "playlists": [
+  {
+   "title": "Sport : baile et trap"
+  },
+  {
+   "title": "Groove : Michael Jackson et funk"
+  },
+  {
+   "title": "Chill : jazz de fin de soirée"
+  },
+  {
+   "title": "Rap en rotation"
+  }
+ ]
 }
