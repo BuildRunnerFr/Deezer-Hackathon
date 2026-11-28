@@ -16,11 +16,11 @@ function fakeRepo() {
   put(join(repo, 'secret.txt'), 'secret');
   put(join(root, 'src', 'demo', 'routes.ts'), `
     import type {ServerResponse} from 'node:http';
-    export function serve(path: string, root: string, res: ServerResponse) {
+    export async function serve({path, url, res, root}: {path: string; url: URL; res: ServerResponse; root: string}) {
       if (path !== '/demo/api/hello') return false;
-      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({hello: true, root})); return true;
+      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({hello: true, root, q: url.searchParams.get('q')})); return true;
     }`);
-  put(join(root, 'src', 'later', 'routes.ts'), `export async function serve(path, root, res, req) { if (path !== '/later/echo') return false; res.end(req.method); return true; }`);
+  put(join(root, 'src', 'later', 'routes.ts'), `export async function serve({path, req, res}) { if (path !== '/later/echo') return false; res.end(req.method); return true; }`);
   put(join(root, 'src', 'broken', 'routes.ts'), 'throw new Error("lot cassé");');
   put(join(root, 'src', 'noroutes', 'other.ts'), 'export const x = 1;');
   put(join(root, 'public', 'demo', 'index.html'), '<h1>demo</h1>');
@@ -50,9 +50,9 @@ async function fixture(t: any) {
 
 test('src/<lot>/routes.ts est chargé et répond ; un lot cassé est ignoré sans faire tomber le serveur', async t => {
   const f = await fixture(t);
-  const r = await f.req('/demo/api/hello');
+  const r = await f.req('/demo/api/hello?q=x');
   assert.equal(r.status, 200);
-  assert.deepEqual(JSON.parse(r.body), {hello: true, root: f.root});
+  assert.deepEqual(JSON.parse(r.body), {hello: true, root: f.root, q: 'x'});
   assert.equal((await f.req('/later/echo')).body, 'GET');
   assert.ok(f.errors.some(e => String((e as unknown[])[0]).includes('src/broken/routes.ts')));
   assert.equal((await f.req('/demo/api/other')).status, 404);

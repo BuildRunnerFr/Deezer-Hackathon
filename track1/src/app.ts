@@ -21,9 +21,11 @@ type Session = {
 };
 type Options = {clientId: string; appId?: string; root?: string; now?: () => number; transport?: Transport; mediaTransport?: typeof fetchMedia; hosts?: string[]};
 
-// Routes d'un lot : track1/src/<lot>/routes.ts exporte serve(path, root, res, req), qui renvoie true quand il a répondu.
-// path = chemin de l'URL (sans la requête), root = dossier track1/. Chargé une fois au démarrage, sans toucher à ce fichier.
-export type LotServe = (path: string, root: string, res: ServerResponse, req: IncomingMessage) => boolean | Promise<boolean>;
+// Routes d'un lot : track1/src/<lot>/routes.ts exporte `async function serve({path, url, req, res, root})`,
+// qui renvoie true quand elle a répondu (false pour laisser la main). path = chemin de l'URL, url = l'URL complète (URL),
+// root = dossier track1/. Chargé une fois au démarrage, sans toucher à ce fichier ; les serve sont attendus l'un après l'autre.
+export type LotRequest = {path: string; url: URL; req: IncomingMessage; res: ServerResponse; root: string};
+export type LotServe = (request: LotRequest) => boolean | Promise<boolean>;
 export async function loadLotRoutes(root: string): Promise<{name: string; serve: LotServe}[]> {
   const src = join(root, 'src');
   const names = existsSync(src) ? readdirSync(src, {withFileTypes: true}).filter(d => d.isDirectory() && existsSync(join(src, d.name, 'routes.ts'))).map(d => d.name).sort() : [];
@@ -32,7 +34,7 @@ export async function loadLotRoutes(root: string): Promise<{name: string; serve:
     try {
       const mod = await import(pathToFileURL(join(src, name, 'routes.ts')).href);
       if (typeof mod.serve === 'function') loaded.push({name, serve: mod.serve});
-      else console.error(`src/${name}/routes.ts n'exporte pas serve(path, root, res, req) : ignoré.`);
+      else console.error(`src/${name}/routes.ts n'exporte pas serve({path, url, req, res, root}) : ignoré.`);
     } catch (error) {console.error(`src/${name}/routes.ts ne se charge pas, ses routes sont ignorées :`, error);} // un lot cassé ne fait pas tomber le serveur
   }
   return loaded;
@@ -148,7 +150,7 @@ export function createApp(options: Options) {
         // routes des lots (src/<lot>/routes.ts), puis fichiers de public/<lot>/ et de brand/
         const write = req.method !== 'GET' && req.method !== 'HEAD';
         if (write && req.headers.origin !== ORIGIN) throw new HttpError(403, 'forbidden');
-        for (const lot of await lotRoutes) if (await lot.serve(path, root, res, req)) return;
+        for (const lot of await lotRoutes) if (await lot.serve({path, url, req, res, root})) return;
         const m = /^\/([a-z0-9][a-z0-9-]*)(\/.*)?$/.exec(path);
         if (m && req.method === 'GET') {
           const dir = m[1] === 'brand' ? join(root, '..', 'brand') : join(root, 'public', m[1]);
