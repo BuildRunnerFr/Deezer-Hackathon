@@ -236,8 +236,8 @@ export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo:
 // Second avis hum2song. Calibrage sur les vrais fredonnements (scripts/hum/h2s-essais.ts, README du lot) : le score
 // hum2song est une similarité cosinus, pas une confiance. À partir de H2S_SURE, et avec H2S_MARGIN d'avance sur le titre
 // suivant, hum2song peut dire « trouvé » seul ; en dessous, sa confiance reste sous FOUND_THRESHOLD.
-export const H2S_SURE = 0.6;
-export const H2S_MARGIN = 0.1;
+export const H2S_SURE = 0.55;
+export const H2S_MARGIN = 0.12;
 export const H2S_FLOOR = 0.3;      // en dessous : bruit, ni suggestion ni accord
 export const H2S_AGREE_TOP = 3;    // accord des deux moteurs : le titre est dans les 3 premiers de hum2song
 export function hum2songConfidence(score: number, sure: boolean): number {
@@ -298,13 +298,23 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
   return {list: out, found: chosen.confidence >= FOUND_THRESHOLD, decidedBy: chosen === both ? 'accord' : 'hum2song'};
 }
 
+// Le 1er titre d'ACRCloud reste dans les trois affichés, même quand les suggestions hum2song sont mieux notées : à la
+// 3e place, avec la confiance de celui qu'il déplace (le front retrie par confiance et n'en montre que trois).
+export const SHOWN = 3;
+export function keepFirst(list: Candidate[], first: Candidate | undefined, size: number): Candidate[] {
+  const at = first?.source === 'acr' ? list.findIndex(c => c.trackId === first.trackId) : -1;
+  if (at < SHOWN) return list.slice(0, size);
+  const kept = {...list[at], confidence: list[SHOWN - 1].confidence};
+  return [...list.slice(0, SHOWN - 1), kept, ...list.slice(SHOWN - 1).filter((_, i) => i !== at - (SHOWN - 1))].slice(0, size);
+}
+
 // Applique le second avis à la sortie de rankHum et complète les fiches venues de hum2song (pochette, artistId).
 export type Ranked = {engine: 'acr' | 'local' | 'hum2song'; top: Candidate[]; found: boolean; useLocal: boolean};
 export async function secondOpinion(ranked: Ranked, matches: Hum2songMatch[], deezer: Deezer): Promise<Ranked> {
   if (!matches.length) return ranked;
   const blend = blendHum2song(ranked.top, ranked.found, matches);
   const size = blend.found || ranked.useLocal ? MAX_CANDIDATES : ACR_WEAK_MAX;
-  const top = firstOnlyStart(await complete(blend.list.slice(0, size), deezer));
+  const top = firstOnlyStart(await complete(keepFirst(blend.list, ranked.top[0], size), deezer));
   const found = blend.found && top[0]?.trackId === blend.list[0]?.trackId; // titre inconnu chez Deezer : plus de « trouvé »
   return {...ranked, engine: top[0]?.source === 'hum2song' ? 'hum2song' : ranked.engine, top, found};
 }

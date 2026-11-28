@@ -66,6 +66,9 @@ WINDOWS_S = (8.0, 10.0, 12.0)
 HOP_S = 2.0
 MIN_VOICED = 0.25
 QUERY_MIN_VOICED_S = 1.0
+QUERY_WINDOWS_S = (5.0, 7.0)  # sous-fenêtres de la requête (pas de 1,5 s, au moins 40 % voisées)
+QUERY_HOP_S = 1.5
+QUERY_MIN_VOICED = 0.4
 
 sys.path.insert(0, str(CODE / "training" / "src"))
 sys.path.insert(0, str(CODE / "docs" / "paper" / "scripts"))
@@ -405,6 +408,22 @@ def load_index():
     return _index
 
 
+def query_windows(q: np.ndarray) -> list[np.ndarray]:
+    """La requête entière, puis ses morceaux de 5 et 7 s : un passage mal chanté ne décide plus seul. Mesuré sur
+    256 requêtes déformées (top 1 : 73 → 78 %) et sur le banc de synthèse avec ACRCloud (23 → 27 sur 39)."""
+    from hum2song.contour.features import FRAME_S, trim_unvoiced
+    out = [q]
+    hop = int(QUERY_HOP_S / FRAME_S)
+    for seconds in QUERY_WINDOWS_S:
+        n = int(seconds / FRAME_S)
+        if len(q) > n + int(0.5 / FRAME_S):
+            for start in [*range(0, len(q) - n, hop), len(q) - n]:
+                w = q[start:start + n]
+                if np.mean(~np.isnan(w)) >= QUERY_MIN_VOICED:
+                    out.append(trim_unvoiced(w))
+    return out
+
+
 def rank_contour(contour: np.ndarray, top: int = 5) -> list[dict]:
     from hum2song.contour.evaluate import query_contour
     from hum2song.contour.features import FRAME_S
@@ -412,12 +431,18 @@ def rank_contour(contour: np.ndarray, top: int = 5) -> list[dict]:
     if np.sum(~np.isnan(q)) * FRAME_S < QUERY_MIN_VOICED_S:
         return []
     ids, starts, vecs, meta = load_index()
-    sims = vecs @ embed([q])[0]
+    # Score d'un titre : moyenne de (meilleure fenêtre du titre pour la requête entière) et (moyenne de cette
+    # meilleure fenêtre sur la requête entière et ses sous-fenêtres).
+    sims = embed(query_windows(q)) @ vecs.T
+    tids, column = np.unique(ids, return_inverse=True)
+    per_track = np.full((len(sims), len(tids)), -np.inf, dtype=np.float32)
+    for row, values in zip(per_track, sims):
+        np.maximum.at(row, column, values)
+    scores = (per_track[0] + per_track.mean(axis=0)) / 2
     best: dict[int, tuple[float, float]] = {}
-    for i in np.argsort(-sims):
-        tid = int(ids[i])
-        if tid not in best:
-            best[tid] = (float(sims[i]), float(starts[i]))
+    for k, tid in enumerate(tids):
+        own = np.flatnonzero(column == k)
+        best[int(tid)] = (float(scores[k]), float(starts[own[np.argmax(sims[0][own])]]))
     ranked = sorted(best.items(), key=lambda kv: -kv[1][0])
     return [{"trackId": tid, "title": meta[tid]["title"], "artist": meta[tid]["artist"], "score": round(s, 4),
              "startS": round(st, 1)} for tid, (s, st) in ranked[:top]]

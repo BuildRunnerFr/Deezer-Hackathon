@@ -27,6 +27,13 @@ nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py catalogue
 2. Sinon, un titre cité par les deux voit ses confiances réunies : 1 − (1 − a)(1 − b).
 3. Sinon, hum2song dit « trouvé » seul à partir d'un score `H2S_SURE` avec `H2S_MARGIN` d'avance sur le suivant ;
    en dessous, ses titres ne sont que des suggestions.
+4. Le 1er titre d'ACRCloud reste toujours dans les trois affichés.
+
+Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s (`query_windows` dans `h2s.py`).
+
+## Calibrage (28 nov., index de 266 titres sur 320)
+Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
+viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
 
 ## Banc sur de vrais essais
 Serveur lancé, depuis `track1/` : `node scripts/hum/h2s-essais.ts` (ACRCloud est relu dans les `.json`, jamais rappelé).

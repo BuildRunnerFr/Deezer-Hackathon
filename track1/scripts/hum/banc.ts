@@ -5,6 +5,7 @@
 //        [--label nom] [--only motif] [--limit n] [--prepare '{"…": …}'] [--route fingerprint|audio|both] [--audio-rate 8000|16000] [--dry]
 // --route : empreinte calculée ici (défaut), prise nettoyée envoyée en data_type=audio, ou les deux fusionnées.
 // --dry : n'envoie rien à ACRCloud (seules les réponses déjà en cache comptent ; les autres sont sautées).
+// --second : ajoute le second avis hum2song (serveur lancé) ; chaque ligne garde alors la liste sans lui (base) et ses réponses (hum).
 // Quota : 300 requêtes ACRCloud au plus, 2 par seconde, réponses en cache par empreinte (banc-acr.ts).
 // Sorties dans <data>/banc/ : resultats-<horodatage>.json et RESUME.md (historique de toutes les passes). Rien dans git.
 import {createHash} from 'node:crypto';
@@ -12,7 +13,8 @@ import {existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'n
 import {join, resolve, dirname, basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {identifyWithAcr, fingerprintWithSdk, type Fingerprints, type Route} from '../../src/hum/acr.ts';
-import {rankHum, workKey, type RankOptions} from '../../src/hum/routes.ts';
+import {rankHum, secondOpinion, workKey, type RankOptions} from '../../src/hum/routes.ts';
+import {identifyWithHum2song} from '../../src/hum/hum2song.ts';
 import {createDeezer, type Candidate} from '../../src/hum/contracts.ts';
 import {prepareHum, mergeWindows, type PrepareOptions} from '../../src/hum/prepare.ts';
 import {createBancTransport, deezerCache, readQuota, QUOTA_MAX} from './banc-acr.ts';
@@ -27,6 +29,7 @@ const LABEL = flag('label', 'base')!;
 const ONLY = flag('only');
 const LIMIT = Number(flag('limit', '0'));
 const DRY = argv.includes('--dry');
+const SECOND = argv.includes('--second');
 const ROUTE = flag('route', 'fingerprint') as Route;
 const AUDIO_RATE = Number(flag('audio-rate', '8000'));
 const PREPARE: PrepareOptions = JSON.parse(flag('prepare', '{}')!);
@@ -89,10 +92,13 @@ for (const k of list) {
     acr = null;
   }
   const ms = Math.round(performance.now() - t0);
-  const {top, found} = await rankHum(acr, [], false, deezer, RANK);
+  const base = await rankHum(acr, [], false, deezer, RANK);
+  const hum = SECOND ? await identifyWithHum2song(raw, process.env, fetch, 60_000) : [];
+  const {top, found} = await secondOpinion(base, hum, deezer);
   const rank = top.findIndex(c => sameSong(c, k)) + 1;
   const rawRank = (acr || []).findIndex(c => sameSong(c, k)) + 1;
   const row = {
+    ...(SECOND ? {base: {top: base.top, found: base.found, useLocal: base.useLocal, engine: base.engine}, hum} : {}),
     file: k.file, set: k.set, expected: {trackId: k.trackId, title: k.title, artist: k.artist}, meta: k.meta,
     top: top.map(c => ({trackId: c.trackId, title: c.title, artist: c.artist, confidence: c.confidence})),
     acr: (acr || []).map(c => ({trackId: c.trackId, title: c.title, artist: c.artist, confidence: c.confidence})),

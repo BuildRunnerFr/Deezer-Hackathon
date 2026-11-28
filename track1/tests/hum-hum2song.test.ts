@@ -7,7 +7,7 @@ import {Readable} from 'node:stream';
 import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createHumServe, blendHum2song, sameWork, H2S_SURE, H2S_FLOOR, type HumDeps} from '../src/hum/routes.ts';
+import {createHumServe, blendHum2song, keepFirst, sameWork, H2S_SURE, H2S_FLOOR, type HumDeps} from '../src/hum/routes.ts';
 import {identifyWithHum2song, type Hum2songMatch} from '../src/hum/hum2song.ts';
 import {encodeWav} from '../src/hum/wav.ts';
 import type {Candidate, Deezer, TrackInfo} from '../src/hum/contracts.ts';
@@ -33,7 +33,7 @@ test('ACRCloud sûr reste premier, même si hum2song est sûr d’un autre titre
 
 test('accord des deux moteurs : le score monte, la fiche d’ACRCloud est gardée', () => {
   const base = [acr(5, 0.5, 'Autre'), {...acr(1, 0.45, 'Menina de Vermelho', 'MC Menor JP'), isrc: 'X', startMs: 1000}];
-  const r = blendHum2song(base, false, [h2s(1, 0.56, 'Menina de Vermelho', 'MC Menor JP'), h2s(7, 0.4)]);
+  const r = blendHum2song(base, false, [h2s(1, 0.52, 'Menina de Vermelho', 'MC Menor JP'), h2s(7, 0.45)]);
   assert.equal(r.decidedBy, 'accord'); assert.equal(r.list[0].trackId, 1);
   assert.ok(r.list[0].confidence > 0.75); assert.equal(r.found, true);
   assert.equal(r.list[0].isrc, 'X'); assert.equal(r.list[0].source, 'acr'); assert.ok(sorted(r.list));
@@ -46,13 +46,23 @@ test('ACRCloud sans rien : hum2song décide seul au-dessus du seuil, avec de l�
   const sure = blendHum2song([], false, [h2s(9, H2S_SURE + 0.05), h2s(8, 0.4)]);
   assert.equal(sure.found, true); assert.equal(sure.list[0].trackId, 9); assert.equal(sure.list[0].source, 'hum2song');
   assert.ok(sure.list[0].confidence >= 0.75); assert.ok(sorted(sure.list));
-  for (const matches of [[h2s(9, H2S_SURE - 0.01), h2s(8, 0.35)], [h2s(9, 0.62), h2s(8, 0.61)]]) {
+  for (const matches of [[h2s(9, H2S_SURE - 0.01), h2s(8, 0.35)], [h2s(9, 0.62), h2s(8, 0.55)]]) {
     const weak = blendHum2song([], false, matches);
     assert.equal(weak.found, false); assert.equal(weak.list[0].trackId, 9); assert.ok(weak.list.every(c => c.confidence < 0.75));
   }
   // Candidats faibles d'ACRCloud + hum2song sûr : hum2song passe devant.
   const over = blendHum2song([acr(1, 0.5)], false, [h2s(9, 0.66), h2s(8, 0.4)]);
   assert.deepEqual(ids(over.list).slice(0, 2), [9, 1]); assert.equal(over.found, true); assert.ok(sorted(over.list));
+});
+
+test('le 1er d’ACRCloud reste dans les trois affichés, sans les dépasser dans le tri du front', () => {
+  const first = acr(1, 0.2);
+  const list = [acr(7, 0.7), acr(8, 0.68), acr(9, 0.66), acr(6, 0.4), first];
+  const out = keepFirst(list, first, 3);
+  assert.deepEqual(ids(out), [7, 8, 1]); assert.ok(sorted(out));
+  assert.deepEqual(ids(keepFirst(list, first, 5)), [7, 8, 1, 9, 6]);
+  assert.deepEqual(ids(keepFirst(list, acr(8, 0.68), 3)), [7, 8, 9]);
+  assert.deepEqual(ids(keepFirst(list, {...first, source: 'local'}, 3)), [7, 8, 9]);
 });
 
 test('secours local « trouvé » : un titre sûr de hum2song passe devant', () => {
