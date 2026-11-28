@@ -285,6 +285,68 @@ def ecrire(
     return sortie
 
 
+def ecrire_par_lots(
+    source: str,
+    decoupe: str,
+    lots,
+    visibles,
+    parametres: dict | None = None,
+    dossier: Path | None = None,
+    n_max: int = N_MAX,
+    compte_vue: np.ndarray | None = None,
+) -> Path:
+    """Comme `ecrire`, mais sans jamais tenir tous les candidats en mémoire : `lots` rend des
+    triplets (playlist_idx, track_idx, score) par blocs de playlists DISJOINTS et croissants
+    (ce que rendent les `par_lots` des sources). Chaque bloc est normalisé, contrôlé (hors vue)
+    et ajouté au fichier ; le fichier final n'apparaît qu'une fois tout écrit."""
+    import pyarrow.parquet as pq
+
+    n_playlists = len(visibles[0]) - 1
+    sortie = chemin(source, decoupe, dossier)
+    sortie.parent.mkdir(parents=True, exist_ok=True)
+    provisoire = sortie.with_suffix(".tmp")
+    ecrivain = None
+    lignes = servies = 0
+    dernier = -1
+    try:
+        for p, t, s in lots:
+            if len(p) == 0:
+                continue
+            table = normaliser(p, t, s, visibles, n_max)
+            if compte_vue is not None:
+                controler_vue(table, compte_vue, f"{source}/{decoupe}")
+            debut, fin = int(table["playlist_idx"].min()), int(table["playlist_idx"].max())
+            if debut <= dernier or fin >= n_playlists:
+                raise ValueError(f"{source}/{decoupe} : blocs de playlists non disjoints ou hors "
+                                 f"découpe ({debut}..{fin}, précédent {dernier}).")  # fmt: skip
+            dernier = fin
+            arrow = table.to_arrow()
+            if ecrivain is None:
+                ecrivain = pq.ParquetWriter(provisoire, arrow.schema, compression="zstd")
+            ecrivain.write_table(arrow)
+            lignes += len(table)
+            servies += table["playlist_idx"].n_unique()
+        if ecrivain is None:
+            normaliser([], [], []).write_parquet(provisoire, compression="zstd")
+    finally:
+        if ecrivain is not None:
+            ecrivain.close()
+    os.replace(provisoire, sortie)
+    infos = {
+        "source": source,
+        "decoupe": decoupe,
+        "ecrit_le": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "lignes": lignes,
+        "playlists_servies": servies,
+        "playlists": n_playlists,
+        "parametres": parametres or {},
+    }
+    sortie.with_suffix(".json").write_text(
+        json.dumps(infos, indent=1, ensure_ascii=False), encoding="utf-8"
+    )
+    return sortie
+
+
 class HorsVue(ValueError):
     """Une source propose des morceaux que la vue ne contient pas : fuite en validation."""
 
