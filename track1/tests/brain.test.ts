@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer, request} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {createBrain, describe, factsOf, DEFAULT_MODELS} from '../src/voice/brain.ts';
+import {createBrain, describe, factsOf, placesGuide, DEFAULT_MODELS} from '../src/voice/brain.ts';
 import {createVoice} from '../src/voice/voice.ts';
 import type {Fiche} from '../src/fiche/fiche.ts';
 
@@ -127,4 +127,16 @@ test('route /api/voice/understand : réponse, refus et repli', async t => {
   assert.deepEqual(await (await serve(createVoice({})))({text: 'x'}), {status: 503, data: {error: 'brain_not_configured'}});
   const down = await serve(createVoice({brain: {async understand() { throw new Error('model_503 avec la clé AQ.secret'); }}}));
   assert.deepEqual(await down({text: 'x'}), {status: 503, data: {error: 'brain_unavailable'}});
+});
+
+test('la table lieu → styles entre dans la consigne, styles confirmés d\'abord', async () => {
+  const places = [
+    {city: 'Lagos', country: 'Nigeria', styles: [{name: 'Afrobeat', confirmedBy: ['hypothèse']}, {name: 'Afrobeats', confirmedBy: ['wikidata:P495']}, {name: 'Fuji', confirmedBy: ['wikidata:P495']}, {name: 'Highlife', confirmedBy: ['deezer:top-NG']}, {name: 'Juju', confirmedBy: ['wikidata:P495']}]},
+    {city: 'Nulle part', styles: []}, {styles: [{name: 'Sans lieu'}]},
+  ];
+  assert.equal(placesGuide(places).trim().split('\n').pop(), 'Lagos, Nigeria : Afrobeats, Fuji, Highlife, Juju');
+  assert.equal(placesGuide([]), '');
+  const {fetcher, seen} = gemini(() => call('fredonner'));
+  await createBrain({apiKey: 'k', fetcher, places}).understand({text: 'x'});
+  assert.match(seen[0].body.systemInstruction.parts[0].text, /Lagos, Nigeria : Afrobeats, Fuji/);
 });
