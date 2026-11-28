@@ -1,0 +1,189 @@
+// Routes du lot fredonnement, sans réseau : ACRCloud, mélodie, transcription, Deezer et Claude sont des faux injectés,
+// et serve() est appelé directement avec une fausse requête et une fausse réponse.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {mkdtempSync, mkdirSync, rmSync, readdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHumServe, isSpeech, mergeCandidates, type HumDeps} from '../src/hum/routes.ts';
+import {parseHints} from '../src/hum/refine.ts';
+import {decodeWav, encodeWav} from '../src/hum/wav.ts';
+import type {Candidate, Deezer, TrackInfo} from '../src/hum/contracts.ts';
+
+const MENINA = 3045191821;
+const TRACKS: Record<number, TrackInfo> = {
+  [MENINA]: {trackId: MENINA, title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 1, cover: 'c1', releaseDate: '2024-03-01', genres: ['Rap/Hip Hop']},
+  7: {trackId: 7, title: 'Vieux Tube', artist: 'Quelqu’un', artistId: 2, cover: 'c2', releaseDate: '2009-05-01', genres: ['Pop']},
+};
+function fakeDeezer(calls: string[] = []): Deezer {
+  return {
+    async track(id) {calls.push(`track:${id}`); return TRACKS[id] || null;},
+    async trackDetails(id) {calls.push(`details:${id}`); return TRACKS[id] || null;},
+    async search(q) {calls.push(`search:${q}`); return [];},
+    async related() {return [];},
+  };
+}
+
+function fakeRoot(t: any) {
+  const repo = mkdtempSync(join(tmpdir(), 'hum-'));
+  mkdirSync(join(repo, 'track1'));
+  t.after(() => rmSync(repo, {recursive: true, force: true}));
+  return {repo, root: join(repo, 'track1')};
+}
+
+const wav = (seed = 0) => encodeWav(Float32Array.from({length: 8000}, (_, i) => Math.sin((i + seed) / 10) * 0.5), 8000);
+
+async function multipart(fields: Record<string, string | Buffer>) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) {
+    if (typeof v === 'string') form.append(k, v);
+    else form.append(k, new Blob([new Uint8Array(v)], {type: 'audio/wav'}), 'hum.wav');
+  }
+  const r = new Request('http://localhost/', {method: 'POST', body: form});
+  return {body: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type')!};
+}
+
+async function call(serve: ReturnType<typeof createHumServe>, root: string, path: string, body: Buffer, headers: Record<string, string>, method = 'POST') {
+  const req = Object.assign(Readable.from([body]), {method, headers}) as any;
+  let status = 200, text = ''; const resHeaders: Record<string, string> = {};
+  const res = {set statusCode(s: number) {status = s;}, get statusCode() {return status;}, setHeader(k: string, v: string) {resHeaders[k.toLowerCase()] = v;}, end(b?: string) {text = b || '';}} as any;
+  const handled = await serve({path, url: new URL('http://localhost:3000' + path), req, res, root});
+  return {handled, status, type: resHeaders['content-type'] || '', json: text ? JSON.parse(text) : null};
+}
+
+const deps = (over: Partial<HumDeps> = {}): Partial<HumDeps> => ({
+  identifyWithAcr: async () => [], identifyWithMelody: async () => [], transcribe: async (_w, demo) => demo ? decodeURIComponent(demo) : '',
+  deezer: fakeDeezer(), env: {}, now: () => new Date('2026-11-28'), ...over,
+});
+const cand = (trackId: number, confidence: number, source: Candidate['source'], extra: Partial<Candidate> = {}): Candidate => ({trackId, title: '', artist: '', confidence, source, ...extra});
+
+test('WAV PCM 16 bits : aller-retour en Float32 mono', () => {
+  const pcm = decodeWav(wav());
+  assert.equal(pcm.sampleRate, 8000); assert.equal(pcm.samples.length, 8000);
+  assert.ok(Math.abs(pcm.samples[100] - Math.sin(10) * 0.5) < 1e-3);
+  assert.throws(() => decodeWav(Buffer.from('pas un wav')), /invalid_wav/);
+});
+
+test('ce qui ne concerne pas /api/hum est laissé aux autres lots', async t => {
+  const {root} = fakeRoot(t);
+  assert.equal((await call(createHumServe(deps()), root, '/api/autre', Buffer.alloc(0), {})).handled, false);
+});
+
+test('fusion : sans doublons, accord des deux sources renforcé, seulement des identifiants Deezer, complétés', async t => {
+  const {root} = fakeRoot(t);
+  const calls: string[] = [];
+  const serve = createHumServe(deps({
+    deezer: fakeDeezer(calls),
+    identifyWithAcr: async () => [cand(MENINA, 0.6, 'acr'), cand(0, 0.99, 'acr', {title: 'pas Deezer'}), cand(Number.NaN, 0.9, 'acr'), cand(1.5, 0.9, 'acr')],
+    identifyWithMelody: async () => [cand(MENINA, 0.5, 'local', {title: 'Menina de Vermelho', artist: 'MC Menor JP'}), cand(999, 0.3, 'local', {title: 'Inconnu chez Deezer'})],
+  }));
+  const {body, type} = await multipart({audio: wav()});
+  const r = await call(serve, root, '/api/hum', body, {'content-type': type});
+  assert.equal(r.status, 200);
+  assert.equal(r.json.kind, 'hum');
+  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA]); // 0, NaN, 1.5 filtrés ; 999 inconnu de Deezer retiré
+  assert.equal(r.json.candidates[0].confidence, 0.8); // 1 − 0,4 × 0,5
+  assert.equal(r.json.candidates[0].artistId, 1); assert.equal(r.json.candidates[0].cover, 'c1');
+  assert.equal(r.json.found, true);
+  assert.deepEqual(mergeCandidates([[cand(5, 0.4, 'acr')], [cand(5, 0.9, 'acr')]])[0].confidence, 0.9); // même source : le maximum
+});
+
+test('seuil : found à partir de 0,75 ; ACRCloud en panne → mélodie locale seule', async t => {
+  const {root} = fakeRoot(t);
+  for (const [conf, found] of [[0.74, false], [0.75, true]] as const) {
+    const serve = createHumServe(deps({identifyWithAcr: async () => {throw new Error('acr down');}, identifyWithMelody: async () => [cand(MENINA, conf, 'local')]}));
+    const {body, type} = await multipart({audio: wav(conf * 100)});
+    const r = await call(serve, root, '/api/hum', body, {'content-type': type});
+    assert.equal(r.status, 200); assert.equal(r.json.found, found); assert.equal(r.json.candidates[0].title, 'Menina de Vermelho');
+  }
+  const empty = await multipart({audio: wav(3)});
+  const none = await call(createHumServe(deps()), root, '/api/hum', empty.body, {'content-type': empty.type});
+  assert.deepEqual(none.json, {kind: 'hum', candidates: [], found: false});
+});
+
+test('bascule : de vrais mots sont une précision, « la la la » reste un fredonnement', async t => {
+  const {root} = fakeRoot(t);
+  const serve = createHumServe(deps({identifyWithAcr: async () => [cand(MENINA, 0.9, 'acr')]}));
+  const {body, type} = await multipart({audio: wav()});
+  const speech = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('plutôt un funk brésilien récent')});
+  assert.deepEqual(speech.json, {kind: 'speech', transcript: 'plutôt un funk brésilien récent', candidates: [], found: false});
+  const hum = await call(serve, root, '/api/hum', body, {'content-type': type, 'x-demo-transcript': 'la la lalala hmm tadada'});
+  assert.equal(hum.json.kind, 'hum');
+  assert.equal(isSpeech(''), false); assert.equal(isSpeech('na na na'), false); assert.equal(isSpeech('non plutôt samba'), true);
+});
+
+test('précision sans clé : reclassement déterministe (récent, funk brésilien) parmi des titres Deezer', async t => {
+  const {root} = fakeRoot(t);
+  const calls: string[] = [];
+  const serve = createHumServe(deps({deezer: fakeDeezer(calls)}));
+  const payload = {text: 'plutôt un funk brésilien récent', candidates: [cand(7, 0.5, 'local', {title: 'Vieux Tube', artist: 'Quelqu’un'}), cand(MENINA, 0.4, 'acr'), {trackId: 'x'}]};
+  const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify(payload)), {'content-type': 'application/json'});
+  assert.equal(r.status, 200);
+  assert.equal(r.json.kind, 'refine'); assert.equal(r.json.engine, 'rules');
+  assert.equal(r.json.transcript, 'plutôt un funk brésilien récent');
+  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA, 7]);
+  assert.match(r.json.why, /2024/); assert.match(r.json.candidates[0].why, /récent/);
+  assert.ok(calls.includes('search:funk brasileiro'));
+  assert.deepEqual(parseHints('un son des années 90 avec une voix de femme').years.slice(0, 2), [1990, 1991]);
+});
+
+test('précision avec clé : Claude et ses outils Deezer, identifiants inventés écartés, 3 appels au plus', async t => {
+  const {root} = fakeRoot(t);
+  const bodies: any[] = [];
+  const replies = [
+    {content: [{type: 'tool_use', id: 'u1', name: 'deezer_track', input: {id: MENINA}}]},
+    {content: [{type: 'text', text: `{"top":[{"trackId":123456,"confidence":0.99,"why":"inventé"},{"trackId":${MENINA},"confidence":0.9,"why":"Sorti en 2024, MC Menor JP, funk brésilien."}]}`}]},
+  ];
+  const fakeFetch = (async (_url: string, init: any) => {
+    assert.equal(init.headers['x-api-key'], 'cle-de-test');
+    bodies.push(JSON.parse(init.body));
+    return new Response(JSON.stringify(replies.shift()), {status: 200});
+  }) as unknown as typeof fetch;
+  const serve = createHumServe(deps({env: {ANTHROPIC_API_KEY: 'cle-de-test'}, fetch: fakeFetch}));
+  const {body, type} = await multipart({audio: wav(), candidates: JSON.stringify([cand(MENINA, 0.4, 'acr', {title: 'Menina de Vermelho', artist: 'MC Menor JP'})])});
+  const r = await call(serve, root, '/api/hum/refine', body, {'content-type': type, 'x-demo-transcript': encodeURIComponent('plutôt un funk brésilien récent')});
+  assert.equal(r.status, 200); assert.equal(r.json.engine, 'claude');
+  assert.equal(bodies[0].model, 'claude-haiku-5-5');
+  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA]);
+  assert.equal(r.json.found, true); assert.match(r.json.why, /2024/);
+  assert.equal(bodies[1].messages.at(-1).content[0].type, 'tool_result');
+});
+
+test('précision avec clé mais Claude en panne : repli déterministe', async t => {
+  const {root} = fakeRoot(t);
+  const serve = createHumServe(deps({env: {ANTHROPIC_API_KEY: 'k'}, fetch: (async () => new Response('{}', {status: 500})) as unknown as typeof fetch}));
+  const r = await call(serve, root, '/api/hum/refine', Buffer.from(JSON.stringify({text: 'récent', candidates: [cand(MENINA, 0.5, 'acr')]})), {'content-type': 'application/json'});
+  assert.equal(r.json.engine, 'rules'); assert.equal(r.json.candidates[0].trackId, MENINA);
+});
+
+test('cache : réponse enregistrée, puis servie en mode démo sans rappeler ACRCloud', async t => {
+  const {repo, root} = fakeRoot(t);
+  let acrCalls = 0;
+  const acr = async () => {acrCalls++; return [cand(MENINA, 0.9, 'acr')];};
+  const {body, type} = await multipart({audio: wav(42)});
+  const first = await call(createHumServe(deps({identifyWithAcr: acr})), root, '/api/hum', body, {'content-type': type});
+  assert.equal(readdirSync(join(repo, 'data', 'hum', 'cache')).filter(f => f.endsWith('.json')).length, 1);
+  const demo = createHumServe(deps({identifyWithAcr: acr, env: {HUM_DEMO: '1'}}));
+  const second = await call(demo, root, '/api/hum', body, {'content-type': type});
+  assert.equal(acrCalls, 1);
+  assert.deepEqual(second.json, first.json);
+});
+
+test('erreurs : 400 en JSON pour un multipart invalide, un audio manquant ou pas en WAV ; 405 hors POST', async t => {
+  const {root} = fakeRoot(t);
+  const serve = createHumServe(deps());
+  const plain = await call(serve, root, '/api/hum', Buffer.from('bonjour'), {'content-type': 'text/plain'});
+  assert.equal(plain.status, 400); assert.match(plain.type, /json/); assert.deepEqual(plain.json, {error: 'invalid_multipart'});
+  const broken = await call(serve, root, '/api/hum', Buffer.from('--x\r\nnimporte quoi'), {'content-type': 'multipart/form-data; boundary=x'});
+  assert.equal(broken.status, 400);
+  const noAudio = await multipart({autre: 'champ'});
+  assert.deepEqual((await call(serve, root, '/api/hum', noAudio.body, {'content-type': noAudio.type})).json, {error: 'missing_audio'});
+  const notWav = await multipart({audio: Buffer.from('ID3 pas un wav')});
+  assert.deepEqual((await call(serve, root, '/api/hum', notWav.body, {'content-type': notWav.type})).json, {error: 'invalid_wav'});
+  const badJson = await call(serve, root, '/api/hum/refine', Buffer.from('{oops'), {'content-type': 'application/json'});
+  assert.equal(badJson.status, 400);
+  const empty = await call(serve, root, '/api/hum/refine', Buffer.from('{"text":"","candidates":[]}'), {'content-type': 'application/json'});
+  assert.deepEqual(empty.json, {error: 'empty_transcript'});
+  assert.equal((await call(serve, root, '/api/hum', Buffer.alloc(0), {}, 'GET')).status, 405);
+});

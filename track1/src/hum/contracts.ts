@@ -1,0 +1,138 @@
+// Coutures du lot fredonnement : types partagés et accès aux modules voisins (acr.ts, melody.ts, transcription du lot voix #15).
+// Les voisins sont importés dynamiquement, avec un repli : sans acr.ts → aucun candidat ACRCloud, sans melody.ts ou sans index → aucun
+// résultat mélodique. Ainsi la vérification des types passe même quand ces fichiers ne sont pas encore fusionnés.
+// On y trouve aussi le petit client de l'API publique Deezer (https://api.deezer.com), sans clé, avec un cache mémoire.
+import {readFileSync, statSync} from 'node:fs';
+import {join} from 'node:path';
+
+// Un candidat : toujours un identifiant de titre Deezer. confidence entre 0 et 1.
+export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; confidence: number; source: 'acr' | 'local'};
+export type MelodyMatch = {trackId: number; score: number};
+// Index des contours mélodiques (fabriqué par le lot mélodie), dans <dépôt>/data/hum/index.json.
+export type HumIndex = {version: 1; tracks: {trackId: number; title: string; artist: string; contours: number[][]}[]};
+export type MelodyModule = {
+  pitchContour(samples: Float32Array, sampleRate: number): number[];
+  matchHum(hum: number[], index: HumIndex, k?: number): MelodyMatch[];
+};
+
+// Imports dynamiques par chemin calculé : TypeScript ne cherche pas le fichier, qui peut manquer.
+async function optional<T>(file: string): Promise<T | null> {
+  try {return await import(new URL(file, import.meta.url).href) as T;} catch {return null;}
+}
+
+// ACRCloud (lot acr). En panne ou absent : liste vide, la mélodie locale prend le relais.
+export async function identifyWithAcr(wav: Buffer): Promise<Candidate[]> {
+  const mod = await optional<{identifyWithAcr?: (wav: Buffer) => Promise<Candidate[]>}>('./acr.ts');
+  if (!mod?.identifyWithAcr) return [];
+  try {return await mod.identifyWithAcr(wav);} catch {return [];}
+}
+
+export async function loadMelody(): Promise<MelodyModule | null> {
+  const mod = await optional<Partial<MelodyModule>>('./melody.ts');
+  return mod?.pitchContour && mod.matchHum ? mod as MelodyModule : null;
+}
+
+// Index lu une fois, relu seulement si le fichier change.
+let indexMemo: {file: string; mtime: number; index: HumIndex} | null = null;
+export function loadIndex(repoRoot: string): HumIndex | null {
+  const file = join(repoRoot, 'data', 'hum', 'index.json');
+  try {
+    const mtime = statSync(file).mtimeMs;
+    if (indexMemo?.file === file && indexMemo.mtime === mtime) return indexMemo.index;
+    const index = JSON.parse(readFileSync(file, 'utf8')) as HumIndex;
+    if (index?.version !== 1 || !Array.isArray(index.tracks)) return null;
+    indexMemo = {file, mtime, index};
+    return index;
+  } catch {return null;}
+}
+
+// Score mélodique → confiance. Hypothèse (à confirmer avec le lot mélodie) : score de similarité, plus grand = plus proche,
+// déjà entre 0 et 1. On le borne à [0, 1] ; un score hors bornes ou non fini compte pour 0.
+export function melodyConfidence(score: number): number {
+  return Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : 0;
+}
+
+// Mélodie locale : contour de hauteur du fredonnement comparé à l'index. Sans module ou sans index : aucun résultat.
+export async function identifyWithMelody(samples: Float32Array, sampleRate: number, repoRoot: string, k = 5): Promise<Candidate[]> {
+  const melody = await loadMelody();
+  const index = loadIndex(repoRoot);
+  if (!melody || !index) return [];
+  try {
+    const hum = melody.pitchContour(samples, sampleRate);
+    const byId = new Map(index.tracks.map(t => [t.trackId, t]));
+    return melody.matchHum(hum, index, k).map(m => {
+      const t = byId.get(m.trackId);
+      return {trackId: m.trackId, title: t?.title || '', artist: t?.artist || '', confidence: melodyConfidence(m.score), source: 'local' as const};
+    });
+  } catch {return [];}
+}
+
+// Transcription : appartient au lot voix (#15). En attendant, '' (un fredonnement), sauf l'en-tête X-Demo-Transcript
+// (texte encodé en URL) utilisé par la démo et les tests. Quand le lot voix livre voice/stt.ts avec transcribe(wav), on l'appelle.
+export async function transcribe(wav: Buffer, demoTranscript?: string): Promise<string> {
+  if (demoTranscript) {try {return decodeURIComponent(demoTranscript).trim();} catch {return demoTranscript.trim();}}
+  const mod = await optional<{transcribe?: (wav: Buffer) => Promise<string>}>('../voice/stt.ts');
+  if (!mod?.transcribe) return '';
+  try {return (await mod.transcribe(wav)).trim();} catch {return '';}
+}
+
+// --- API publique Deezer ---
+export type TrackInfo = {
+  trackId: number; title: string; artist: string; artistId?: number; cover?: string; albumId?: number;
+  releaseDate?: string; rank?: number; contributors?: string[]; genres?: string[]; fans?: number;
+};
+export type RelatedArtist = {artistId: number; name: string; fans?: number};
+export type Deezer = {
+  track(id: number): Promise<TrackInfo | null>;           // titre de base (null si l'identifiant n'existe pas chez Deezer)
+  trackDetails(id: number): Promise<TrackInfo | null>;    // + genre de l'album et fans de l'artiste
+  search(query: string, limit?: number): Promise<TrackInfo[]>;
+  related(artistId: number): Promise<RelatedArtist[]>;
+};
+
+const API = 'https://api.deezer.com';
+async function getJson(path: string): Promise<any> {
+  const response = await fetch(API + path, {redirect: 'error', signal: AbortSignal.timeout(8000)});
+  if (!response.ok) throw new Error('deezer_http_' + response.status);
+  return response.json();
+}
+const basic = (t: any): TrackInfo => ({
+  trackId: Number(t.id), title: String(t.title || ''), artist: String(t.artist?.name || ''),
+  artistId: t.artist?.id ? Number(t.artist.id) : undefined, cover: t.album?.cover_medium || undefined,
+  albumId: t.album?.id ? Number(t.album.id) : undefined, releaseDate: t.release_date || undefined, rank: t.rank ? Number(t.rank) : undefined,
+  contributors: Array.isArray(t.contributors) ? t.contributors.map((c: any) => String(c.name)) : undefined,
+});
+
+// Client réel, mémoïsé (une requête par identifiant pour toute la vie du serveur ; les échecs réseau ne sont pas gardés).
+export function createDeezer(get: (path: string) => Promise<any> = getJson): Deezer {
+  const memo = new Map<string, Promise<any>>();
+  const once = <T>(key: string, load: () => Promise<T>): Promise<T> => {
+    let p = memo.get(key);
+    if (!p) {p = load(); memo.set(key, p); p.catch(() => memo.delete(key));}
+    return p as Promise<T>;
+  };
+  const track = (id: number) => once(`t${id}`, async () => {
+    const t = await get(`/track/${id}`);
+    return t && !t.error && t.id ? basic(t) : null;
+  });
+  return {
+    track,
+    trackDetails: id => once(`d${id}`, async () => {
+      const t = await track(id);
+      if (!t) return null;
+      const [album, artist] = await Promise.all([
+        t.albumId ? get(`/album/${t.albumId}`).catch(() => null) : null,
+        t.artistId ? get(`/artist/${t.artistId}`).catch(() => null) : null,
+      ]);
+      return {...t, genres: album?.genres?.data?.map((g: any) => String(g.name)) || undefined, fans: artist?.nb_fan ? Number(artist.nb_fan) : undefined};
+    }),
+    search: (query, limit = 10) => once(`s${limit}:${query}`, async () => {
+      const r = await get(`/search?${new URLSearchParams({q: query, limit: String(limit)})}`);
+      return Array.isArray(r?.data) ? r.data.map(basic) : [];
+    }),
+    related: artistId => once(`r${artistId}`, async () => {
+      const r = await get(`/artist/${artistId}/related?limit=10`);
+      return Array.isArray(r?.data) ? r.data.map((a: any) => ({artistId: Number(a.id), name: String(a.name), fans: a.nb_fan ? Number(a.nb_fan) : undefined})) : [];
+    }),
+  };
+}
+export const deezer = createDeezer();
