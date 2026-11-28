@@ -435,6 +435,28 @@ export function wireAgent(dz) {
     voice.say(found.sure === false ? `Je ne suis pas sûre. ${found.length > 1 ? `J’ai ${found.length} pistes, regarde si c’est l’une d’elles.` : `Regarde si c’est ${first.title}, de ${first.artist?.name}.`}`
       : found.length > 1 ? `J’ai ${found.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`).catch(() => {}).finally(letGo);
   };
+  // Retrouver un titre par ses paroles : la route « préciser » du lot fredonnement cherche par le texte seul.
+  const byLyrics = async (lyrics, still, reply) => {
+    dz.agent.state('cherche', lyrics);
+    let tracks = [], why = '';
+    try {
+      const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
+      const response = await fetch('/api/hum/refine', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: lyrics, candidates: [] }), signal: AbortSignal.timeout(HUM_TIMEOUT_MS) });
+      if (!response.ok) throw new Error('refine_failed');
+      const data = await response.json();
+      tracks = await toTracks(normalizeResponse(data).candidates, socleTrack, dz);
+      why = typeof data.why === 'string' ? data.why : '';
+    } catch {
+      if (still()) await reply('La recherche par les paroles ne répond pas. Réessaie dans un instant.');
+      return;
+    }
+    if (!still()) return;
+    if (!tracks.length) return reply('Je ne reconnais pas ces paroles. Rappuie et fredonne l’air, ou redis-en un peu plus.');
+    const letGo = keepMusicLow();
+    dz.agent.found(tracks.length > 1 ? tracks : tracks[0]);
+    const first = tracks[0];
+    voice.say(why || (tracks.length > 1 ? `J’ai ${tracks.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`)).catch(() => {}).finally(letGo);
+  };
   dz.agent.on('close', () => { run++; voice.stop(); holdMusic('agent', false); });
   // « J'ai fini » (ou Entrée) pendant l'écoute : on coupe le micro tout de suite, sans attendre le silence, et la suite s'enchaîne.
   dz.agent.on('done', () => voice.stop());
@@ -471,12 +493,15 @@ export function wireAgent(dz) {
       const current = dz.current?.();
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
       // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
-      const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context });
+      const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context, tastes: await fullTastes().catch(() => undefined) });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
       let intent = understood?.intent;
       if (onVoyage && !(intent?.intent === 'plan' && intent.mood)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       if (!intent) return await reply('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
+      // Des paroles chantées ou citées (« au gré des saisons, des photomatons… ») : recherche par les paroles, sans
+      // redemander un air. Demande de Titouan (#15) : ces phrases partaient en voyage.
+      if (intent.intent === 'hum' && intent.lyrics) return await byLyrics(intent.lyrics, still, reply);
       if (intent.intent === 'hum') return await hum(heard, still, reply);
       if (intent.intent === 'ouvrir') { dz.agent.close(); return dz.navigate(`#/${intent.page}`); }
       if (intent.intent === 'plan') {

@@ -400,3 +400,11 @@ test('un bout de phrase ne lance jamais un voyage ; les phrases de la démo rest
   for (const text of ['Je pars de Paris et je rejoins mes potes à São Paulo.', 'Je pars de Paris, je finis en samba, en passant par la drill UK.', 'du rap au jazz', 'un truc pour courir'])
     assert.equal((await trip(text)).intent.intent, 'plan', text);
 });
+
+test("sans outil, une promesse que rien ne tiendra devient une demande de précision", async () => {
+  const {UNCLEAR} = await import('../src/voice/brain.ts');
+  const promise = await createBrain({apiKey: 'k', fetcher: gemini(() => say("Tu veux une sélection pour cette fin de nuit ? J'ouvre tes playlists pour t'accompagner.")).fetcher}).understand({text: "Tout à l'heure"});
+  assert.deepEqual(promise.intent, {intent: 'inconnu'}); assert.equal(promise.say, UNCLEAR);
+  const chat = await createBrain({apiKey: 'k', fetcher: gemini(() => say('Je ne connais pas la météo, mais dis-moi ce que tu veux écouter.')).fetcher}).understand({text: 'il fait quel temps'});
+  assert.equal(chat.say, 'Je ne connais pas la météo, mais dis-moi ce que tu veux écouter.');
+});

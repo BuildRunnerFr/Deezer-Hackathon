@@ -290,10 +290,11 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         return send(200, await options.fiches.remember(bioMatch[1], name, spokenBio(short || bio), cleanFacts(body?.facts)));
       }
       if (path === '/api/voice/understand') {
+        // Jusqu'à 128 Ko : les goûts portent les titres aimés (300 au plus), que le modèle résume en quelques lignes.
         if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
         if (!options.brain) throw new HttpError(503, 'brain_not_configured');
         let body: any;
-        try { body = JSON.parse((await readBody(req, LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        try { body = JSON.parse((await readBody(req, 8 * LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
         const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
         if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
         const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);

@@ -285,6 +285,9 @@ export function createBrain(options: BrainOptions) {
         const data: any = await response.json();
         const content = data?.candidates?.[0]?.content;
         if (!content || !Array.isArray(content.parts) || !content.parts.length) { last = new Error('model_empty'); continue; }
+        // Une réponse sans outil ni texte ne sert à rien (vu en essai : le modèle de secours rend parfois une réponse
+        // vide quand le premier est saturé) : on la compte comme un échec, pour passer au suivant ou au secours local.
+        if (!content.parts.some((p: any) => p?.functionCall || (typeof p?.text === 'string' && p.text.trim()))) { last = new Error('model_empty'); continue; }
         return {content, model, index: i};
       } catch (error) { last = error; }
     }
@@ -335,6 +338,9 @@ export function createBrain(options: BrainOptions) {
 
       if (!call) {
         if (asked) return {intent: {intent: 'question', ...asked, answer: said}, say: said, model};
+        // Sans outil, le modèle brode parfois une promesse qu'il ne tient pas (« j'ouvre tes playlists » pour « tout à
+        // l'heure ») : rien ne s'ouvrira, puisqu'aucun outil n'est appelé. On demande alors simplement de préciser.
+        if (/\b(?:j ouvre|je lance|je mets|je te (?:fais|prepare|propose|lance|mets)|c est parti|voici)\b/.test(fold(said))) return {intent: {intent: 'inconnu'}, say: UNCLEAR, model};
         return {intent: {intent: 'inconnu'}, say: said, model};
       }
       const args = call.args && typeof call.args === 'object' ? call.args : {};
