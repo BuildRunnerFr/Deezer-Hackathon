@@ -263,6 +263,83 @@ export function createEndpointer({ silenceMs = 1000, minMs = 1200, floor = 0.008
   };
 }
 
+// --- Transcription en direct ---
+
+/** Rééchantillonne à la volée vers `to` Hz (interpolation linéaire) et rend du PCM 16 bits. `state.pos` suit la position entre deux blocs. */
+export function resampleInt16(input, from, to, state = { pos: 0 }) {
+  const ratio = from / to, out = [];
+  let pos = state.pos;
+  for (; pos < input.length; pos += ratio) {
+    const i = Math.floor(pos), a = input[i], b = input[Math.min(i + 1, input.length - 1)];
+    const v = a + (b - a) * (pos - i);
+    out.push(Math.max(-32768, Math.min(32767, Math.round(v * 32767))));
+  }
+  state.pos = pos - input.length;
+  return Int16Array.from(out);
+}
+
+/** Dit quand Gradium estime que la personne a fini de parler : deux avis de suite au-dessus du seuil, des mots reconnus, et pas avant `minMs`. */
+export function createTurnDetector({ threshold = 0.6, minMs = 1200 } = {}) {
+  let since = null, streak = 0, lastSeq = -1;
+  return {
+    push({ text, quiet, seq }, now) {
+      since ??= now;
+      if (seq === lastSeq) return streak >= 2 && now - since >= minMs;
+      lastSeq = seq;
+      streak = text && typeof quiet === 'number' && quiet >= threshold ? streak + 1 : 0;
+      return streak >= 2 && now - since >= minMs;
+    },
+  };
+}
+
+const LIVE_SEND_MS = 240; // un envoi toutes les 240 ms : trois morceaux de 80 ms, la cadence que Gradium attend
+/**
+ * Branche le micro sur la transcription en direct. Le son capté avant que la session soit ouverte n'est pas perdu : il
+ * part avec le premier envoi. `finish()` rend { text, words } ou null si la voie directe a échoué (l'appelant transcrit
+ * alors l'enregistrement entier). Aucune erreur ne remonte : cette voie est un gain de temps, pas une dépendance.
+ */
+function startLive(context, source) {
+  let id = null, failed = false, waiting = [], sending = Promise.resolve(), latest = { text: '', quiet: null, seq: 0 }, pump = 0;
+  const state = { pos: 0 }, turn = createTurnDetector();
+  const json = (response) => (response.ok ? response.json() : Promise.reject(new Error('live_failed')));
+  const opening = fetch('/api/voice/live', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(4000) })
+    .then(json).then((opened) => { id = opened.id; }).catch(() => { failed = true; });
+  let node = null, mute = null;
+  try {
+    node = context.createScriptProcessor(4096, 1, 1); mute = context.createGain(); mute.gain.value = 0;
+    node.onaudioprocess = (event) => { if (!failed) waiting.push(resampleInt16(event.inputBuffer.getChannelData(0), context.sampleRate, SAMPLE_RATE, state)); };
+    source.connect(node); node.connect(mute); mute.connect(context.destination); // le nœud ne tourne que relié à une sortie ; le gain à zéro ne fait rien entendre
+  } catch { failed = true; }
+  const flush = () => {
+    if (failed || !id || !waiting.length) return sending;
+    const total = waiting.reduce((n, part) => n + part.length, 0), body = new Int16Array(total);
+    let at = 0; for (const part of waiting) { body.set(part, at); at += part.length; }
+    waiting = [];
+    sending = sending
+      .then(() => fetch(`/api/voice/live/${id}`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/octet-stream' }, body, signal: AbortSignal.timeout(4000) }))
+      .then(json).then((now) => { latest = { text: now.text || '', quiet: now.quiet, seq: latest.seq + 1 }; })
+      .catch(() => { failed = true; });
+    return sending;
+  };
+  pump = setInterval(flush, LIVE_SEND_MS);
+  const unplug = () => { clearInterval(pump); if (node) { node.onaudioprocess = null; try { source.disconnect(node); node.disconnect(); mute.disconnect(); } catch { /* déjà débranché */ } } };
+  return {
+    turnEnded: (now) => !failed && turn.push(latest, now),
+    async finish() {
+      unplug();
+      await opening; await flush(); await sending;
+      if (failed || !id) return null;
+      const done = id; id = null;
+      try {
+        const heard = await fetch(`/api/voice/live/${done}/end`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(6000) }).then(json);
+        return typeof heard?.text === 'string' && Array.isArray(heard.words) ? heard : null;
+      } catch { return null; }
+    },
+    /** Écoute interrompue sans conclusion : on débranche, la session s'éteint seule côté serveur. */
+    abandon() { unplug(); failed = true; },
+  };
+}
+
 async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
   stop();
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
@@ -272,7 +349,11 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   // Niveau du micro, pour animer le beat pendant qu'on parle.
   const context = new AudioContext();
   const analyser = context.createAnalyser(); analyser.fftSize = 256;
-  context.createMediaStreamSource(stream).connect(analyser);
+  const micSource = context.createMediaStreamSource(stream);
+  micSource.connect(analyser);
+  // Transcription en direct : le son part chez Gradium pendant qu'on parle, le texte est prêt 0,3 s après la fin.
+  // Si elle échoue à n'importe quel moment, l'enregistrement entier est transcrit d'un bloc, comme avant.
+  const live = transcribe ? startLive(context, micSource) : null;
   const samples = new Float32Array(analyser.fftSize);
   let frame = 0;
   // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
@@ -285,7 +366,9 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
     const level = Math.sqrt(sum / samples.length);
     onLevel?.(Math.min(1, level * 2));
-    if (autoStop && recorder.state === 'recording' && endpointer.push(level, performance.now())) recorder.stop();
+    // Deux façons de savoir qu'on a fini de parler : le silence mesuré au micro, ou l'avis de Gradium, qui tient mieux
+    // dans une salle bruyante (il n'est écouté que si des mots ont été reconnus : un air fredonné n'en a pas).
+    if (autoStop && recorder.state === 'recording' && (endpointer.push(level, performance.now()) || live?.turnEnded(performance.now()))) recorder.stop();
     frame = requestAnimationFrame(meter);
   };
   if (onLevel || autoStop) meter();
@@ -298,12 +381,13 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   try {
     await stopped;
     setState('thinking');
+    const finishing = live ? live.finish() : null; // la conclusion de l'écoute en direct part tout de suite, pendant le décodage
     const wav = await toWav(new Blob(chunks, { type: recorder.mimeType }));
     // L'enregistrement est prêt avant sa transcription : l'appelant peut lancer autre chose en parallèle (reconnaissance d'un air).
     try { onWav?.(wav); } catch { /* l'appelant gère ses erreurs */ }
     // Une prise faite pour un air n'a rien à transcrire : on rend le son seul, deux à trois secondes plus tôt.
     if (!transcribe) return { text: '', words: [], wav, speechEnd: 0 };
-    const heard = await (await post('/api/voice/listen', wav, { 'Content-Type': 'audio/wav' })).json();
+    const heard = (await finishing) || await (await post('/api/voice/listen', wav, { 'Content-Type': 'audio/wav' })).json();
     // L'enregistrement lui-même, et la fin du dernier mot : le lot fredonnement s'en sert pour ne garder que l'air.
     heard.wav = wav;
     heard.speechEnd = heard.words.length ? heard.words[heard.words.length - 1].stop : 0;
@@ -311,6 +395,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     return heard;
   } finally {
     clearTimeout(timer); cancelAnimationFrame(frame); recording = null;
+    live?.abandon();
     stream.getTracks().forEach((track) => track.stop()); context.close();
     duck(false); setState('idle');
   }
@@ -404,10 +489,10 @@ export function factsFromGraphql(reply) {
 }
 
 /**
- * Ce que la voix dit d'une fiche : les premières phrases entières qui tiennent en `max` caractères (une dizaine de
- * secondes), au moins la première. Le texte complet reste affiché dans la fiche. Demande d'Ethan : plus court à l'oreille.
+ * Ce que la voix dit d'une fiche : les premières phrases entières qui tiennent en `max` caractères (130, soit huit
+ * secondes environ à la cadence de la voix ; 200 donnait encore douze secondes, trop long à l'écoute), au moins la première. Le texte complet reste affiché dans la fiche. Demande d'Ethan : plus court à l'oreille.
  */
-export function shortBio(text, max = 200) {
+export function shortBio(text, max = 130) {
   const sentences = String(text || '').replace(/\s+/g, ' ').trim().match(/[^.!?…]+[.!?…]+(?=\s|$)|[^.!?…]+$/g) || [];
   let out = '';
   for (const sentence of sentences) {
