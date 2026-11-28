@@ -147,7 +147,12 @@ export function mountGame(root, { say, player, img = (url) => url, socle = false
   async function onReveal({ points: won }) {
     render();
     const who = Object.keys(won).map((id) => byId(id).name);
-    await host(who.length ? `${names(who)} ${who.length > 1 ? 'ont' : 'a'} trouvé. Le son entre dans la playlist de la soirée, avec son souvenir.` : 'Personne n’a trouvé. Le son entre quand même dans la playlist, avec son souvenir.');
+    const s = game.state;
+    // Au tour du présentateur, l'animateur lit sa phrase à voix haute (Gradium) : c'est elle, la bonne réponse.
+    const said = !byId(s.chooser).bot && s.note?.kind === 'text' ? ` ${byId(s.chooser).name} a écrit : « ${s.note.text} ».` : '';
+    await host(who.length
+      ? `${names(who)} ${who.length > 1 ? 'ont' : 'a'} trouvé.${said} Le son entre dans la playlist de la soirée, avec son souvenir.`
+      : `Personne n’a trouvé.${said} Le son entre quand même dans la playlist, avec son souvenir.`);
   }
 
   function winnerLine() {
