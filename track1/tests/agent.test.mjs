@@ -2,7 +2,7 @@
 // Sans DOM : l'animation et les coutures passent par un env factice.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, handle, run, planUrl, listen } from '../public/agent/agent.js';
+import { parse, handle, run, planUrl, listen, understand } from '../public/agent/agent.js';
 import { routePrefix } from '../public/agent/voyage.js';
 
 const PITCH = 'Fais-moi une playlist pour mon voyage : je pars de Paris, je finis en samba, en passant par la drill UK.';
@@ -189,4 +189,33 @@ test('fil rouge : Paris → São Paulo passe par la drill UK et la samba, et fin
   assert.match(played.say, /On arrive sur Un autre son\./);
   // Hors Brésil, pas d'arrivée imposée.
   assert.equal(handle({ text: 'je pars de Paris, je vais à Londres' }).calls[0].args.end, undefined);
+});
+
+test('le modèle de langage du lot voix remplace parse, la grammaire reste en secours', async () => {
+  const voiceWith = (reply) => ({ understand: async () => reply });
+  // Modèle absent, saturé (null) ou trop lent : grammaire locale.
+  assert.equal((await understand(PITCH, {}, {})).source, 'local');
+  assert.equal((await understand('mets un truc', {}, { voice: voiceWith(null) })).source, 'local');
+  const slow = { understand: () => new Promise((r) => setTimeout(() => r({ intent: { intent: 'hum' } }), 200)) };
+  assert.equal((await understand('aide-moi', {}, { voice: slow, understandTimeoutMs: 20 })).source, 'local');
+  // Trajet complet compris par la grammaire : on garde les mots dits, même si le modèle traduit en styles.
+  const styles = voiceWith({ intent: { intent: 'plan', from: 'rap parisien', via: [], to: 'samba' } });
+  const fil = await understand('Je pars de Paris et je rejoins mes potes à São Paulo.', {}, { voice: styles });
+  assert.deepEqual([fil.source, fil.intent.from, fil.intent.to], ['local', 'Paris', 'São Paulo']);
+  // Phrase que la grammaire ne comprend pas : le modèle décide.
+  const free = await understand('emmène-moi de Lagos jusqu’en Jamaïque en musique', {}, { voice: voiceWith({ intent: { intent: 'plan', from: 'afrobeats', to: 'reggae' } }) });
+  assert.equal(free.source, 'model');
+  assert.deepEqual(handle({ text: '', intent: free.intent }).calls[0].args, { from: 'afrobeats', via: [], to: 'reggae' });
+  // Mode démo : jamais de modèle.
+  assert.equal((await understand('aide-moi', {}, { voice: voiceWith({ intent: { intent: 'hum' } }), demo: true })).source, 'local');
+});
+
+test('nouvelles intentions du modèle : fredonner et question sur un artiste', async () => {
+  const hum = handle({ text: 'aide-moi à retrouver ce son', intent: { intent: 'hum' }, say: 'Je t’écoute.' });
+  assert.deepEqual([hum.say, hum.calls], ['Je t’écoute.', [{ tool: 'hum', args: {} }]]);
+  const q = handle({ text: 'il vient d’où ?', intent: { intent: 'question', artistId: 121890, artist: 'Eduardo Gudin', answer: 'Eduardo Gudin est un compositeur de São Paulo.' } });
+  assert.equal(q.say, 'Eduardo Gudin est un compositeur de São Paulo.');
+  assert.deepEqual(q.calls, [{ tool: 'flyTo', args: { artistId: 121890 } }]);
+  const unknown = handle({ text: 'bla', intent: { intent: 'inconnu' }, say: 'Je n’ai pas saisi, tu peux répéter ?' });
+  assert.equal(unknown.say, 'Je n’ai pas saisi, tu peux répéter ?');
 });
