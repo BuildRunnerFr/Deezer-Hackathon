@@ -8,6 +8,8 @@ import {
   pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity,
 } from './core.js';
 import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
+
+const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
 import { buildPerso, persoKind, exploredShare, persoTitle, isRelief } from './perso.js';
 
@@ -101,7 +103,11 @@ export function createMap(container, options = {}) {
   // indice d'usage, effacé au premier geste
   const hint = document.createElement('div');
   hint.className = 'map-hint';
-  hint.textContent = coarsePointer() ? 'Glisser pour explorer · pincer pour zoomer · toucher pour écouter' : 'Glisser pour explorer · molette pour zoomer · survoler pour écouter';
+  const HINT_LONG = coarsePointer() ? 'Glisser pour explorer · pincer pour zoomer · toucher pour écouter' : 'Glisser pour explorer · molette pour zoomer · survoler pour écouter';
+  const HINT_SHORT = coarsePointer() ? 'Glisser · pincer · toucher' : 'Glisser · molette · survoler';
+  const HINT_MS = 7000;
+  let hintTimer = 0;
+  hint.textContent = HINT_LONG;
   // chargement et échec
   const status = document.createElement('div');
   status.className = 'map-status'; status.setAttribute('role', 'status');
@@ -267,7 +273,14 @@ export function createMap(container, options = {}) {
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
     storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
-    hint.classList.toggle('is-shown', visible && !hintGone);
+    const relief = scene.perso && isRelief(scene.perso.kind);
+    if (visible && !hintGone && !hintTimer) hintTimer = setTimeout(dismissHint, HINT_MS); // un indice, pas un bandeau
+    hint.textContent = W && W < 720 ? HINT_SHORT : HINT_LONG;
+    hint.classList.toggle('is-shown', visible && !hintGone && !relief);
+    // 5 : le bouton « Partager en story » réserve sa place, les étiquettes de genre ne passent pas dessous
+    const shown = storyBtn.classList.contains('is-shown') && storyBtn.offsetWidth > 0;
+    const res = shown ? [[storyBtn.offsetLeft - 8, storyBtn.offsetTop - 8, storyBtn.offsetLeft + storyBtn.offsetWidth + 8, storyBtn.offsetTop + storyBtn.offsetHeight + 8]] : [];
+    if (JSON.stringify(res) !== JSON.stringify(scene.reserved || [])) { scene.reserved = res; invalidate(); }
   }
   function dismissHint() { if (!hintGone) { hintGone = true; updateUi(); } }
 
@@ -774,7 +787,44 @@ export function createMap(container, options = {}) {
     return arrived;
   }
 
+  /**
+   * Trajet : dessine tout de suite avec les artistes présents ; les absents de la carte sont posés comme invités près de
+   * leurs artistes similaires (API Deezer du socle, window.dz), puis le trajet est redessiné, sans animation, par eux.
+   */
+  let routeCalls = 0;
   async function showRoute(artistIds, opts = {}) {
+    const call = ++routeCalls;
+    if (!(await loading)) return false;
+    const missing = [...new Set((artistIds || []).map(Number))].filter((id) => id && !data.byId.has(id));
+    const placing = missing.length ? placeMissing(missing) : null;
+    const done = drawRoute(artistIds, opts);
+    if (placing) {
+      Promise.all([placing, done]).then(() => {
+        const placed = missing.filter((id) => data.byId.has(id));
+        if (placed.length < missing.length) console.warn(`Carte : ${missing.length - placed.length} artiste(s) du trajet sans place sur la carte.`);
+        if (placed.length && call === routeCalls) drawRoute(artistIds, { ...opts, animate: false, camera: null, ghost: false });
+      });
+    }
+    return done;
+  }
+  const guestTries = new Map(); // id d'artiste → promesse de sa place (une seule recherche par artiste)
+  function placeMissing(ids) {
+    const dz = globalThis.window?.dz;
+    if (typeof dz?.data?.api !== 'function') return Promise.resolve(false);
+    for (const id of ids) if (!guestTries.has(id)) guestTries.set(id, guestFromApi(dz, id));
+    const cap = new Promise((r) => setTimeout(r, GUEST_WAIT_MS));
+    return Promise.race([Promise.all(ids.map((id) => guestTries.get(id))), cap]);
+  }
+  async function guestFromApi(dz, id) {
+    const api = (path) => Promise.resolve().then(() => dz.data.api(path)).catch(() => null);
+    const [rel, a] = await Promise.all([api(`artist/${id}/related?limit=50`), api(`artist/${id}`)]);
+    if (!a?.name) return false;
+    const near = (rel?.data || []).map((x) => Number(x.id)).filter((x) => data.byId.has(x));
+    const src = a.picture_big || a.picture_medium || '';
+    return addGuest({ id, name: a.name, fans: a.nb_fan, near, cover: src ? '/socle/img?u=' + encodeURIComponent(src) : undefined });
+  }
+
+  async function drawRoute(artistIds, opts = {}) {
     // caméra par défaut d'un trajet animé : A, cadrer tout le voyage puis dessiner (lisible au projecteur) ;
     // camera: null garde la caméra en place
     const { ghost = true, animate = true } = opts;
@@ -783,7 +833,6 @@ export function createMap(container, options = {}) {
     if (routeState) { const r = routeState; routeState = null; r.resolve(false); }
     const my = ++routeSeq;
     const idxs = (artistIds || []).map((id) => data.byId.get(Number(id))).filter((i) => i !== undefined);
-    if ((artistIds || []).length !== idxs.length) console.warn('Carte : certains artistes du trajet sont absents de la carte.');
     if (!idxs.length) { scene.route = null; scene.ghost = null; refreshSets(); invalidate(); return true; }
     if (scene.hidden) show();
     const prev = scene.route;
@@ -1051,6 +1100,7 @@ export function createMap(container, options = {}) {
   }
 
   function destroy() {
+    clearTimeout(hintTimer);
     if (destroyed) return;
     destroyed = true;
     cancelAnimationFrame(raf); raf = 0; clearTimeout(hoverTimer); clearTimeout(tapTimer); clearTimeout(gestureTimer);

@@ -574,7 +574,7 @@ export function createRenderer(o) {
     const ls = scene.labelScale ?? 1;
     const ca = (1 - clamp01((z - 1.25) / 1.0)) * (1 - dim * 0.8) * (1 - mineA * 0.6) * ls;
     // du plus gros au plus petit ; une étiquette qui en chevaucherait une déjà posée (continent ou quartier) est sautée
-    const taken = [];
+    const taken = [...(scene.reserved || [])]; // places réservées (bouton « Partager en story ») : aucune étiquette dessous
     if (ca > 0.01) {
       for (const t of continentsBySize) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;

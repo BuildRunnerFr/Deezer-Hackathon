@@ -191,9 +191,11 @@ export function drawPerso(c, P, view, now, h) {
   if (!M.field) M.field = heightField(h.data, M);
   const F = M.field, b = h.data.bounds, cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
   const theta = P.theta ?? (P.still ? 0.6 : 0.6 + now * 0.00006), ct = Math.cos(theta), st = Math.sin(theta);
-  const span = Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.62, s = Math.min(W * 0.92, H * 1.3) / (2 * span);
-  const tilt = 1.05, ctl = Math.cos(tilt), stl = Math.sin(tilt), Fp = 2.6 * span, hmax = 0.42 * span;
-  const base = H * (H > W * 0.8 ? 0.4 : 0.5); // cadre presque carré (story) : le relief remonte vers le titre
+  // story : relief plus grand, plus haut et plus lumineux (l'image se regarde sur un téléphone)
+  const big = P.story ? 1 : 0, lw = big ? 2.2 : 1;
+  const span = Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.62, s = (Math.min(W * 0.92, H * 1.3) / (2 * span)) * (big ? 1.18 : 1);
+  const tilt = 1.05, ctl = Math.cos(tilt), stl = Math.sin(tilt), Fp = 2.6 * span, hmax = (big ? 0.5 : 0.42) * span;
+  const base = H * (P.story ? 0.5 : H > W * 0.8 ? 0.4 : 0.5); // cadre presque carré (story) : le relief remonte vers le titre
   // v grand = près de l'œil, donc en bas et plus large ; les rangées se peignent du fond vers l'avant
   const proj = (u, v, hh) => { const depth = Fp - v * stl, k = Fp / depth; return [W / 2 + u * s * k, base + (v * ctl - hh * hmax) * s * k]; };
   c.globalAlpha = 1; c.fillStyle = h.colors.bg; c.fillRect(0, 0, W, H);
@@ -233,31 +235,31 @@ export function drawPerso(c, P, view, now, h) {
     c.lineTo(lx, H); c.lineTo(fx, H); c.closePath();
     c.fillStyle = h.colors.bg; c.fill(); // cache les crêtes de derrière
     c.beginPath(); pts.forEach(([x, y], k) => (k ? c.lineTo(x, y) : c.moveTo(x, y)));
-    const a = 0.22 + 0.5 * (j / rows);
+    const a = Math.min(1, 0.22 + 0.5 * (j / rows) + big * 0.2);
     c.strokeStyle = peak > 0.25 ? h.hexA(h.colors.purple300, Math.min(1, a + 0.25)) : `rgba(255,255,255,${a.toFixed(3)})`;
-    c.lineWidth = peak > 0.25 ? 1.6 : 1; c.stroke();
+    c.lineWidth = (peak > 0.25 ? 1.6 : 1) * lw; c.stroke();
     const A = after?.[j];
     if (A && (A.segs.length || A.dots.length)) {
       c.lineCap = 'round';
-      for (const [lw, col] of [[5, h.hexA(h.colors.purple, 0.35)], [1.6, 'rgba(255,255,255,0.9)']]) {
-        c.strokeStyle = col; c.lineWidth = lw; c.beginPath();
+      for (const [w0, col] of [[5, h.hexA(h.colors.purple, 0.35)], [1.6, 'rgba(255,255,255,0.9)']]) {
+        c.strokeStyle = col; c.lineWidth = w0 * lw; c.beginPath();
         for (const [[ax, ay], [bx, by]] of A.segs) { c.moveTo(ax, ay); c.lineTo(bx, by); }
         c.stroke();
       }
       for (const d of A.dots) {
-        const [x, y] = d.p;
-        c.globalAlpha = 0.6; c.drawImage(h.glow, x - d.r * 5, y - d.r * 5, d.r * 10, d.r * 10);
-        c.globalAlpha = 1; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, d.r, 0, 6.2832); c.fill();
+        const [x, y] = d.p, r = d.r * (big ? 1.7 : 1);
+        c.globalAlpha = 0.6; c.drawImage(h.glow, x - r * 5, y - r * 5, r * 10, r * 10);
+        c.globalAlpha = 1; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
       }
     }
   }
   // noms de mes trois plus hauts sommets (quartiers), posés au-dessus de leur pic
-  c.font = `800 18px ${TITLE}`; c.textAlign = 'center'; c.textBaseline = 'bottom'; c.fillStyle = '#FFFFFF';
+  c.font = `800 ${big ? 34 : 18}px ${TITLE}`; c.textAlign = 'center'; c.textBaseline = 'bottom'; c.fillStyle = '#FFFFFF';
   c.shadowColor = 'rgba(0,0,0,0.9)'; c.shadowBlur = 8;
   for (const dd of M.peaks.slice(0, 3)) {
     const [u, v] = toUV(dd.x, dd.y);
     const [x, y] = proj(u, v, sampleField(F, dd.x, dd.y));
-    c.fillText(dd.name.toUpperCase(), x, y - (P.kind === 'D' ? 22 : 10));
+    c.fillText(dd.name.toUpperCase(), x, y - (P.kind === 'D' ? 22 : 10) * (big ? 1.6 : 1));
   }
   c.shadowBlur = 0;
   if (P.kind === 'D') legend('TA CONSTELLATION EN RELIEF', `${M.idxs.length} artistes · ${M.peaks.slice(0, 3).map((q) => q.name).join(' · ')}`);
