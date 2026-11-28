@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {createHumServe, isSpeech, isInstruction, mergeCandidates, preferReference, workKey, type HumDeps} from '../src/hum/routes.ts';
 import {parseHints} from '../src/hum/refine.ts';
 import {decodeWav, encodeWav} from '../src/hum/wav.ts';
-import {createDeezer, DEEZER_MEMO_MS, type Candidate, type Deezer, type TrackInfo} from '../src/hum/contracts.ts';
+import {createDeezer, DEEZER_MEMO_MS, transcribe, parseAsrNdjson, type Candidate, type Deezer, type TrackInfo} from '../src/hum/contracts.ts';
 
 const MENINA = 3045191821;
 const TRACKS: Record<number, TrackInfo> = {
@@ -332,4 +332,27 @@ test('client Deezer : au moins 120 ms entre deux appels', async () => {
   const client = createDeezer(async () => {at.push(Date.now()); return {data: []};});
   await Promise.all([client.search('a'), client.search('b'), client.search('c')]);
   assert.ok(at[1] - at[0] >= 115 && at[2] - at[1] >= 115, String(at));
+});
+
+test('transcription : en-tête démo, puis client Gradium du lot voix, puis REST Gradium (NDJSON), sinon chaîne vide', async () => {
+  const audio = wav(51);
+  const ndjson = '{"type":"text","text":"c\'était plutôt","start_s":0.1,"stream_id":0}\n{"type":"end_text","stop_s":0.9,"stream_id":0}\n{"type":"text","text":"du funk brésilien","start_s":1,"stream_id":0}\n';
+  const seen: {url: string; headers: any; size: number}[] = [];
+  const fakeFetch = (async (url: string, init: any) => {seen.push({url, headers: init.headers, size: init.body.length}); return new Response(ndjson, {status: 200});}) as unknown as typeof fetch;
+  assert.equal(await transcribe(audio, encodeURIComponent('plutôt samba'), {env: {}}), 'plutôt samba');
+  assert.equal(await transcribe(audio, undefined, {env: {}, fetch: fakeFetch}), ''); // pas de clé : rien
+  assert.equal(seen.length, 0);
+  // 1. le lot voix, s'il exporte createGradium
+  const fromVoice = await transcribe(audio, undefined, {env: {GRADIUM_API_KEY: 'k'}, fetch: fakeFetch, loadVoice: async () => ({createGradium: () => ({asr: async () => ({text: ' via le lot voix '})})})});
+  assert.equal(fromVoice, 'via le lot voix');
+  // 2. lot voix absent ou en panne → REST direct
+  for (const loadVoice of [async () => null, async () => ({createGradium: () => ({asr: async () => {throw new Error('down');}})})]) {
+    assert.equal(await transcribe(audio, undefined, {env: {GRADIUM_API_KEY: 'k'}, fetch: fakeFetch, loadVoice}), 'c\'était plutôt du funk brésilien');
+  }
+  assert.equal(seen[0].url, 'https://api.gradium.ai/api/speech/asr?json_config=' + encodeURIComponent('{"language":"fr"}'));
+  assert.deepEqual(seen[0].headers, {'x-api-key': 'k', 'Content-Type': 'audio/wav'}); assert.equal(seen[0].size, audio.length);
+  // 3. Gradium en erreur → ''
+  const failing = (async () => new Response('error from server 1008', {status: 500})) as unknown as typeof fetch;
+  assert.equal(await transcribe(audio, undefined, {env: {GRADIUM_API_KEY: 'k'}, fetch: failing, loadVoice: async () => null}), '');
+  assert.throws(() => parseAsrNdjson('{"type":"text","text":"a"}\n{"type":"error","message":"x"}'), /asr_error/);
 });
