@@ -124,6 +124,8 @@ export type Deezer = {
   trackDetails(id: number): Promise<TrackInfo | null>;    // + genre de l'album et fans de l'artiste
   search(query: string, limit?: number): Promise<TrackInfo[]>;
   related(artistId: number): Promise<RelatedArtist[]>;
+  searchArtist(name: string): Promise<RelatedArtist[]>;          // /search/artist
+  artistTop(artistId: number, limit?: number): Promise<TrackInfo[]>; // /artist/{id}/top, avec les contributeurs
 };
 
 const API = 'https://api.deezer.com';
@@ -177,6 +179,14 @@ export function createDeezer(fetchJson: (path: string) => Promise<any> = getJson
     }),
     search: (query, limit = 10) => once(`s${limit}:${query}`, async () => {
       const r = await get(`/search?${new URLSearchParams({q: query, limit: String(limit)})}`);
+      return Array.isArray(r?.data) ? r.data.map(basic) : [];
+    }),
+    searchArtist: name => once(`a:${name}`, async () => {
+      const r = await get(`/search/artist?${new URLSearchParams({q: name, limit: '5'})}`);
+      return Array.isArray(r?.data) ? r.data.map((a: any) => ({artistId: Number(a.id), name: String(a.name), fans: a.nb_fan ? Number(a.nb_fan) : undefined})) : [];
+    }),
+    artistTop: (artistId, limit = 50) => once(`top${limit}:${artistId}`, async () => {
+      const r = await get(`/artist/${artistId}/top?limit=${limit}`);
       return Array.isArray(r?.data) ? r.data.map(basic) : [];
     }),
     related: artistId => once(`r${artistId}`, async () => {
