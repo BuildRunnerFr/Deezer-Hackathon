@@ -5,7 +5,8 @@ import {Readable} from 'node:stream';
 import {ANCHORS, parseMinutes, parseWithRules, readTrajectory, targetAt, curve, describe, understand, moodPoint, type Trajectory} from '../src/mood/trajectory.ts';
 import {makeLibrary, makeSong, normalize, parseLibrary, type Song} from '../src/mood/library.ts';
 import {select, cost, bpmJump, tasteVector, isSensitive, type Resolved} from '../src/mood/selector.ts';
-import {createResolver, matchResult, previewExpired} from '../src/mood/deezer.ts';
+import {createResolver, matchResult, previewExpired, type Resolver} from '../src/mood/deezer.ts';
+import {selectFast, draft} from '../src/mood/fast.ts';
 import {createMoodServe, readSeeds} from '../src/mood/routes.ts';
 import {memoryStore} from '../src/room/store.ts';
 
@@ -23,6 +24,14 @@ const sheet = (s: Song, bpm = 0): Resolved => ({
   id: Number(s.songId.slice(1)) + 1, title: s.title, artist: {id: 1, name: s.artist}, album: {id: 1, title: 'A', md5: 'abc'},
   preview: 'https://cdnt-preview.dzcdn.net/x.mp3', duration: 200, bpm,
 });
+
+/** Un faux Deezer : `answer` répond, et peek rend ce qui a déjà été trouvé (sauf en panne). */
+function fake(answer: (s: Song) => Resolved | null, down: () => boolean = () => false): Resolver {
+  const seen = new Map<string, Resolved>();
+  const resolve = (async (s: Song) => {const f = down() ? null : answer(s); if (f) seen.set(s.songId, f); return f;}) as Resolver;
+  resolve.peek = s => (down() ? null : seen.get(s.songId) ?? null);
+  return resolve;
+}
 
 // --- Trajectoire ---
 test('la phrase du ticket : du triste au motivant en une heure', () => {
@@ -223,9 +232,9 @@ test('route : une playlist et son arc, puis la réponse gardée quand tout tombe
   const answers = memoryStore();
   let down = false;
   const serve = createMoodServe({
-    env: {}, answers,
+    env: {}, answers, memoMs: 0,
     library: async () => {if (down) throw new Error('absente'); return library;},
-    resolve: async s => (down ? null : sheet(s)),
+    resolve: fake(s => sheet(s), () => down),
   });
   const live = await call(serve, {text: 'triste puis motivant en 1 h', seeds: [{artist: {name: 'Artiste 2'}}]});
   assert.equal(live.status, 200);
@@ -242,7 +251,7 @@ test('route : une playlist et son arc, puis la réponse gardée quand tout tombe
 });
 
 test('route : refus et manque de données', async () => {
-  const serve = createMoodServe({env: {}, answers: memoryStore(), library: async () => {throw new Error('absente');}, resolve: async () => null});
+  const serve = createMoodServe({env: {}, answers: memoryStore(), library: async () => {throw new Error('absente');}, resolve: fake(() => null)});
   assert.equal((await call(serve, {text: '  '})).status, 400);
   assert.equal((await call(serve, 'pas du json')).status, 400);
   assert.equal((await call(serve, {}, 'GET')).status, 405);
@@ -250,4 +259,58 @@ test('route : refus et manque de données', async () => {
   const res: any = {};
   assert.equal(await serve({path: '/api/autre', req: {} as any, res, root: '/'}), false);
   assert.deepEqual(readSeeds(['A', {artist: 'B'}, {artist: {name: 'C'}}, 4, null]), ['A', 'B', 'C']);
+});
+
+// --- Moins de 5 s, même à froid ---
+test('tempo : jamais un titre bien moins adapté pour gagner quelques BPM', async () => {
+  const lib = makeLibrary([song(1, {v: 0.5, a: 0.5}), song(2, {v: 0.5, a: 0.5}), song(3, {v: 1, a: 1})]);
+  const flat = trajectory({start: {v: 0.5, a: 0.5}, end: {v: 0.5, a: 0.5}, duration_min: 7});
+  const bpm: Record<string, number> = {s001: 100, s002: 150, s003: 100};
+  const resolve = async (s: Song) => sheet(s, bpm[s.songId]);
+  assert.deepEqual((await select(flat, lib, {resolve, slack: 0.12})).tracks.map(t => t.id), [2, 3]);
+  assert.deepEqual((await select(flat, lib, {resolve})).tracks.map(t => t.id), [2, 4]);
+});
+
+test('brouillon : un premier choix par créneau et ses remplaçants, sans réseau', async () => {
+  const {first, spare} = await draft(trajectory(), library);
+  assert.ok(first.length >= 8);
+  assert.equal(new Set(first.map(s => s.songId)).size, first.length);
+  assert.equal(spare.length, first.length);
+  assert.ok(spare[0].length >= 1 && !spare[0].includes(first[0]));
+});
+
+test('sélection en temps compté : les introuvables sont remplacés, le BPM peut manquer', async () => {
+  const gone = (await draft(trajectory(), library)).first[0];
+  const asked: boolean[] = [];
+  const base = fake(s => (s.songId === gone.songId ? null : sheet(s)));
+  const resolver = Object.assign(((s: Song, b?: {bpm?: boolean}) => {asked.push(b?.bpm !== false); return base(s);}) as Resolver, {peek: base.peek});
+  const result = await selectFast(trajectory(), library, {resolver, until: Date.now() + 2000});
+  assert.ok(result.duration_s >= 30 * 60 * 0.8);
+  assert.ok(!result.tracks.some(t => t.id === sheet(gone).id));
+  assert.ok(asked.indexOf(true) > 0, 'les BPM ne sont demandés qu’après les titres');
+});
+
+test('Deezer lent : la réponse part à l’échéance ; le quota n’est pas une panne', async () => {
+  const store = memoryStore();
+  const slow = createResolver({store, fetch: (() => new Promise<Response>(() => {})) as typeof fetch});
+  const t0 = Date.now();
+  assert.equal(await slow(song(1), {until: Date.now() + 150}), null);
+  assert.ok(Date.now() - t0 < 1000);
+  let calls = 0;
+  const found = {id: 7, title: 'Titre 2', readable: true, preview: 'https://cdnt-preview.dzcdn.net/b.mp3', duration: 200, artist: {id: 1, name: 'Artiste 2'}, album: {id: 1}};
+  const limited = createResolver({store: memoryStore(), fetch: (async () => new Response(JSON.stringify(++calls <= 6 ? {error: {code: 4}} : {data: [found]}))) as typeof fetch});
+  for (let i = 10; i < 16; i++) assert.equal(await limited(song(i), {bpm: false}), null);
+  assert.equal((await limited(song(2), {bpm: false}))!.id, 7);
+  assert.equal(limited.peek(song(2))!.id, 7);
+  assert.equal(limited.peek(song(10)), null);
+});
+
+test('la même demande posée deux fois (voix puis page) n’est calculée qu’une fois', async () => {
+  let looked = 0;
+  const serve = createMoodServe({env: {}, answers: memoryStore(), library: async () => {looked++; return library;}, resolve: fake(s => sheet(s))});
+  const [a, b] = await Promise.all([call(serve, {text: 'triste puis motivant'}), call(serve, {text: 'Triste, puis motivant !'})]);
+  const c = await call(serve, {text: 'triste puis motivant'});
+  assert.equal(looked, 1);
+  assert.deepEqual(b.data.tracks, a.data.tracks);
+  assert.deepEqual(c.data, a.data);
 });
