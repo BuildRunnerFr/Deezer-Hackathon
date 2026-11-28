@@ -73,8 +73,8 @@ h1, h2, h3, p { margin: 0; }
 }
 .sidebar::-webkit-scrollbar { display: none; }
 .sidebar__head { height: 60px; display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 0 16px; }
-.logo { display: block; width: 101px; height: 18px; overflow: hidden; position: relative; }
-.logo img { position: absolute; width: 165px; height: 46px; left: -64px; top: -12.7px; max-width: none; }
+.logo { display: block; width: 101px; height: 18px; }
+.logo img { display: block; width: 101px; height: auto; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; color: var(--white); transition: background-color .15s var(--ease), color .15s var(--ease); }
 .icon-btn:hover { background: var(--n180); }
 .icon-btn svg { width: 24px; height: 24px; }
