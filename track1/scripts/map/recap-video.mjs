@@ -30,7 +30,7 @@ try {
   console.log(`${n} images en ${Math.round((Date.now() - t0) / 1000)} s`);
   const secs = String(info.total / 1000);
   const args = ['-v', 'error', '-y', '-framerate', String(info.fps), '-i', join(dir, 'f%04d.jpg')];
-  if (audio) args.push('-i', audio, '-map', '0:v', '-map', '1:a', '-af', `alimiter=limit=0.89:level=false,afade=t=in:d=0.3,afade=t=out:st=${info.total / 1000 - 0.6}:d=0.6`, '-c:a', 'aac', '-b:a', '160k');
+  if (audio) args.push('-i', audio, '-map', '0:v', '-map', '1:a', '-af', `alimiter=limit=0.8:level=false,afade=t=in:d=0.3,afade=t=out:st=${info.total / 1000 - 1.2}:d=1.2`, '-c:a', 'aac', '-b:a', '160k');
   args.push('-t', secs, '-vf', 'scale=in_range=full:out_range=tv,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', '22',
     '-maxrate', '3500k', '-bufsize', '7000k', '-movflags', '+faststart', out);
   execFileSync('ffmpeg', args, { stdio: 'inherit' });

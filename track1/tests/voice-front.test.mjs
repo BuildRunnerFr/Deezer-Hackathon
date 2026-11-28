@@ -405,13 +405,17 @@ test('écoute en direct : rééchantillonnage vers 24 kHz et détection de fin d
   const s2 = { pos: 0 }; let total = 0; for (let i = 0; i < 10; i++) total += resampleInt16(block, 44100, 24000, s2).length;
   assert.ok(Math.abs(total - Math.round(40960 * 24000 / 44100)) <= 1, String(total));
   assert.equal(resampleInt16(Float32Array.from([2, -2]), 24000, 24000)[0], 32767); // écrêté, pas débordé
-  // Fin de tour : deux avis de suite, des mots, et pas avant 1,2 s.
+  // Fin de tour : l'avis de Gradium doit tenir 1,3 s sans retomber, avec des mots, et pas avant 1,5 s d'écoute.
   const turn = createTurnDetector();
-  assert.equal(turn.push({ text: '', quiet: 0.99, seq: 1 }, 0), false);          // un air : pas de mots, on ne coupe pas
-  assert.equal(turn.push({ text: 'c est', quiet: 0.9, seq: 2 }, 300), false);    // un seul avis
-  assert.equal(turn.push({ text: 'c est qui', quiet: 0.9, seq: 3 }, 600), false); // deux avis, mais trop tôt
-  assert.equal(turn.push({ text: 'c est qui', quiet: 0.9, seq: 3 }, 1300), true); // même avis relu plus tard : le délai est passé
+  assert.equal(turn.push({ text: '', quiet: 0.99, seq: 1 }, 0), false);           // un air : pas de mots, on ne coupe pas
+  assert.equal(turn.push({ text: 'c est', quiet: 0.95, seq: 2 }, 300), false);    // l'avis commence
+  assert.equal(turn.push({ text: 'c est', quiet: 0.95, seq: 3 }, 800), false);    // 0,5 s : une hésitation, on attend
+  assert.equal(turn.push({ text: 'c est', quiet: 0.95, seq: 4 }, 1500), false);   // 1,2 s : pas encore
+  assert.equal(turn.push({ text: 'c est', quiet: 0.95, seq: 4 }, 1650), true);    // 1,35 s d'avis continu
   const again = createTurnDetector();
-  again.push({ text: 'je pars', quiet: 0.9, seq: 1 }, 0); again.push({ text: 'je pars de', quiet: 0.1, seq: 2 }, 1500);
-  assert.equal(again.push({ text: 'je pars de Paris', quiet: 0.9, seq: 3 }, 2000), false); // l'avis est retombé entre-temps
+  again.push({ text: 'c est', quiet: 0.95, seq: 1 }, 0); again.push({ text: 'c est', quiet: 0.95, seq: 2 }, 700);
+  again.push({ text: 'c est qui', quiet: 0.1, seq: 3 }, 1000);                    // la personne reprend : l'avis retombe
+  assert.equal(again.push({ text: "c est qui l artiste", quiet: 0.95, seq: 4 }, 1900), false); // le décompte repart de zéro
+  assert.equal(again.push({ text: "c est qui l artiste", quiet: 0.95, seq: 5 }, 3250), true);
+  assert.equal(createTurnDetector().push({ text: 'oui', quiet: 0.7, seq: 1 }, 5000), false);   // avis trop faible
 });
