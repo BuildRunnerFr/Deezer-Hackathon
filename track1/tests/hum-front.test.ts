@@ -63,6 +63,16 @@ test('contourBars et bucketFrames résument le fil', () => {
   assert.equal(A.verdict(0.93), 'Pile dessus');
 });
 
+test('foundPhrase annonce le titre et l\'artiste ; preview gardé seulement sur le CDN Deezer', () => {
+  assert.equal(A.foundPhrase({title: 'Menina de Vermelho', artist: 'MC Menor JP'}), "OK, je crois que j'ai trouvé ton son : Menina de Vermelho, de MC Menor JP. Place à la musique !");
+  const r = A.normalizeResponse({candidates: [
+    {trackId: 1, title: 'a', confidence: 0.9, preview: 'https://cdnt-preview.dzcdn.net/api/1/x.mp3?hdnea=1'},
+    {trackId: 2, title: 'b', confidence: 0.5, preview: 'https://exemple.com/x.mp3'},
+  ]});
+  assert.ok(r.candidates[0].preview?.startsWith('https://cdnt-preview.dzcdn.net/'));
+  assert.equal(r.candidates[1].preview, undefined);
+});
+
 test('demo-response.json : Menina de Vermelho en tête, trois candidats Deezer', () => {
   const demo = JSON.parse(readFileSync(new URL('../public/hum/demo-response.json', import.meta.url), 'utf8'));
   const r = A.normalizeResponse(demo);

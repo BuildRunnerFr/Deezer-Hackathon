@@ -1,34 +1,43 @@
-// Étape 1 de la démo : on fredonne, l'agent retrouve le son. Pas de gros bouton micro ni de radar :
+// Étape 1 de la démo : on fredonne, l'agent retrouve le son et le lance tout seul. Pas de gros bouton micro ni de radar :
 // l'agent parle dans sa bulle, l'air se dessine en fil sur la galaxie (fil.js), les candidats arrivent en cartes.
 //
-//   import { startHum } from '/hum/hum.js';
-//   const choix = await startHum({ mount, say: (t) => voice.say(t), onFound: (c) => … });
+//   button.onclick = () => startHum({ mount });   // appeler DANS le clic : ce geste débloque la voix et la lecture
 //
 // Options :
 //   mount      élément qui reçoit la bulle et le panneau (positionné, en général la zone de la carte) ;
-//   say(text)  voix de l'agent (lot voix). La bulle affiche toujours le texte ; si say renvoie une promesse,
-//              on l'attend avant d'ouvrir le micro, pour ne pas enregistrer la voix de l'agent ;
-//   onFound(c) appelé sur « C'est lui » avec le candidat choisi ;
+//   say(text)  voix de l'agent, si on veut la forcer. Sinon window.voice.say (lot voix), sinon POST /api/voice/say.
+//              La bulle affiche toujours le texte, et on attend la fin de la phrase avant d'ouvrir le micro ;
+//   onFound(c) appelé à chaque titre lancé ;
 //   panel      élément où poser les cartes (par défaut un panneau à droite dans mount) ;
 //   demo       false | true | 'miss' : réponse enregistrée (demo-response.json) ; 'miss' force d'abord un échec ;
 //   reserveRight  largeur laissée libre à droite par le fil (le panneau).
-// Résout avec le candidat choisi : { trackId, title, artist, artistId?, cover?, confidence, source, kind, transcript?, demo }.
-// Sur « C'est lui » : window.player?.play(trackId), window.map?.flyTo(artistId), CustomEvent 'fredonner:found' sur window.
+// Dès que `found` : la voix annonce le titre, puis le son part sans clic. « Pas ça » coupe et repasse aux autres candidats.
+// Résout au premier titre lancé avec { trackId, title, artist, artistId?, cover?, preview?, confidence, source, kind, transcript?, demo }.
+// À chaque titre lancé : window.player?.play(trackId) (sinon l'extrait), window.map?.flyTo(artistId), CustomEvent 'fredonner:found'.
 import { mountBeat, levelsFake } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
-import { normalizeResponse, contourBars, verdict } from './audio.js';
+import { normalizeResponse, contourBars, verdict, foundPhrase } from './audio.js';
+import { createSpeaker, speakText, playCandidate, DEMO_TRACK } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
 const ASK_HELP = 'Je ne trouve pas… aide-moi : un style, une époque, une voix ?';
 const HEART = '/brand/logo-coeur-violet.png';
+const here = (f) => new URL(f, import.meta.url).href;
 
-export async function startHum({ mount = document.body, say, onFound, panel, endpoint = '/api/hum', demo = false, reserveRight,
-  demoUrl = new URL('./demo-response.json', import.meta.url).href } = {}) {
+export function startHum({ mount = document.body, say, onFound, panel, endpoint = '/api/hum', demo = false, reserveRight,
+  demoUrl = here('./demo-response.json') } = {}) {
+  const speaker = createSpeaker(); // synchrone, dans le geste de l'utilisateur
   const ui = mountUi(mount, panel);
-  let usedDemo = false, refined = false, silentRetry = 0;
-  const speak = async (text) => { ui.say(text); if (say) { try { await say(text); } catch (e) { console.error(e); } } };
   const fil = createFil({ reserveRight: reserveRight ?? (panel ? 0 : 460) });
+  let usedDemo = false, refined = false, silentRetry = 0, playing = null, firstResolve;
+  const first = new Promise((r) => { firstResolve = r; });
+
+  const speak = async (text, opts = {}) => {
+    ui.say(text);
+    await speakText(text, speaker, { say, onLevels: (lv) => ui.speaking(lv), ...opts });
+    ui.speaking(null);
+  };
 
   async function capture(hint) {
     fil.clear();
@@ -45,8 +54,9 @@ export async function startHum({ mount = document.body, say, onFound, panel, end
     ui.onStop(() => rec.stop());
     const out = await rec.done;
     ui.hint(null);
-    if (!out.voiced && !out.simulated) { // rien entendu : on redemande une fois, sans rien envoyer
-      if (silentRetry++ < 1) { await speak('Je n\'ai rien entendu. Encore une fois ?'); return capture(hint); }
+    if (!out.voiced && !out.simulated && silentRetry++ < 1) { // rien entendu : on redemande une fois, sans rien envoyer
+      await speak('Je n\'ai rien entendu. Encore une fois ?');
+      return capture(hint);
     }
     return out;
   }
@@ -72,57 +82,89 @@ export async function startHum({ mount = document.body, say, onFound, panel, end
     } finally { ui.thinking(false); }
   }
 
-  try {
+  function stopPlaying() { playing?.ctl.stop(); playing = null; ui.nowPlaying(null); }
+
+  async function launch(c, res) {
+    stopPlaying();
+    ui.nowPlaying(c, { loading: true });
+    const ctl = await playCandidate(c, speaker);
+    playing = { c, ctl };
+    ui.nowPlaying(c, { ctl });
+    const detail = { ...c, kind: res.kind, transcript: res.transcript, demo: usedDemo, playback: ctl.source };
+    try { if (c.artistId) window.map?.flyTo?.(c.artistId); } catch (e) { console.error(e); }
+    window.dispatchEvent(new CustomEvent('fredonner:found', { detail }));
+    try { onFound?.(detail); } catch (e) { console.error(e); }
+    fil.fade();
+    firstResolve(detail);
+  }
+
+  async function run() {
     await speak(ASK_HUM);
     let take = await capture('Ton air se dessine sur la carte');
     let res = await ask(endpoint, take);
+    let pool = res.candidates;
     for (;;) {
       if (!res.found && !refined) {
         refined = true;
+        stopPlaying(); ui.clearCards();
         await speak(ASK_HELP);
         const help = await capture('Dis-le avec tes mots');
         res = await ask(`${endpoint}/refine`, help, res.candidates);
+        pool = res.candidates;
         continue;
       }
-      if (!res.candidates.length) {
+      if (!pool.length) {
+        stopPlaying(); ui.clearCards();
         await speak('Toujours rien. On recommence depuis le début ?');
         refined = false;
         take = await capture('Ton air se dessine sur la carte');
         res = await ask(endpoint, take);
+        pool = res.candidates;
         continue;
       }
-      const top = res.candidates[0];
-      fil.fade();
       ui.demoBadge(usedDemo);
-      const label = res.found ? (refined ? 'Avec ta précision' : 'Trouvé du premier coup') : 'Mes meilleures pistes';
-      await speak(res.found ? `Je crois que c'est ${top.title}, de ${top.artist}.` : `Je ne suis pas sûr. ${top.title}, de ${top.artist} ?`);
-      const pick = await ui.cards(res.candidates, { label, bars: contourBars(fil.frames.length ? fil.frames : take.frames, 14) });
-      if (pick === 'reject') {
-        if (!refined) { res = { ...res, found: false }; continue; }
-        refined = false;
-        await speak('D\'accord. Fredonne-le encore une fois ?');
-        ui.clearCards();
-        take = await capture('Ton air se dessine sur la carte');
-        res = await ask(endpoint, take);
-        continue;
+      const bars = contourBars(fil.frames.length ? fil.frames : take.frames, 14);
+      if (res.found) {
+        // trouvé : la carte s'ouvre, la voix annonce le titre, puis le son part tout seul
+        const top = pool[0];
+        fil.fade();
+        ui.cards(pool, { label: refined ? 'Avec ta précision' : 'Trouvé du premier coup', bars, mode: 'auto' });
+        await speak(foundPhrase(top), { fallbackFile: top.trackId === DEMO_TRACK ? here('./demo-voix.wav') : undefined });
+        await launch(top, res);
+      } else {
+        ui.cards(pool, { label: 'Mes meilleures pistes', bars, mode: 'choose' });
+        await speak(`Je ne suis pas sûr. ${pool[0].title}, de ${pool[0].artist} ?`);
       }
-      const detail = { ...pick, kind: res.kind, transcript: res.transcript, demo: usedDemo };
-      ui.say(`C'est parti : ${pick.title}.`);
-      try { window.player?.play?.(pick.trackId); } catch (e) { console.error(e); }
-      try { if (pick.artistId) window.map?.flyTo?.(pick.artistId); } catch (e) { console.error(e); }
-      window.dispatchEvent(new CustomEvent('fredonner:found', { detail }));
-      try { onFound?.(detail); } catch (e) { console.error(e); }
-      setTimeout(() => fil.destroy(), 900);
-      return detail;
+      // la suite dépend de l'utilisateur : un autre candidat, ou « Pas ça »
+      for (;;) {
+        const action = await ui.next();
+        if (action.type === 'pick') { await launch(action.candidate, res); continue; }
+        // « Pas ça » : on coupe, on écarte ce candidat, on propose les autres
+        const rejected = action.candidate;
+        stopPlaying();
+        pool = pool.filter((c) => c !== rejected);
+        if (pool.length) {
+          res = { ...res, found: false };
+          ui.cards(pool, { label: 'Les autres pistes', bars, mode: 'choose' });
+          await speak(pool.length > 1 ? 'D\'accord. Un de ceux-là ?' : `D'accord. Alors ${pool[0].title} ?`);
+          continue;
+        }
+        res = { ...res, found: false, candidates: action.all };
+        break;
+      }
+      if (!refined) { pool = res.candidates; continue; }
+      pool = [];
     }
-  } catch (e) {
-    fil.destroy(); throw e;
   }
+
+  run().catch((e) => { console.error(e); fil.destroy(); });
+  return first;
 }
 
 // ——— Interface : bulle de l'agent, consigne discrète, cartes des candidats (variante A) ———
 
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg>';
 
 function mountUi(mount, panelHost) {
   mount.querySelector(':scope > .hum')?.remove();
@@ -145,63 +187,96 @@ function mountUi(mount, panelHost) {
   root.append(agent);
   (panelHost || root).append(aside);
   mount.append(root);
-  let beat, onStop = () => {};
+  let thinkBeat, onStop = () => {}, waiter = null, queued = [], order = [], current = null, view = {};
   stopBtn.addEventListener('click', () => onStop());
+  const emit = (a) => { if (waiter) { const w = waiter; waiter = null; w(a); } else queued.push(a); };
+  const bubbleBeat = () => (thinkBeat ??= mountBeat(think, { bars: 4 }));
+
+  function render() {
+    const { label, bars, mode } = view;
+    aside.replaceChildren();
+    aside.hidden = false;
+    const [top, ...rest] = order;
+    aside.append(el('p', 'dz-eyebrow hum-panneau__label', label));
+    const big = el('article', 'hum-carte hum-carte--top dz-enter-up');
+    const cover = el('img', 'dz-cover hum-carte__pochette'); cover.alt = ''; loadCover(cover, top.cover);
+    const name = el('div', 'hum-carte__texte');
+    name.append(el('b', 'hum-carte__titre', top.title), el('small', 'hum-carte__artiste', top.artist));
+    const row = el('div', 'hum-carte__accord');
+    const air = el('span', 'hum-air'); air.setAttribute('aria-hidden', 'true');
+    for (const v of bars) { const i = el('i'); i.style.setProperty('--h', String(v)); if (!v) i.className = 'off'; air.append(i); }
+    row.append(air, el('span', 'hum-verdict', verdict(top.confidence)));
+    // le module « en lecture » : bouton rond violet avec le beat, comme le lecteur Deezer
+    const now = el('div', 'dz-module hum-lecture');
+    const play = el('button', 'dz-play hum-lecture__bouton'); play.type = 'button';
+    const playBeat = el('span'); play.append(playBeat);
+    const nowText = el('div', 'dz-module__text');
+    const nowTitle = el('span', 'dz-module__title', mode === 'auto' ? 'Ça arrive…' : 'Écouter'), nowSub = el('span', 'dz-module__artist', mode === 'auto' ? 'La musique part juste après' : top.title);
+    nowText.append(nowTitle, nowSub);
+    now.append(play, nowText);
+    big.append(cover, name, row, now);
+    view.player = { play, playBeat, nowTitle, nowSub, top, beat: null };
+    play.addEventListener('click', () => {
+      if (current?.c === top && current.ctl) { current.ctl.toggle(); syncPlay(); } else emit({ type: 'pick', candidate: top });
+    });
+    if (current?.c !== top || !current.ctl) play.innerHTML = PLAY;
+    const others = el('div', 'hum-autres');
+    for (const c of rest) {
+      const b = el('button', 'hum-carte hum-carte--petite dz-enter-up'); b.type = 'button';
+      b.setAttribute('aria-label', `Plutôt ${c.title}, de ${c.artist}`);
+      const im = el('img', 'dz-cover'); im.alt = ''; loadCover(im, c.cover);
+      const tx = el('span', 'hum-carte__texte'); tx.append(el('b', '', c.title), el('small', '', c.artist));
+      b.append(im, tx);
+      b.addEventListener('click', () => { order = [c, ...order.filter((x) => x !== c)]; render(); emit({ type: 'pick', candidate: c }); });
+      others.append(b);
+    }
+    const foot = el('div', 'hum-pied');
+    const legend = el('span', 'dz-caption hum-legende'); legend.append(el('i'), document.createTextNode('ton air'));
+    const actions = el('div', 'hum-actions');
+    const no = el('button', 'hum-lien', 'Pas ça'); no.type = 'button';
+    no.addEventListener('click', () => emit({ type: 'reject', candidate: order[0], all: order.slice() }));
+    actions.append(no);
+    foot.append(legend, actions);
+    aside.append(big);
+    if (rest.length) aside.append(el('p', 'dz-eyebrow hum-panneau__label hum-panneau__label--autres', 'Ou peut-être'), others);
+    aside.append(foot);
+    syncPlay();
+  }
+
+  function syncPlay() {
+    const p = view.player; if (!p) return;
+    p.beat?.stop(); p.beat = null;
+    if (current?.c === p.top && current.ctl) {
+      const paused = current.ctl.paused === true;
+      p.nowTitle.textContent = current.ctl.source === 'none' ? 'Extrait indisponible' : paused ? 'En pause' : 'En lecture';
+      p.nowSub.textContent = current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
+      if (paused || current.ctl.source === 'none') { p.play.innerHTML = PLAY; p.play.setAttribute('aria-label', 'Lecture'); }
+      else {
+        p.play.replaceChildren(p.playBeat); p.play.setAttribute('aria-label', 'Pause');
+        p.beat = mountBeat(p.playBeat, { bars: 4 }); p.beat.follow(current.ctl.levels);
+      }
+    } else if (current?.c === p.top && current.loading) {
+      p.nowTitle.textContent = 'Ça arrive…'; p.nowSub.textContent = p.top.title;
+    } else p.play.setAttribute('aria-label', `Écouter ${p.top.title}`);
+  }
 
   return {
     say(t) { text.textContent = t; bubble.classList.remove('dz-enter-up'); void bubble.offsetWidth; bubble.classList.add('dz-enter-up'); },
     hint(t, { stop = false } = {}) { hint.hidden = !t; hintText.textContent = t || ''; hintTime.textContent = ''; stopBtn.hidden = !stop; },
     time(ms) { const s = Math.floor(ms / 1000); hintTime.textContent = `0:${String(s).padStart(2, '0')}`; },
     onStop(fn) { onStop = fn; },
-    thinking(on) {
-      think.hidden = !on;
-      if (on) { beat ??= mountBeat(think, { bars: 4 }); beat.follow(levelsFake(96)); } else beat?.stop();
-    },
+    thinking(on) { think.hidden = !on; if (on) bubbleBeat().follow(levelsFake(96)); else thinkBeat?.stop(); },
+    speaking(levels) { think.hidden = !levels; if (levels) bubbleBeat().follow(levels); else thinkBeat?.stop(); },
     demoBadge(on) { badge.hidden = !on; },
-    clearCards() { aside.hidden = true; aside.replaceChildren(); },
-    cards(candidates, { label, bars }) {
-      return new Promise((resolve) => {
-        let order = candidates.slice();
-        const render = () => {
-          aside.replaceChildren();
-          aside.hidden = false;
-          const [top, ...rest] = order;
-          aside.append(el('p', 'dz-eyebrow hum-panneau__label', label));
-          const big = el('article', 'hum-carte hum-carte--top dz-enter-up');
-          const cover = el('img', 'dz-cover hum-carte__pochette'); cover.alt = ''; loadCover(cover, top.cover);
-          const name = el('div', 'hum-carte__texte');
-          name.append(el('b', 'hum-carte__titre', top.title), el('small', 'hum-carte__artiste', top.artist));
-          const row = el('div', 'hum-carte__accord');
-          const air = el('span', 'hum-air'); air.setAttribute('aria-hidden', 'true');
-          for (const v of bars) { const i = el('i'); i.style.setProperty('--h', String(v)); if (!v) i.className = 'off'; air.append(i); }
-          row.append(air, el('span', 'hum-verdict', verdict(top.confidence)));
-          big.append(cover, name, row);
-          const others = el('div', 'hum-autres');
-          rest.forEach((c, k) => {
-            const b = el('button', 'hum-carte hum-carte--petite dz-enter-up'); b.type = 'button';
-            b.setAttribute('aria-label', `Plutôt ${c.title}, de ${c.artist}`);
-            const im = el('img', 'dz-cover'); im.alt = ''; loadCover(im, c.cover);
-            const tx = el('span', 'hum-carte__texte'); tx.append(el('b', '', c.title), el('small', '', c.artist));
-            b.append(im, tx);
-            b.addEventListener('click', () => { order = [c, ...order.filter((x) => x !== c)]; render(); });
-            others.append(b);
-          });
-          const foot = el('div', 'hum-pied');
-          const legend = el('span', 'dz-caption hum-legende'); legend.append(el('i'), document.createTextNode('ton air'));
-          const actions = el('div', 'hum-actions');
-          const yes = el('button', 'dz-btn', 'C\'est lui'); yes.type = 'button';
-          const no = el('button', 'hum-lien', 'Pas ça'); no.type = 'button';
-          yes.addEventListener('click', () => { aside.classList.add('is-choisi'); yes.disabled = no.disabled = true; resolve(order[0]); });
-          no.addEventListener('click', () => { aside.hidden = true; resolve('reject'); });
-          actions.append(yes, no);
-          foot.append(legend, actions);
-          aside.append(big);
-          if (rest.length) aside.append(el('p', 'dz-eyebrow hum-panneau__label hum-panneau__label--autres', 'Ou peut-être'), others);
-          aside.append(foot);
-        };
-        render();
-      });
+    clearCards() { aside.hidden = true; aside.replaceChildren(); view = {}; queued = []; },
+    cards(candidates, { label, bars, mode }) { order = candidates.slice(); view = { label, bars, mode }; queued = []; render(); },
+    nowPlaying(c, { loading = false, ctl = null } = {}) {
+      current = c ? { c, loading, ctl } : null;
+      if (c && view.player && view.player.top !== c) { order = [c, ...order.filter((x) => x !== c)]; render(); return; }
+      aside.classList.toggle('is-choisi', Boolean(c && ctl));
+      syncPlay();
     },
+    next() { return queued.length ? Promise.resolve(queued.shift()) : new Promise((r) => { waiter = r; }); },
   };
 }
 
