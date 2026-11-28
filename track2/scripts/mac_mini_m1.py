@@ -5,8 +5,9 @@
     UV_NO_SYNC=1 uv run python -X utf8 scripts/mac_mini_m1.py noter
     UV_NO_SYNC=1 uv run python -X utf8 scripts/mac_mini_m1.py exporter
 
-Les tables viennent du Mac d'Ethan (`MAC_MINI_TABLE`, par défaut `mac_volp` : 9 sources,
-familles `paires`, `contexte`, `deux_passes`, celles de `reclasseur_b240p`). `tables` en écrit
+Les tables viennent du Mac d'Ethan (`MAC_MINI_TABLE`, par défaut `mac_volh` : 9 sources,
+familles `paires`, `contexte`, `deux_passes` et produit dense du deux tours, les 87 variables
+de `reclasseur_b240h`, demandées par l'ORDRE 3). `tables` en écrit
 une copie réduite aux playlists du scénario `titre_10` (`<table>_t10`), pour les plis B2a à
 B2d, V, V2 et test. Le modèle n'apprend que sur les plis (jamais sur V ni V2) ; l'arrêt
 anticipé, s'il est demandé (`MAC_MINI_ARRET`), se fait sur V pair.
@@ -24,9 +25,11 @@ import polars as pl
 from banc import candidats, comparer, journal, mac_mini
 from banc.arbitre import reclasseur, suivi, table
 from banc.mac_ethan import pic_memoire_mo
+from banc.masquage import SCENARIOS
 
 SCENARIO = "titre_10"
-TABLE = os.environ.get("MAC_MINI_TABLE", "mac_volp")
+CODE = [s.nom for s in SCENARIOS].index(SCENARIO)  # code de la colonne `scenario` des tables
+TABLE = os.environ.get("MAC_MINI_TABLE", "mac_volh")
 CIBLE = f"{TABLE}_t10"
 PLIS = ["B2a", "B2b", "B2c", "B2d"]
 NOM = os.environ.get("MAC_MINI_NOM", "t10")
@@ -43,18 +46,18 @@ def du_scenario(decoupe: str) -> np.ndarray:
 
 
 def tables(decoupes: list[str]) -> None:
+    """Le scénario est lu dans la colonne `scenario` de la table elle-même : cette étape ne
+    lit ni la découpe ni les candidats."""
     for d in decoupes:
-        gardees = np.flatnonzero(du_scenario(d))
         with journal.Chrono() as c:
             r = mac_mini.ecrire_table_filtree(
-                table.lots(d, TABLE), table.dossier_table(d, CIBLE), gardees
+                table.lots(d, TABLE), table.dossier_table(d, CIBLE), CODE
             )
-        dire(f"table {d}/{CIBLE} : {r['playlists']} playlists sur {len(gardees)} attendues, "
-             f"{r['lignes']} lignes, {r['lots']} lots, {c.duree_s:.0f} s")  # fmt: skip
+        dire(f"table {d}/{CIBLE} : {r['playlists']} playlists, {r['lignes']} lignes, "
+             f"{r['lots']} lots, {c.duree_s:.0f} s")  # fmt: skip
         if d == "V":  # témoin de l'arrêt anticipé : les seules playlists de numéro pair
-            pairs = gardees[gardees % 2 == 0]
             r = mac_mini.ecrire_table_filtree(
-                table.lots(d, TABLE), table.dossier_table(d, f"{CIBLE}_pair"), pairs
+                table.lots(d, TABLE), table.dossier_table(d, f"{CIBLE}_pair"), CODE, parite=0
             )
             dire(f"table V/{CIBLE}_pair : {r['playlists']} playlists, {r['lignes']} lignes")
 
