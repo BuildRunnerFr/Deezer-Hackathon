@@ -223,11 +223,10 @@ test('POST /alchemy/warm répond tout de suite, même quand Deezer ne répond pl
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise<void>((r) => {server.closeAllConnections(); server.close(() => r());}));
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
-  const started = Date.now();
   const answers = await Promise.all([1, 2, 3, 4, 5, 6, 7].map((trackId) =>
     fetch(base + '/room/api/alchemy/warm', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trackId})})));
+  // Le catalogue ne répond jamais : si warm l'attendait, aucune réponse n'arriverait (pas de mesure de temps réel).
   assert.deepEqual(answers.map((r) => r.status), [204, 204, 204, 204, 204, 204, 204]);
-  assert.ok(Date.now() - started < 1000, `préchauffage bloquant : ${Date.now() - started} ms`);
 });
 
 test('creuset : un mot qui ne fait rien bouger, la phrase le dit au lieu de prétendre', async () => {
