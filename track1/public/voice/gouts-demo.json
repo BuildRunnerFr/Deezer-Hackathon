@@ -1,0 +1,5 @@
+{
+  "note": "Profil de démo, tiré du profil qui a rempli le compte Deezer de l'équipe (lot profil) : artistes suivis et goûts déclarés. Seulement des noms publics.",
+  "artists": ["Damso", "Booba", "Ninho", "Hamza", "Laylow", "PNL", "SCH", "Nekfeu", "Alpha Wann", "Tiakola", "Kendrick Lamar", "Travis Scott", "J. Cole", "Drake", "Future", "Metro Boomin", "Kanye West", "21 Savage", "Tyler, The Creator", "A$AP Rocky", "MC Kevin o Chris", "Anitta", "Pedro Sampaio", "DENNIS", "MC Fioti", "MC Ryan SP", "MC Hariel", "Michael Jackson", "Prince", "Bruno Mars", "Silk Sonic", "Stevie Wonder", "Jamiroquai", "The Weeknd", "Daft Punk", "Miles Davis", "Robert Glasper", "Kamasi Washington", "BadBadNotGood", "Herbie Hancock", "John Coltrane", "Roy Hargrove", "Nujabes"],
+  "genres": ["Rap Français", "Rap US", "Funk Brésilienne", "Funk-Pop", "Soul", "Jazz", "Jazz-Rap"]
+}
