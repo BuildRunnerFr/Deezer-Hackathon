@@ -1,7 +1,10 @@
 // Étape 2 : genre de chaque artiste (propagation depuis les graines) et positions (d3-force, graine fixe).
 // Lit data/map/cache/graph-raw.json, écrit data/map/cache/layout.json.
+// Si les embeddings du dataset sont là (near.mjs), les artistes dont les titres phares s'écoutent ensemble
+// s'attirent un peu en plus de leurs liens « similaires ».
 import { forceSimulation, forceLink, forceManyBody, forceCollide, forceX, forceY } from 'd3-force';
-import { readJson, writeJson } from './dz.mjs';
+import { dz, pool, readJson, writeJson } from './dz.mjs';
+import { readVectors, nearestPairs, vectorsFile } from './near.mjs';
 
 const raw = readJson('cache/graph-raw.json');
 // Générateur pseudo-aléatoire à graine fixe : même graphe, même carte.
@@ -39,6 +42,16 @@ for (let it = 0; it < 12; it++) {
 for (const n of keep) { n.label ??= 'Pop|Hits'; [n.genre, n.sub] = n.label.split('|'); }
 const genres = [...new Set(keep.map((n) => n.genre))].sort();
 
+// voisins par les données d'écoute (facultatif) : cosinus des vecteurs des titres phares
+const near = [];
+const vectors = readVectors();
+if (vectors) {
+  const tops = await pool(keep, 4, async (n) => (await dz(`/artist/${n.id}/top?limit=3`))?.data?.find((t) => t.readable !== false)?.id);
+  const items = keep.flatMap((n, i) => (vectors.has(tops[i]) ? [{ key: n.id, vector: vectors.get(tops[i]) }] : []));
+  for (const [a, b] of nearestPairs(items, 3, 0.5)) if (!seen.has(a + '-' + b)) near.push({ source: a, target: b });
+  console.log(`embeddings : ${items.length} artistes avec un vecteur, ${near.length} paires de voisins ajoutées`);
+} else console.log(`embeddings : pas de fichier ${vectorsFile()}, mise en page par les seuls « similaires »`);
+
 // ancres des continents : petite simulation au niveau des genres, pondérée par les liens entre genres
 const gm = {};
 for (const l of links) {
@@ -65,6 +78,7 @@ const anchor = Object.fromEntries(gnodes.map((g) => [g.id, [g.x, g.y]]));
 for (const n of keep) { const [ax, ay] = anchor[n.genre]; n.x = ax + (lcg(n.id)() - 0.5) * 40; n.y = ay + (lcg(n.id * 7)() - 0.5) * 40; }
 const sim = forceSimulation(keep).randomSource(lcg(42))
   .force('link', forceLink(links).id((d) => d.id).distance(14).strength(0.35))
+  .force('near', forceLink(near).id((d) => d.id).distance(22).strength(0.12))
   .force('charge', forceManyBody().strength(-14).distanceMax(220))
   .force('collide', forceCollide(4.2))
   .force('x', forceX((d) => anchor[d.genre][0]).strength(0.035))
@@ -91,6 +105,7 @@ const out = {
   districts: groupLabels('sub', 12),
   nodes: keep.map((n) => ({ id: n.id, name: n.name, x: n.x, y: n.y, g: genres.indexOf(n.genre), sub: n.sub, fans: n.fans || 0, seed: !!n.seed })),
   links: links.map((l) => [indexOf.get(l.source.id ?? l.source), indexOf.get(l.target.id ?? l.target)]),
+  near: near.map((l) => [indexOf.get(l.source.id ?? l.source), indexOf.get(l.target.id ?? l.target)]),
 };
 writeJson('cache/layout.json', out);
 console.log('nœuds', out.nodes.length, 'liens', out.links.length, 'genres', genres.length);
