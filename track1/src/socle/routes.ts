@@ -53,6 +53,17 @@ export function imageUrl(value: string | null): string {
   } catch {return '';}
 }
 
+/**
+ * Pochettes remplacées dans la réplique, par empreinte md5 de l'image (clé : celle de Deezer, valeur : celle qu'on sert).
+ * Choix de démo de Nicolas (28 nov.) : « Menina de Vermelho » de MC Menor JP s'affiche avec la pochette jaune du remix
+ * de Don Vela (album 666339251). Le titre, l'artiste et le son restent ceux de l'original. Vider la table pour revenir
+ * aux pochettes de Deezer.
+ */
+export const COVER_SWAPS: Record<string, string> = {fa4bd5cc4b37e4781e08083f3c3d4fde: 'e5c2a22fa41a8c7bf4a7aa96d50d2e50'};
+export function swapCover(url: string): string {
+  return url.replace(/\/images\/cover\/([0-9a-f]{32})\//, (m, md5: string) => (COVER_SWAPS[md5] ? `/images/cover/${COVER_SWAPS[md5]}/` : m));
+}
+
 /** Code de l'erreur que Deezer glisse dans une réponse 200 ({error: {code, message}}), ou null si c'en n'est pas une. */
 export function deezerError(up: {status: number; type?: string; body: Buffer}): number | null {
   if (up.status !== 200 || up.body.length > 600 || !/json/i.test(up.type || '')) return null;
@@ -105,8 +116,9 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
     const search = url?.searchParams || new URLSearchParams();
     try {
       if (path === '/socle/img') {
-        const target = imageUrl(search.get('u'));
-        if (!target) return fail(400, 'invalid_image');
+        const asked = imageUrl(search.get('u'));
+        if (!asked) return fail(400, 'invalid_image');
+        const target = swapCover(asked);
         const up = await get(target, 2 * 1024 * 1024);
         if (up.status !== 200 || !/^image\/(jpeg|png|webp|gif)$/.test(up.type.split(';')[0])) return fail(502, 'upstream_error');
         res.setHeader('Content-Type', up.type.split(';')[0]); res.setHeader('Cache-Control', 'public, max-age=86400');
