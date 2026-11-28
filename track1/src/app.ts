@@ -46,6 +46,7 @@ const TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf',
   '.otf': 'font/otf', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.mp4': 'video/mp4', '.webm': 'video/webm',
+  '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.map': 'application/json; charset=utf-8', '.csv': 'text/csv; charset=utf-8',
 };
 // Sert `rel` (chemin encodé, relatif à `dir`) ; renvoie false si le fichier n'existe pas ou n'est pas servable.
 export function serveStatic(dir: string, rel: string, res: ServerResponse): boolean {
@@ -149,10 +150,10 @@ export function createApp(options: Options) {
       if (!builtin.has(path) && !assets[path]) {
         // routes des lots (src/<lot>/routes.ts), puis fichiers de public/<lot>/ et de brand/
         const write = req.method !== 'GET' && req.method !== 'HEAD';
-        if (write && req.headers.origin !== ORIGIN) throw new HttpError(403, 'forbidden');
+        if (write && !hosts.some(h => req.headers.origin === `http://${h}`)) throw new HttpError(403, 'forbidden');
         for (const lot of await lotRoutes) if (await lot.serve({path, url, req, res, root})) return;
         const m = /^\/([a-z0-9][a-z0-9-]*)(\/.*)?$/.exec(path);
-        if (m && req.method === 'GET') {
+        if (m && (req.method === 'GET' || req.method === 'HEAD')) {
           const dir = m[1] === 'brand' ? join(root, '..', 'brand') : join(root, 'public', m[1]);
           if (m[1] !== 'brand' && existsSync(dir) && statSync(dir).isDirectory()) {
             if (!m[2]) return redirect(`/${m[1]}/`);
