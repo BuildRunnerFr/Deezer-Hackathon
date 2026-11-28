@@ -16,6 +16,7 @@
 .voice-tools textarea, .voice-tools input, .voice-tools select { font: inherit; color: inherit; background: #191922; border: 1px solid #555257; border-radius: 12px; padding: 12px 14px; min-width: 0; }
 .voice-tools textarea { resize: vertical; }
 .voice-tools #fiche-form { grid-template-columns: 1fr auto; }
+.voice-tools #prepare-form { grid-template-columns: 1fr; justify-items: start; }
 .voice-tools .dz-btn { font: inherit; font-weight: 500; color: #fdfcfe; background: var(--dz-purple, #a238ff); border: 0; border-radius: 12px; padding: 14px 28px; cursor: pointer; }
 .voice-tools .dz-btn:disabled { opacity: .5; cursor: default; }
 #fiche { text-align: left; background: #191922; border-radius: 8px; padding: 24px; }
