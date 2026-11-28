@@ -96,7 +96,8 @@ def _frequences(decoupe: str, socle) -> np.ndarray:
         compte = np.bincount(socle.train_indices, minlength=socle.n_morceaux)
         compte += np.bincount(socle.test_indices, minlength=socle.n_morceaux)
     else:
-        compte = cache.charger_generateurs().nb_playlists_par_morceau()
+        # un pli B2 a SA vue (la vue commune contient ses playlists entières : fuite)
+        compte = cache.charger_generateurs(decoupe=decoupe).nb_playlists_par_morceau()
     # log1p du compte BRUT : même grille de valeurs en validation et au test. Rapporter le compte
     # au total (ancienne version) décalait toutes les valeurs d'un jeu à l'autre, et un
     # classifieur distinguait les deux tables par `freq` seule (validation adverse, 28 nov.).
@@ -108,6 +109,8 @@ def contexte(decoupe: str, dossier_memo: Path | None = None) -> Contexte:
     gardées dans `dossier_memo` pour ne les compter qu'une fois."""
     socle = cache.charger()
     vue = "test" if decoupe in ("test", "controles") else "validation"
+    if decoupe.startswith("B2"):  # un pli B2 : sa propre vue, sa propre mémoire
+        vue = decoupe
     memo = Path(dossier_memo) / f"freq_brute_{vue}.npy" if dossier_memo else None
     if memo is not None and memo.exists():
         freq = np.load(memo)
@@ -132,6 +135,9 @@ def contexte(decoupe: str, dossier_memo: Path | None = None) -> Contexte:
     if chemin_oeuvres.exists():
         o = pl.read_parquet(chemin_oeuvres)
         part = "part_test" if vue == "test" else "part_validation"  # jamais la part du test
+        # Pour un pli B2, `part_validation` compte ses playlists entières : on le désactive.
+        if decoupe.startswith("B2"):
+            part = "absente"
         if {"oeuvre", part, "nb_versions"} <= set(o.columns) and len(o) == len(freq):
             ctx.oeuvre = o["oeuvre"].to_numpy().astype(np.int32)
             ctx.part_version = o[part].to_numpy().astype(np.float32)

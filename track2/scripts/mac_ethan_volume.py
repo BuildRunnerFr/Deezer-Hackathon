@@ -1,0 +1,106 @@
+"""ORDRE 30 du ticket 21 : le gain du volume d'entraînement pour le reclasseur de l'arbitre.
+
+    UV_NO_SYNC=1 uv run python -X utf8 scripts/mac_ethan_volume.py tables
+    UV_NO_SYNC=1 uv run python -X utf8 scripts/mac_ethan_volume.py essai A          # B/2
+    UV_NO_SYNC=1 uv run python -X utf8 scripts/mac_ethan_volume.py essai B B2a B2b  # plis
+    UV_NO_SYNC=1 uv run python -X utf8 scripts/mac_ethan_volume.py comparer A B
+
+Mêmes réglages que d12 autant que ce Mac le permet : LightGBM lambdarank, poids IDCG,
+troncature 300, négatifs échantillonnés (même part pour tous les jeux d'entraînement), sans les
+`m_<source>`. 9 sources : voisins, cooc, suites, jumeaux, artiste, album, titre,
+vecteurs_propages, deuxtours_b2 (famille B2tous, sans fuite sur les plis). Familles de variables :
+celles de `banc.arbitre.variables` calculables ici (pas de table des œuvres sur ce Mac).
+Notation sur V entier (score officiel), prédictions gardées sous `RACINE/arbitre/`.
+"""
+
+import sys
+import time
+
+import numpy as np
+
+from banc import candidats, comparer, journal
+from banc.arbitre import reclasseur, suivi, table
+from banc.mac_ethan import pic_memoire_mo
+
+SOURCES = ["voisins", "cooc", "suites", "jumeaux", "artiste", "album", "titre",
+           "vecteurs_propages", "deuxtours_b2"]  # fmt: skip
+PART_NEGATIFS = 0.10
+NOM = "mac_vol"
+TOURS = 300
+
+
+def dire(message: str) -> None:
+    print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+
+
+def tables(decoupes: list[str]) -> None:
+    for d in decoupes:
+        e = candidats.entree(d)
+        if d == "V":
+            playlists, part = None, 1.0
+        elif d == "B":
+            playlists, part = np.arange(0, len(e), 2), PART_NEGATIFS  # 30 000 playlists
+        else:
+            playlists, part = None, PART_NEGATIFS
+        with journal.Chrono() as c:
+            r = table.ecrire(d, SOURCES, playlists, NOM, part_negatifs=part, dire=lambda _: None)
+        dire(f"table {d} : {r['playlists']} playlists, {r['lignes']} lignes, {r['positifs']} cachés, "
+             f"{c.duree_s:.0f} s, pic {pic_memoire_mo():.0f} Mo")  # fmt: skip
+
+
+def colonnes() -> list[str]:
+    return [c for c in table.noms_variables("V", NOM) if not c.startswith("m_")]
+
+
+def essai(nom: str, decoupes: list[str]) -> None:
+    params = dict(reclasseur.PARAMETRES) | {"lambdarank_truncation_level": 300}
+    cols = colonnes()
+    lots = [chemin for d in decoupes for chemin in table.lots(d, NOM)]
+    with journal.Chrono() as c:
+        booster = reclasseur.entrainer(lots, cols, params, TOURS, poids=True)
+    booster.save_model(str(suivi.dossier() / f"mac_vol_{nom}.txt"))
+    classement = reclasseur.predire(booster, table.lots("V", NOM), cols)
+    e = candidats.entree("V")
+    pred = reclasseur.propositions(
+        classement,
+        e,
+        secours=[candidats.lire("voisins", "V")],
+        repli=candidats.vue("V").populaires(),
+    )
+    np.save(suivi.dossier() / f"pred_V_mac_vol_{nom}.npy", pred)
+    notes = comparer.noter(pred, e.masques_indptr, e.masques_indices)
+    s = notes.score()
+    detail = notes.par_scenario(e.scenario)
+    dire(f"essai {nom} (appris sur {'+'.join(decoupes)}, {len(cols)} variables) : V {s['score']:.4f} "
+         f"(NDCG {s['ndcg']:.4f}, Recall {s['recall']:.4f}) ; entraînement {c.duree_s:.0f} s, "
+         f"pic {pic_memoire_mo():.0f} Mo")  # fmt: skip
+    dire("  par scénario : " + " ".join(f"{k}={x['score']:.4f}" for k, x in detail.items()))
+    dire(
+        "  importance : "
+        + ", ".join(f"{n} {g:.1f}" for n, g in reclasseur.importances(booster)[:15])
+    )
+    journal.journaliser(session="mac_ethan", modele=f"volume:{nom}", decoupe="V", score=s,
+                        parametres={"appris_sur": decoupes, "part_negatifs": PART_NEGATIFS,
+                                    "sources": SOURCES, "tours": TOURS},
+                        par_scenario=detail, duree_s=c.duree_s, memoire_max_mo=pic_memoire_mo())  # fmt: skip
+
+
+def comparer_essais(a: str, b: str) -> None:
+    e = candidats.entree("V")
+    na = comparer.noter(
+        np.load(suivi.dossier() / f"pred_V_mac_vol_{a}.npy"), e.masques_indptr, e.masques_indices
+    )
+    nb = comparer.noter(
+        np.load(suivi.dossier() / f"pred_V_mac_vol_{b}.npy"), e.masques_indptr, e.masques_indices
+    )
+    print(comparer.afficher(comparer.comparer(na, nb, scenarios=e.scenario)), flush=True)
+
+
+if __name__ == "__main__":
+    etape, *reste = sys.argv[1:]
+    if etape == "tables":
+        tables(reste or ["V", "B", "B2a", "B2b", "B2c", "B2d"])
+    elif etape == "essai":
+        essai(reste[0], reste[1:] or ["B"])
+    elif etape == "comparer":
+        comparer_essais(reste[0], reste[1])
