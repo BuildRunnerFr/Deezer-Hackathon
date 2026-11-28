@@ -133,6 +133,8 @@ export function normalizeResponse(data) {
       trackId: String(c.trackId), title: c.title, artist: typeof c.artist === 'string' ? c.artist : '',
       artistId: c.artistId != null && c.artistId !== '' ? String(c.artistId) : undefined,
       cover: typeof c.cover === 'string' && /^https:\/\//.test(c.cover) ? c.cover : undefined,
+      preview: typeof c.preview === 'string' && /^https:\/\/[a-z0-9-]+\.dzcdn\.net\//.test(c.preview) ? c.preview : undefined,
+      why: typeof c.why === 'string' ? c.why : undefined,
       confidence: Math.max(0, Math.min(1, Number(c.confidence) || 0)), source: typeof c.source === 'string' ? c.source : '',
     }))
     .sort((a, b) => b.confidence - a.confidence)
@@ -146,4 +148,10 @@ export function verdict(confidence) {
   if (confidence >= 0.85) return 'Pile dessus';
   if (confidence >= 0.6) return 'Ça y ressemble';
   return 'Peut-être';
+}
+
+/** Ce que dit la voix dès qu'un son est trouvé, juste avant que la musique parte. */
+export function foundPhrase(c) {
+  const who = c.artist ? `, de ${c.artist}` : '';
+  return `OK, je crois que j'ai trouvé ton son : ${c.title}${who}. Place à la musique !`;
 }
