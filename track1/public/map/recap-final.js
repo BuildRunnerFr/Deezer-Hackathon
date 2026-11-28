@@ -6,7 +6,8 @@
 //
 // drawFinal(c, R, h, t) dessine l'image entière à l'instant t (secondes) dans un contexte 1080 × 1920 :
 //   R = { model (buildPerso), data (map.json préparé : nodes, districts, bounds) }
-//   h = { colors, fonts, cover(i) (grande pochette ou null), atlas: { img, tile, cols, index: Map(albumId → case) }, logo }
+//   h = { colors, fonts, cover(i) (grande pochette ou null), atlas: { img, tile, cols, index: Map(albumId → case) }, logo,
+//         segments (barre de progression, 4 par défaut ; 7 pour la vidéo), chrome (false : ni barre ni logo, peints par le montage) }
 // t ne sert qu'à la dérive lente de la caméra et à l'entrée des éléments (t ≥ 2 : tout est en place, image fixe).
 import { constellation } from './perso-g.js';
 
@@ -195,13 +196,15 @@ export function drawFinal(c, R, h, t = 10) {
   });
   c.restore();
   // en-tête : barre de progression (4 chapitres, le dernier en cours) et logo, sous la zone recouverte
-  const M = 72, by = SAFE_TOP + 10, segW = (W - 2 * M - 3 * 10) / 4;
-  for (let k = 0; k < 4; k++) {
-    c.fillStyle = 'rgba(255,255,255,0.25)'; c.beginPath(); c.roundRect(M + k * (segW + 10), by, segW, 6, 3); c.fill();
-    const f = k < 3 ? 1 : clamp01(t / 3);
-    c.fillStyle = '#FFFFFF'; c.beginPath(); c.roundRect(M + k * (segW + 10), by, segW * f, 6, 3); c.fill();
+  const M = 72, by = SAFE_TOP + 10, nseg = h.segments || 4, segW = (W - 2 * M - (nseg - 1) * 10) / nseg;
+  if (h.chrome !== false) {
+    for (let k = 0; k < nseg; k++) {
+      c.fillStyle = 'rgba(255,255,255,0.25)'; c.beginPath(); c.roundRect(M + k * (segW + 10), by, segW, 6, 3); c.fill();
+      const f = k < nseg - 1 ? 1 : clamp01(t / 4); // le dernier segment se remplit pendant les 4 s de la carte
+      c.fillStyle = '#FFFFFF'; c.beginPath(); c.roundRect(M + k * (segW + 10), by, segW * f, 6, 3); c.fill();
+    }
+    if (h.logo) { const lh = 52; c.drawImage(h.logo, M, by + 34, (h.logo.width / h.logo.height) * lh, lh); }
   }
-  if (h.logo) { const lh = 52; c.drawImage(h.logo, M, by + 34, (h.logo.width / h.logo.height) * lh, lh); }
   // titre : surtitre puis le nom de la constellation
   c.save(); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
   const ta = enter(t, 0.5);
