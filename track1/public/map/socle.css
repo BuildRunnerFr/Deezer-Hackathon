@@ -10,6 +10,11 @@
 .map-socle__box { position: absolute; inset: 0; }
 /* filtres de « Ma galaxie » (filtres.js) : pastilles .chip du socle, posées sur la carte en haut à gauche */
 .map-socle__box .map-filtres { position: absolute; top: 14px; left: 16px; margin: 0; z-index: 3; }
-.map-socle__box .map-filtres .chip { background: rgba(15, 13, 19, 0.72); backdrop-filter: blur(6px); }
+.map-socle__box .map-filtres { padding: 5px; border-radius: 999px; background: rgba(10, 9, 13, 0.82); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); transition: opacity 250ms ease; }
+.map-socle__box .map-filtres .chip { background: rgba(15, 13, 19, 0.9); }
 .map-socle__box .map-filtres .chip.is-active { background: var(--purple-deep); }
-.map-socle__box:has(.map-filtres) .map-hint { top: 56px; } /* l'aide passe sous les pastilles */
+.map-socle__box:has(.map-filtres) .map-hint { top: 62px; } /* l'aide passe sous les pastilles */
+/* l'aide se détache des pochettes : fond presque opaque, flou, ombre */
+.map-socle__box .map-root .map-hint { background: rgba(10, 9, 13, 0.86); color: rgba(255, 255, 255, 0.86); backdrop-filter: blur(10px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+/* pendant l'arrivée d'une étoile : ni aide ni filtres */
+.map-socle__box.is-arriving .map-filtres, .map-socle__box.is-arriving .map-root .map-hint { opacity: 0 !important; pointer-events: none; }
