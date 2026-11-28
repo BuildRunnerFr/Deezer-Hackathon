@@ -6,7 +6,8 @@ import {readFileSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 
 // Un candidat : toujours un identifiant de titre Deezer. confidence entre 0 et 1.
-export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; confidence: number; source: 'acr' | 'local'};
+// preview : URL de l'extrait Deezer de 30 s ; elle expire au bout d'environ 15 min, donc jamais gardée en cache disque.
+export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; confidence: number; source: 'acr' | 'local'};
 export type MelodyMatch = {trackId: number; score: number};
 // Index des contours mélodiques (fabriqué par le lot mélodie), dans <dépôt>/data/hum/index.json.
 export type HumIndex = {version: 1; tracks: {trackId: number; title: string; artist: string; contours: number[][]}[]};
@@ -78,7 +79,7 @@ export async function transcribe(wav: Buffer, demoTranscript?: string): Promise<
 
 // --- API publique Deezer ---
 export type TrackInfo = {
-  trackId: number; title: string; artist: string; artistId?: number; cover?: string; albumId?: number;
+  trackId: number; title: string; artist: string; artistId?: number; cover?: string; preview?: string; albumId?: number;
   releaseDate?: string; rank?: number; contributors?: string[]; genres?: string[]; fans?: number;
 };
 export type RelatedArtist = {artistId: number; name: string; fans?: number};
@@ -98,17 +99,21 @@ async function getJson(path: string): Promise<any> {
 const basic = (t: any): TrackInfo => ({
   trackId: Number(t.id), title: String(t.title || ''), artist: String(t.artist?.name || ''),
   artistId: t.artist?.id ? Number(t.artist.id) : undefined, cover: t.album?.cover_medium || undefined,
+  preview: typeof t.preview === 'string' && t.preview.startsWith('https://') ? t.preview : undefined,
   albumId: t.album?.id ? Number(t.album.id) : undefined, releaseDate: t.release_date || undefined, rank: t.rank ? Number(t.rank) : undefined,
   contributors: Array.isArray(t.contributors) ? t.contributors.map((c: any) => String(c.name)) : undefined,
 });
 
-// Client réel, mémoïsé (une requête par identifiant pour toute la vie du serveur ; les échecs réseau ne sont pas gardés).
-export function createDeezer(get: (path: string) => Promise<any> = getJson): Deezer {
-  const memo = new Map<string, Promise<any>>();
+// Client réel, mémoïsé 10 min : les URL d'extrait (preview) expirent au bout d'environ 15 min, on les reprend avant.
+// Les échecs réseau ne sont pas gardés.
+export const DEEZER_MEMO_MS = 10 * 60 * 1000;
+export function createDeezer(get: (path: string) => Promise<any> = getJson, now: () => number = Date.now): Deezer {
+  const memo = new Map<string, {p: Promise<any>; at: number}>();
   const once = <T>(key: string, load: () => Promise<T>): Promise<T> => {
-    let p = memo.get(key);
-    if (!p) {p = load(); memo.set(key, p); p.catch(() => memo.delete(key));}
-    return p as Promise<T>;
+    const hit = memo.get(key);
+    if (hit && now() - hit.at < DEEZER_MEMO_MS) return hit.p as Promise<T>;
+    const p = load(); memo.set(key, {p, at: now()}); p.catch(() => memo.delete(key));
+    return p;
   };
   const track = (id: number) => once(`t${id}`, async () => {
     const t = await get(`/track/${id}`);

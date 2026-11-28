@@ -26,6 +26,8 @@ export const EXTRA = [
   // pitch
   ['Rap', 'Drill UK', ['Central Cee', 'Skepta', 'Stormzy', 'Headie One', 'Digga D', 'Unknown T', 'K-Trap'], 40],
   ['Latino', 'Samba', ['Seu Jorge', 'Zeca Pagodinho', 'Alcione', 'Jorge Ben Jor', 'Martinho da Vila', 'Beth Carvalho', 'Cartola'], 40],
+  // arrivée du voyage (kickoff/pitch-fil-rouge.md) : « Menina de Vermelho » de MC Menor JP, le son fredonné à l'étape 1
+  ['Latino', 'Funk brésilien', ['MC Menor JP', 'MC Ryan SP', 'MC IG', 'MC Hariel', 'MC Kevin o Chris', 'Ludmilla', 'Anitta', 'MC Paiva ZS'], 40],
   ['Latino', 'MPB', ['Caetano Veloso', 'Gilberto Gil', 'Marisa Monte', 'Chico Buarque'], 40],
   ['Rap', 'Rap parisien', ['Orelsan', 'Ninho', 'PNL', 'Booba', 'Gazo', 'Tiakola', 'SDM'], 40],
   ['Pop', 'Pop française', ['Aya Nakamura', 'Stromae', 'Angèle', 'Clara Luciani'], 40],

@@ -245,13 +245,13 @@ export function createMap(container, options = {}) {
   const duck = (on) => {
     if (ducked === on) return; ducked = on;
     if (!fullVoice.el.paused) fullVoice.fadeTo(on ? 0.15 : 1, 250);
-    try { window.player?.duck?.(on); } catch {}
+    try { window.player?.duck?.(on); } catch (e) { console.warn('carte : player.duck a échoué', e); }
   };
   async function playHover(idx) {
     const my = ++hoverToken, n = data.nodes[idx];
     if (!n.tid) return;
     let info;
-    try { info = await getPreview(n.tid); } catch { return; }
+    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); return; }
     if (my !== hoverToken || !info.preview) return;
     const el = hoverVoice.el;
     if (!el.paused) await hoverVoice.fadeTo(0, 120);
@@ -273,7 +273,7 @@ export function createMap(container, options = {}) {
     stopHover(150);
     if (!n.tid) return;
     let info;
-    try { info = await getPreview(n.tid); } catch { return; }
+    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); if (my === fullToken) setPlaying(-1); return; }
     if (my !== fullToken || !info.preview) return;
     const el = fullVoice.el;
     el.src = info.preview; el.volume = 0;
@@ -335,7 +335,9 @@ export function createMap(container, options = {}) {
     setPlaying(idx, { title: n.t, artist: n.n });
     if (typeof window.player?.play === 'function' && n.tid) {
       stopHover(150); fullVoice.el.pause();
-      try { Promise.resolve(window.player.play(n.tid)).catch(() => {}); } catch {}
+      // lecteur du socle ; s'il échoue, on retombe sur l'extrait de 30 s
+      const fallback = (e) => { console.warn('carte : player.play a échoué, extrait de 30 s à la place', e); playFull(idx); };
+      try { Promise.resolve(window.player.play(n.tid)).catch(fallback); } catch (e) { fallback(e); }
     } else playFull(idx);
   }
 
@@ -576,4 +578,16 @@ export function createMap(container, options = {}) {
     get canvas() { return canvas; },
   };
   return api;
+}
+
+// Couture du socle et des autres lots : importer ce module dans une page qui a une zone #map y monte la carte
+// et pose window.map, une seule fois. Attention, un élément id="map" crée déjà window.map (l'élément lui-même) :
+// on teste donc flyTo. L'événement map:ready { ok } part sur window quand les données sont chargées.
+if (typeof document !== 'undefined') {
+  const zone = document.getElementById('map');
+  if (zone && typeof window.map?.flyTo !== 'function') {
+    const map = createMap(zone);
+    window.map = map;
+    map.ready.then((ok) => window.dispatchEvent(new CustomEvent('map:ready', { detail: { ok } })));
+  }
 }

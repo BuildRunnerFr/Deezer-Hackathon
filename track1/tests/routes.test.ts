@@ -31,10 +31,10 @@ function fakeRepo() {
   return {repo, root};
 }
 
-async function fixture(t: any) {
+async function fixture(t: any, hosts?: string[]) {
   const {repo, root} = fakeRepo();
   const errors: unknown[] = []; const original = console.error; console.error = (...a: unknown[]) => {errors.push(a);};
-  const server = createServer(createApp({clientId: 'test-client', root}));
+  const server = createServer(createApp({clientId: 'test-client', root, ...(hosts ? {hosts} : {})}));
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise<void>(r => {console.error = original; server.closeAllConnections(); server.close(() => {rmSync(repo, {recursive: true, force: true}); r();});}));
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
@@ -63,6 +63,14 @@ test('les écritures vers un lot exigent l’origine de l’application', async 
   assert.equal((await f.req('/later/echo', 'POST')).status, 403);
   assert.equal((await f.req('/later/echo', 'POST', {Origin: 'https://evil.example'})).status, 403);
   assert.equal((await f.req('/later/echo', 'POST', {Origin: 'http://localhost:3000'})).body, 'POST');
+});
+
+test('un hôte déclaré dans hosts écrit avec sa propre origine ; HEAD sert les fichiers', async t => {
+  const f = await fixture(t, ['localhost:3000', 'k8:3107']);
+  assert.equal((await f.req('/later/echo', 'POST', {Host: 'k8:3107', Origin: 'http://k8:3107'})).body, 'POST');
+  assert.equal((await f.req('/later/echo', 'POST', {Host: 'k8:3107', Origin: 'http://k8:3108'})).status, 403);
+  const head = await f.req('/demo/js/app.js', 'HEAD');
+  assert.equal(head.status, 200); assert.equal(head.body, '');
 });
 
 test('public/<lot>/ est servi sans liste blanche, index.html pour le dossier', async t => {

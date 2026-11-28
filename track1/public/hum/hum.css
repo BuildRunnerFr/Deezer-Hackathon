@@ -37,7 +37,7 @@
 /* La carte du candidat principal : grande pochette, la révélation */
 .hum-carte { border-radius: var(--dz-radius-card); background: var(--dz-surface-2); color: var(--dz-white); }
 .hum-carte--top { display: grid; gap: var(--dz-space-3); padding: 14px; background: rgba(162, 56, 255, 0.16); box-shadow: inset 0 0 0 1.5px var(--dz-purple); }
-.hum-carte__pochette { width: 100%; box-shadow: 0 0 0 3px var(--dz-purple), 0 14px 44px rgba(162, 56, 255, 0.45); animation: hum-revele var(--dz-dur-slow) var(--dz-ease-out) both; }
+.hum-carte__pochette { width: min(100%, max(160px, calc(100vh - 620px))); justify-self: center; box-shadow: 0 0 0 3px var(--dz-purple), 0 14px 44px rgba(162, 56, 255, 0.45); animation: hum-revele var(--dz-dur-slow) var(--dz-ease-out) both; }
 .hum-carte__texte { display: flex; flex-direction: column; min-width: 0; }
 .hum-carte__titre { font: 800 2.5rem/0.95 var(--dz-font-title); }
 .hum-carte__artiste { color: var(--dz-white); font-weight: 700; font-size: 1rem; margin-top: var(--dz-space-1); }
@@ -63,7 +63,11 @@
 .hum-legende i { display: inline-block; width: 7px; height: 13px; border-radius: 99px; background: var(--dz-purple); box-shadow: inset 0 0 0 1.5px var(--dz-white); }
 .hum-actions { display: flex; align-items: center; gap: var(--dz-space-2); }
 .hum-panneau.is-choisi .hum-carte--top { background: rgba(162, 56, 255, 0.28); }
-.hum-panneau.is-choisi .hum-autres, .hum-panneau.is-choisi .hum-panneau__label--autres { opacity: 0.35; }
+.hum-panneau.is-choisi .hum-autres, .hum-panneau.is-choisi .hum-panneau__label--autres { opacity: 0.6; }
+.hum-panneau.is-choisi .hum-autres:hover { opacity: 1; }
+/* Le module « en lecture » dans la carte : capsule noire, bouton rond violet avec le beat */
+.hum-lecture { box-shadow: 0 0 0 1.5px rgba(162, 56, 255, 0.55); padding-right: 18px; }
+.hum-lecture .dz-play svg { width: 18px; height: 18px; margin-left: 2px; }
 
 @media (max-width: 960px) {
   .hum-agent { max-width: calc(100% - 56px); }
