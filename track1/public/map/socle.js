@@ -66,12 +66,14 @@ export async function mount(root, dz) {
   box.className = 'map-socle__box';
   root.append(box);
 
-  // baisse la musique du lecteur du bas pendant l'extrait de survol, en fondu
-  // la remontée revient au volume d'avant la baisse (celui que l'auditeur avait réglé), pas à 1
+  // Baisse la musique du lecteur du bas pendant l'extrait de survol, puis la remet au volume d'avant la baisse.
+  // dz.duck (socle avec le SDK) vaut pour les deux moteurs, morceau complet ou extrait ; sans lui, fondu sur dz.audio.
   let fade = 0, ducked = false, before = 1;
   const duck = (on) => {
+    if (ducked === on) return;
+    if (typeof dz?.duck === 'function') { ducked = on; dz.duck(on, DUCK); return; }
     const el = dz?.audio;
-    if (!el || ducked === on) return;
+    if (!el) return;
     ducked = on;
     cancelAnimationFrame(fade);
     if (on) before = el.volume;
@@ -130,7 +132,12 @@ export async function mount(root, dz) {
 
   const offs = [];
   if (typeof dz?.on === 'function') {
-    offs.push(dz.on('track', (t) => map.nowPlaying(t?.id ?? null, { title: t?.title, artist: t?.artist?.name })));
+    // anneau « en lecture » : l'état vient de dz.isPlaying() et des événements, jamais de dz.audio
+    // (avec le SDK, le morceau complet joue ailleurs et dz.audio reste en pause)
+    const showCurrent = (t = dz.current?.()) => map.nowPlaying(t?.id ?? null, { title: t?.title, artist: t?.artist?.name });
+    offs.push(dz.on('track', (t) => showCurrent(t)));
+    offs.push(dz.on('play', () => showCurrent()));
+    offs.push(dz.on('pause', () => { if (!dz.isPlaying?.()) map.nowPlaying(null); }));
     offs.push(dz.on('ended', () => map.nowPlaying(null)));
   }
   map.ready.then((ok) => {
@@ -157,7 +164,7 @@ export async function mount(root, dz) {
     for (const off of offs) { try { off?.(); } catch {} }
     essaiOff?.();
     cancelAnimationFrame(fade);
-    if (ducked && dz?.audio) dz.audio.volume = before;
+    if (ducked) { if (typeof dz?.duck === 'function') dz.duck(false); else if (dz?.audio) dz.audio.volume = before; }
     map.destroy();
     if (window.map === map) delete window.map;
     root.classList.remove('map-socle');
