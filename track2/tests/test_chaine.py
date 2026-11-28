@@ -2,6 +2,7 @@
 
 import contextlib
 
+import polars as pl
 import pytest
 from test_cache import data_complet  # noqa: F401  (fixture réutilisée)
 
@@ -60,4 +61,51 @@ def test_candidats_mesures_et_depots(faux_data):
     soumission.valider(next(dossier.glob("*-voisins.csv")), test)
     soumission.valider(
         next(dossier.glob("*-voisins-avec-controles.csv")), [*test, Playlist("c0", None, [])]
+    )
+
+
+def test_un_pli_b2_lit_sa_propre_vue(faux_data, monkeypatch):
+    """`candidats.vue` passe la découpe à `cache.charger_generateurs` : un pli B2 reçoit sa vue,
+    B, V, V2 la vue commune (inchangée)."""
+    from banc import cache
+
+    appels = []
+    vraie = cache.charger_generateurs
+
+    def espion(*args, decoupe=None, **kwargs):
+        appels.append(decoupe)
+        return vraie(*args, **kwargs)  # le faux data/ n'a pas de pli : vue commune
+
+    monkeypatch.setattr(cache, "charger_generateurs", espion)
+    commune = candidats.vue("V")
+    candidats.vue("B2a")
+    assert appels == ["V", "B2a"]
+    monkeypatch.setattr(cache, "charger_generateurs", vraie)
+    assert (candidats.vue("V").indices == commune.indices).all()
+
+
+def test_liste_longue_des_voisins(faux_data):
+    """`voisins_<n>` va au-delà de 300 et ses 300 premiers sont ceux de `voisins`."""
+    etapes.produire(["V"], ("voisins",))
+    etapes.produire_long(["V"], n=400)
+    court, long = candidats.lire("voisins", "V"), candidats.lire("voisins_400", "V")
+    assert long["rang"].max() > 300 and long["rang"].max() <= 400
+    assert candidats.hors_vue(long, candidats.vue("V").comptes()) == 0
+    # Mêmes scores rang par rang ; à score égal, la coupe à 300 ou à 400 peut garder d'autres
+    # morceaux ex æquo, donc on compare les morceaux seulement au-dessus du dernier score gardé.
+    tete = long.filter(long["rang"] <= 300)
+    assert tete.select("playlist_idx", "rang").equals(court.select("playlist_idx", "rang"))
+    assert tete["score"].to_numpy() == pytest.approx(court["score"].to_numpy(), rel=1e-6)
+    seuil = court.group_by("playlist_idx").agg(pl.col("score").min().alias("plancher"))
+    au_dessus = [
+        t.join(seuil, on="playlist_idx").filter(pl.col("score") > pl.col("plancher") * 1.000001)
+        for t in (tete, court)
+    ]
+    assert (
+        au_dessus[0]
+        .select("playlist_idx", "track_idx")
+        .sort(["playlist_idx", "track_idx"])
+        .equals(
+            au_dessus[1].select("playlist_idx", "track_idx").sort(["playlist_idx", "track_idx"])
+        )
     )

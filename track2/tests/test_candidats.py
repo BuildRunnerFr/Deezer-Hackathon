@@ -141,3 +141,20 @@ def test_ecriture_refusee_hors_de_la_vue(tmp_path):
     table = candidats.lire("propre", "V", dossier=tmp_path)
     assert candidats.hors_vue(table, comptes) == 0
     assert candidats.hors_vue(candidats.normaliser([0], [9], [1.0]), comptes) == 1
+
+
+def test_plis_b2_ont_chacun_leur_vue():
+    assert "B2a" in candidats.DECOUPES and "B2d" in candidats.DECOUPES
+    assert candidats.chemin("x", "B2c", "d").as_posix() == "d/B2c/x.parquet"
+    assert candidats.groupes_par_vue(["V", "B2a", "B", "test", "B2b", "V2"]) == [
+        ["V", "B", "V2"],
+        ["B2a"],
+        ["test", "controles"],
+        ["B2b"],
+    ]
+    # Les découpes d'avant ne changent pas de groupe.
+    assert candidats.groupes_par_vue(["V", "V2", "B", "test"]) == [
+        ["V", "V2", "B"],
+        ["test", "controles"],
+    ]
+    assert candidats.cle_de_vue("controles") == "test"

@@ -301,13 +301,8 @@ def produire(decoupes: list[str], sources: tuple[str, ...] = ("voisins", "cooc")
     V, V2 et B partagent la même vue (A + parties visibles) ; test et contrôles partagent
     l'autre (tout l'entraînement + parties visibles du test). Un modèle en mémoire à la fois.
     """
-    demandees = list(dict.fromkeys(decoupes))
-    groupes = [
-        [d for d in demandees if d not in ("test", "controles") and not d.startswith("B2")],
-        ["test", "controles"] if "test" in demandees else [],
-    ] + [[d] for d in demandees if d.startswith("B2")]  # un pli B2 = sa propre vue
     connues = sources_connues()
-    for groupe in groupes:
+    for groupe in candidats.groupes_par_vue(decoupes):  # un pli B2 = sa propre vue
         if not groupe:
             continue
         v = candidats.vue(groupe[0])
@@ -627,11 +622,8 @@ def votes_artistes(decoupes=("V", "V2", "B", "test"), n_artistes: int = 300):
 
     artiste = cache.charger().morceaux["artiste"].to_numpy()
     r = REGLAGES_VOISINS["defaut"]
-    groupes = [
-        [d for d in decoupes if d not in ("test", "controles")],
-        [d for d in decoupes if d in ("test", "controles")],
-    ]
-    for groupe in groupes:
+    for groupe in candidats.groupes_par_vue([d for d in decoupes if d != "controles"]):
+        groupe = [d for d in groupe if d != "controles"]
         if not groupe:
             continue
         v = candidats.vue(groupe[0])
@@ -724,7 +716,7 @@ def controle_vue(decoupes=("V", "V2", "B", "test")) -> dict:
     resultat = {}
     vues = {}
     for decoupe in decoupes:
-        cle = "test" if decoupe in ("test", "controles") else "validation"
+        cle = candidats.cle_de_vue(decoupe)
         if cle not in vues:
             vues.clear()
             vues[cle] = candidats.vue(decoupe).comptes()
@@ -781,12 +773,30 @@ def couverture_union(e: candidats.Entree, comptes, exclure=(), k: int = 300):
     return cles, lignes, couvert, noms
 
 
-def _par_playlist(lignes, drapeau, e):
-    """Moyenne par playlist de (cachés marqués / cachés), globale et par scénario."""
+def marches(e: candidats.Entree) -> dict:
+    """{marché: masque des playlists} lu dans `cache/types_playlist_<decoupe>.parquet`
+    (vide si le fichier manque)."""
+    import polars as pl
+
+    from banc import cache
+
+    chemin = cache.RACINE / "cache" / f"types_playlist_{e.nom}.parquet"
+    if not chemin.exists():
+        return {}
+    t = pl.read_parquet(chemin, columns=["playlist_idx", "marche"]).sort("playlist_idx")
+    marche = np.full(len(e), "inconnu", dtype=object)
+    marche[t["playlist_idx"].to_numpy()] = t["marche"].to_numpy()
+    return {f"marché {m}": marche == m for m in dict.fromkeys(marche.tolist())}
+
+
+def _par_playlist(lignes, drapeau, e, extra=None):
+    """Moyenne par playlist de (cachés marqués / cachés), globale, par scénario et par les
+    groupes de `extra` ({nom: masque des playlists})."""
     nb = np.diff(e.masques_indptr)
     part = np.bincount(lignes[drapeau], minlength=len(e)) / nb
     groupes = {"global": np.ones(len(e), dtype=bool)}
     groupes |= {sc: e.scenario == sc for sc in lancer.SCENARIOS}
+    groupes |= extra or {}
     return {nom: float(part[choix].mean()) for nom, choix in groupes.items()}
 
 
@@ -813,9 +823,13 @@ def empreinte(decoupe: str = "V"):
     rare = (pop >= 2) & (pop <= 5)
     lignes_vis = np.repeat(np.arange(len(e)), np.diff(e.visibles_indptr))
     n_rares = np.bincount(lignes_vis[rare], minlength=len(e))
+    par_marche = marches(e)
     for seuil in (1, 2):
         texte = " ".join(
             f"{sc} {(n_rares[e.scenario == sc] >= seuil).mean():.3f}" for sc in lancer.SCENARIOS
+        )
+        texte += " · " + " ".join(
+            f"{m} {(n_rares[choix] >= seuil).mean():.3f}" for m, choix in par_marche.items()
         )
         dire(f"(a) playlists avec au moins {seuil} morceau(x) visible(s) rare(s) : "
              f"global {(n_rares >= seuil).mean():.3f} · {texte}")  # fmt: skip
@@ -838,10 +852,10 @@ def empreinte(decoupe: str = "V"):
                 tete |= np.isin(cles, sk[rang < 300])
                 taille += len(p)
             resultats[nom] = {
-                "b_tout": _par_playlist(lignes, tout, e),
-                "b_300": _par_playlist(lignes, tete, e),
-                "c_tout": _par_playlist(lignes, tout & ~couvert, e),
-                "c_300": _par_playlist(lignes, tete & ~couvert, e),
+                "b_tout": _par_playlist(lignes, tout, e, par_marche),
+                "b_300": _par_playlist(lignes, tete, e, par_marche),
+                "c_tout": _par_playlist(lignes, tout & ~couvert, e, par_marche),
+                "c_300": _par_playlist(lignes, tete & ~couvert, e, par_marche),
             }
             x = resultats[nom]
             texte = (f"(b) dans les sœurs {x['b_tout']['global']:.4f} (300 premiers "
@@ -849,7 +863,7 @@ def empreinte(decoupe: str = "V"):
                      f"(300 premiers {x['c_300']['global']:.4f}) ; {taille / len(e):.0f} "
                      f"morceaux de sœurs par playlist")  # fmt: skip
             dire(f"{nom} : {texte}")
-            for sc in lancer.SCENARIOS:
+            for sc in (*lancer.SCENARIOS, *par_marche):
                 dire(f"    {sc:<17} dans {x['b_tout'][sc]:.4f}  hors union {x['c_tout'][sc]:.4f}"
                      f"  hors union@300 {x['c_300'][sc]:.4f}")  # fmt: skip
             journal.journaliser(session=lancer.SESSION, modele=f"empreinte:{nom}",
@@ -942,8 +956,8 @@ def ecrire_artistes_votes(decoupes=("V", "V2", "B", "test"), n_artistes=20, top=
 
     artiste = cache.charger().morceaux["artiste"].to_numpy()
     parametres = {"n_artistes": n_artistes, "top": top, "hors_visibles": True}
-    groupes = [[d for d in decoupes if d != "test"], [d for d in decoupes if d == "test"]]
-    for groupe in groupes:
+    for groupe in candidats.groupes_par_vue(decoupes):
+        groupe = [d for d in groupe if d != "controles"]  # pas de table de votes
         if not groupe:
             continue
         v = candidats.vue(groupe[0])
@@ -959,6 +973,37 @@ def ecrire_artistes_votes(decoupes=("V", "V2", "B", "test"), n_artistes=20, top=
                     compte_vue=comptes,
                 )  # fmt: skip
                 dire(f"écrit {chemin}")
+
+
+def produire_long(decoupes, n: int = 1000, nom: str | None = None):
+    """Liste longue de la source « playlists jumelles » : `voisins_<n>`, rangs 1 à `n`, mêmes
+    réglages que `voisins` (dont elle reprend les 300 premiers à l'identique).
+
+    Mesure sur V impair (28 nov., 19:54) : les rangs 301 à 1 000 ajoutent +3,49 points de
+    cachés HORS de l'union des 14 sources (titre seul +2,70 ; 25 au hasard +4,08). Ce n'est pas
+    le format commun (300 au plus) : un nom de source à part, pour le tri en deux étages.
+    Mémoire : environ 12 octets × n × playlists pour les triplets (B à 1 000 : 0,7 Go de plus).
+    """
+    nom = nom or f"voisins_{n}"
+    for groupe in candidats.groupes_par_vue(decoupes):
+        v = candidats.vue(groupe[0])
+        comptes = v.comptes()
+        with lancer.reserver(f"liste longue {nom} {'+'.join(groupe)}", 2.5):
+            modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+            for decoupe in groupe:
+                e = candidats.entree(decoupe)
+                p, t, s = lancer.par_scenario(  # mêmes réglages par scénario que `voisins`
+                    e,
+                    REGLAGES_VOISINS,
+                    lambda sous, rs, m=modele: lancer.voisins(m, sous, rs, n=n),
+                )
+                parametres = {sc: rs.en_dict() for sc, rs in REGLAGES_VOISINS.items()}
+                chemin = candidats.ecrire(
+                    nom, decoupe, p, t, s, e.visibles, parametres | {"n": n}, n_max=n,
+                    compte_vue=comptes,
+                )  # fmt: skip
+                dire(f"écrit {chemin}")
+            del modele
 
 
 def froid(decoupe: str = "V") -> dict:
@@ -1126,6 +1171,8 @@ def main(arguments: list[str]) -> int:
         premier_depot(sources)
     elif etape == "froid":
         froid(*reste[:1])
+    elif etape == "produire-long":
+        produire_long(reste or ["V"])
     elif etape == "ecrire-artistes-votes":
         ecrire_artistes_votes(tuple(reste) or ("V", "V2", "B", "test"))
     elif etape == "artistes-votes":
