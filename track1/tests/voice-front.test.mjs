@@ -5,7 +5,110 @@ import assert from 'node:assert/strict';
 // voice.js touche window et document à l'import : on pose le strict nécessaire.
 globalThis.window = globalThis;
 globalThis.document = { dispatchEvent() {}, addEventListener() {} };
-const { trimTail, spreadWords, shortcut } = await import('../public/voice/voice.js');
+const { trimTail, spreadWords, shortcut, normalizeTastes, tastesFromGraphql, tastesFromDemo, loadTastes, FAVORITE_ARTISTS_QUERY, voice } = await import('../public/voice/voice.js');
+const { readFile } = await import('node:fs/promises');
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const DEMO = JSON.parse(await readFile(new URL('../public/voice/gouts-demo.json', import.meta.url), 'utf8'));
+const favorites = (names) => ({ data: { me: { userFavorites: { artists: { edges: names.map((name) => ({ node: { name } })) } } } } });
+
+/** Un faux `fetch` : session, relais GraphQL et fichier de démo, chacun remplaçable ; note chaque appel. */
+function fakeFetch({ session = { authenticated: true, csrf: 'jeton' }, pipe = favorites(['Damso', 'Daft Punk']), demo = DEMO, delay = 0 } = {}) {
+  const calls = [];
+  const fetcher = async (url, init = {}) => {
+    calls.push({ url, init });
+    if (delay) await new Promise((resolve, reject) => { const t = setTimeout(resolve, delay); init.signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); }); });
+    if (url === '/api/session') return session instanceof Error ? Promise.reject(session) : json(session);
+    if (url === '/api/pipe') return pipe instanceof Error ? Promise.reject(pipe) : json(pipe);
+    if (url === '/voice/gouts-demo.json') return demo ? json(demo) : json({ error: 'not_found' }, 404);
+    if (url === '/api/voice/understand') return json({ intent: { intent: 'inconnu' }, say: '', model: 'faux' });
+    return json({}, 404);
+  };
+  return { fetcher, calls };
+}
+
+test('normalizeTastes : dédoublonne, borne à 40 artistes, 12 genres et 80 caractères, écarte ce qui n’est pas du texte', () => {
+  const many = Array.from({ length: 60 }, (_, i) => `Artiste ${i}`);
+  const out = normalizeTastes({ artists: ['  Damso ', 'damso', 'DAMSO', null, 42, { name: 'x' }, '', '   ', 'a'.repeat(200), ...many], genres: Array.from({ length: 20 }, (_, i) => `Genre ${i}`).concat(['Genre 0']) });
+  assert.equal(out.artists.length, 40);
+  assert.equal(out.artists[0], 'Damso');
+  assert.equal(out.artists.filter((a) => a.toLowerCase() === 'damso').length, 1);
+  assert.equal(out.artists[1], 'a'.repeat(80));
+  assert.ok(out.artists.every((a) => typeof a === 'string' && a.length <= 80));
+  assert.equal(out.genres.length, 12);
+  assert.deepEqual(normalizeTastes(null), { artists: [], genres: [] });
+  assert.deepEqual(normalizeTastes({ artists: 'Damso', genres: { 0: 'rap' } }), { artists: [], genres: [] });
+});
+
+test('tastesFromGraphql lit les artistes favoris, et rend null sur une erreur GraphQL (même en HTTP 200) ou une réponse vide', () => {
+  assert.deepEqual(tastesFromGraphql(favorites(['Soprano', "Keen' V", 'Soprano', ''])), { artists: ['Soprano', "Keen' V"], genres: [] });
+  assert.equal(tastesFromGraphql({ data: null, errors: [{ message: 'Forbidden' }] }), null);
+  assert.equal(tastesFromGraphql({ ...favorites(['Soprano']), errors: [{ message: 'partiel' }] }), null);
+  assert.equal(tastesFromGraphql(favorites([])), null);
+  assert.equal(tastesFromGraphql({ data: { me: null } }), null);
+  assert.equal(tastesFromGraphql(null), null);
+  assert.equal(tastesFromGraphql({ data: { me: { userFavorites: { artists: { edges: [null, { node: null }, { node: { name: 7 } }] } } } } }), null);
+  assert.match(FAVORITE_ARTISTS_QUERY, /me \{ userFavorites \{ artists\(first: 40\) \{ edges \{ node \{ name \} \} \} \} \}/);
+});
+
+test('tastesFromDemo lit le profil de démo, borné', () => {
+  const out = tastesFromDemo(DEMO);
+  assert.equal(out.artists.length, 40, 'le fichier en a plus : 40 au plus');
+  assert.ok(out.artists.includes('Damso') && out.artists.includes('Daft Punk'));
+  assert.ok(out.genres.includes('Rap Français') && out.genres.length <= 12);
+  assert.equal(tastesFromDemo({}), null);
+  assert.equal(tastesFromDemo('pas un objet'), null);
+});
+
+test('loadTastes : le compte Deezer connecté d’abord, avec le jeton CSRF et la requête des favoris', async () => {
+  const { fetcher, calls } = fakeFetch();
+  assert.deepEqual(await loadTastes(fetcher), { artists: ['Damso', 'Daft Punk'], genres: [], source: 'deezer' });
+  const pipe = calls.find((c) => c.url === '/api/pipe');
+  assert.equal(pipe.init.method, 'POST');
+  assert.equal(pipe.init.headers['X-CSRF-Token'], 'jeton');
+  assert.deepEqual(JSON.parse(pipe.init.body), { query: FAVORITE_ARTISTS_QUERY, variables: {} });
+  assert.ok(!calls.some((c) => c.url === '/voice/gouts-demo.json'), 'pas besoin du profil de démo');
+});
+
+test('loadTastes : profil de démo si personne n’est connecté, si GraphQL renvoie une erreur ou si Deezer tombe', async () => {
+  const anonymous = fakeFetch({ session: { authenticated: false } });
+  const out = await loadTastes(anonymous.fetcher);
+  assert.equal(out.source, 'demo');
+  assert.ok(out.artists.includes('Damso'));
+  assert.ok(!anonymous.calls.some((c) => c.url === '/api/pipe'), 'pas de relais sans connexion');
+  assert.equal((await loadTastes(fakeFetch({ pipe: { data: null, errors: [{ message: 'Unauthorized' }] } }).fetcher)).source, 'demo');
+  assert.equal((await loadTastes(fakeFetch({ pipe: favorites([]) }).fetcher)).source, 'demo');
+  assert.equal((await loadTastes(fakeFetch({ session: new Error('réseau') }).fetcher)).source, 'demo');
+  assert.equal((await loadTastes(fakeFetch({ pipe: new Error('réseau') }).fetcher)).source, 'demo');
+});
+
+test('loadTastes ne lève jamais d’erreur et tient son délai, même si tout est lent ou absent', async () => {
+  assert.deepEqual(await loadTastes(fakeFetch({ session: { authenticated: false }, demo: null }).fetcher), { artists: [], genres: [], source: 'demo' });
+  assert.deepEqual(await loadTastes(async () => { throw new Error('hors ligne'); }), { artists: [], genres: [], source: 'demo' });
+  const started = Date.now();
+  const slow = await loadTastes(fakeFetch({ delay: 10_000 }).fetcher, 300);
+  assert.deepEqual(slow, { artists: [], genres: [], source: 'demo' });
+  assert.ok(Date.now() - started < 1000, `trop long : ${Date.now() - started} ms`);
+});
+
+test('voice.understand envoie les goûts de l’auditeur quand l’appelant n’en donne pas, et respecte ceux qu’il donne', async () => {
+  const { fetcher, calls } = fakeFetch();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = fetcher;
+  try {
+    const sent = async () => JSON.parse(calls.filter((c) => c.url === '/api/voice/understand').at(-1).init.body);
+    assert.deepEqual(await voice.tastes(), { artists: ['Damso', 'Daft Punk'], genres: [], source: 'deezer' });
+    await voice.understand('Je pars de Paris et je rejoins mes potes à São Paulo', { context: { current: { artist: 'Damso' } } });
+    const body = await sent();
+    assert.deepEqual(body.tastes, { artists: ['Damso', 'Daft Punk'], genres: [] }, 'sans le champ source');
+    assert.deepEqual(body.context, { current: { artist: 'Damso' } });
+    await voice.understand('Paris → Rio', { tastes: { artists: ['Justice'], genres: ['électro'] } });
+    assert.deepEqual((await sent()).tastes, { artists: ['Justice'], genres: ['électro'] });
+    const before = calls.filter((c) => c.url === '/api/session').length;
+    await voice.understand('encore');
+    assert.equal(calls.filter((c) => c.url === '/api/session').length, before, 'goûts gardés pour la page : Deezer n’est pas rappelé');
+  } finally { globalThis.fetch = realFetch; }
+});
 
 test('trimTail coupe le silence de fin en gardant 0,3 s, et laisse le reste', () => {
   const rate = 1000, x = new Float32Array(5000);
