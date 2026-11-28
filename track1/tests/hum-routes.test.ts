@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {mkdtempSync, mkdirSync, rmSync, readdirSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHumServe, isSpeech, mergeCandidates, workKey, type HumDeps} from '../src/hum/routes.ts';
@@ -209,4 +209,25 @@ test('versions d’une même œuvre : on garde l’original (local, puis rank De
   const r2 = await call(withLocal, root, '/api/hum', b.body, {'content-type': b.type});
   assert.deepEqual(r2.json.candidates.map((c: Candidate) => [c.trackId, c.source, c.confidence]), [[MENINA, 'local', 1]]);
   assert.equal(workKey('Menína de Vermelho (Sped Up) - HUGEL Version'), 'menina de vermelho');
+});
+
+test('essais : chaque WAV reçu est gardé avec sa réponse dans data/hum/essais, sauf si HUM_SAVE=0', async t => {
+  const {repo, root} = fakeRoot(t);
+  const dir = join(repo, 'data', 'hum', 'essais');
+  const now = () => new Date(2026, 10, 28, 21, 5, 9);
+  const serve = createHumServe(deps({now, identifyWithAcr: async () => [cand(MENINA, 0.9, 'acr')]}));
+  const audio = wav(11);
+  const a = await multipart({audio});
+  const r = await call(serve, root, '/api/hum', a.body, {'content-type': a.type});
+  const b = await multipart({audio, candidates: '[]'});
+  await call(serve, root, '/api/hum/refine', b.body, {'content-type': b.type, 'x-demo-transcript': 'plutot une samba'});
+  await call(serve, root, '/api/hum/refine', Buffer.from('{"text":"samba","candidates":[]}'), {'content-type': 'application/json'}); // pas de WAV : rien
+  assert.deepEqual(readdirSync(dir).sort(), ['recu-20261128-210509-2.json', 'recu-20261128-210509-2.wav', 'recu-20261128-210509.json', 'recu-20261128-210509.wav']);
+  assert.deepEqual(readFileSync(join(dir, 'recu-20261128-210509.wav')), audio);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'recu-20261128-210509.json'), 'utf8')), r.json);
+  rmSync(dir, {recursive: true});
+  const off = createHumServe(deps({now, env: {HUM_SAVE: '0'}}));
+  const c = await multipart({audio});
+  await call(off, root, '/api/hum', c.body, {'content-type': c.type});
+  assert.throws(() => readdirSync(dir));
 });
