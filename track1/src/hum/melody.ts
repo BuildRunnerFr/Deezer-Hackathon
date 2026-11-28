@@ -242,24 +242,89 @@ export function pitchContour(samples: Float32Array, sampleRate: number, options:
 }
 
 // ---------- appariement ----------
+//
+// Trois temps, pour tenir sous ~1 s même avec des milliers de titres :
+// 1. pré-tri : empreinte de 24 points du fredonnement comparée, pour chaque titre, à des fenêtres glissantes de
+//    plusieurs longueurs (tempos ×0,6 à ×1,7), rééchantillonnées sur 24 points. On garde les PRETRI meilleurs titres.
+// 2. DTW de sous-séquence sur ces titres seulement, autour de la fenêtre trouvée.
+// 3. confiance : combien le titre se détache d'un échantillon témoin de titres quelconques (écart en écarts-types),
+//    moins ce qu'on attendrait du meilleur de N titres par pur hasard (√(2 ln N)), passé dans une sigmoïde.
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /**
- * Prépare une courbe pour la comparaison : on ne garde que les trames voisées (les silences et les respirations
- * ne comptent pas, ce qui absorbe déjà une partie des écarts de rythme), on moyenne par paires (trames de 80 ms)
- * et on recentre sur la médiane (insensible à la tonalité).
+ * Prépare une courbe : on ne garde que les trames voisées (les silences et respirations ne comptent pas, ce qui
+ * absorbe déjà une partie des écarts de rythme) et on moyenne par paires (trames de 80 ms). Pas de recentrage ici :
+ * chaque portion comparée est recentrée sur sa propre médiane (insensible à la tonalité).
  */
 function prepare(contour: (number | null)[]): Float64Array {
   const voiced = contour.filter(isNum);
-  const out: number[] = [];
-  for (let i = 0; i + 1 < voiced.length; i += 2) out.push((voiced[i] + voiced[i + 1]) / 2);
-  const m = median(out);
-  return Float64Array.from(out, (v) => v - m);
+  const out = new Float64Array(voiced.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = (voiced[2 * i] + voiced[2 * i + 1]) / 2;
+  return out;
+}
+
+function centered(x: Float64Array): Float64Array {
+  const m = median(Array.from(x));
+  return x.map((v) => v - m);
 }
 
 const CLIP = 3; // un écart de plus de 3 demi-tons coûte autant qu'une note fausse : robuste aux erreurs d'octave
-const OFFSETS = [-3, -2.5, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 2.5, 3];
+const OFFSETS = [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2];
+const P = 24;
+const STRETCHES = [0.6, 0.75, 0.9, 1.1, 1.35, 1.7];
+export const PRETRI = 120;
+const TEMOINS = 40;
+
+type Prepared = { trackId: number; seqs: Float64Array[] };
+const preparedCache = new WeakMap<MelodyIndex, Prepared[]>();
+function preparedIndex(index: MelodyIndex): Prepared[] {
+  let p = preparedCache.get(index);
+  if (!p) {
+    p = index.tracks.map((t) => ({ trackId: t.trackId, seqs: t.contours.map(prepare) }));
+    preparedCache.set(index, p);
+  }
+  return p;
+}
+
+/** Rééchantillonne x[start, start+len) sur P points (interpolation linéaire) et retire la moyenne. */
+function fingerprint(x: Float64Array, start: number, len: number, out: Float64Array): void {
+  let sum = 0;
+  for (let k = 0; k < P; k++) {
+    const pos = start + (k * (len - 1)) / (P - 1);
+    const i = Math.floor(pos);
+    const f = pos - i;
+    const v = i + 1 < start + len ? x[i] * (1 - f) + x[i + 1] * f : x[i];
+    out[k] = v;
+    sum += v;
+  }
+  const mean = sum / P;
+  for (let k = 0; k < P; k++) out[k] -= mean;
+}
+
+type Spot = { dist: number; seq: number; start: number; len: number };
+
+/** Meilleure fenêtre d'un titre pour l'empreinte du fredonnement (distance L1 écrêtée moyenne). */
+function prefilter(hfp: Float64Array, n: number, seqs: Float64Array[], buf: Float64Array): Spot | null {
+  let best: Spot | null = null;
+  seqs.forEach((r, seq) => {
+    const m = r.length;
+    if (m < Math.ceil(n / 2) || m < 4) return;
+    for (const s of STRETCHES) {
+      const len = Math.min(m, Math.max(4, Math.round(n * s)));
+      const step = Math.max(1, Math.round(len / 8));
+      for (let start = 0; start + len <= m; start += step) {
+        fingerprint(r, start, len, buf);
+        let d = 0;
+        for (let k = 0; k < P; k++) d += Math.min(CLIP, Math.abs(hfp[k] - buf[k]));
+        d /= P;
+        if (!best || d < best.dist) best = { dist: d, seq, start, len };
+      }
+      if (len === m) break;
+    }
+  });
+  return best;
+}
 
 /**
  * DTW de sous-séquence : le fredonnement entier (h) est aligné sur une portion libre de la référence (r).
@@ -295,25 +360,77 @@ function subsequenceDtw(h: Float64Array, r: Float64Array, offset: number): numbe
   return end / n;
 }
 
+/** DTW autour de la fenêtre trouvée par le pré-tri (marge d'une demi-longueur de fredonnement de chaque côté). */
+function refine(h: Float64Array, seqs: Float64Array[], spot: Spot): number {
+  const r = seqs[spot.seq];
+  const margin = Math.ceil(h.length / 2);
+  const seg = centered(r.subarray(Math.max(0, spot.start - margin), Math.min(r.length, spot.start + spot.len + margin)));
+  let best = Infinity;
+  for (const off of OFFSETS) best = Math.min(best, subsequenceDtw(h, seg, off));
+  return best;
+}
+
+// Confiance. Pour chaque candidat, z' = (moyenne témoin − distance) / écart-type témoin − √(2 ln N) : de combien il
+// bat des titres quelconques, au-delà de ce que le meilleur de N titres ferait par pur hasard. On y ajoute la marge sur
+// le concurrent le plus proche (pour le 1er : son avance sur le 2e ; pour les autres : leur retard sur le 1er) :
+// s = z' + (z' − z'_concurrent). Un 1er qui ne se détache pas du 2e n'est donc jamais « trouvé ».
+// confiance = 1 / (1 + e^(−A·(s − B))), réglée par scripts/hum/calibrate.mjs sur des fredonnements de synthèse
+// déformés comme une voix humaine, titre présent ou absent de l'index (seuil « trouvé » de routes.ts : 0,75).
+export const CALIBRATION = { A: 3, B: 0.05 };
+
+export type MatchOptions = { pretri?: number; calibration?: { A: number; B: number } };
+export type MatchDetail = { trackId: number; z: number; margin: number; s: number };
+
+function rank(hum: number[], index: MelodyIndex, options: MatchOptions): MatchDetail[] {
+  const raw = prepare(hum);
+  if (raw.length < 4) return [];
+  const h = centered(raw);
+  const n = h.length;
+  const hfp = new Float64Array(P);
+  fingerprint(h, 0, n, hfp);
+  const buf = new Float64Array(P);
+  const tracks = preparedIndex(index);
+
+  const spots: { i: number; spot: Spot }[] = [];
+  tracks.forEach((t, i) => {
+    const spot = prefilter(hfp, n, t.seqs, buf);
+    if (spot) spots.push({ i, spot });
+  });
+  if (!spots.length) return [];
+  const top = [...spots].sort((a, b) => a.spot.dist - b.spot.dist).slice(0, options.pretri ?? PRETRI);
+
+  // échantillon témoin : des titres pris à pas régulier dans tout l'index (donc quelconques), affinés de la même façon
+  const stride = Math.max(1, Math.floor(spots.length / TEMOINS));
+  const temoins: number[] = [];
+  for (let s = 0; s < spots.length && temoins.length < TEMOINS; s += stride) {
+    const { i, spot } = spots[s];
+    temoins.push(refine(h, tracks[i].seqs, spot));
+  }
+  const mean = temoins.reduce((a, b) => a + b, 0) / temoins.length;
+  const sd = Math.max(0.05, Math.sqrt(temoins.reduce((a, b) => a + (b - mean) ** 2, 0) / temoins.length));
+  const expectedMax = Math.sqrt(2 * Math.log(Math.max(2, spots.length)));
+
+  const scored = top
+    .map(({ i, spot }) => ({ trackId: tracks[i].trackId, z: (mean - refine(h, tracks[i].seqs, spot)) / sd - expectedMax }))
+    .sort((a, b) => b.z - a.z);
+  return scored.map(({ trackId, z }, j) => {
+    const rival = j === 0 ? scored[1]?.z ?? z : scored[0].z;
+    const margin = z - rival;
+    return { trackId, z, margin, s: z + margin };
+  });
+}
+
 /**
  * Classe les titres de l'index par ressemblance mélodique avec le fredonnement.
- * score ∈ ]0, 1] : 1 = même contour ; on prend la meilleure fenêtre de chaque titre.
+ * score ∈ [0, 1] : une confiance calibrée (≥ 0,75 = on peut annoncer le titre), pas une simple similarité.
  */
-export function matchHum(hum: number[], index: MelodyIndex, k = 5): HumMatch[] {
-  const h = prepare(hum);
-  if (h.length < 4) return [];
-  const results: HumMatch[] = [];
-  for (const track of index.tracks) {
-    let best = Infinity;
-    for (const contour of track.contours) {
-      const r = prepare(contour);
-      if (r.length < Math.ceil(h.length / 2)) continue; // pente maximale 2 : la référence doit couvrir au moins n/2 trames
-      for (const off of OFFSETS) {
-        const d = subsequenceDtw(h, r, off);
-        if (d < best) best = d;
-      }
-    }
-    if (Number.isFinite(best)) results.push({ trackId: track.trackId, score: Math.round((1 - best / CLIP) * 1000) / 1000 });
-  }
-  return results.sort((a, b) => b.score - a.score).slice(0, k);
+export function matchHum(hum: number[], index: MelodyIndex, k = 5, options: MatchOptions = {}): HumMatch[] {
+  const { A, B } = options.calibration ?? CALIBRATION;
+  return rank(hum, index, options).slice(0, k)
+    .map(({ trackId, s }) => ({ trackId, score: Math.round(1000 / (1 + Math.exp(-A * (s - B)))) / 1000 }));
+}
+
+/** Détail du calcul (z', marge, s) des 5 premiers, pour le calibrage et le diagnostic. */
+export function explainMatch(hum: number[], index: MelodyIndex, options: MatchOptions = {}): MatchDetail[] {
+  return rank(hum, index, options).slice(0, 5);
 }

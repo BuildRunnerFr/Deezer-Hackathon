@@ -98,7 +98,7 @@ test('matchHum accepte les null d’un index relu depuis le JSON', () => {
   const index: MelodyIndex = { version: 1, tracks: [{ trackId: 7, title: 't', artist: 'a', contours: [contour] }] };
   const res = matchHum([1, 1, 3, 3, 5, 5, 6, 6, 5, 5, 3, 3], index);
   assert.equal(res[0].trackId, 7);
-  assert.ok(res[0].score > 0.9, String(res[0].score));
+  assert.ok(res[0].score >= 0 && res[0].score <= 1, String(res[0].score));
 });
 
 test('saillance : la mélodie d’un mix (mélodie + basse + bruit) est retrouvée par un fredonnement YIN', () => {
@@ -118,4 +118,63 @@ test('saillance : la mélodie d’un mix (mélodie + basse + bruit) est retrouv�
   const hum = pitchContour(synth(target, { transpose: 4, stretch: 0.85, noise: 0.05, seed: 4 }), RATE);
   const res = matchHum(hum, { version: 1, tracks }, 3);
   assert.equal(res[0].trackId, 3, JSON.stringify(res));
+});
+
+// ---------- calibrage : fredonnement humanisé, son présent ou absent d'un grand index ----------
+
+function rng(seed: number) {
+  let s = seed;
+  const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  return { r, g: () => Math.sqrt(-2 * Math.log(r() + 1e-12)) * Math.cos(2 * Math.PI * r()) };
+}
+
+/** Courbe « extraite d'un morceau » (30 s, trames de 40 ms) : notes, silences, bruit d'extraction et sauts parasites. */
+function songContour(seed: number): number[] {
+  const { r, g } = rng(seed);
+  const out: number[] = [];
+  let p = 0;
+  while (out.length < 750) {
+    if (r() < 0.1) { for (let i = 0; i < 4 + r() * 8; i++) out.push(NaN); continue; }
+    p = Math.max(-7, Math.min(7, p + Math.round((r() - 0.5) * 8)));
+    const len = [6, 8, 10, 15, 20][Math.floor(r() * 5)];
+    for (let i = 0; i < len; i++) out.push(r() < 0.04 ? p + (r() < 0.5 ? 12 : -5) : p + g() * 0.2);
+  }
+  return out.slice(0, 750);
+}
+
+/** Fredonnement de mémoire d'un passage de 9 s : transposé, tempo flottant, dérive, vibrato, bruit, respirations. */
+function humanHum(c: number[], seed: number): number[] {
+  const { r, g } = rng(seed);
+  const start = Math.floor(r() * (c.length - 225));
+  const src = c.slice(start, start + 225);
+  const out: number[] = [];
+  const transpose = (r() - 0.5) * 12;
+  let t = 0, rate = 0.75 + r() * 0.6, drift = 0, ph = 0;
+  while (t < src.length - 1) {
+    const v = src[Math.floor(t)];
+    drift = Math.max(-1, Math.min(1, drift + g() * 0.04));
+    ph += 2 * Math.PI * 5.5 * 0.04;
+    out.push(Number.isFinite(v) ? v + transpose + drift + 0.3 * Math.sin(ph) + g() * 0.25 : NaN);
+    rate = Math.max(0.6, Math.min(1.6, rate + g() * 0.02));
+    t += 1 / rate;
+  }
+  return out;
+}
+
+test('calibrage : un son présent est trouvé (≥ 0,75), un son absent ne l’est pas', () => {
+  const tracks: MelodyIndex['tracks'] = [];
+  for (let i = 0; i < 400; i++) tracks.push({ trackId: i + 1, title: '', artist: '', contours: [songContour(1000 + i)] });
+  const index: MelodyIndex = { version: 1, tracks };
+  let found = 0, top1 = 0, falsePos = 0;
+  for (let q = 0; q < 12; q++) {
+    const id = 1 + q * 31;
+    const res = matchHum(humanHum(tracks[id - 1].contours[0], 50 + q), index, 3);
+    if (res[0]?.trackId === id) top1++;
+    if (res[0]?.trackId === id && res[0].score >= 0.75) found++;
+    const absent = matchHum(humanHum(songContour(9000 + q), 70 + q), index, 3);
+    if ((absent[0]?.score ?? 0) >= 0.75) falsePos++;
+  }
+  assert.ok(top1 >= 10, `premiers : ${top1}/12`);
+  assert.ok(found >= 9, `trouvés : ${found}/12`);
+  assert.ok(falsePos <= 1, `faux positifs : ${falsePos}/12`);
 });
