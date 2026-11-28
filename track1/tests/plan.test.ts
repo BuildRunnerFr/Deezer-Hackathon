@@ -104,11 +104,11 @@ test('la vérification humaine lit Wikidata, se replie sur MusicBrainz et garde 
   assert.equal(calls.length, before, 'tout vient du cache');
 });
 
-test('la route /api/plan répond en JSON', async () => {
+test('la route /plan/api/plan répond en JSON', async () => {
   const routes = createPlanRoutes({graph: () => graph, verify: humans([8])});
-  const ok = await routes('/api/plan', new URL('http://localhost:3000/api/plan?from=Paris&via=drill%20UK&to=samba'));
+  const ok = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&via=drill%20UK&to=samba'));
   assert.equal(ok?.status, 200);
-  const bad = await routes('/api/plan', new URL('http://localhost:3000/api/plan?from=Paris&to=polka'));
+  const bad = await routes('/plan/api/plan', new URL('http://localhost:3000/plan/api/plan?from=Paris&to=polka'));
   assert.deepEqual(bad, {status: 400, data: {error: 'zone_inconnue', query: 'polka'}});
   assert.equal(await routes('/api/session', new URL('http://localhost:3000/')), null);
 });
@@ -120,7 +120,7 @@ test('serve() répond pour le chargeur générique et laisse passer le reste', a
   const req = {method: 'GET'} as import('node:http').IncomingMessage;
   const other = await serve({path: '/api/session', url: new URL('http://localhost:3000/api/session'), req, res: res as never, root});
   assert.equal(other, false);
-  const done = await serve({path: '/api/why', url: new URL('http://localhost:3000/api/why?id=abc'), req, res: res as never, root});
+  const done = await serve({path: '/plan/api/why', url: new URL('http://localhost:3000/plan/api/why?id=abc'), req, res: res as never, root});
   assert.equal(done, true);
   assert.ok([404, 503].includes(res.statusCode));
 });
@@ -133,4 +133,12 @@ test('un artiste de la liste du lot voix passe devant le choix du planificateur,
   assert.deepEqual(preferred.tracks.filter((t) => t.underground).map((t) => t.artist), ['India']);
   const unverified = await plan({from: 'Paris', via: ['drill UK'], to: 'samba'}, {graph, verify: humans([8]), preferred: ['India']});
   assert.deepEqual(unverified.tracks.filter((t) => t.underground).map((t) => t.artist), ['Hotel']);
+});
+
+test('la durée rendue est celle du trajet, pas celle demandée', async () => {
+  const result = await plan({from: 'Paris', via: ['drill UK'], to: 'samba', minutes: 5}, {graph, verify: humans([8])});
+  assert.equal(result.askedMinutes, 5);
+  assert.equal(result.minutes, Math.round((result.tracks.length * 210) / 60));
+  const under = result.tracks.find((t) => t.underground)!;
+  assert.deepEqual(under.verified, {source: 'Wikidata'});
 });

@@ -8,9 +8,11 @@ import {PREFERRED_UNDERGROUND} from './underground.ts';
 import {normalize} from './zones.ts';
 
 export type PlanInput = {from: string | number; via?: (string | number)[]; to: string | number; minutes?: number; avoid?: (string | number)[]};
-export type PlanTrack = {id: number; artistId: number; title: string; artist: string; why: string; underground?: true; stop?: string; fans: number; x: number; y: number};
+// verified : la fiche publique qui atteste qu'un artiste underground est humain (source à citer dans la fiche).
+export type PlanTrack = {id: number; artistId: number; title: string; artist: string; why: string; underground?: true; verified?: {source: string; url?: string}; stop?: string; fans: number; x: number; y: number};
 export type PlanStop = {role: 'from' | 'via' | 'to'; query: string; label: string; artistId: number; zone?: string};
-export type PlanResult = {tracks: PlanTrack[]; artistIds: number[]; stops: PlanStop[]; minutes: number};
+// minutes : durée estimée du trajet rendu (un chemin trop long est gardé entier) ; askedMinutes : la durée demandée.
+export type PlanResult = {tracks: PlanTrack[]; artistIds: number[]; stops: PlanStop[]; minutes: number; askedMinutes: number};
 
 export class PlanError extends Error {
   query?: string;
@@ -22,6 +24,9 @@ export const DEFAULT_MINUTES = 30;
 const SECONDS_PER_TRACK = 210;
 const MAX_TRACKS = 30;
 const MAX_UNDERGROUND_CANDIDATES = 12;
+// Au-delà, on renonce à l'underground plutôt que de faire attendre la démo (réseau absent ou lent).
+const VERIFY_BUDGET_MS = 6000;
+const MAX_REASONS = 5000;
 
 const fans = (n: number) => new Intl.NumberFormat('fr-FR').format(n).replace(/\s/g, ' ');
 
@@ -34,11 +39,10 @@ function explain(graph: Graph, steps: Step[], k: number): string {
   const step = steps[k], node = graph.nodes[step.index];
   const prev = k > 0 ? graph.nodes[steps[k - 1].index] : undefined;
   const linked = k > 0 && graph.adj[steps[k - 1].index].has(step.index);
-  const link = prev ? (linked ? `Artiste similaire à ${prev.n} selon Deezer.` : `Sur la galaxie, ${prev.n} est son plus proche voisin du trajet.`) : '';
+  const link = prev ? (linked ? `Artiste similaire à ${prev.n} selon Deezer.` : `Le trajet saute ici depuis ${prev.n}, sans lien Deezer direct.`) : '';
   if (step.underground) {
     const [a, b] = step.underground.between.map((i) => graph.nodes[i].n);
-    const ties = b ? `similaire à ${a} et à ${b} selon Deezer` : `similaire à ${a} selon Deezer`;
-    return `${node.n} n'a que ${fans(node.f)} fans, ${ties}. Sa fiche ${step.underground.source} confirme un artiste humain.`;
+    return `${node.n} n'a que ${fans(node.f)} fans, similaire à ${a} et à ${b} selon Deezer. Sa fiche ${step.underground.source} confirme un artiste humain.`;
   }
   if (step.stop) {
     const {role, label, kind} = step.stop;
@@ -62,7 +66,7 @@ export function why(trackId: number, graph?: Graph): string {
   return `${node.n}, ${fans(node.f)} fans, dans le quartier ${node.s} de la galaxie.${tie}`;
 }
 
-// Un artiste underground : peu suivi, absent du trajet, voisin direct de deux étapes consécutives (sinon d'une seule).
+// Un artiste underground : peu suivi, absent du trajet, voisin direct de deux étapes consécutives.
 // Le mieux placé est celui qui allonge le moins le trajet ; on garde le premier que Wikidata ou MusicBrainz confirme.
 // Bonus de coût d'un artiste de la liste du lot voix : il passe devant tout candidat qui n'y est pas.
 const PREFERRED_BONUS = 1e6;
@@ -85,13 +89,18 @@ async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number
     for (const u of graph.adj[a]) {
       const detour = distance(graph.nodes[a], graph.nodes[u]) + distance(graph.nodes[u], graph.nodes[b]) - distance(graph.nodes[a], graph.nodes[b]);
       if (graph.adj[b].has(u)) consider(u, detour, k, [a, b]);
-      else consider(u, detour + 1000, k, [a]); // voisin d'une seule étape : seulement en repli
     }
   }
   const ranked = [...candidates.entries()].sort((x, y) => x[1].cost - y[1].cost).slice(0, MAX_UNDERGROUND_CANDIDATES);
   if (!ranked.length) return;
   let checks: Map<number, HumanCheck>;
-  try { checks = await verify(ranked.map(([u]) => graph.nodes[u].id)); } catch { return; }
+  try {
+    const budget = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('delai_depasse')), VERIFY_BUDGET_MS).unref());
+    checks = await Promise.race([verify(ranked.map(([u]) => graph.nodes[u].id)), budget]);
+  } catch (error) {
+    console.warn('Trajet sans underground : vérification humaine impossible', error instanceof Error ? error.message : error);
+    return;
+  }
   const pick = ranked.find(([u]) => checks.get(graph.nodes[u].id)?.human);
   if (!pick) return;
   const [u, {after, between}] = pick;
@@ -99,13 +108,14 @@ async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number
 }
 
 // Allonge un trajet trop court : entre les deux étapes les plus éloignées, on intercale un voisin commun connu.
+// Jamais à côté de l'underground, qui doit rester entre ses deux voisins cités par le « pourquoi ».
 function pad(graph: Graph, steps: Step[], target: number, banned: Set<number>) {
   const exhausted = new Set<number>();
   while (steps.length < target) {
     const used = new Set(steps.map((s) => s.index));
     let best: {k: number; gap: number} | undefined;
     for (let k = 0; k + 1 < steps.length; k++) {
-      if (exhausted.has(steps[k].index)) continue;
+      if (exhausted.has(steps[k].index) || steps[k].underground || steps[k + 1].underground) continue;
       const gap = distance(graph.nodes[steps[k].index], graph.nodes[steps[k + 1].index]);
       if (!best || gap > best.gap) best = {k, gap};
     }
@@ -153,15 +163,20 @@ export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifi
   const tracks: PlanTrack[] = steps.map((step, k) => {
     const n = graph.nodes[step.index];
     const track: PlanTrack = {id: n.tid!, artistId: n.id, title: n.t || '', artist: n.n, why: explain(graph, steps, k), fans: n.f, x: n.x, y: n.y};
-    if (step.underground) track.underground = true;
+    if (step.underground) {
+      track.underground = true;
+      track.verified = {source: step.underground.source || '', ...(step.underground.url ? {url: step.underground.url} : {})};
+    }
     if (step.stop) track.stop = step.stop.label;
-    reasons.set(track.id, track.why);
+    reasons.delete(track.id); reasons.set(track.id, track.why);
+    if (reasons.size > MAX_REASONS) reasons.delete(reasons.keys().next().value!);
     return track;
   });
   return {
     tracks,
     artistIds: tracks.map((t) => t.artistId),
     stops: stops.map((s) => ({role: s.role, query: s.query, label: s.label, artistId: graph.nodes[s.index].id, ...(s.zone ? {zone: s.zone} : {})})),
-    minutes,
+    minutes: Math.round((tracks.length * SECONDS_PER_TRACK) / 60),
+    askedMinutes: minutes,
   };
 }

@@ -46,9 +46,9 @@ export function createVerifier(options: {cachePath?: string; fetchImpl?: typeof 
   const pause = options.musicBrainzDelay ?? 1100;
   // mb = MusicBrainz déjà interrogé pour cet artiste.
   let cache: Record<string, HumanCheck & {mb?: boolean}> = {};
-  try { cache = JSON.parse(readFileSync(cachePath, 'utf8')); } catch {}
+  try { cache = JSON.parse(readFileSync(cachePath, 'utf8')); } catch { /* pas encore de cache : il naît au premier appel */ }
   const save = () => {
-    try { mkdirSync(dirname(cachePath), {recursive: true}); writeFileSync(cachePath, JSON.stringify(cache, null, 1)); } catch {}
+    try { mkdirSync(dirname(cachePath), {recursive: true}); writeFileSync(cachePath, JSON.stringify(cache, null, 1)); } catch (error) { console.warn('Cache des vérifications non écrit', error instanceof Error ? error.message : error); }
   };
   return async (artistIds) => {
     let changed = false;
@@ -58,7 +58,7 @@ export function createVerifier(options: {cachePath?: string; fetchImpl?: typeof 
         const found = await askWikidata(unknown, fetchImpl);
         for (const id of unknown) cache[id] = found.get(id) || {human: false};
         changed = true;
-      } catch {}
+      } catch (error) { console.warn('Wikidata injoignable', error instanceof Error ? error.message : error); }
     }
     // MusicBrainz pour les premiers candidats que Wikidata ne confirme pas, dans l'ordre de préférence reçu.
     let asked = 0;
@@ -69,7 +69,7 @@ export function createVerifier(options: {cachePath?: string; fetchImpl?: typeof 
       try {
         const check = await askMusicBrainz(id, fetchImpl);
         if (check.human || entry) { cache[id] = {...check, mb: true}; changed = true; } // un négatif n'est gardé que si Wikidata a aussi répondu
-      } catch {}
+      } catch (error) { console.warn('MusicBrainz injoignable', error instanceof Error ? error.message : error); }
     }
     if (changed) save();
     return new Map(artistIds.filter((id) => cache[id]).map((id) => {

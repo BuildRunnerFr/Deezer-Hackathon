@@ -99,7 +99,7 @@ test("la fiche reçoit la phrase why du titre du trajet", () => {
 });
 
 test("l'URL du planificateur répète via et avoid", () => {
-  assert.equal(planUrl({ from: 'Paris', via: ['drill UK', 'jazz'], to: 'samba', minutes: 45, avoid: ['rap'] }), '/api/plan?from=Paris&via=drill+UK&via=jazz&to=samba&minutes=45&avoid=rap');
+  assert.equal(planUrl({ from: 'Paris', via: ['drill UK', 'jazz'], to: 'samba', minutes: 45, avoid: ['rap'] }), '/plan/api/plan?from=Paris&via=drill+UK&via=jazz&to=samba&minutes=45&avoid=rap');
 });
 
 function fakeEnv(response) {
@@ -127,7 +127,7 @@ test('run dit la phrase, appelle le planificateur puis lance l’animation', asy
   const out = await run(result, env);
   assert.deepEqual(env.log.map((l) => l[0]), ['say', 'fetch', 'animate']);
   assert.equal(env.log[0][1], result.say);
-  assert.equal(env.log[1][1], '/api/plan?from=Paris&via=drill+UK&to=samba');
+  assert.equal(env.log[1][1], '/plan/api/plan?from=Paris&via=drill+UK&to=samba');
   assert.equal(out[0].ok, true);
   assert.equal(env.state.lastPlan.plan, lastPlan.plan);
   assert.equal(env.state.lastPlan.at, 5000);

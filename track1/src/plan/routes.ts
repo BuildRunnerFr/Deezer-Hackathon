@@ -1,6 +1,7 @@
 // Routes du lot trajet, montées par le chargeur générique de src/app.ts (lot carte #6) via serve() en bas du fichier :
-//   GET /api/plan?from=&via=&via=&to=&minutes=&avoid=  → le trajet (voir plan.ts)
-//   GET /api/why?id=<trackId>                         → { id, why }
+//   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=  → le trajet (voir plan.ts)
+//   GET /plan/api/why?id=<trackId>                         → { id, why }
+// Préfixe /plan/ : convention du chargeur (un préfixe par lot, le dossier du lot étant src/plan/).
 //   Les fichiers de public/agent/ sont servis à /agent/ par la route statique générique de src/app.ts.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {loadGraph, type Graph} from './graph.ts';
@@ -13,11 +14,11 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
   const graph = options.graph || (() => loadGraph());
   let verify = options.verify;
   return async (path: string, url: URL): Promise<RouteReply | null> => {
-    if (path !== '/api/plan' && path !== '/api/why') return null;
+    if (path !== '/plan/api/plan' && path !== '/plan/api/why') return null;
     let g: Graph;
     try { g = graph(); } catch { return {status: 503, data: {error: 'carte_absente'}}; }
     const q = url.searchParams;
-    if (path === '/api/why') {
+    if (path === '/plan/api/why') {
       const id = Number(q.get('id'));
       const text = Number.isSafeInteger(id) ? why(id, g) : '';
       return text ? {status: 200, data: {id, why: text}} : {status: 404, data: {error: 'titre_inconnu'}};

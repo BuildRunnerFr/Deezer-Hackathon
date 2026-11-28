@@ -7,7 +7,7 @@ import {plan} from './plan.ts';
 const args = process.argv.slice(2);
 const values = (name: string) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] ? [args[i + 1]] : []));
 const result = await plan(
-  {from: values('from')[0] || 'Paris', via: args.includes('--from') ? values('via') : ['drill UK'], to: values('to')[0] || 'samba', minutes: Number(values('minutes')[0]) || undefined, avoid: values('avoid')},
+  {from: values('from')[0] || 'Paris', via: args.includes('--from') || args.includes('--via') ? values('via') : ['drill UK'], to: values('to')[0] || 'samba', minutes: Number(values('minutes')[0]) || undefined, avoid: values('avoid')},
   {graph: loadGraph(), verify: createVerifier()},
 );
 if (args.includes('--json')) console.log(JSON.stringify(result, null, 1));

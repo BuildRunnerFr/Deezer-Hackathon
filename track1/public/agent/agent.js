@@ -352,7 +352,7 @@ export function planUrl(args) {
   q.set('to', String(args.to));
   if (args.minutes) q.set('minutes', String(args.minutes));
   for (const a of args.avoid ?? []) q.append('avoid', a);
-  return `/api/plan?${q}`;
+  return `/plan/api/plan?${q}`;
 }
 
 const win = () => (typeof window !== 'undefined' ? window : undefined);
@@ -452,7 +452,7 @@ export async function run(result, env = {}) {
     } else if (tool === 'why') {
       let why = '';
       try {
-        const reply = await getJson(fetchFn, `/api/why?id=${encodeURIComponent(args.trackId)}`);
+        const reply = await getJson(fetchFn, `/plan/api/why?id=${encodeURIComponent(args.trackId)}`);
         why = reply.ok ? reply.body?.why ?? '' : '';
       } catch {}
       await spoken;
