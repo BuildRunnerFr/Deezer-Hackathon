@@ -284,3 +284,24 @@ def test_variables_titre_jointes_dans_l_ordre(tmp_path, monkeypatch):
     assert par_playlist["t_nb_famille"][0] == pytest.approx(np.log(100))
     assert par_couple["t_compte_famille"][0] == pytest.approx(np.log(5))
     assert variables.famille_de("t_part_famille") == "titres"
+
+
+def test_variables_oeuvres(cas):
+    e, tables = cas
+    ctx = _contexte()
+    ctx.oeuvre = (np.arange(40) // 3).astype(np.int32)  # morceaux 0, 1, 2 : même œuvre ; 3, 4, 5…
+    ctx.part_version = np.full(40, 0.25, dtype=np.float32)
+    ctx.nb_versions = np.full(40, np.log1p(3), dtype=np.float32)
+    u = union.unir(tables)
+    v = variables.calculer(u, variables.situation(e), ctx, familles=("oeuvres",))
+    assert set(v) == {"version_part", "version_nb", "oeuvre_visible"}
+    cles = list(zip(u["playlist_idx"], u["track_idx"], strict=True))
+    # playlist 1 : visible 8 (œuvre 2, avec 6 et 7) ; candidats 10, 11, 12 : œuvres 3, 3, 4
+    assert v["oeuvre_visible"][cles.index((1, 10))] == 0
+    # playlist 0 : visibles 0, 1, 2 (œuvre 0) ; candidat 3 : œuvre 1
+    assert v["oeuvre_visible"][cles.index((0, 3))] == 0
+    ctx.oeuvre[3] = 0  # le candidat 3 devient une autre version d'un morceau visible
+    v = variables.calculer(u, variables.situation(e), ctx, familles=("oeuvres",))
+    assert v["oeuvre_visible"][cles.index((0, 3))] == 1
+    assert v["version_part"][0] == pytest.approx(0.25)
+    assert variables.famille_de("version_nb") == "oeuvres"

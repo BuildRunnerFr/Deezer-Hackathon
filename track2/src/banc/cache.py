@@ -68,8 +68,15 @@ def dossier_cache(data: Path | None = None) -> Path:
 
 
 def version_decoupe() -> int:
-    """Numéro de la découpe en vigueur, lu dans `RACINE/decoupe/VERSION.txt`."""
-    return int((RACINE / "decoupe" / "VERSION.txt").read_text(encoding="utf-8").split()[0])
+    """Numéro de la découpe en vigueur, lu dans `RACINE/decoupe/VERSION.txt`.
+
+    Sur un cache neuf le fichier n'existe pas encore : il est créé à 1.
+    """
+    fichier = RACINE / "decoupe" / "VERSION.txt"
+    if not fichier.exists():
+        fichier.parent.mkdir(parents=True, exist_ok=True)
+        fichier.write_text("1\n", encoding="utf-8")
+    return int(fichier.read_text(encoding="utf-8").split()[0])
 
 
 def dossier_decoupe(data: Path | None = None, version: int | None = None) -> Path:
@@ -156,6 +163,16 @@ class Socle:
         import polars as pl
 
         return pl.read_parquet(self.dossier / "morceaux_textes.parquet")
+
+    @cached_property
+    def oeuvres(self):
+        """Table polars, ligne i = morceau i : oeuvre (int32), enr (même enregistrement),
+        principale (version la plus fréquente de l'œuvre), nb_versions, part_test (part de la
+        version dans son œuvre, sur tout le train), part_validation (sur la vue des générateurs).
+        Voir `banc.oeuvres`."""
+        import polars as pl
+
+        return pl.read_parquet(self.dossier / "oeuvres.parquet")
 
     @cached_property
     def playlists(self):

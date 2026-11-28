@@ -37,7 +37,9 @@ def main() -> None:
     e = candidats.entree("test")
     with suivi.reserver(f"dépôt du reclasseur {a.modele}", memoire_go=1.5):
         classement = reclasseur.predire(booster, table.lots("test", a.table), colonnes)
-        secours = [candidats.lire(s, "test") for s in SECOURS if candidats.chemin(s, "test").exists()]
+        secours = [
+            candidats.lire(s, "test") for s in SECOURS if candidats.chemin(s, "test").exists()
+        ]
         repli = candidats.vue("test").populaires()
         courtes = int((candidats.predictions(classement, len(e)) < 0).any(axis=1).sum())
         pred = reclasseur.propositions(classement, e, secours=secours, repli=repli)

@@ -289,3 +289,25 @@ Même mesure qu'au § 3, entre une écriture minoritaire et l'écriture majorita
 - **Ce que les agents savent faire quand même** (`cache\etiquettes_agents.parquet`, 300 étiquettes) : leur drapeau « sans signal » trie juste (la famille retrouve 1,0 % d'une playlist quand il est levé, 9,1 % sinon) ; leur « type » prédit la force du titre (artiste 26 %, univers 30 %, sous-genre 12 %, personnel 1 %) ; leur marché concorde à 83 % avec le marché mesuré ; 74 de leurs 95 synonymes passent le contrôle sur les morceaux.
 - **Nombre d'albums lu dans le rang du fichier** (le test est trié par nombre d'albums) : compter dans les playlists de la famille au nombre d'albums comparable ne rapporte rien en titre seul (0,1007 au mieux contre 0,1004 ; 3 ou 5 tranches, deux poids). Rejeté.
 - **Variables pour le reclassement** (`variables.py`) : par playlist dans `cache\variables_titre_<decoupe>.parquet`, par couple (playlist, morceau) dans `cache\variables_titre_paires_<decoupe>.parquet`, et `variables.variables_paires(modele, entree, playlist_idx, track_idx)` pour les candidats des autres sources.
+
+## 12. Le second passage (`titre_passe2`), mesuré sur V à 16:07
+**Idée** (`passe2.py`) : en « titre seul » et « titre + 1 », le voisinage de playlists n'a rien ou presque à comparer. On lui donne donc les meilleures propositions de la source titre comme graines faibles (poids proportionnel à leur score), en plus du morceau réellement visible (poids 1), et on lit ce que proposent les playlists voisines. Les modèles de `t2-candidats` sont utilisés tels quels, en lecture seule.
+
+| Essai (journalisé, attendu écrit avant) | Titre seul : score (moitiés), rappel à 300, cachés nouveaux dans les 300 par playlist | Titre + 1 : idem |
+|---|---|---|
+| Source `titre` (référence) | 0,1004 (0,0994 / 0,1014), 0,192 | 0,1026 (0,1047 / 0,1005), 0,200 |
+| Base : 25 graines, poids 0,3 | 0,0992, 0,195, +2,4 | 0,1261, 0,262, +6,0 |
+| 10 graines | 0,0963, 0,191, +2,2 | 0,1420, 0,277, +7,1 |
+| 50 graines | 0,1003, 0,195, +2,5 | 0,1179, 0,246, +5,0 |
+| Graines concentrées sur la tête (exposant 2) | 0,0986, 0,192, +2,3 | 0,1362, 0,272, +6,7 |
+| Graines plus plates (exposant 0,5) | 0,0997, 0,195, +2,5 | 0,1213, 0,253, +5,5 |
+| Poids selon le rang | 0,0990, 0,194, +2,2 | 0,1442, 0,280, +7,2 |
+| Sans les mots du titre dans le voisinage | 0,0991, 0,193, +2,7 | 0,1254, 0,260, +6,2 |
+| Graines aussi fortes que le morceau visible | 0,0994, 0,194, +2,7 | 0,1056, 0,213, +3,4 |
+| Graines très faibles (poids 0,1) | 0,0973, 0,187, +1,9 | **0,1508** (0,1529 / 0,1487), 0,281, +7,7 |
+| Score du titre gardé pour moitié | 0,1024 (0,1027 / 0,1021), 0,200, +1,1 | 0,1204, 0,241, +3,5 |
+| Score du titre gardé à parts égales | **0,1028** (0,1030 / 0,1026), 0,197, +0,5 | 0,1148, 0,224, +1,8 |
+
+- **Titre seul : +0,0024 au mieux**, et seulement en gardant le score du titre. Le second passage seul trouve 2 à 3 morceaux cachés de plus par playlist dans ses 300 premiers, mais il classe moins bien que le comptage de la famille : le voisinage dilue une famille précise dans des playlists qui lui ressemblent de loin. Signal d'arrêt de la mission (moins de +0,005 après 12 réglages) : atteint.
+- **Titre + 1 : 0,1508**, à hauteur de `voisins` seul (0,1481) et de `voisins` + 0,3 × `titre` (0,1518). Moins les graines pèsent, mieux c'est : le morceau visible en dit plus que 25 suppositions.
+- Ce que ça apprend : sur ces deux scénarios, le plafond ne vient pas d'un manque de voisinage mais du titre lui-même. Une grande famille (« rock », « soirée ») ne dit pas lesquels de ses milliers de morceaux sont dans CETTE playlist, et aucune source ne peut le deviner sans autre indice.

@@ -61,6 +61,7 @@ def test_variables_pour_le_reclassement():
 
     vue, _ = _vue()
     modele = source.ajouter_marche(source.construire(vue), vue)
+
     class Entree(SimpleNamespace):
         def __len__(self):
             return len(self.titres)

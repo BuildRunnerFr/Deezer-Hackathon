@@ -48,6 +48,13 @@ def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
         with journal.Chrono() as c:
             table.ajouter_paires(decoupe, nom, **SILENCE)
         print(f"  paires ajoutées à {decoupe}/{nom} en {c.duree_s:.0f} s")
+    if a.oeuvres and "version_part" not in table.noms_variables(decoupe, nom):
+        table.ajouter_oeuvres(decoupe, nom, **SILENCE)
+        print(f"  variables d'œuvre ajoutées à {decoupe}/{nom}")
+    if a.titres and "t_etage" not in table.noms_variables(decoupe, nom):
+        with journal.Chrono() as c:
+            table.ajouter_titres(decoupe, nom, **SILENCE)
+        print(f"  variables de titre ajoutées à {decoupe}/{nom} en {c.duree_s:.0f} s")
 
 
 def noter(decoupe: str, classement, e, a, melange: str | None, garder: list[str] | None):
@@ -113,6 +120,8 @@ def main() -> None:
     p.add_argument("--objectif", choices=("lambdarank", "binaire"), default="lambdarank")
     p.add_argument("--plafonds", nargs="*", default=[])
     p.add_argument("--paires", action="store_true")
+    p.add_argument("--titres", action="store_true", help="variables de la session Titres")
+    p.add_argument("--oeuvres", action="store_true", help="variables de la table des œuvres")
     p.add_argument("--refaire", action="store_true")
     p.add_argument("--train-b", type=int, default=0, help="apprendre sur une playlist de B sur N")
     p.add_argument("--v2", action="store_true", help="contrôle unique sur V2")
@@ -152,7 +161,9 @@ def main() -> None:
                     booster = reclasseur.entrainer(
                         table.lots("V", noms[m]), colonnes, params, a.tours
                     )
-                    parts.append(reclasseur.predire(booster, table.lots("V", noms[1 - m]), colonnes))
+                    parts.append(
+                        reclasseur.predire(booster, table.lots("V", noms[1 - m]), colonnes)
+                    )
                 classement = pl.concat(parts).sort(["playlist_idx", "rang"])
         print(f"entraînement et classement de V : {chrono.duree_s:.0f} s")
         _, _, garder = noter("V", classement, e, a, a.melange, None)
@@ -168,7 +179,10 @@ def main() -> None:
                  "train": f"B une sur {a.train_b}" if a.train_b else "V entier",
                  "melange_pour": garder},
             )  # fmt: skip
-            print("importance (gain, %) :", [(n, round(g, 1)) for n, g in reclasseur.importances(final)[:25]])
+            print(
+                "importance (gain, %) :",
+                [(n, round(g, 1)) for n, g in reclasseur.importances(final)[:25]],
+            )
         if a.v2 and final is not None:
             preparer("V2", a.prefixe, a)
             e2 = candidats.entree("V2")
