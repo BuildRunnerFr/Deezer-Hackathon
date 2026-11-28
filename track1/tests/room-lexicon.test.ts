@@ -49,9 +49,8 @@ test('lexique : un mot inconnu n’est jamais refusé, le repli répond tout de 
   const f = fakeTranslate({'Rêve éveillé': pending});
   const store = memoryStore();
   const lexicon = createLexicon({store, translate: f.translate});
-  const t0 = performance.now();
-  const rough = lexicon.known('Rêve  éveillé');
-  assert.ok(performance.now() - t0 < 50);
+  const rough = lexicon.known('Rêve  éveillé'); // synchrone : la réponse ne peut pas attendre la traduction (en cours)
+  assert.ok(!(rough instanceof Promise));
   assert.deepEqual(rough, {id: 'Rêve éveillé', label: 'Rêve éveillé', prompt: roughPrompt('Rêve éveillé'), free: true, rough: true});
   assert.equal(lexicon.known('rêve éveillé')?.rough, true, 'pendant la traduction, toujours le repli');
   await settle();
@@ -161,9 +160,7 @@ test('traducteur claude -p : hooks coupés, sans outils, mot en JSON, témoin du
   assert.equal(await createClaudeTranslator({cwd, spawn: fakeSpawn({stdout: '{"is_error":true,"result":"Not logged in"}'}).spawn, turnsDir: turns})('x'), null);
   assert.equal(await createClaudeTranslator({cwd, spawn: fakeSpawn({code: 1}).spawn, turnsDir: turns})('x'), null);
   const hang = fakeSpawn({hang: true});
-  const t0 = Date.now();
-  assert.equal(await createClaudeTranslator({cwd, spawn: hang.spawn, turnsDir: turns, timeoutMs: 30, log: (m) => logs.push(m)})('x'), null);
-  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(await createClaudeTranslator({cwd, spawn: hang.spawn, turnsDir: turns, timeoutMs: 30, log: (m) => logs.push(m)})('x'), null); // le processus pendu ne répond jamais : seul le délai rend la main
   assert.equal(hang.killed(), 'SIGKILL');
   assert.match(logs.join('\n'), /illisible[\s\S]*pas de réponse en 0.03 s/);
 });
