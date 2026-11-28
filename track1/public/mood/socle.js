@@ -90,7 +90,7 @@ export function mount(root, dz) {
     busy(true, 'Je trace ton arc et je choisis les titres…');
     try {
       let seeds;
-      if (useTastes) seeds = await voice().then((v) => v.tastes()).then((t) => (t?.artists || []).map((a) => a?.name || a)).catch(() => undefined);
+      if (useTastes) seeds = await voice().then((v) => v.tastes()).then((t) => (t?.artists || []).map((a) => a?.name || a).slice(0, 12)).catch(() => undefined); // 12, comme la voix : même demande, même réponse
       const plan = await fetchPlan({ text: phrase, ...(seeds?.length ? { seeds } : {}) });
       if (!alive || mine !== run) return;
       last = plan;
@@ -161,7 +161,8 @@ export function mount(root, dz) {
   unsubscribe.push(dz.on('track', (track) => highlight(track?.track || track || dz.current?.())));
 
   const asked = new URLSearchParams(location.hash.split('?')[1] || '').get('q');
-  if (asked && asked.trim() !== last?.text) ask(asked);
+  // La voix ouvre cette adresse après avoir posé la question avec les goûts : on la repose à l'identique.
+  if (asked && asked.trim() !== last?.text) { useTastes = true; tastes.setAttribute('aria-pressed', 'true'); ask(asked); }
   else if (last) { input.value = last.text; show(last); }
 
   return () => {
