@@ -41,6 +41,7 @@ const routes = {
 // #/lot/<dossier> charge /<dossier>/socle.js pour tout autre lot.
 const LOT_MODULES = { galaxie: '/map/socle.js', jeu: '/game/socle.js', voyage: '/agent/socle.js', soiree: '/room/socle.js' };
 let unmountLot = null;
+const SETUP_MODULES = ['/voice/socle.js', '/hum/socle.js'];
 async function mountLot(route, parts) {
   if (unmountLot) { try { unmountLot(); } catch (e) { console.warn('[replique] démontage', e); } unmountLot = null; }
   const src = route === 'lot' ? (/^[a-z0-9-]+$/.test(parts[1] || '') ? `/${parts[1]}/socle.js` : null) : LOT_MODULES[route];
@@ -381,4 +382,7 @@ initFullPlayer();
   await renderSidebar();
   await render();
   window.dispatchEvent(new CustomEvent('dz:ready'));
+  // Lots toujours présents (micro, « C'est qui ? », fredonnement) : leur socle.js exporte setup(dz), idempotent.
+  // Un module absent ne casse rien.
+  for (const src of SETUP_MODULES) import(src).then((m) => m.setup?.(window.dz)).catch(() => {});
 })();

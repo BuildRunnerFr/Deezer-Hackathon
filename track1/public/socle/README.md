@@ -33,7 +33,9 @@ export function mount(root, dz) {
 }
 ```
 
-Aucun fichier du socle à modifier : la réplique charge le module à l'ouverture de la page. Tant qu'il n'existe pas, la page affiche ce qu'elle attend. Les styles du lot vont dans ses propres fichiers (pas de `<style>` ni de `<script>` en ligne : la CSP du kit les refuse).
+Aucun fichier du socle à modifier : la réplique charge le module à l'ouverture de la page.
+
+Un lot présent sur toutes les pages (micro, fredonnement) exporte en plus `setup(dz)`, idempotent : le socle l'appelle au démarrage pour `/voice/socle.js` et `/hum/socle.js`. Pour en ajouter un, commentaire sur #10. Tant qu'il n'existe pas, la page affiche ce qu'elle attend. Les styles du lot vont dans ses propres fichiers (pas de `<style>` ni de `<script>` en ligne : la CSP du kit les refuse).
 
 ## `window.dz` : l'API de l'appli
 
