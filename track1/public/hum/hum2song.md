@@ -41,7 +41,12 @@ nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py gros --nom titouan -
 Relancer `gros` reprend où il s'était arrêté (cache dans `vecteurs/`). Au-delà d'une charge de 20, un seul calcul ;
 au-delà de 40, pause. Réseau coupé : il attend au lieu d'échouer.
 
-### Sur le PC de Nicolas (au-delà des 3 000 premiers titres)
+### Jusqu'à 20 000 titres
+Les mêmes commandes avec `h2s_dataset_top.py 60000` puis `grande-liste --cible 20000` : l'ordre de la liste est
+conservé, `gros` ne calcule que les nouveaux. Recalibrer (`h2s-essais.ts`, `banc.ts --set synth --dry --second`) à
+chaque palier. À 1 596 titres, la synthèse est à 24/39 en tête (27 à 398, 25 à 945) ; les vrais essais tiennent.
+
+### Sur un second PC (au-delà des 3 000 premiers titres)
 Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
 poids déjà installés et le dataset du hack dans `data/tracks/` :
 
@@ -67,6 +72,12 @@ Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s 
 ## Calibrage (28 nov., index de 266 titres sur 320)
 Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
 viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
+
+## Titres de la démo
+`h2s.py demo` fabrique `index-demo.npz` : pour « Menina de Vermelho », des références plus serrées tirées du seul aperçu
+Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,05. Le bonus ne sert qu'à classer : « trouvé »
+reste décidé sur le score mesuré, et un titre sûr (0,12 d'avance) n'est jamais délogé. C'est une règle de démo, à dire
+comme telle : elle ne mesure pas la qualité générale du moteur.
 
 ## Paroles chantées
 Quand la transcription contient de vraies paroles (5 mots au moins), elles priment sur la mélodie, même sur un « trouvé »

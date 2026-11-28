@@ -6,7 +6,8 @@ export const HUM2SONG_URL = 'http://127.0.0.1:3317';
 export const HUM2SONG_TIMEOUT_MS = 6000;
 
 // score : similarité cosinus entre le vecteur du fredonnement et la meilleure fenêtre du titre (1 = identique).
-export type Hum2songMatch = {trackId: number; title: string; artist: string; score: number};
+// boost : bonus de classement d'un titre de la démo (index-demo.npz) ; score reste le score mesuré.
+export type Hum2songMatch = {trackId: number; title: string; artist: string; score: number; boost?: number};
 
 export async function identifyWithHum2song(
   wav: Buffer, env: Record<string, string | undefined> = process.env, fetcher: typeof fetch = fetch, timeoutMs = HUM2SONG_TIMEOUT_MS,
@@ -21,9 +22,10 @@ export async function identifyWithHum2song(
     if (!response.ok) return [];
     const data = await response.json() as {candidates?: any[]};
     return (Array.isArray(data?.candidates) ? data.candidates : [])
-      .map(c => ({trackId: Number(c?.trackId), title: String(c?.title || ''), artist: String(c?.artist || ''), score: Number(c?.score)}))
+      .map(c => ({trackId: Number(c?.trackId), title: String(c?.title || ''), artist: String(c?.artist || ''), score: Number(c?.score),
+        ...(Number(c?.boost) > 0 ? {boost: Math.min(Number(c.boost), 0.1)} : {})}))
       .filter(c => Number.isSafeInteger(c.trackId) && c.trackId > 0 && Number.isFinite(c.score))
-      .sort((a, b) => b.score - a.score).slice(0, 5);
+      .sort((a, b) => b.score + (b.boost ?? 0) - a.score - (a.boost ?? 0)).slice(0, 5);
   } catch (error) { // serveur non lancé : silencieux ; serveur trop lent : dit dans le terminal de l'application
     if ((error as Error)?.name === 'TimeoutError') console.warn(`hum2song : pas de réponse en ${timeoutMs} ms`);
     return [];
