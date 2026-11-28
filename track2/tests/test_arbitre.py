@@ -7,6 +7,12 @@ import polars as pl
 import pytest
 
 from banc import candidats, comparer
+
+try:  # macOS sans OpenMP (libomp) : lightgbm ne se charge pas, on saute ce fichier
+    import lightgbm  # noqa: F401
+except OSError:
+    pytest.skip("lightgbm ne se charge pas (libomp absent)", allow_module_level=True)
+
 from banc.arbitre import melange, paires, reclasseur, table, union, variables
 
 
