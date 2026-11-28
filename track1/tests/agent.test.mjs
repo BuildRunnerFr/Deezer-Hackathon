@@ -235,3 +235,15 @@ test('Claude Code en local comprend ce que la grammaire et le lot voix ne compre
   const down = async () => ({ ok: false, json: async () => ({ error: 'claude_indisponible' }) });
   assert.equal((await understand('emmène-moi ailleurs', {}, { fetch: down })).source, 'local');
 });
+
+test('caméra de la carte : un seul showRoute au départ, file décalée de 1,2 s, aucun vol par titre', async () => {
+  const { animate } = await import('../public/agent/voyage.js');
+  const calls = [];
+  const map = { showRoute: (ids, opts) => calls.push(['showRoute', ids, opts]), flyTo: (id) => calls.push(['flyTo', id]) };
+  const plan = { tracks: [{ id: 1, artistId: 10, stop: 'Paris' }, { id: 2, artistId: 20 }, { id: 3, artistId: 30, stop: 'Rio' }], stops: [] };
+  await animate(plan, { map, camera: 'B', stepMs: 5, firstDelayMs: 0 });
+  assert.deepEqual(calls, [['showRoute', [10, 20, 30], { ghost: false, camera: 'B', duration: 15 }]]);
+  calls.length = 0;
+  await animate(plan, { map, camera: 'C', stepMs: 5, firstDelayMs: 0 });
+  assert.deepEqual(calls[0][2].focus, [10, 30]);
+});

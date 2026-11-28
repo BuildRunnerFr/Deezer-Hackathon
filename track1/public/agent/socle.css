@@ -13,8 +13,6 @@
 .voyage-page__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
 .voyage-page__eyebrow { margin: 0 0 4px; font-family: var(--dz-font-small); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dz-purple-300); }
 .voyage-page__title { margin: 0; font-family: var(--dz-font-title); font-weight: 800; font-size: 2rem; line-height: 1.05; }
-.voyage-page__voice { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.voyage-page__voicebar { display: flex; align-items: center; gap: 12px; }
 
 .voyage-page__form { display: flex; gap: 10px; }
 .voyage-page__input {

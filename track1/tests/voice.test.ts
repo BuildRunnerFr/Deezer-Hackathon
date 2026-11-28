@@ -293,6 +293,16 @@ test('les fichiers de la voix pour la réplique Deezer sont servis, et le module
   assert.match(String((await call('GET', '/voice/socle.css')).headers['content-type']), /text\/css/);
 });
 
+test('le profil de démo des goûts est servi en JSON, avec des artistes et des genres', async t => {
+  const {call} = await serve(createVoice({}), t);
+  const demo = await call('GET', '/voice/gouts-demo.json');
+  assert.equal(demo.status, 200);
+  assert.match(String(demo.headers['content-type']), /application\/json/);
+  const body = JSON.parse(demo.body.toString());
+  assert.ok(body.artists.length >= 30 && body.artists.every((a: unknown) => typeof a === 'string'));
+  assert.ok(body.genres.includes('Rap Français'));
+});
+
 test('les noms propres écorchés par la transcription sont remis d\'aplomb', () => {
   assert.equal(fixHeard('je rejoins mes potes à San Paolo.'), 'je rejoins mes potes à São Paulo.');
   assert.equal(fixHeard('direction sao paulo ou São Paulo'), 'direction São Paulo ou São Paulo');

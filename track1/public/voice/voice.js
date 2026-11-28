@@ -7,6 +7,8 @@
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
 //   await voice.openFiche(artistId, { why? })      lit la fiche à voix haute et émet `fiche:open` / `fiche:close`
 //   await voice.understand(texte, { tastes?, context? })  le modèle de langage choisit l'outil → { intent, say, model }, ou null s'il est indisponible
+//                                                  (sans `tastes`, les goûts de voice.tastes() partent d'eux-mêmes)
+//   await voice.tastes()                           les goûts de l'auditeur → { artists, genres, source: 'deezer' | 'demo' }, gardés pour la page
 //   voice.mount(zone)                              pose la barre de voix (bouton maintenu) et la transcription dans une zone
 //
 // Événements sur `document` : `voice:state` { state: 'idle' | 'listening' | 'thinking' | 'speaking' },
@@ -248,13 +250,120 @@ async function openFiche(artistId, { why } = {}) {
   return found;
 }
 
+// --- Les goûts de l'auditeur, donnés au modèle de langage pour personnaliser sa réponse ---
+
+/** Bornes des goûts envoyés au modèle (les mêmes que côté serveur, src/voice/brain.ts). */
+export const TASTE_LIMITS = { artists: 40, genres: 12, length: 80, timeoutMs: 3000 };
+
+/**
+ * Les artistes favoris du compte Deezer connecté (type `PrivateUser`, champ `userFavorites`, connexion `artists`).
+ * À coller tel quel dans http://localhost:3000/playground pour la vérifier avec un compte connecté.
+ */
+export const FAVORITE_ARTISTS_QUERY = 'query { me { userFavorites { artists(first: 40) { edges { node { name } } } } } }';
+
+/** Une liste de noms propre : textes seuls, espaces réduits, 80 caractères au plus, sans doublon (casse ignorée), `max` au plus. */
+function cleanNames(values, max) {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set(), out = [];
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const name = value.replace(/\s+/g, ' ').trim().slice(0, TASTE_LIMITS.length).trim();
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key); out.push(name);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** `{ artists, genres }` borné, quelle que soit la forme reçue. */
+export function normalizeTastes(raw) {
+  return { artists: cleanNames(raw?.artists, TASTE_LIMITS.artists), genres: cleanNames(raw?.genres, TASTE_LIMITS.genres) };
+}
+
+/**
+ * Réponse GraphQL de FAVORITE_ARTISTS_QUERY → `{ artists, genres }`, ou null si Deezer renvoie une erreur (même avec un
+ * HTTP 200, dans le champ `errors`) ou aucun artiste. Le schéma ne donne pas de genre sur un artiste : `genres` reste vide.
+ */
+export function tastesFromGraphql(reply) {
+  if (!reply || typeof reply !== 'object' || (Array.isArray(reply.errors) && reply.errors.length)) return null;
+  const edges = reply.data?.me?.userFavorites?.artists?.edges;
+  const tastes = normalizeTastes({ artists: Array.isArray(edges) ? edges.map((edge) => edge?.node?.name) : [] });
+  return tastes.artists.length ? tastes : null;
+}
+
+/** Fichier gouts-demo.json → `{ artists, genres }`, ou null s'il est vide ou illisible. */
+export function tastesFromDemo(file) {
+  const tastes = normalizeTastes(file);
+  return tastes.artists.length || tastes.genres.length ? tastes : null;
+}
+
+const EMPTY_TASTES = { artists: [], genres: [], source: 'demo' };
+
+/** Une requête qui abandonne après `ms` millisecondes. */
+async function fetchJson(fetcher, url, init, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const response = await fetcher(url, { cache: 'no-store', credentials: 'same-origin', ...init, signal: controller.signal });
+    return response.ok ? await response.json() : null;
+  } finally { clearTimeout(timer); }
+}
+
+/**
+ * Cherche les goûts : le compte Deezer connecté d'abord (relais /api/pipe), sinon le profil de démo. Ne lève jamais d'erreur ;
+ * rend des listes vides si rien ne répond. `fetcher` est remplaçable pour les tests.
+ */
+export async function loadTastes(fetcher = fetch, timeoutMs = TASTE_LIMITS.timeoutMs) {
+  const started = Date.now();
+  const left = () => Math.max(0, timeoutMs - (Date.now() - started));
+  try {
+    // Deezer a au plus les deux tiers du temps, pour laisser au profil de démo le temps d'arriver.
+    const deezerBudget = Math.round(timeoutMs * 2 / 3);
+    const session = await fetchJson(fetcher, '/api/session', {}, deezerBudget);
+    if (session?.authenticated && session.csrf) {
+      const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf };
+      const reply = await fetchJson(fetcher, '/api/pipe', { method: 'POST', headers, body: JSON.stringify({ query: FAVORITE_ARTISTS_QUERY, variables: {} }) }, Math.max(1, deezerBudget - (Date.now() - started)));
+      const found = tastesFromGraphql(reply);
+      if (found) return { ...found, source: 'deezer' };
+    }
+  } catch { /* Deezer indisponible, trop lent ou pas connecté : profil de démo */ }
+  try {
+    const found = tastesFromDemo(await fetchJson(fetcher, '/voice/gouts-demo.json', {}, Math.max(1, left())));
+    if (found) return { ...found, source: 'demo' };
+  } catch { /* fichier absent ou trop lent */ }
+  return { ...EMPTY_TASTES };
+}
+
+let tastesPending = null;
+
+/**
+ * Les goûts de l'auditeur `{ artists, genres, source: 'deezer' | 'demo' }`, gardés pour la durée de la page. Répond en 3 s
+ * au plus et ne lève jamais d'erreur. Un résultat vide n'est pas gardé : l'appel suivant réessaie.
+ */
+function tastes() {
+  if (!tastesPending) {
+    let timer;
+    const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve({ ...EMPTY_TASTES }), TASTE_LIMITS.timeoutMs); });
+    tastesPending = Promise.race([loadTastes().catch(() => ({ ...EMPTY_TASTES })), deadline]).then((found) => {
+      clearTimeout(timer);
+      if (!found.artists.length && !found.genres.length) tastesPending = null;
+      return found;
+    });
+  }
+  return tastesPending.then((found) => ({ artists: [...found.artists], genres: [...found.genres], source: found.source }));
+}
+
 /**
  * Demande au modèle de langage ce que veut dire la phrase. Rend `{ intent, say, model }` (intention au format de l'agent du
  * lot trajet), ou `null` si le modèle est absent ou ne répond pas : l'appelant garde alors son analyse locale.
  * tastes = { artists: [noms], genres: [noms] } ; context = { current: { title, artist, artistId } }.
+ * Sans `tastes`, ce sont les goûts de l'auditeur (voice.tastes()) qui partent ; un appelant qui en donne garde la main.
  */
-async function understand(text, { tastes, context } = {}) {
+async function understand(text, { tastes: given, context } = {}) {
   try {
+    let tastes = given;
+    if (tastes === undefined) { const found = await voice.tastes(); tastes = { artists: found.artists, genres: found.genres }; }
     const response = await fetch('/api/voice/understand', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, tastes, context }) });
     return response.ok ? await response.json() : null;
   } catch { return null; }
@@ -284,6 +393,7 @@ function mount(zone, { onHeard, keyboard = true } = {}) {
   const button = bar.querySelector('button'), label = bar.querySelector('.dz-voice__label');
   label.textContent = LABELS.idle;
   zone.append(transcript, bar);
+  tastes(); // les goûts se chargent pendant que l'auditeur s'apprête à parler : la première phrase ne les attend pas
 
   const show = (words, now) => {
     transcript.replaceChildren(...words.flatMap((w, i) => {
@@ -325,5 +435,5 @@ function mount(zone, { onHeard, keyboard = true } = {}) {
   return { transcript, bar, showSaid(text) { const words = text.split(/\s+/).filter(Boolean); return (index) => show(words, index); } };
 }
 
-export const voice = { say, listen, stop, fiche, openFiche, prepare, understand, mount, get state() { return state; } };
+export const voice = { say, listen, stop, fiche, openFiche, prepare, understand, tastes, mount, get state() { return state; } };
 window.voice = voice;
