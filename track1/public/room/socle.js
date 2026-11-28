@@ -194,7 +194,7 @@ export function mount(root, dz) {
   const plusSign = s('text', {x: CX, y: CY + 6, 'text-anchor': 'middle', class: 'al-plus'});
   plusSign.textContent = '+';
   const arrow = s('path', {stroke: RED, 'stroke-width': 3, 'stroke-dasharray': '6 8', fill: 'none', opacity: 0.8});
-  svg.append(dashed, barsG, plusSign, arrow);
+  svg.append(barsG, plusSign, arrow); // le cercle en pointillés (« dashed ») n'est plus posé : revue UI du 28 nov.
 
   const slots = [h('div', {class: 'al-slot'}), h('div', {class: 'al-slot'})];
   const slotCover = h('img', {class: 'al-slot-cover', alt: '', draggable: false, hidden: true});
@@ -444,7 +444,7 @@ export function mount(root, dz) {
       const cover = h('img', {class: 'al-shelf-img', src: img(slot.track.album?.cover), alt: '', draggable: false});
       const el = place(h('div', {class: 'al-shelf-slot', title: `${slot.track.title} · ${slot.track.artist?.name || ''}`},
         cover,
-        owner ? h('span', {class: 'al-owner', vars: {'--friend': owner.color}}, owner.name.charAt(0).toUpperCase()) : h('span', {class: 'al-suggest'}, 'suggestion')), x, y);
+        owner ? h('span', {class: 'al-owner', vars: {'--friend': owner.color}}, owner.name.charAt(0).toUpperCase()) : null), x, y);
       draggable(el, cover, {kind: 'shelf', slot});
       return el;
     }));
@@ -844,6 +844,8 @@ export function mount(root, dz) {
   // La liste du socle n'est refaite que si ses titres ou ses pastilles changent : elle marque seule le titre en cours,
   // et la refaire à chaque événement du lecteur remettait le défilement en haut.
   let listKey = '';
+  const skeleton = () => h('div', {class: 'al-skel', 'aria-hidden': 'true'}, h('div', {class: 'al-skel__cover'}),
+    h('div', {class: 'al-skel__lines'}, h('i'), h('i'), h('i')));
   function setList(tracks, badges) {
     const key = tracks.map((t, i) => `${t.id}:${badges[i] || ''}`).join(',');
     if (key === listKey && rowsBox.firstChild) return;
@@ -854,8 +856,8 @@ export function mount(root, dz) {
     const entries = mergedEntries();
     const added = entries.filter((e) => e.item).length;
     panel.classList.add('is-base');
-    panelSub.textContent = `Playlist collaborative · ${entries.length} titre${entries.length > 1 ? 's' : ''}${added ? ` · +${added}` : ''}`;
-    panelTitle.textContent = `${basePl.title}, à plusieurs`;
+    panelSub.textContent = ''; // la page playlist du socle dit déjà « Collaborative · avec … »
+    panelTitle.textContent = basePl.title; // le titre que l'utilisateur a créé, tel quel
     const tracks = entries.map((e) => toDz(e.track));
     if (dz.ui?.trackList) setList(tracks, entries.map((e) => (e.item ? badgeOf(e.item) : '')));
     else rowsBox.replaceChildren(...entries.map((e, i) => h('button', {type: 'button', class: 'al-row', onclick: () => dz.queue(tracks, {play: true, startIndex: i})},
@@ -870,10 +872,8 @@ export function mount(root, dz) {
       const wrap = rowsBox.parentElement;
       if (first && wrap) wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - wrap.clientHeight / 3), behavior: 'smooth'});
     });
-    const placed = items.some((it) => Number.isInteger(it.after));
-    summary.textContent = added
-      ? `${added} titre${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} pour plaire à tout le monde, ${placed ? 'chacun à côté du titre du voyage qui lui ressemble le plus' : 'répartis dans la playlist'}.`
-      : 'Chacun glisse ses sons dans le creuset : le mélange s’insère dans la playlist.';
+    // Une ligne qui tient en entier (revue UI : pas de phrase coupée par des points de suspension).
+    summary.textContent = added ? `${added} titre${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} pour tout le monde` : '';
     summary.dataset.kind = '';
   }
 
@@ -881,9 +881,13 @@ export function mount(root, dz) {
     const items = state.result?.items || [];
     if (basePl) return renderBasePanel(items, flash);
     // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
-    panelSub.textContent = items.length ? `Playlist collaborative · ${items.length} titre${items.length > 1 ? 's' : ''}` : 'Playlist collaborative';
+    panelSub.textContent = 'Playlist collaborative';
     renderSave(items);
-    panelTitle.textContent = items.length ? 'Ton mélange' : panel.classList.contains('is-mixing') ? 'Le mélange se prépare…' : 'Le résultat apparaît ici';
+    panelTitle.textContent = items.length ? 'Ton mélange' : '';
+    // Vide ou en préparation : un squelette de playlist (pochette grise, trois lignes grises), sans phrase d'attente.
+    panel.classList.toggle('is-empty', !items.length);
+    if (!items.length) { listKey = ''; rowsBox.replaceChildren(skeleton()); }
+    else
     // Les lignes de la page playlist du socle, en réduit (même rendu que la colonne de #/voyage), pastille « 63 % Bia ».
     if (dz.ui?.trackList) { setList(items.map((it) => toDz(it.track)), items.map((it) => tagText(it.tag))); }
     else rowsBox.replaceChildren(...items.map((it, i) => {
@@ -899,7 +903,7 @@ export function mount(root, dz) {
         h('span', {class: 'al-row__artist'}, it.track.artist?.name || '', tag ? h('span', {class: 'al-row__tag'}, `  ·  ${tag}`) : null)),
       on ? h('span', {class: 'al-eq'}, h('i'), h('i'), h('i'), h('i')) : h('span', {class: 'al-row__dur'}, fmtDur(it.track.duration)));
     }));
-    summary.textContent = items.length ? (state.result?.summary || '') : '';
+    summary.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''} pour plaire à tout le monde` : ''; // tient sur une ligne
     summary.dataset.kind = '';
   }
 
@@ -1085,7 +1089,7 @@ export function mount(root, dz) {
       return;
     }
     panel.classList.add('is-mixing');
-    if (!state.result) panelTitle.textContent = 'Le mélange se prépare…';
+    if (!state.result) renderPanel(false); // le squelette pulse pendant la préparation (classe is-mixing)
     // La remise du jeton ne doit jamais bloquer le geste : on l'attend au plus 1,5 s.
     await Promise.race([tokenReady, new Promise((resolve) => setTimeout(resolve, 1500))]);
     if (version !== mixVersion || destroyed) return;

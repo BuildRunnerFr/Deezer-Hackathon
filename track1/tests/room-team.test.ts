@@ -18,7 +18,16 @@ function fakePipe(status = 200) {
   return {calls, fetch};
 }
 
-test('jeton d’équipe : gardé sur disque en 0600, relu au redémarrage, jamais rendu', (t) => {
+// Windows n'a pas de droits POSIX (il rend 0666 quoi qu'on demande) : le mode n'est vérifié que sous Linux et macOS.
+test('jeton d’équipe : le fichier est en 0600 (lisible par son seul propriétaire)', {skip: process.platform === 'win32' ? 'Windows n’a pas de droits POSIX : mode 0600 vérifié seulement sous Linux et macOS' : false}, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'salle-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const file = join(dir, 'room', 'token.json');
+  createTeam({file, now: () => 1_000_000, log: () => {}}).save(TOKEN, 1_000_000 + 3_600_000);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+});
+
+test('jeton d’équipe : gardé sur disque, relu au redémarrage, jamais rendu', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'salle-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const file = join(dir, 'room', 'token.json');
@@ -28,7 +37,6 @@ test('jeton d’équipe : gardé sur disque en 0600, relu au redémarrage, jamai
   assert.deepEqual(team.status(), {connected: false, expiresAt: null});
   const saved = team.save(TOKEN, now + 3_600_000);
   assert.deepEqual(saved, {ok: true, expiresAt: now + 3_600_000});
-  assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).token, TOKEN);
   assert.ok(!JSON.stringify(team.status()).includes(TOKEN));
   assert.ok(logs.every((l) => !l.includes(TOKEN)), 'le jeton n’est jamais dans un log');

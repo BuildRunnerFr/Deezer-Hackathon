@@ -169,7 +169,7 @@ export function drawPerso(c, P, view, now, h) {
       boxes.push(bx); c.fillText(N[i].n, x + 10, y);
     }
     c.shadowBlur = 0; c.globalAlpha = 1;
-    legend('TA GALAXIE', `${M.idxs.length} artistes · ${M.districts.length} quartiers`);
+    // pas d'encart « TA GALAXIE » : la navigation dit déjà « Ma galaxie » (revue d'interface du 28 nov.)
     return true; // scintillement
   }
   if (P.kind === 'B') {
