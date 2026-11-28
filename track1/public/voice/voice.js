@@ -131,6 +131,17 @@ export function pcmToFloat(bytes, channels = 1) {
 }
 
 let streamContext = null;
+// Le son se débloque sur un geste (clic, touche) : on prépare la sortie audio dès le premier, dans le geste même, comme
+// certains navigateurs l'exigent. Sans cela la voix au fil de l'eau peut rester muette.
+function unlockAudio() {
+  try {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context) return;
+    streamContext ||= new Context();
+    if (streamContext.state !== 'running') streamContext.resume().catch(() => {});
+  } catch { /* pas de sortie audio : la voix passera par un fichier entier */ }
+}
+for (const type of ['pointerdown', 'keydown']) window.addEventListener?.(type, unlockAudio, { capture: true, passive: true });
 /**
  * Joue une réponse audio à mesure qu'elle arrive. Rend false sans rien consommer si le navigateur ne peut pas (pas
  * d'AudioContext, son pas encore autorisé par un geste) : l'appelant joue alors le fichier entier, comme avant.
@@ -139,7 +150,9 @@ async function playStream(response, { onStart, onTick, register }) {
   const Context = window.AudioContext || window.webkitAudioContext;
   if (!Context || !response.body?.getReader) return false;
   streamContext ||= new Context();
-  if (streamContext.state !== 'running') await streamContext.resume().catch(() => {});
+  // Un navigateur qui n'autorise pas encore le son laisse parfois cette demande sans réponse : on n'attend pas plus de
+  // 0,4 s, puis on joue le fichier entier par l'autre voie.
+  if (streamContext.state !== 'running') await Promise.race([streamContext.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 400))]);
   if (streamContext.state !== 'running') return false;
   const context = streamContext, reader = response.body.getReader(), sources = [];
   let cancelled = false, pending = new Uint8Array(0), info = null, nextTime = 0, startTime = 0, frame = 0, last = null;
@@ -263,6 +276,23 @@ export function createEndpointer({ silenceMs = 1000, minMs = 1200, floor = 0.008
   };
 }
 
+// --- Micro ---
+// Le micro reste ouvert deux minutes après la dernière écoute : certains navigateurs redemandent l'autorisation à chaque
+// ouverture (retour d'Ethan : « ça me demande la permission à chaque clic »), et la seconde prise du fredonnement suit
+// la première de près. Passé ce délai, il est rendu et le voyant du navigateur s'éteint.
+const MIC_KEEP_MS = 120000;
+let micStream = null, micTimer = 0;
+async function microphone() {
+  clearTimeout(micTimer);
+  if (micStream?.getAudioTracks?.().some((track) => track.readyState === 'live')) return micStream;
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  return micStream;
+}
+function releaseMicrophoneSoon() {
+  clearTimeout(micTimer);
+  micTimer = setTimeout(() => { micStream?.getTracks().forEach((track) => track.stop()); micStream = null; }, MIC_KEEP_MS);
+}
+
 // --- Transcription en direct ---
 
 /** Rééchantillonne à la volée vers `to` Hz (interpolation linéaire) et rend du PCM 16 bits. `state.pos` suit la position entre deux blocs. */
@@ -278,16 +308,23 @@ export function resampleInt16(input, from, to, state = { pos: 0 }) {
   return Int16Array.from(out);
 }
 
-/** Dit quand Gradium estime que la personne a fini de parler : deux avis de suite au-dessus du seuil, des mots reconnus, et pas avant `minMs`. */
-export function createTurnDetector({ threshold = 0.6, minMs = 1200 } = {}) {
-  let since = null, streak = 0, lastSeq = -1;
+/**
+ * Dit quand Gradium estime que la personne a fini de parler : son avis doit rester au-dessus du seuil pendant `holdMs`
+ * sans retomber, avec des mots reconnus, et pas avant `minMs` d'écoute.
+ * Premier réglage (deux avis de suite, 0,5 s) : en essai réel, une hésitation suffisait (« c'est… qui l'artiste » coupé
+ * à « c'est »). On attend maintenant 1,3 s d'avis continu, un peu plus que le silence mesuré au micro (1 s) : Gradium ne
+ * sert donc que de filet, quand le bruit de la salle empêche le micro de voir le silence.
+ */
+export function createTurnDetector({ threshold = 0.85, holdMs = 1300, minMs = 1500 } = {}) {
+  let since = null, quietSince = null, lastSeq = -1;
   return {
     push({ text, quiet, seq }, now) {
       since ??= now;
-      if (seq === lastSeq) return streak >= 2 && now - since >= minMs;
-      lastSeq = seq;
-      streak = text && typeof quiet === 'number' && quiet >= threshold ? streak + 1 : 0;
-      return streak >= 2 && now - since >= minMs;
+      if (seq !== lastSeq) {
+        lastSeq = seq;
+        if (text && typeof quiet === 'number' && quiet >= threshold) quietSince ??= now; else quietSince = null;
+      }
+      return quietSince !== null && now - quietSince >= holdMs && now - since >= minMs;
     },
   };
 }
@@ -342,7 +379,7 @@ function startLive(context, source) {
 
 async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
   stop();
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const stream = await microphone();
   const recorder = new MediaRecorder(stream);
   const chunks = [];
   recorder.addEventListener('dataavailable', (event) => { if (event.data.size) chunks.push(event.data); });
@@ -396,7 +433,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   } finally {
     clearTimeout(timer); cancelAnimationFrame(frame); recording = null;
     live?.abandon();
-    stream.getTracks().forEach((track) => track.stop()); context.close();
+    releaseMicrophoneSoon(); context.close();
     duck(false); setState('idle');
   }
 }
