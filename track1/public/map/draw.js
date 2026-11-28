@@ -102,6 +102,8 @@ export function createRenderer(o) {
   }
 
   // ---------- images de pochettes ----------
+  /** Image décodée hors du fil principal (sans decode() ou en cas d'échec, l'image telle quelle). */
+  const decoded = (img) => (typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve());
   const images = new LRU(900); // albumId → HTMLImageElement chargée
   const failed = new Set();
   const inflight = new Map(); // albumId → Image
@@ -114,7 +116,8 @@ export function createRenderer(o) {
       const img = new Image();
       img.decoding = 'async';
       inflight.set(id, img);
-      img.onload = () => { inflight.delete(id); if (destroyed) return; images.set(id, img); writeThumb(id, img); pump(); o.onChange?.(); };
+      // decode() avant de s'en servir : l'image est décodée hors du fil principal, pas au premier drawImage (tâche longue)
+      img.onload = () => decoded(img).then(() => { inflight.delete(id); if (destroyed) return; images.set(id, img); writeThumb(id, img); pump(); o.onChange?.(); });
       img.onerror = () => { inflight.delete(id); failed.add(id); pump(); };
       img.src = o.coverUrl(id);
     }
@@ -157,7 +160,7 @@ export function createRenderer(o) {
       const img = new Image();
       img.decoding = 'async';
       thumbInflight.set(id, img);
-      img.onload = () => { thumbInflight.delete(id); if (destroyed) return; writeThumb(id, img); if (thumbWanted.has(id)) o.onChange?.(); pumpThumbs(); };
+      img.onload = () => decoded(img).then(() => { thumbInflight.delete(id); if (destroyed) return; writeThumb(id, img); if (thumbWanted.has(id)) o.onChange?.(); pumpThumbs(); });
       img.onerror = () => { thumbInflight.delete(id); failed.add(id); pumpThumbs(); };
       img.src = o.coverUrl(id);
     }
@@ -241,6 +244,8 @@ export function createRenderer(o) {
     const b = data.bounds;
     const x0 = b.minX - 220, y0 = b.minY - 220, x1 = b.maxX + 220, y1 = b.maxY + 220;
     const s = 0.9, w = Math.ceil((x1 - x0) * s), h = Math.ceil((y1 - y0) * s);
+    // halo retiré : seule l'emprise sert encore (calque du plan large), sans le flou qui coûtait ~100 ms au montage
+    if (!SHOW_TERRAIN) { terrain = { cv: { width: w, height: h }, x0, y0, s }; return; }
     const a = makeCanvas(w, h), c = a.getContext('2d');
     // Mélange normal et non additif : plusieurs couleurs de genre du kit sont des pastels presque blancs, et
     // additionnées sur 4 000 artistes elles viraient au blanc. Ici, une zone dense prend la teinte de son genre.
@@ -325,7 +330,9 @@ export function createRenderer(o) {
   // Il sert tant que le zoom reste proche (0,6 à 1,7 fois) et que rien d'autre ne change (estompage, mises en valeur).
   let still = null, stillTimer = 0, lastStillUse = 0, lastView = null, lastScene = null;
   const STILL_MAX_SIDE = 4096, STILL_MAX_AREA = 3.2;
-  const stillKey = (scene) => `${scene.dim || 0}|${scene.highlight ?? -1}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
+  // Le surlignage (flyTo) n'y entre pas : dans ce calque il ne pose qu'un point blanc sous la pochette de l'artiste,
+  // alors que l'en tenir compte jetait le calque pendant tout le vol. Le cadre blanc de sa pochette reste dessiné à part.
+  const stillKey = (scene) => `${scene.dim || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
   function stillRect(view) {
     if (!terrain) return null;
     const T = terrain, z = view.cam.z, d = view.dpr;
@@ -346,7 +353,7 @@ export function createRenderer(o) {
     const cv = still && still.cv.width === r.pw && still.cv.height === r.ph ? still.cv : makeCanvas(r.pw, r.ph);
     const c = cv.getContext('2d');
     const W = r.pw / view.dpr, H = r.ph / view.dpr, z = view.cam.z;
-    drawBase(c, scene, { W, H, dpr: view.dpr, cam: { x: r.x0 + W / 2 / z, y: r.y0 + H / 2 / z, z } }, { worldOnly: true });
+    drawBase(c, { ...scene, highlight: -1 }, { W, H, dpr: view.dpr, cam: { x: r.x0 + W / 2 / z, y: r.y0 + H / 2 / z, z } }, { worldOnly: true });
     still = { cv, z, x0: r.x0, y0: r.y0, dpr: view.dpr, lit: scene.lit, key: stillKey(scene) };
     return true;
   }
@@ -392,7 +399,7 @@ export function createRenderer(o) {
     // Elle n'est gardée que si rien n'y manquait (pochette ou vignette encore en chargement).
     if (!scene.reveal) revealCache = null;
     const rvKey = scene.reveal && scene.reveal.kind !== 'C' && !worldOnly && !prof
-      ? `${W}|${H}|${dpr}|${cam.x}|${cam.y}|${z}|${stillKey(scene)}|${scene.priority?.size ?? 0}|${opts.deep !== false && scene.deep !== false}`
+      ? `${W}|${H}|${dpr}|${cam.x}|${cam.y}|${z}|${stillKey(scene)}|${scene.highlight ?? -1}|${scene.priority?.size ?? 0}|${opts.deep !== false && scene.deep !== false}`
       : null;
     if (rvKey && revealCache && revealCache.key === rvKey) {
       c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'copy'; c.drawImage(revealCache.cv, 0, 0); c.restore();
