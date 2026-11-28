@@ -68,6 +68,15 @@ Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s 
 Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
 viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
 
+## Paroles chantées
+Quand la transcription contient de vraies paroles (5 mots au moins), elles priment sur la mélodie, même sur un « trouvé »
+d'ACRCloud. `src/hum/lyrics.ts` cherche dans un index local tiré du dataset (250 000 titres les plus populaires avec
+leurs paroles), puis Gemini devine si l'index n'est pas sûr ; chaque titre est vérifié chez Deezer. À fabriquer une fois :
+
+```sh
+uv run --project track2 python -I track1/scripts/hum/paroles_index.py
+```
+
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
 la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde
