@@ -148,9 +148,13 @@ export function mount(root, dz) {
   // « Inviter des amis » depuis une playlist (#/soiree?playlist=<id>) : la soirée enrichit cette playlist au lieu d'en
   // créer une. Son état est rangé à part, la soirée seule ne change pas.
   const baseId = new URLSearchParams(location.hash.split('?')[1] || '').get('playlist');
-  const basePl = baseId ? dz.playlists?.get?.(baseId) ?? null : null;
-  const baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
-  const storeKey = basePl ? `${STORE_KEY}:${basePl.id}` : STORE_KEY;
+  // Une playlist locale (local-n) se lit tout de suite ; une playlist Deezer (id numérique, accueil ou barre latérale)
+  // arrive plus tard par l'API (loadRemoteBase). Tant qu'elle n'est pas là, ou si elle ne vient pas, la soirée marche
+  // comme une soirée seule, sans en-tête ni message.
+  let basePl = baseId ? dz.playlists?.get?.(baseId) ?? null : null;
+  let baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
+  const remoteId = !basePl && /^\d+$/.test(baseId || '') ? baseId : null;
+  const storeKey = basePl || remoteId ? `${STORE_KEY}:${baseId}` : STORE_KEY;
   let state = loadState(storeKey);
   const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
   const cleanups = [];
@@ -974,7 +978,15 @@ export function mount(root, dz) {
     saving = true; renderSave(items);
     try {
       const open = (id) => () => dz.playlists?.open?.(id);
-      if (basePl && dz.playlists?.update) {
+      if (basePl?.remote && dz.playlists?.create) {
+        // Une playlist Deezer ne se modifie pas : une copie locale collaborative (même titre, même pochette, titres
+        // d'origine + titres ajoutés), ouverte aussitôt. Les enregistrements suivants enrichissent cette copie.
+        const created = dz.playlists.create({title: basePl.title, tracks: enrichedTracks(), cover: basePl.cover || undefined, kind: 'soiree', collaborative: true, members});
+        if (!created?.id) throw new Error('copie impossible');
+        saved = {key, id: created.id};
+        basePl = dz.playlists.get?.(created.id) || created;
+        dz.playlists.open?.(created.id);
+      } else if (basePl && dz.playlists?.update) {
         // La MÊME playlist, enrichie : elle garde son id et son titre, devient « Collaborative » avec les membres.
         const before = ((dz.playlists.get?.(basePl.id) || basePl).tracks || []).length;
         const next = enrichedTracks();
@@ -1091,6 +1103,23 @@ export function mount(root, dz) {
   // en cours, un geste qui recompose le garde et remplace ce qui suit.
   let queueOwned = false;
   const dzTracks = () => mergedEntries().map((e) => toDz(e.track));
+  /** Playlist Deezer invitée : titre, pochette et titres par l'API du socle (getPlaylist, sinon api brut). */
+  async function loadRemoteBase(id) {
+    try {
+      let pl = dz.data?.getPlaylist ? await dz.data.getPlaylist(id) : null;
+      if (!pl && dz.data?.api) {
+        const [p, tr] = await Promise.all([dz.data.api(`playlist/${id}`), dz.data.api(`playlist/${id}/tracks?limit=100`)]);
+        pl = {id: p.id, title: p.title, cover: p.picture_medium || '', list: (tr.data || []).map((t) => dz.data.mapTrack ? dz.data.mapTrack(t) : t).filter(Boolean)};
+      }
+      const tracks = (pl?.list || []).filter((t) => t?.id);
+      if (destroyed || !pl?.title || !tracks.length) return;
+      const cover = pl.cover || (pl.md5 && dz.data.playlistPicture ? dz.data.playlistPicture(pl, 500) : '');
+      basePl = {id: String(id), title: pl.title, cover, tracks, remote: true};
+      baseTracks = tracks.map(fromSocle).filter(Boolean);
+      renderAll();
+    } catch { /* quota, hors ligne : la soirée continue sans en-tête */ }
+  }
+  if (remoteId) void loadRemoteBase(remoteId);
   /** La playlist invitée telle qu'elle est MAINTENANT (relue : un enregistrement précédent y est déjà), plus les titres
    *  du mélange qui n'y sont pas encore, chacun après le titre du voyage le plus proche à l'écoute. Jamais de doublon. */
   function enrichedTracks() {
