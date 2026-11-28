@@ -28,6 +28,7 @@ export type PlaylistItem = {
 // ---- Routes HTTP de la salle (src/room/room.ts) ----
 // GET  /room/                  la page (tour par tour, playlist, lecteur)
 // GET  /room/api/search?q=...  → SearchResponse
+// POST /room/api/pairs         {members, seeds} → PairsResponse : les paires dont le navigateur doit demander trackMix
 // POST /room/api/mix           MixRequest → MixResponse (Content-Type: application/json obligatoire)
 // GET  /room/brand/...         kit de marque en lecture seule
 
@@ -36,10 +37,20 @@ export type SearchResponse = {tracks: Track[]};
 /** Un son ajouté : seulement son identifiant, le serveur relit le titre dans le catalogue. */
 export type SeedRef = {trackId: number; memberId: string};
 
-export type MixRequest = {members: Member[]; seeds: SeedRef[]};
+/** Une paire de membres voisins dans la boucle de la soirée, la clé de son trackMix, et s'il est déjà en cache. */
+export type PairInfo = {key: string; seedIds: number[]; cached: boolean};
+export type PairsResponse = {pairs: PairInfo[]};
 
-/** La source de proximité qui a servi : le graphe des similaires Deezer, le graphe de la carte (lot #6), les embeddings (lot #14). */
-export type ProximitySource = 'deezer-related' | 'map-graph' | 'embeddings';
+/** Le trackMix d'une paire, demandé par le navigateur (lui seul a la session Deezer) : titres dans l'ordre de Deezer. */
+export type PairMix = {key: string; trackIds: number[]};
+
+export type MixRequest = {members: Member[]; seeds: SeedRef[]; deezerMix?: PairMix[]};
+
+/**
+ * Ce qui a fait les ponts : trackMix par paire (source principale), sinon le graphe de la carte (lot #6),
+ * sinon les artistes similaires Deezer (les trois blocs, en secours sans réseau ni session).
+ */
+export type ProximitySource = 'deezer-mix' | 'map-graph' | 'deezer-related';
 
 export type MixResponse = MixResult & {source: ProximitySource};
 
