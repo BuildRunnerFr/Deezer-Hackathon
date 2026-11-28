@@ -63,7 +63,13 @@ export async function ouvrirSession({ captures }) {
       if (!r) throw new Error('le kit ne rend plus de jeton (session expirée ?)');
       return r;
     };
-    return { jeton, fermer };
+    // Requête GraphQL (API pipe de Deezer) relayée par le kit : le jeton ne quitte pas le serveur du kit.
+    const pipe = async (query, variables) => p.evaluate(async ({ query, variables }) => {
+      const s = await fetch('/api/session').then((x) => x.json());
+      const x = await fetch('/api/pipe', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf }, body: JSON.stringify({ query, ...(variables ? { variables } : {}) }) });
+      return { status: x.status, ...(await x.json().catch(() => ({}))) };
+    }, { query, variables });
+    return { jeton, pipe, fermer };
   } catch (e) {
     await capture('echec');
     await fermer();

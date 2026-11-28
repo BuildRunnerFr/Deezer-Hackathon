@@ -2,8 +2,9 @@
 //
 //   node scripts/profil/remplir.mjs --dry-run            recherches seulement (API publique, sans jeton), puis rapport
 //   node scripts/profil/remplir.mjs --dry-run --rechercher-douteux   refait les recherches non abouties
-//   node --env-file=<.env du kit> scripts/profil/remplir.mjs [--avec-douteux]
-//                                                        recherches manquantes, puis likes, suivis et playlists
+//   node --env-file=<.env du kit> scripts/profil/remplir.mjs --compte=unaite-06 [--avec-douteux]
+//                                                        recherches manquantes, puis likes, suivis et playlists,
+//                                                        seulement si le compte connecté porte ce nom
 //
 // Le kit doit tourner sur http://localhost:3000 pour l'écriture (connexion OAuth headless, voir connexion.mjs).
 // Rythme du fichier : 1,5 à 3 s entre deux requêtes, pause de 2 min toutes les 60 écritures.
@@ -13,7 +14,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from '
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import {
-  lireProfil, requetes, confirmerParContributeurs, urlRecherche, choisir, delai, finDeLot, aLiker, aSuivre, titresNegatifs, choisirPlaylist, normaliser,
+  lireProfil, requetes, confirmerParContributeurs, urlRecherche, choisir, delai, finDeLot, aLiker, aSuivre, titresNegatifs, choisirPlaylist,
 } from './logique.mjs';
 
 const ici = fileURLToPath(new URL('.', import.meta.url));
@@ -111,51 +112,52 @@ function rapport() {
   return resume;
 }
 
-// ---------- écritures (jeton OAuth du compte de l'équipe) ----------
+// ---------- écritures (API GraphQL « pipe » de Deezer, relayée par le kit avec la session OAuth du compte) ----------
+// Le jeton OAuth du kit n'est pas accepté par l'ancienne API REST (api.deezer.com répond « Invalid OAuth access token ») :
+// tout passe par les mutations addTrackToFavorite, addArtistToFavorite, createPlaylist et addTracksToPlaylist.
 
 let ecritures = 0;
-async function appel(session, methode, chemin, params = {}) {
+async function gql(session, query, variables, ecriture = false) {
   for (let n = 0; n < 4; n++) {
     await attendreTour();
-    const jeton = await session.jeton();
-    const url = `https://api.deezer.com/${chemin}?${new URLSearchParams({ ...params, access_token: jeton })}`;
-    const r = await fetch(url, { method: methode, signal: AbortSignal.timeout(20_000) }).then((x) => x.json()).catch((e) => ({ error: { message: String(e).replace(/access_token=[^&\s]+/g, 'access_token=…') } }));
-    if (r?.error) {
-      if (r.error.code === 4) { console.log('  quota atteint (code 4), pause de 30 s'); await dormir(30_000); continue; }
-      if (r.error.code === 300 && n === 0) { console.log('  jeton refusé, nouvel essai'); continue; }
-      return { erreur: r.error };
+    const r = await session.pipe(query, variables).catch((e) => ({ status: 0, errors: [{ message: String(e) }] }));
+    const message = (r.errors || []).map((e) => e.message).join(' ; ') || (r.status !== 200 ? `HTTP ${r.status} ${r.error || ''}` : '');
+    if (message && (r.status === 502 || r.status === 429 || r.status === 0 || /rate|quota|too many/i.test(message)) && n < 3) {
+      console.log(`  réponse ${r.status} (${message}), pause de 30 s`); await dormir(30_000); continue;
     }
-    if (methode === 'POST') {
+    if (ecriture) {
       ecritures++;
       if (finDeLot(ecritures, rythme)) { console.log(`  ${ecritures} écritures : pause de ${rythme.pauseMs / 1000} s`); await dormir(rythme.pauseMs); }
     }
-    return { data: r };
+    return message && !r.data ? { erreur: { message } } : { data: r.data, erreur: message ? { message } : null };
   }
   return { erreur: { message: 'quota toujours atteint après 4 essais' } };
 }
 
-const noter = (quoi, erreur) => { etat.erreurs.push({ quoi, erreur, quand: new Date().toISOString() }); sauver(); console.log(`  ✗ ${quoi} : ${erreur.message || erreur.type}`); };
+const noter = (quoi, erreur) => { etat.erreurs.push({ quoi, erreur, quand: new Date().toISOString() }); sauver(); console.log(`  ✗ ${quoi} : ${erreur.message}`); };
 // Deezer répond par une erreur quand l'élément est déjà là : on la compte comme faite.
-const dejaFait = (e) => /already|déjà|exist/i.test(`${e?.message || ''} ${e?.type || ''}`);
+const dejaFait = (e) => /already|déjà|exist|duplicate/i.test(e?.message || '');
 
 async function ecrire() {
+  const compteAttendu = [...args].find((a) => a.startsWith('--compte='))?.slice(9);
+  if (!compteAttendu) throw new Error('préciser le compte attendu, par exemple --compte=unaite-06 : rien n\'est écrit sans lui');
   const { ouvrirSession } = await import('./connexion.mjs');
   console.log('Connexion au compte de l\'équipe par le kit (http://localhost:3000)…');
   const session = await ouvrirSession({ captures: join(DATA, 'connexion') });
   try {
-    const moi = await appel(session, 'GET', 'user/me');
-    if (moi.erreur || !moi.data?.id) throw new Error(`GET /user/me a échoué : ${JSON.stringify(moi.erreur)}`);
-    const memeEmail = moi.data.email ? normaliser(moi.data.email) === normaliser(process.env.DEEZER_PREMIUM_EMAIL) : null;
-    console.log(`Compte : id ${moi.data.id}, nom « ${moi.data.name} », offre ${moi.data.status ?? '?'}, e-mail du compte de l'équipe : ${memeEmail === null ? 'non communiqué' : memeEmail ? 'oui' : 'NON'}`);
-    if (memeEmail === false) throw new Error('le compte connecté n\'est pas celui de l\'équipe : arrêt avant toute écriture');
-    if (etat.compte && etat.compte !== moi.data.id) throw new Error(`l'état local appartient au compte ${etat.compte} : arrêt`);
-    etat.compte = moi.data.id; sauver();
+    const moi = await gql(session, 'query { me { id user { name } playlists(first: 100) { edges { node { id title } } } } }');
+    const me = moi.data?.me;
+    if (!me?.id) throw new Error(`lecture du compte impossible : ${moi.erreur?.message}`);
+    console.log(`Compte connecté : id ${me.id}, nom « ${me.user?.name} »`);
+    if (me.user?.name !== compteAttendu) throw new Error(`le compte connecté n'est pas « ${compteAttendu} » : arrêt avant toute écriture`);
+    if (etat.compte && etat.compte !== me.id) throw new Error(`l'état local appartient au compte ${etat.compte} : arrêt`);
+    etat.compte = me.id; sauver();
 
     const likes = aLiker(profil, etat.recherches, avecDouteux);
     const aFaire = likes.filter((id) => !etat.likes[id]);
     console.log(`Likes : ${likes.length - aFaire.length} déjà faits, ${aFaire.length} à faire.`);
     for (const [i, id] of aFaire.entries()) {
-      const r = await appel(session, 'POST', 'user/me/tracks', { track_id: id });
+      const r = await gql(session, 'mutation($id: String!) { addTrackToFavorite(trackId: $id) { favoritedAt } }', { id: String(id) }, true);
       if (r.erreur && !dejaFait(r.erreur)) { noter(`like ${id}`, r.erreur); continue; }
       etat.likes[id] = true; sauver();
       if ((i + 1) % 20 === 0) console.log(`  ${i + 1}/${aFaire.length} likes`);
@@ -164,14 +166,14 @@ async function ecrire() {
     const suivis = aSuivre(profil, etat.recherches, avecDouteux).filter((id) => !etat.suivis[id]);
     console.log(`Suivis : ${suivis.length} à faire.`);
     for (const id of suivis) {
-      const r = await appel(session, 'POST', 'user/me/artists', { artist_id: id });
+      const r = await gql(session, 'mutation($id: String!) { addArtistToFavorite(artistId: $id) { favoritedAt } }', { id: String(id) }, true);
       if (r.erreur && !dejaFait(r.erreur)) { noter(`suivi ${id}`, r.erreur); continue; }
       etat.suivis[id] = true; sauver();
     }
 
-    const existantes = await appel(session, 'GET', 'user/me/playlists', { limit: 100 });
-    const parNom = new Map((existantes.data?.data || []).map((p) => [p.title, p.id]));
+    const parNom = new Map((me.playlists?.edges || []).map((e) => [e.node.title, e.node.id]));
     const likees = likes.filter((id) => etat.likes[id]);
+    const descriptions = Object.fromEntries(profil.playlists.map((d) => [d.nom, d.description]));
     const plan = [
       ...profil.playlists.map((def) => ({ nom: def.nom, titres: choisirPlaylist(def, profil, etat.recherches, likees) })),
       { nom: profil.playlistNegative, titres: titresNegatifs(profil, etat.recherches) },
@@ -180,18 +182,27 @@ async function ecrire() {
       const p = (etat.playlists[nom] ||= { id: null, ajoutes: [] });
       if (!p.id && parNom.has(nom)) { p.id = parNom.get(nom); sauver(); }
       if (!p.id) {
-        const r = await appel(session, 'POST', 'user/me/playlists', { title: nom });
-        if (r.erreur || !r.data?.id) { noter(`playlist ${nom}`, r.erreur || { message: 'pas d\'id' }); continue; }
-        p.id = r.data.id; sauver();
+        // Privée : la playlist reste dans le compte de l'équipe, rien n'est publié.
+        const input = { title: nom, description: descriptions[nom] || 'Signaux négatifs du profil de démo : à ne jamais recommander.', isPrivate: true, isCollaborative: false };
+        const r = await gql(session, 'mutation($input: PlaylistCreateMutationInput!) { createPlaylist(input: $input) { playlist { id } } }', { input }, true);
+        const id = r.data?.createPlaylist?.playlist?.id;
+        if (!id) { noter(`playlist ${nom}`, r.erreur || { message: 'pas d\'id' }); continue; }
+        p.id = id; sauver();
       }
       const manquants = titres.filter((id) => !p.ajoutes.includes(id));
       for (let i = 0; i < manquants.length; i += 25) {
         const paquet = manquants.slice(i, i + 25);
-        const r = await appel(session, 'POST', `playlist/${p.id}/tracks`, { songs: paquet.join(',') });
-        if (r.erreur && !dejaFait(r.erreur)) { noter(`playlist ${nom} (+${paquet.length})`, r.erreur); continue; }
-        p.ajoutes.push(...paquet); sauver();
+        const r = await gql(session, `mutation($input: PlaylistAddTracksMutationInput!) { addTracksToPlaylist(input: $input) {
+          ... on PlaylistAddTracksOutput { addedTrackIds duplicatedTrackIds beyondLimitTrackIds } ... on PlaylistAddTracksError { isNotAllowed } } }`,
+        { input: { playlistId: String(p.id), trackIds: paquet.map(String) } }, true);
+        const out = r.data?.addTracksToPlaylist;
+        if (!out || out.isNotAllowed || r.erreur) { noter(`playlist ${nom} (+${paquet.length})`, r.erreur || { message: out?.isNotAllowed ? 'ajout refusé (isNotAllowed)' : 'réponse vide' }); continue; }
+        const faits = new Set([...out.addedTrackIds, ...out.duplicatedTrackIds].map(String));
+        p.ajoutes.push(...paquet.filter((id) => faits.has(String(id))));
+        if (out.beyondLimitTrackIds?.length) noter(`playlist ${nom}`, { message: `${out.beyondLimitTrackIds.length} titres au-delà de la limite` });
+        sauver();
       }
-      console.log(`Playlist ${nom} : ${p.ajoutes.length} titres (id ${p.id}).`);
+      console.log(`Playlist ${nom} : ${p.ajoutes.length}/${titres.length} titres (id ${p.id}).`);
     }
   } finally {
     await session.fermer();
