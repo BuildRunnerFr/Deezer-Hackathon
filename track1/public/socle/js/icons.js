@@ -58,6 +58,7 @@ export const icons = {
   check: S('<path d="m5.5 12.5 4 4 9-9"/>'),
   bars: `<svg viewBox="0 0 22 12" width="22" height="12" fill="currentColor" aria-hidden="true"><rect x="1" y="0" width="1.6" height="12" rx=".8"/><rect x="5" y="0" width="1.6" height="12" rx=".8"/><rect x="9" y="0" width="1.6" height="12" rx=".8"/><rect x="13" y="0" width="1.6" height="12" rx=".8"/><rect x="17" y="0" width="1.6" height="12" rx=".8"/></svg>`,
   galaxy: S('<circle cx="12" cy="12" r="2.2"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-25 12 12)"/><circle cx="19" cy="6" r=".8"/><circle cx="5" cy="18" r=".8"/>'),
+  galaxyFill: S('<circle cx="12" cy="12" r="3.4" fill="currentColor" stroke="none"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-25 12 12)" stroke-width="2.2"/><circle cx="19" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="5" cy="18" r="1.3" fill="currentColor" stroke="none"/>'),
 };
 
 // Les « Flow » moods : pictos en couleur, sur fond sombre rond.

@@ -107,6 +107,8 @@ async function shareTeamToken() {
 }
 // Préchauffage : un seul appel à la fois, réponse lue, doublons ignorés. Cinq appels lancés d'un coup et jamais lus
 // occupaient les connexions du navigateur (6 par hôte) : le POST du mélange restait en file (vitrine, 28 nov.).
+const listNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}` : names[0] || '');
+
 const warmQueue = [];
 const warmSeen = new Set();
 let warming = false;
@@ -199,7 +201,8 @@ export function mount(root, dz) {
   const rowsBox = h('div', {class: 'al-rows'});
   const summary = h('p', {class: 'al-summary'});
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
-  const panel = h('aside', {class: 'al-panel'}, reset, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), summary);
+  const saveBtn = h('button', {type: 'button', class: 'al-save', hidden: true}, 'Enregistrer la playlist');
+  const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, reset, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), saveBtn, summary);
 
   stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
   page.append(panel);
@@ -805,7 +808,9 @@ export function mount(root, dz) {
   }
   function renderPanel(flash = false) {
     const items = state.result?.items || [];
-    panelSub.textContent = `Alchimie · ${items.length || SIZE} titres`;
+    // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
+    panelSub.textContent = `Playlist collaborative · ${items.length || SIZE} titres`;
+    renderSave(items);
     panelTitle.textContent = items.length ? 'Ton mélange' : panel.classList.contains('is-mixing') ? 'Le mélange se prépare…' : 'Le résultat apparaît ici';
     rowsBox.replaceChildren(...items.map((it, i) => {
       const on = it.track.id === currentId && dz.isPlaying();
@@ -823,6 +828,47 @@ export function mount(root, dz) {
     summary.textContent = items.length ? (state.result?.summary || '') : '';
     summary.dataset.kind = '';
   }
+
+  // ---- Enregistrer le mélange comme vraie playlist de la réplique (dz.playlists, couture du socle #10) ----
+  let saved = null; // {key, id} : le mélange déjà enregistré
+  let saving = false;
+  const mixKeyOf = (items) => items.map((it) => it.track.id).join(',');
+  function renderSave(items) {
+    saveBtn.hidden = !items.length;
+    const done = saved && saved.key === mixKeyOf(items);
+    saveBtn.textContent = saving ? 'Enregistrement…' : done ? (saved.id != null && dz.playlists?.open ? 'Ouvrir la playlist' : 'Playlist enregistrée') : 'Enregistrer la playlist';
+    saveBtn.disabled = saving || Boolean(done && (saved.id == null || !dz.playlists?.open));
+    saveBtn.classList.toggle('is-done', Boolean(done));
+  }
+  async function savePlaylist() {
+    const items = state.result?.items || [];
+    if (!items.length || saving) return;
+    const key = mixKeyOf(items);
+    if (saved?.key === key) { if (saved.id != null) dz.playlists?.open?.(saved.id); return; }
+    const tracks = items.map((it) => it.track);
+    const title = `Soirée : ${state.result.recipe || tracks.slice(0, 3).map((t) => t.artist?.name).join(' + ')}`;
+    const members = state.friends.map((f) => f.name);
+    const cover = img(tracks[0]?.album?.cover);
+    saving = true; renderSave(items);
+    try {
+      if (dz.playlists?.create) {
+        const created = await dz.playlists.create({title, tracks, sub: `Playlist collaborative · ${listNames(members)}`, cover, kind: 'soiree', collaborative: true, members});
+        saved = {key, id: created?.id ?? null};
+        dz.fx?.banner?.('Playlist créée', {sub: title, cover, action: saved.id != null && dz.playlists.open ? {label: 'Ouvrir', onClick: () => dz.playlists.open(saved.id)} : undefined});
+      } else if (dz.fx?.playlistCreated) { // repli tant que la couture manque : l'animation de la réplique, sans page
+        dz.fx.playlistCreated({title, tracks, from: saveBtn, cover});
+        saved = {key, id: null};
+      } else {
+        saved = {key, id: null};
+      }
+    } catch {
+      summary.textContent = 'La playlist n’a pas pu être enregistrée. Réessaie.';
+      summary.dataset.kind = 'error';
+    }
+    saving = false;
+    renderSave(state.result?.items || []);
+  }
+  saveBtn.addEventListener('click', savePlaylist);
 
   function renderAll(flash = false) {
     renderShelf();
