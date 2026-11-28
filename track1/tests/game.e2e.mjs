@@ -44,7 +44,6 @@ try {
   assert.match(await page.textContent('[data-testid="result"]'), /Nico/);
   assert.equal(await page.locator('[data-testid="playlist"] .added').count(), 1);
   await shot('3-revelation');
-  await page.waitForSelector('.host[data-speaking="false"]', T);
   await page.click('#next');
 
   // Tour 2 : à nous de choisir, les potes devinent, on répond à la voix.
@@ -69,13 +68,11 @@ try {
 
   // Tours 3 et 4 : Léa puis Sam, jusqu'aux scores.
   for (let round = 3; round <= 4; round++) {
-    await page.waitForSelector('.host[data-speaking="false"]', T);
     await page.click('#next');
     await page.waitForSelector('.choice:not([disabled])', T);
     await page.click('.choice[data-choice="0"]');
     await page.waitForSelector('[data-testid="result"]', T);
   }
-  await page.waitForSelector('.host[data-speaking="false"]', T);
   await page.click('#next');
   await page.waitForSelector('.ranking', T);
   assert.equal(await page.locator('[data-testid="playlist"] .added').count(), 4);

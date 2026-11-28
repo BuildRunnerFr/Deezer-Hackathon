@@ -21,16 +21,30 @@ function browserSay(text) {
   });
 }
 
-/** source : 'gradium' (say fourni), 'navigateur' (speechSynthesis) ou 'texte' (affichage seul, durée estimée). */
+const textOnly = (text) => new Promise((r) => setTimeout(r, speechMs(text)));
+const fallbackSay = (text) => browserSay(text) || textOnly(text);
+
+/**
+ * source : 'gradium' (say fourni), 'navigateur' (speechSynthesis) ou 'texte' (affichage seul, durée estimée).
+ * Gradium est borné par TOKENS.speakTimeoutMs ; s'il échoue ou dépasse, la phrase passe par le repli et `degraded` le dit.
+ */
 export function createVoice({ say } = {}) {
-  const source = typeof say === 'function' ? 'gradium' : globalThis.speechSynthesis ? 'navigateur' : 'texte';
-  return {
-    source,
-    speak(text) {
-      if (source === 'gradium') return Promise.resolve(say(text));
-      return browserSay(text) || new Promise((r) => setTimeout(r, speechMs(text)));
+  const voice = {
+    source: typeof say === 'function' ? 'gradium' : globalThis.speechSynthesis ? 'navigateur' : 'texte',
+    degraded: false,
+    async speak(text) {
+      if (voice.source !== 'gradium') return fallbackSay(text);
+      let timer;
+      const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('délai dépassé')), TOKENS.speakTimeoutMs); });
+      try {
+        await Promise.race([Promise.resolve().then(() => say(text)), timeout]);
+      } catch (error) {
+        voice.degraded = `Gradium : ${error.message || 'erreur'} ; repli sur la voix du navigateur.`;
+        await fallbackSay(text);
+      } finally { clearTimeout(timer); }
     },
   };
+  return voice;
 }
 
 /** Le micro est-il utilisable ici ? (HTTPS ou localhost, et MediaRecorder présent) */
@@ -58,12 +72,14 @@ export async function startRecording() {
   };
 }
 
+/** Joue une note ; rend false si le son n'a pas pu être lu (l'écran le signale). */
 export function playNote(note, voice) {
-  if (!note) return Promise.resolve();
-  if (note.kind === 'text') return voice.speak(note.text);
+  if (!note) return Promise.resolve(true);
+  if (note.kind === 'text') return voice.speak(note.text).then(() => true);
   return new Promise((resolve) => {
     const a = new Audio(note.url);
-    a.onended = a.onerror = () => resolve();
-    a.play().catch(() => resolve());
+    a.onended = () => resolve(true);
+    a.onerror = () => resolve(false);
+    a.play().catch(() => resolve(false));
   });
 }

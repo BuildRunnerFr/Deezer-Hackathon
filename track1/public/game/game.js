@@ -7,8 +7,8 @@ import { createVoice, speechMs, canRecord, startRecording, playNote } from './vo
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const secs = (ms) => `0:${String(Math.round(ms / 1000)).padStart(2, '0')}`;
-const pts = (n) => `${n} pt${n > 1 ? 's' : ''}`;
+const duration = (ms) => { const t = Math.round(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const points = (n) => `${n} pt${n > 1 ? 's' : ''}`;
 const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} et ${list.at(-1)}`);
 
 export function mountGame(root, { say, player } = {}) {
@@ -21,20 +21,23 @@ export function mountGame(root, { say, player } = {}) {
 
   const me = () => players.find((p) => !p.bot);
   const byId = (id) => players.find((p) => p.id === id);
-  const promptData = () => PROMPTS.find((p) => p === game.state.prompt);
 
+  // Une seule phrase à la fois : une nouvelle phrase remplace la précédente, et seule la dernière remet l'écran au repos.
   async function host(text) {
-    line = { text, at: performance.now() };
+    const mine = { text, at: performance.now() };
+    line = mine;
     render();
     clearInterval(lineTimer);
     lineTimer = setInterval(renderLine, 60);
     player?.duck?.(true);
     try { await voice.speak(text); } finally {
-      player?.duck?.(false);
-      await wait(Math.max(0, line.at + speechMs(text) - performance.now()));
-      clearInterval(lineTimer);
-      line.at = 0;
-      renderLine();
+      await wait(Math.max(0, mine.at + speechMs(text) - performance.now()));
+      if (line === mine) {
+        player?.duck?.(false);
+        clearInterval(lineTimer);
+        line.at = 0;
+        render();
+      }
     }
   }
 
@@ -59,7 +62,7 @@ export function mountGame(root, { say, player } = {}) {
     await host(quietest ? `${p.name}, à toi, tu as le moins parlé ce soir. ${prompt.text}.` : `${p.name}, à toi. ${prompt.text}. Les autres, devinez pourquoi.`);
     if (p.bot) {
       await wait(TOKENS.botChooseMs);
-      pick(promptData().bot.track);
+      pick(game.state.prompt.bot.track);
     }
   }
 
@@ -68,7 +71,7 @@ export function mountGame(root, { say, player } = {}) {
     game.choose(chooser, track);
     player?.play?.(track.id);
     render();
-    const guesses = promptData().guesses;
+    const guesses = game.state.prompt.guesses;
     game.guessers().filter((p) => p.bot).forEach((p, k) => {
       setTimeout(() => { game.guess(p.id, guesses[p.id]); afterGuess(); }, TOKENS.botGuessMs[k % TOKENS.botGuessMs.length]);
     });
@@ -82,7 +85,7 @@ export function mountGame(root, { say, player } = {}) {
   }
 
   async function botAnswer(chooser) {
-    const { answer, note } = promptData().bot;
+    const { answer, note } = game.state.prompt.bot;
     ui.speaking = note;
     render();
     await host(note);
@@ -121,12 +124,15 @@ export function mountGame(root, { say, player } = {}) {
   }
 
   function finishAnswer(note) {
-    if (ui.answer == null) return;
+    if (ui.answer == null || game.state.phase !== 'answer') return;
     game.reveal(me().id, ui.answer, note);
   }
 
-  function playEntry(entry) {
-    playNote(entry.note, voice).then(() => player?.play?.(entry.track.id));
+  async function playEntry(entry) {
+    const ok = await playNote(entry.note, voice);
+    ui.noteError = ok ? '' : `La note de ${byId(entry.by).name} n'a pas pu être lue.`;
+    if (!ok) render();
+    player?.play?.(entry.track.id);
   }
 
   // ——— Rendu ———
@@ -151,7 +157,7 @@ export function mountGame(root, { say, player } = {}) {
       const pct = total ? Math.round((100 * talk) / total) : 0;
       return `<li class="seat ${s?.chooser === p.id && s.phase !== 'end' ? 'is-turn' : ''}" data-c="${p.color}" data-player="${p.id}">
         ${avatar(p)}<span class="seat__name">${esc(p.name)}${p.bot ? '' : ' <span class="dz-caption">(toi)</span>'}</span>
-        <span class="seat__pts" data-testid="score-${p.id}">${pts(s ? s.scores.get(p.id) : 0)}</span>
+        <span class="seat__pts" data-testid="score-${p.id}">${points(s ? s.scores.get(p.id) : 0)}</span>
         <span class="seat__talk" title="Temps de parole"><i data-w="${pct}"></i></span>
       </li>`;
     }).join('');
@@ -172,7 +178,7 @@ export function mountGame(root, { say, player } = {}) {
   function stageHtml() {
     if (!game) {
       return `<div class="lobby dz-enter-up">
-        <p class="dz-eyebrow">Soirée · 4 joueurs</p>
+        <p class="dz-eyebrow">Soirée · ${players.length} joueurs, dont ${players.filter((p) => p.bot).length} simulés</p>
         <h1 class="dz-hero">Pourquoi ce son&nbsp;?</h1>
         <p class="lead">Chacun choisit un titre sur une consigne. Les autres devinent pourquoi, et la réponse, dite à voix haute, devient une note dans la playlist du groupe.</p>
         <label class="dz-caption" for="name">Ton prénom</label>
@@ -186,7 +192,7 @@ export function mountGame(root, { say, player } = {}) {
     if (s.phase === 'end') {
       const ranked = [...players].sort((a, b) => s.scores.get(b.id) - s.scores.get(a.id));
       return `<div class="end dz-enter-up"><p class="dz-eyebrow">Fin de la partie</p><h1 class="dz-h1">${esc(winnerLine())}</h1>
-        <ol class="ranking">${ranked.map((p) => `<li>${avatar(p)}<span>${esc(p.name)}</span><b>${pts(s.scores.get(p.id))}</b></li>`).join('')}</ol>
+        <ol class="ranking">${ranked.map((p) => `<li>${avatar(p)}<span>${esc(p.name)}</span><b>${points(s.scores.get(p.id))}</b></li>`).join('')}</ol>
         <button id="again" class="dz-btn dz-btn--ghost">Rejouer</button></div>`;
     }
     const head = `<p class="dz-eyebrow">Tour ${s.round} · ${esc(chooser.name)}</p><h2 class="prompt">« ${esc(s.prompt.text)} »</h2>`;
@@ -195,7 +201,8 @@ export function mountGame(root, { say, player } = {}) {
       const q = (ui.query || '').toLowerCase();
       const list = PICKABLE.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q));
       return `${head}<p class="turn-badge" data-c="${chooser.color}">À toi</p>
-        <input id="search" class="field" placeholder="Chercher un titre ou un artiste" value="${esc(ui.query || '')}" autocomplete="off">
+        <p class="dz-caption">Une sélection de ${PICKABLE.length} titres préparée pour la démo. La recherche dans tout le catalogue viendra avec la salle du lot collectif.</p>
+        <input id="search" class="field" placeholder="Filtrer la sélection" value="${esc(ui.query || '')}" autocomplete="off">
         <ul class="picks">${list.map((t) => `<li><button class="dz-row pick" data-track="${t.id}">${cover(t)}<span class="dz-module__text"><span class="dz-module__title">${esc(t.title)}</span><span class="dz-module__artist">${esc(t.artist)}</span></span></button></li>`).join('') || '<li class="dz-caption">Aucun titre ne correspond.</li>'}</ul>`;
     }
     const t = s.track;
@@ -217,14 +224,14 @@ export function mountGame(root, { say, player } = {}) {
             <svg viewBox="0 0 24 30" width="26" height="32"><rect x="6" y="1" width="12" height="19" rx="6" fill="currentColor"/><path d="M2 14a10 10 0 0 0 20 0M12 24v5" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/></svg></button>
           <div><b>${ui.rec ? 'Je t’écoute… relâche pour envoyer' : 'Maintiens et dis-leur pourquoi'}</b>
           <p class="dz-caption">${mic ? `${TOKENS.noteMaxMs / 1000} s au plus, la note passera avant le titre.` : 'Micro indisponible ici (il faut HTTPS ou localhost).'}${ui.micError ? ` ${esc(ui.micError)}` : ''}</p></div>
-          <button id="skip-note" class="dz-btn dz-btn--ghost" ${ui.answer == null || ui.rec ? 'disabled' : ''}>Sans note</button>
+          <button id="skip-note" class="dz-btn dz-btn--ghost" ${ui.answer == null || ui.rec || ui.recPending ? 'disabled' : ''}>Sans note</button>
         </div>`;
     }
     // reveal
     const won = [...s.guesses].filter(([, g]) => g === s.answer).map(([id]) => id);
     return `${head}${hero}${choicesHtml(false)}
       <p class="result" data-testid="result">${won.length ? `${esc(names(won.map((id) => byId(id).name)))} : +${TOKENS.points.rightGuess} point` : 'Personne n’a trouvé'}</p>
-      <button id="next" class="dz-btn">${s.round >= players.length ? 'Voir les scores' : 'Tour suivant'}</button>`;
+      <button id="next" class="dz-btn" ${line.at ? 'disabled' : ''}>${s.round >= players.length ? 'Voir les scores' : 'Tour suivant'}</button>`;
   }
 
   function playlistHtml() {
@@ -232,17 +239,18 @@ export function mountGame(root, { say, player } = {}) {
     return `<header><p class="dz-eyebrow">Playlist du groupe</p><h2 class="dz-h2">Soirée chez ${esc(me().name)}</h2></header>
       <ol class="group-list" data-testid="playlist">${list.map((e, k) => `<li class="dz-row added ${k === ui.fresh ? 'fresh' : ''}" data-entry="${k}" title="${esc(e.reason)}">${cover(e.track)}
         <span class="dz-module__text"><span class="dz-module__title">${esc(e.track.title)}</span><span class="dz-module__artist">${esc(e.track.artist)}</span>
-        <span class="tag" data-c="${byId(e.by).color}">${esc(byId(e.by).name)}${e.note ? ` · note ${secs(e.note.ms)}` : ' · sans note'}</span></span>
+        <span class="tag" data-c="${byId(e.by).color}">${esc(byId(e.by).name)}${e.note ? ` · note ${duration(e.note.ms)}` : ' · sans note'}</span></span>
         <button class="dz-play play-entry" data-entry="${k}" aria-label="Écouter la note puis le titre"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg></button></li>`).join('')
         || '<li class="dz-caption empty">Les titres arrivent ici, chacun avec sa note.</li>'}</ol>
-      ${player?.play ? '' : '<p class="dz-caption">Lecteur Deezer absent sur cette page : seules les notes jouent.</p>'}`;
+      ${player?.play ? '' : '<p class="dz-caption">Lecteur Deezer absent sur cette page : seules les notes jouent.</p>'}
+      ${ui.noteError ? `<p class="dz-caption warn">${esc(ui.noteError)}</p>` : ''}`;
   }
 
   function render() {
     const focus = document.activeElement?.id;
     root.innerHTML = `
       <div class="host dz-voice" data-speaking="false"><span class="host__label dz-eyebrow">Animateur</span><p id="host-line" class="host__line" aria-live="polite"></p>
-        <span class="dz-caption host__src" title="Voix de l'animateur">${voice.source === 'gradium' ? 'Gradium' : voice.source === 'navigateur' ? 'voix du navigateur' : 'texte seul'}</span></div>
+        <span class="dz-caption host__src" title="Voix de l'animateur">${voice.degraded ? esc(voice.degraded) : voice.source === 'gradium' ? 'Gradium' : voice.source === 'navigateur' ? 'voix du navigateur' : 'texte seul'}</span></div>
       <ul class="seats">${playersHtml()}</ul>
       <section class="stage">${stageHtml()}</section>
       <aside class="group">${playlistHtml()}</aside>`;
@@ -258,7 +266,10 @@ export function mountGame(root, { say, player } = {}) {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.id === 'start') start();
-    else if (b.id === 'again') { game = null; ui = {}; render(); }
+    else if (b.id === 'again') {
+      for (const e of game.state.playlist) if (e.note?.kind === 'voice') URL.revokeObjectURL(e.note.url);
+      game = null; ui = {}; render();
+    }
     else if (b.id === 'next') game.nextTurn();
     else if (b.id === 'skip-note') finishAnswer(null);
     else if (b.classList.contains('pick')) pick(PICKABLE.find((t) => String(t.id) === b.dataset.track));

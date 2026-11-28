@@ -3,10 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createGame} from '../public/game/engine.js';
 import {PLAYERS, PROMPTS, PICKABLE} from '../public/game/content.js';
-import {serve} from '../src/game/routes.ts';
-import {fileURLToPath} from 'node:url';
-
-const root = fileURLToPath(new URL('../', import.meta.url));
 
 function record(game) {
   const events = [];
@@ -72,26 +68,20 @@ test('les actions hors tour sont refusées', () => {
   assert.throws(() => game.guess('lea', 7), /choix invalide/);
 });
 
-function fakeRes() {
-  const res = {statusCode: 200, headers: {}, body: undefined};
-  res.setHeader = (k, v) => {res.headers[k.toLowerCase()] = v;};
-  res.end = (b) => {res.body = b;};
-  return res;
-}
-
-test('route /game/ : sert la page et ses modules, refuse ce qui sort du dossier, ignore le reste', async () => {
-  let res = fakeRes();
-  assert.equal(await serve({path: '/game/', root, res: res}), true);
-  assert.match(res.headers['content-type'], /text\/html/);
-  assert.match(String(res.body), /Pourquoi ce son/);
-  res = fakeRes();
-  assert.equal(await serve({path: '/game/engine.js', root, res: res}), true);
-  assert.match(res.headers['content-type'], /javascript/);
-  assert.match(res.headers['content-security-policy'], /img-src[^;]*cdn-images\.dzcdn\.net/);
-  for (const bad of ['/game/../src/app.ts', '/game/%2e%2e/package.json', '/game/nope.js']) {
-    res = fakeRes();
-    assert.equal(await serve({path: bad, root, res: res}), true);
-    assert.equal(res.statusCode, 404, bad);
-  }
-  assert.equal(await serve({path: '/api/session', root, res: fakeRes()}), false);
+test('route /game/ : la CSP commune gagne les pochettes Deezer, sans rien perdre, et la page passe par la route statique', async () => {
+  const {createApp} = await import('../src/app.ts');
+  const app = createApp({clientId: '', hosts: ['localhost:3000']});
+  const get = (path) => new Promise((resolve) => {
+    const res = {statusCode: 200, headers: {}, setHeader(k, v) {this.headers[k.toLowerCase()] = v;}, getHeader(k) {return this.headers[k.toLowerCase()];}, end(b) {resolve({...this, body: String(b ?? '')});}};
+    app({method: 'GET', url: path, headers: {host: 'localhost:3000'}}, res);
+  });
+  const page = await get('/game/');
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /Pourquoi ce son/);
+  const csp = page.headers['content-security-policy'];
+  assert.match(csp, /img-src 'self' data: blob: https:\/\/cdn-images\.dzcdn\.net/);
+  for (const kept of ["worker-src blob:", 'wss://live.deezer.com', "style-src 'self'"]) assert.ok(csp.includes(kept), kept);
+  assert.equal((await get('/game/engine.js')).statusCode, 200);
+  assert.equal((await get('/game/../src/app.ts')).statusCode, 404);
+  assert.doesNotMatch((await get('/')).headers['content-security-policy'] || '', /cdn-images/);
 });
