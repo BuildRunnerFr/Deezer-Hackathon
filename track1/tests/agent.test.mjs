@@ -302,3 +302,37 @@ test('avec l\'avance du trait, chaque titre entre quand le trait atteint son ét
   p = 1; assert.equal(await run, true);
   assert.deepEqual(seen, [0, 1, 2]);
 });
+
+// Jeu d'essai du lot humeur (forme de POST /api/mood/plan, #28), identifiants inventés.
+const MOOD_REPLY = {
+  text: 'une playlist triste qui me motive', arc: { label: 'triste → motivé', points: [{ t: 0, v: 0.2, a: 0.3 }, { t: 1, v: 0.7, a: 0.8 }] },
+  tracks: [
+    { id: 101, title: 'Pluie', artist: 'Alpha', duration: 200, mood: { v: 0.2, a: 0.3 }, target: { v: 0.2, a: 0.3 }, at: 0 },
+    { id: 102, title: 'Éclaircie', artist: { name: 'Bravo' }, duration: 210, mood: { v: 0.45, a: 0.55 }, at: 200 },
+    { id: 103, title: 'Sprint', artist: 'Charlie', duration: 190, mood: { v: 0.7, a: 0.8 }, at: 410 },
+    { id: 'x', title: 'invalide' },
+  ],
+  engine: 'rules', source: 'live', duration_s: 600,
+};
+
+test('humeur : la réponse du lot humeur devient un plan, la route muette rend null (repli sur le voyage normal)', async () => {
+  const { askMood, toPlan } = await import('../public/agent/mood.js');
+  const plan = toPlan(MOOD_REPLY);
+  assert.equal(plan.title, 'triste → motivé');
+  assert.deepEqual(plan.tracks.map((t) => [t.id, t.artist]), [[101, 'Alpha'], [102, 'Bravo'], [103, 'Charlie']]);
+  assert.deepEqual(plan.tracks[2].mood, { v: 0.7, a: 0.8 });
+  assert.equal(plan.minutes, 10);
+  const ok = await askMood('triste', { fetch: async () => ({ ok: true, json: async () => MOOD_REPLY }) });
+  assert.equal(ok.arc.label, 'triste → motivé');
+  assert.equal(await askMood('triste', { fetch: async () => ({ ok: false, status: 503, json: async () => ({ error: 'mood_unavailable' }) }) }), null);
+  assert.equal(await askMood('triste', { fetch: async () => { throw new Error('réseau'); } }), null);
+  assert.equal(await askMood('triste', { fetch: () => new Promise(() => {}), timeoutMs: 30 }), null);
+  assert.equal(toPlan({ tracks: [{ id: 1 }] }), null);
+});
+
+test('humeur : la courbe d\'énergie n\'existe que si les titres portent leurs notes', async () => {
+  const { energyCurve, toPlan } = await import('../public/agent/mood.js');
+  const c = energyCurve(toPlan(MOOD_REPLY).tracks, { width: 100, height: 50, pad: 0 });
+  assert.match(c.energy, /^M0\.0 35\.0 L50\.0 22\.5 L100\.0 10\.0$/);
+  assert.equal(energyCurve([{ id: 1 }, { id: 2 }]), null);
+});

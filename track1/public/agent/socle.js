@@ -5,6 +5,7 @@
 // Contrat du socle : mount(root, dz) remplit #lot-root et renvoie le démontage (track1/public/socle/README.md).
 import { ask, state } from './agent.js';
 import { animate as voyageAnimate, cancel as cancelVoyage, routePrefix } from './voyage.js';
+import { askMood, toPlan, energyCurve } from './mood.js';
 
 // Caméra du trajet sur la galaxie (lot carte #6) : A cadre tout puis dessine, B suit la tête du trajet,
 // C plonge sur chaque escale. Réglable dans l'adresse : #/voyage?camera=A.
@@ -52,6 +53,7 @@ function traceProgress(map) {
 }
 
 const voyageTitle = (plan) => {
+  if (plan?.title) return plan.title; // un voyage d'humeur porte son arc (« triste → motivé »)
   const stops = plan?.stops ?? [];
   return stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
 };
@@ -195,11 +197,12 @@ export async function mount(root, dz) {
     const open = playlistButton(plan, lastPhrase);
     // Rangée d'actions sous l'en-tête, comme la page playlist : le bouton lecture puis « Voir la playlist ».
     const play = preview.querySelector('.pl-mini__play');
-    if (open && play) {
+    const energy = energyToggle(items);
+    if (play && (open || energy)) {
       const actions = document.createElement('div');
       actions.className = 'voyage-page__actions';
-      actions.append(play, open);
-      preview.querySelector('.pl-mini__head')?.append(actions);
+      actions.append(play, ...[open, energy?.button].filter(Boolean));
+      preview.querySelector('.pl-mini__head')?.append(actions, ...(energy ? [energy.panel] : []));
     }
     rows = [...preview.querySelectorAll('.track')];
     rows.forEach((row, i) => { row.hidden = i > shown; });
@@ -296,6 +299,40 @@ export async function mount(root, dz) {
     return button;
   }
 
+  // Prototype (idée de Titouan, #11) : « Énergie » montre comment l'énergie et l'humeur évoluent titre après titre.
+  // Le bouton n'existe que si les titres portent les notes du lot humeur (mood.v, mood.a).
+  function energyToggle(items) {
+    const curve = energyCurve(items, { width: 320, height: 64 });
+    if (!curve) return null;
+    const ns = 'http://www.w3.org/2000/svg';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pill-btn voyage-page__energy-btn';
+    button.textContent = 'Énergie';
+    button.setAttribute('aria-expanded', 'false');
+    const panel = document.createElement('figure');
+    panel.className = 'voyage-page__energy';
+    panel.hidden = true;
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${curve.width} ${curve.height}`);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', "Énergie et humeur au fil des titres");
+    for (const [d, cls] of [[curve.valence, 'is-valence'], [curve.energy, 'is-energy']]) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('class', cls);
+      svg.append(path);
+    }
+    const legend = document.createElement('figcaption');
+    legend.innerHTML = '<span class="is-energy">Énergie</span><span class="is-valence">Humeur</span>';
+    panel.append(svg, legend);
+    button.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+    return { button, panel };
+  }
+
   // La photo du trajet sur la galaxie (carte #6, snapshot), en JPEG carré ; rien si la carte ne sait pas la prendre.
   async function routeCover() {
     if (typeof map?.snapshot !== 'function') return '';
@@ -337,9 +374,31 @@ export async function mount(root, dz) {
     lastPhrase = clean;
     root.dataset.agentBusy = 'true';
     const ui = { error: (msg) => { speak(msg); } };
-    const pending = ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
+    const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
+    // Une phrase qui parle d'humeur (détecteur du lot voix) part d'abord au lot humeur ; sans réponse, voyage normal.
+    const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean);
+    const pending = mood ? moodVoyage(clean).then((done) => done || normal()) : normal();
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
+  }
+
+  // Le voyage d'humeur : la route du lot humeur choisit les titres, la galaxie trace le chemin entre leurs artistes.
+  async function moodVoyage(text) {
+    const plan = toPlan(await askMood(text));
+    if (!plan) return null;
+    const full = await tracks.all(plan.tracks);
+    // Chaque titre prend l'artiste de sa fiche et la position de cet artiste sur la galaxie (hors carte sinon).
+    plan.tracks.forEach((t, i) => {
+      t.artistId ||= full[i]?.artist?.id ?? null;
+      const star = t.artistId != null ? map?.artist?.(t.artistId) : null;
+      if (star) Object.assign(t, { x: star.x, y: star.y });
+      else t.offMap = true;
+    });
+    plan.artistIds = plan.tracks.map((t) => t.artistId);
+    state.lastPlan = { plan, args: { text }, at: Date.now() };
+    speak(`Voici ton voyage, ${plan.title}.`);
+    await animate(plan, { map, player, voice: speaker });
+    return true;
   }
 
   window.agentVoyage = { send, state, map }; // map : pour les outils de mesure et les tests de bout en bout
