@@ -123,3 +123,10 @@ test('le planificateur ne fait pas traduire un départ inconnu par Claude, sauf 
   assert.deepEqual(asked, ['Berlin']);
   assert.equal(parse('de rap français à MC Menor').to, 'MC Menor');
 });
+
+test('le départ « Paris » ne vaut que pour l’arrivée de la démo', () => {
+  assert.deepEqual([parse('Fais-moi une playlist pour mon voyage à São Paulo').from, parse('Fais-moi une playlist pour mon voyage à São Paulo').to], ['Paris', 'São Paulo']);
+  const other = parse('Fais-moi une playlist pour mon voyage à Londres');
+  assert.deepEqual([other.from, other.to], [null, 'Londres']);
+  assert.match(handle({ text: '', intent: other }).say, /^D’où on part \?/);
+});

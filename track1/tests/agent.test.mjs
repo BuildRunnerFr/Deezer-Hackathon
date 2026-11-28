@@ -336,3 +336,21 @@ test('humeur : la courbe d\'énergie n\'existe que si les titres portent leurs n
   assert.match(c.energy, /^M0\.0 35\.0 L50\.0 22\.5 L100\.0 10\.0$/);
   assert.equal(energyCurve([{ id: 1 }, { id: 2 }]), null);
 });
+
+test('démo : « voyage à São Paulo » se comprend sans modèle, Paris → São Paulo, avec ou sans Claude local', async () => {
+  const { understand, handle } = await import('../public/agent/agent.js');
+  let calls = 0;
+  const fetch = async (url) => { calls++; return { ok: true, json: async () => (String(url).includes('/known') ? { known: [true, true] } : { intent: { intent: 'plan', from: 'hits', to: 'São Paulo' } }) }; };
+  const voice = { understand: async () => { calls += 100; return { intent: { intent: 'plan', from: 'nuit', to: 'samba' } }; } };
+  for (const phrase of ['Fais-moi une playlist pour mon voyage à São Paulo', 'fais moi une playlist pour mon voyage a sao paulo stp', 'Je pars à São Paulo, fais-moi une playlist']) {
+    for (const claude of [true, false]) {
+      calls = 0;
+      const { intent, source } = await understand(phrase, {}, { fetch, voice, claude, demo: false });
+      assert.equal(source, 'local');
+      assert.equal(calls, 1); // seulement la garde de la carte, aucun modèle
+      assert.equal(intent.from, 'Paris');
+      const args = handle({ intent }).calls[0].args;
+      assert.deepEqual([args.from, args.via, args.to.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()], ['Paris', ['drill UK', 'samba'], 'sao paulo']);
+    }
+  }
+});

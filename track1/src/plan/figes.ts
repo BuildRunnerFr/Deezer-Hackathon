@@ -1,0 +1,46 @@
+// Trajets figés : le voyage du pitch (Paris → São Paulo, ou le Brésil) doit être le même sur le K8 et sur n'importe
+// quel Mac, avec ou sans Claude local, avec ou sans réseau. Le premier calcul complet (au moins un underground
+// confirmé humain) est gardé dans data/plans-figes.json et resservi ensuite tel quel. Un calcul dégradé (vérification
+// humaine impossible, réseau absent) n'est jamais gardé. Le fichier vit dans data/ (jamais dans git) : il voyage avec
+// la carte, et un plan dont un artiste manque à la carte locale est ignoré.
+import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
+import {join, dirname} from 'node:path';
+import {dataDir, type Graph} from './graph.ts';
+import {normalize} from './zones.ts';
+import type {PlanResult} from './plan.ts';
+
+export type PlanKeyInput = {from: string; via: string[]; to: string; minutes?: number; avoid: string[]; end?: number};
+
+const FROM = new Set(['paris']);
+const TO = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro']);
+
+// La clé d'un trajet figé, ou null si ce trajet n'est pas figé.
+export function frozenKey(input: PlanKeyInput): string | null {
+  if (!FROM.has(normalize(input.from)) || !TO.has(normalize(input.to))) return null;
+  return JSON.stringify([normalize(input.from), input.via.map(normalize), normalize(input.to), input.minutes ?? null, input.avoid.map(normalize).sort(), input.end ?? null]);
+}
+
+const complete = (p: PlanResult) => p.tracks.some((t) => t.underground && t.verified);
+
+export function createFrozenPlans(options: {path?: string} = {}) {
+  const path = options.path || join(dataDir(), 'plans-figes.json');
+  let store: Record<string, PlanResult> | undefined;
+  const load = () => {
+    if (!store) {
+      try { store = JSON.parse(readFileSync(path, 'utf8')); } catch { store = {}; }
+    }
+    return store!;
+  };
+  return {
+    get(key: string, graph: Graph): PlanResult | null {
+      const p = load()[key];
+      return p && p.tracks.every((t) => t.offMap || graph.byArtist.has(Number(t.artistId))) ? p : null;
+    },
+    put(key: string, plan: PlanResult): void {
+      if (!complete(plan)) return;
+      const s = load();
+      s[key] = plan;
+      try { mkdirSync(dirname(path), {recursive: true}); writeFileSync(path, JSON.stringify(s)); } catch { /* gardé en mémoire */ }
+    },
+  };
+}

@@ -14,13 +14,15 @@ import {plan, why, PlanError} from './plan.ts';
 import {resolve} from './zones.ts';
 import {isPlace, matchName} from './names.ts';
 import {createOwnTrack, createRelated, createTrackSearch, type OwnTrack, type Related, type TrackLookup, type TrackSearch} from './tracks.ts';
-import {createUnderstand, createZoneMapper, type Understand, type ZoneMapper} from './understand.ts';
+import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, type Understand, type ZoneMapper} from './understand.ts';
+import {createFrozenPlans, frozenKey} from './figes.ts';
 
 export type RouteReply = {status: number; data: unknown};
 
 // mapZone : une zone inconnue est traduite par Claude en local puis le calcul reprend (trois fois au plus).
-export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; search?: TrackSearch; related?: Related; tracks?: TrackLookup} = {}) {
+export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; search?: TrackSearch; related?: Related; tracks?: TrackLookup; frozen?: ReturnType<typeof createFrozenPlans>} = {}) {
   const graph = options.graph || (() => loadGraph());
+  const frozen = options.frozen || createFrozenPlans(); // le voyage du pitch, identique sur toutes les machines (figes.ts)
   let verify = options.verify;
   let mapZone = options.mapZone;
   const own = options.own === undefined ? createOwnTrack() : options.own ?? undefined;
@@ -53,9 +55,15 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     verify ||= createVerifier();
     if (mapZone === undefined) mapZone = process.env.AGENT_CLAUDE === '0' ? null : createZoneMapper({graph});
     const input = {from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), start: Number(q.get('start')) || undefined, end: Number(q.get('end')) || undefined};
+    // Un voyage parti d'un titre n'est jamais figé : la clé ne dit pas le titre de départ.
+    const key = input.start ? null : frozenKey(input);
+    const kept = key ? frozen.get(key, g) : null;
+    if (kept) return {status: 200, data: kept};
     for (let attempt = 0; ; attempt++) {
       try {
-        return {status: 200, data: await plan(input, {graph: g, verify, own, related, tracks: options.tracks})};
+        const result = await plan(input, {graph: g, verify, own, related, tracks: options.tracks});
+        if (key) frozen.put(key, result);
+        return {status: 200, data: result};
       } catch (error) {
         if (!(error instanceof PlanError)) throw error;
         const learned = error.message === 'zone_inconnue' && error.query && attempt < 3 && mapZone
@@ -69,6 +77,8 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
 
 // Point d'entrée du chargeur générique du lot carte (#6) : il importe chaque src/*/routes.ts et appelle serve().
 // Renvoie true quand la requête a reçu sa réponse ici.
+// Au démarrage du serveur : une ligne si Claude local manque (pas pendant les tests).
+if (process.env.AGENT_CLAUDE !== '0' && !process.env.NODE_TEST_CONTEXT) claudeMissing(claudeBin());
 let handle: ReturnType<typeof createPlanRoutes> | undefined;
 let understand: Understand | undefined;
 

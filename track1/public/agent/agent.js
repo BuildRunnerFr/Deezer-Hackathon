@@ -243,6 +243,7 @@ export function parse(text) {
     }
   }
 
+  arrivalOnly(out, articles, norm, map, src);
   if (minutes !== undefined) out.minutes = minutes;
   if (!out.from && !out.to && !out.via.length && !out.asksTo) return { intent: 'inconnu' };
   out.articles = articles;
@@ -472,6 +473,23 @@ function undergroundTarget(context) {
   const tracks = context.lastPlan?.plan?.tracks ?? [];
   const current = context.current?.id;
   return tracks.find((t) => t.underground && t.id === current) ?? tracks.findLast((t) => t.underground) ?? null;
+}
+
+// « Fais-moi une playlist pour mon voyage à São Paulo » : cette arrivée sans départ part de Paris, d'où se joue la
+// démo. La grammaire la comprend seule, sans modèle : même trajet sur le K8 et sur un Mac, avec ou sans Claude local.
+const DEFAULT_FROM = 'Paris';
+const ARRIVAL_ONLY_RE = /\b(?:voyage|trajet|route|aller|vais|pars|partir|envole|direction)\s+(?:a|au|aux|en|vers|pour|jusqu'a)\s+([^\s,;][^,;]*?)\s*(?:[.!?,;]|$)/;
+function arrivalOnly(out, articles, norm, map, src) {
+  if (out.intent !== 'plan' || out.from || out.to || out.via.length) return;
+  const m = norm.match(ARRIVAL_ONLY_RE);
+  if (!m) return;
+  const start = m.index + m[0].lastIndexOf(m[1]);
+  const p = clean(src.slice(map[start], map[start + m[1].length]));
+  if (!p.query) return;
+  // Seulement pour l'arrivée de la démo : ailleurs, aucun départ par défaut (titre qui joue, sinon « d'où on part ? »).
+  if (BRAZIL.has(fold(p.query))) out.from = DEFAULT_FROM;
+  out.to = p.query;
+  if (p.article) articles[p.query] = p.article;
 }
 
 // Le cerveau, du plus rapide au plus lent :
