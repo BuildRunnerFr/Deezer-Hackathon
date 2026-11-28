@@ -60,7 +60,8 @@ async function routesServer(t, options) {
 // ---------- routes serveur ----------
 
 test('les données de la carte et les pochettes sont servies avec le bon type', async (t) => {
-  const port = await routesServer(t, { dataDir: dataFixture(t), transport: async () => ({ status: 500, data: {} }) });
+  const dir = dataFixture(t);
+  const port = await routesServer(t, { dataDir: dir, transport: async () => ({ status: 500, data: {} }) });
   const json = await raw(port, '/map/data/map.json');
   assert.equal(json.status, 200);
   assert.match(json.headers['content-type'], /^application\/json/);
@@ -80,6 +81,12 @@ test('les données de la carte et les pochettes sont servies avec le bon type', 
   assert.match(index.headers['content-type'], /^application\/json/);
   assert.deepEqual(JSON.parse(index.body.toString()).albums, [123]);
   assert.equal((await raw(port, '/map/data/covers-atlas.png')).status, 404);
+  // vidéo du récap : absente, 404 (le bouton « Enregistrer la vidéo » ne s'affiche pas) ; présente, servie en video/mp4
+  assert.equal((await raw(port, '/map/data/recap.mp4', { method: 'HEAD' })).status, 404);
+  writeFileSync(join(dir, 'recap.mp4'), Buffer.from([0, 0, 0, 0x18]));
+  const video = await raw(port, '/map/data/recap.mp4');
+  assert.equal(video.status, 200); assert.equal(video.headers['content-type'], 'video/mp4');
+  assert.equal((await raw(port, '/map/data/recap.webm')).status, 404);
   assert.equal((await raw(port, '/map/data/map.json', { method: 'POST' })).status, 405);
   assert.equal((await raw(port, '/map/')).status, 418, 'le reste de /map/ est laissé à app.ts');
 });
