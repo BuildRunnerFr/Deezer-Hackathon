@@ -30,6 +30,7 @@ ESSAIS = {
     "f7": [f"f_{x}" for x in S7],
     "f8": [f"f_{x}" for x in S7 + ["vecteurs_propages"]],
     "f8d": [f"f_{x}" for x in S7 + ["deuxtours"]],
+    "f8c": [f"f_{x}" for x in S7] + ["deuxtours_c"],  # deux tours complet (13 500 pas)
 }
 TOURS = 300
 

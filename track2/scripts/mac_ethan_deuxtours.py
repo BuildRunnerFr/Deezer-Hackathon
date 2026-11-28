@@ -19,7 +19,7 @@ from banc import cache, candidats, journal
 from banc.mac_ethan import deuxtours, pic_memoire_mo, recherche
 
 K = 330
-SOURCE = "deuxtours"
+SOURCE = __import__("os").environ.get("MAC_ETHAN_SOURCE", "deuxtours")
 
 
 def dire(message: str) -> None:
