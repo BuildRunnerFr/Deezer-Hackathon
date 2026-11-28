@@ -17,6 +17,7 @@ import sys
 import time
 
 import numpy as np
+import polars as pl
 
 from banc import candidats, comparer, journal
 from banc.arbitre import reclasseur, suivi, table
@@ -47,7 +48,7 @@ def dire(message: str) -> None:
 def tables(decoupes: list[str]) -> None:
     for d in decoupes:
         e = candidats.entree(d)
-        if d == "V":
+        if d in ("V", "V2", "test"):  # jeux notés ou prédits : toute l'union
             playlists, part = None, 1.0
         elif d == "B":
             playlists, part = np.arange(0, len(e), 2), PART_NEGATIFS  # 30 000 playlists
@@ -109,11 +110,30 @@ def comparer_essais(a: str, b: str) -> None:
     print(comparer.afficher(comparer.comparer(na, nb, scenarios=e.scenario)), flush=True)
 
 
+def exporter(nom: str, decoupes: list[str]) -> None:
+    """Scores du modèle `nom` : 200 premiers candidats par playlist (playlist_idx, track_idx,
+    score) dans `RACINE/arbitre/export/mac_ethan-<decoupe>-reclasseur_<nom>.parquet`."""
+    import lightgbm as lgb
+
+    booster = lgb.Booster(model_file=str(suivi.dossier() / f"mac_vol_{nom}.txt"))
+    cols = booster.feature_name()
+    sortie = suivi.dossier() / "export"
+    sortie.mkdir(exist_ok=True)
+    for d in decoupes:
+        c = reclasseur.predire(booster, table.lots(d, NOM), cols)
+        c = c.filter(pl.col("rang") <= 200).select("playlist_idx", "track_idx", "score")
+        chemin = sortie / f"mac_ethan-{d}-reclasseur_{nom.lower()}.parquet"
+        c.write_parquet(chemin, compression="zstd")
+        dire(f"{d} : {len(c)} lignes, {c['playlist_idx'].n_unique()} playlists -> {chemin}")
+
+
 if __name__ == "__main__":
     etape, *reste = sys.argv[1:]
     if etape == "tables":
         tables(reste or ["V", "B", "B2a", "B2b", "B2c", "B2d"])
     elif etape == "essai":
         essai(reste[0], reste[1:] or ["B"])
+    elif etape == "exporter":
+        exporter(reste[0], reste[1:])
     elif etape == "comparer":
         comparer_essais(reste[0], reste[1])
