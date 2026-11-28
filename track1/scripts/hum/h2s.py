@@ -30,7 +30,7 @@ Usage (depuis la racine du dépôt) :
   data/hum/py/bin/python track1/scripts/hum/h2s.py chercher a.wav [b.m4a …] [--top 5]   → JSON
   data/hum/py/bin/python track1/scripts/hum/h2s.py banc fichier=trackId … | --coherence 60
         top 1 / top 3 sur de vrais fredonnements, ou contrôle de cohérence sur des extraits des aperçus eux-mêmes
-  data/hum/py/bin/python track1/scripts/hum/h2s.py serveur [--port 3311]
+  data/hum/py/bin/python track1/scripts/hum/h2s.py serveur [--port 3317]
         garde les modèles en mémoire ; POST /chercher (corps WAV) → {"candidates": [...]}
 """
 
@@ -555,7 +555,7 @@ def main() -> None:
     b.add_argument("--deforme", action="store_true")
     sub.add_parser("contours-locaux")
     s = sub.add_parser("serveur")
-    s.add_argument("--port", type=int, default=3311)
+    s.add_argument("--port", type=int, default=3317)
     a = p.parse_args()
     {"liste": cmd_liste, "catalogue": cmd_catalogue, "index": lambda _a: build_index(), "chercher": cmd_chercher,
      "contours-locaux": cmd_contours_locaux,

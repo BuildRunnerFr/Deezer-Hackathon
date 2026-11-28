@@ -80,7 +80,7 @@ test('client : serveur absent, trop lent, en erreur ou coupé → liste vide', a
   assert.deepEqual(await identifyWithHum2song(wav, {}, async () => new Response('{}', {status: 422})), []);
   let url = '';
   const out = await identifyWithHum2song(wav, {}, async u => {url = String(u); return Response.json({candidates: [{trackId: 2, score: 0.4}, {trackId: 1, score: 0.6}, {trackId: -1, score: 0.9}, {trackId: 3}]});});
-  assert.equal(url, 'http://127.0.0.1:3311/chercher'); assert.deepEqual(out.map(m => m.trackId), [1, 2]);
+  assert.equal(url, 'http://127.0.0.1:3317/chercher'); assert.deepEqual(out.map(m => m.trackId), [1, 2]);
 });
 
 test('route : serveur hum2song absent → même réponse que sans lui ; présent → il complète ACRCloud', async t => {
