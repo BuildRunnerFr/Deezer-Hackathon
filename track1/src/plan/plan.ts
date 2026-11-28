@@ -1,0 +1,157 @@
+// Le planificateur de trajet : départ, escales et arrivée (zones ou artistes) → une playlist qui traverse la galaxie,
+// glisse un artiste underground humain vérifié, et dit pourquoi chaque titre est là avec des faits vrais.
+import {distance, type Graph} from './graph.ts';
+import {shortestPath} from './path.ts';
+import {resolve, resolveAvoid, type Resolved} from './zones.ts';
+import {type HumanCheck, type Verifier} from './humans.ts';
+
+export type PlanInput = {from: string | number; via?: (string | number)[]; to: string | number; minutes?: number; avoid?: (string | number)[]};
+export type PlanTrack = {id: number; artistId: number; title: string; artist: string; why: string; underground?: true; stop?: string; fans: number; x: number; y: number};
+export type PlanStop = {role: 'from' | 'via' | 'to'; query: string; label: string; artistId: number; zone?: string};
+export type PlanResult = {tracks: PlanTrack[]; artistIds: number[]; stops: PlanStop[]; minutes: number};
+
+export class PlanError extends Error {
+  query?: string;
+  constructor(code: 'zone_inconnue' | 'chemin_introuvable' | 'depart_ou_arrivee_manquant', query?: string) {super(code); this.query = query;}
+}
+
+export const UNDERGROUND_MAX_FANS = 50_000;
+export const DEFAULT_MINUTES = 30;
+const SECONDS_PER_TRACK = 210;
+const MAX_TRACKS = 30;
+const MAX_UNDERGROUND_CANDIDATES = 12;
+
+const fans = (n: number) => new Intl.NumberFormat('fr-FR').format(n).replace(/\s/g, ' ');
+
+// Phrases déjà calculées, pour why(trackId) après un plan.
+const reasons = new Map<number, string>();
+
+type Step = {index: number; stop?: Resolved & {role: PlanStop['role']}; underground?: HumanCheck & {between: number[]}};
+
+function explain(graph: Graph, steps: Step[], k: number): string {
+  const step = steps[k], node = graph.nodes[step.index];
+  const prev = k > 0 ? graph.nodes[steps[k - 1].index] : undefined;
+  const linked = k > 0 && graph.adj[steps[k - 1].index].has(step.index);
+  const link = prev ? (linked ? `Artiste similaire à ${prev.n} selon Deezer.` : `Sur la galaxie, ${prev.n} est son plus proche voisin du trajet.`) : '';
+  if (step.underground) {
+    const [a, b] = step.underground.between.map((i) => graph.nodes[i].n);
+    const ties = b ? `similaire à ${a} et à ${b} selon Deezer` : `similaire à ${a} selon Deezer`;
+    return `${node.n} n'a que ${fans(node.f)} fans, ${ties}. Sa fiche ${step.underground.source} confirme un artiste humain.`;
+  }
+  if (step.stop) {
+    const {role, label, kind} = step.stop;
+    const where = kind === 'artist' ? '' : `, dans le quartier ${node.s}`;
+    if (role === 'from') return kind === 'artist' ? `On part de ${node.n}, ${fans(node.f)} fans sur Deezer.` : `On part de ${label} avec ${node.n}, l'une des figures du quartier ${node.s} (${fans(node.f)} fans).`;
+    if (role === 'to') return `On arrive en ${label} avec ${node.n}${where}. ${link}`.trim();
+    return `Escale ${label} avec ${node.n}${where}. ${link}`.trim();
+  }
+  if (prev && prev.s !== node.s) return `Avec ${node.n}, le voyage passe du quartier ${prev.s} au quartier ${node.s}. ${link}`;
+  return `On reste dans le quartier ${node.s} avec ${node.n}. ${link}`.trim();
+}
+
+export function why(trackId: number, graph?: Graph): string {
+  const known = reasons.get(trackId);
+  if (known || !graph) return known || '';
+  const i = graph.byTrack.get(trackId);
+  if (i === undefined) return '';
+  const node = graph.nodes[i];
+  const close = [...graph.adj[i]].sort((a, b) => graph.nodes[b].f - graph.nodes[a].f)[0];
+  const tie = close !== undefined ? ` Artiste similaire à ${graph.nodes[close].n} selon Deezer.` : '';
+  return `${node.n}, ${fans(node.f)} fans, dans le quartier ${node.s} de la galaxie.${tie}`;
+}
+
+// Un artiste underground : peu suivi, absent du trajet, voisin direct de deux étapes consécutives (sinon d'une seule).
+// Le mieux placé est celui qui allonge le moins le trajet ; on garde le premier que Wikidata ou MusicBrainz confirme.
+async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number>, verify: Verifier) {
+  const used = new Set(steps.map((s) => s.index));
+  const candidates = new Map<number, {cost: number; after: number; between: number[]}>();
+  const consider = (u: number, cost: number, after: number, between: number[]) => {
+    const n = graph.nodes[u];
+    if (used.has(u) || banned.has(u) || !n.tid || n.f >= UNDERGROUND_MAX_FANS) return;
+    if (cost < (candidates.get(u)?.cost ?? Infinity)) candidates.set(u, {cost, after, between});
+  };
+  for (let k = 0; k + 1 < steps.length; k++) {
+    const a = steps[k].index, b = steps[k + 1].index;
+    for (const u of graph.adj[a]) {
+      const detour = distance(graph.nodes[a], graph.nodes[u]) + distance(graph.nodes[u], graph.nodes[b]) - distance(graph.nodes[a], graph.nodes[b]);
+      if (graph.adj[b].has(u)) consider(u, detour, k, [a, b]);
+      else consider(u, detour + 1000, k, [a]); // voisin d'une seule étape : seulement en repli
+    }
+  }
+  const ranked = [...candidates.entries()].sort((x, y) => x[1].cost - y[1].cost).slice(0, MAX_UNDERGROUND_CANDIDATES);
+  if (!ranked.length) return;
+  let checks: Map<number, HumanCheck>;
+  try { checks = await verify(ranked.map(([u]) => graph.nodes[u].id)); } catch { return; }
+  const pick = ranked.find(([u]) => checks.get(graph.nodes[u].id)?.human);
+  if (!pick) return;
+  const [u, {after, between}] = pick;
+  steps.splice(after + 1, 0, {index: u, underground: {...checks.get(graph.nodes[u].id)!, between}});
+}
+
+// Allonge un trajet trop court : entre les deux étapes les plus éloignées, on intercale un voisin commun connu.
+function pad(graph: Graph, steps: Step[], target: number, banned: Set<number>) {
+  const exhausted = new Set<number>();
+  while (steps.length < target) {
+    const used = new Set(steps.map((s) => s.index));
+    let best: {k: number; gap: number} | undefined;
+    for (let k = 0; k + 1 < steps.length; k++) {
+      if (exhausted.has(steps[k].index)) continue;
+      const gap = distance(graph.nodes[steps[k].index], graph.nodes[steps[k + 1].index]);
+      if (!best || gap > best.gap) best = {k, gap};
+    }
+    if (!best) return;
+    const a = steps[best.k].index, b = steps[best.k + 1].index;
+    const mid = {x: (graph.nodes[a].x + graph.nodes[b].x) / 2, y: (graph.nodes[a].y + graph.nodes[b].y) / 2};
+    const ok = (u: number) => !used.has(u) && !banned.has(u) && !!graph.nodes[u].tid && graph.nodes[u].f >= UNDERGROUND_MAX_FANS;
+    const common = [...graph.adj[a]].filter((u) => graph.adj[b].has(u) && ok(u));
+    const pool = common.length ? common : [...graph.adj[a]].filter(ok);
+    if (!pool.length) { exhausted.add(a); continue; }
+    const u = pool.sort((x, y) => distance(graph.nodes[x], mid) - distance(graph.nodes[y], mid))[0];
+    steps.splice(best.k + 1, 0, {index: u});
+  }
+}
+
+export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifier}): Promise<PlanResult> {
+  const {graph, verify} = deps;
+  if (input.from === undefined || input.from === '' || input.to === undefined || input.to === '') throw new PlanError('depart_ou_arrivee_manquant');
+  const wanted: [PlanStop['role'], string | number][] = [['from', input.from], ...(input.via || []).map((v): [PlanStop['role'], string | number] => ['via', v]), ['to', input.to]];
+  const stops = wanted.map(([role, q]) => {
+    const r = resolve(graph, q);
+    if (!r) throw new PlanError('zone_inconnue', String(q));
+    return {...r, role};
+  });
+  const minutes = Math.max(5, Math.min(240, Number(input.minutes) || DEFAULT_MINUTES));
+  const target = Math.max(stops.length, Math.min(MAX_TRACKS, Math.round((minutes * 60) / SECONDS_PER_TRACK)));
+
+  const banned = new Set<number>((input.avoid || []).flatMap((a) => resolveAvoid(graph, a)));
+  graph.nodes.forEach((n, i) => { if (!n.tid) banned.add(i); });
+  for (const s of stops) banned.delete(s.index);
+
+  // Un segment par paire d'étapes ; un artiste déjà traversé n'est pas repris.
+  const steps: Step[] = [{index: stops[0].index, stop: stops[0]}];
+  for (let k = 0; k + 1 < stops.length; k++) {
+    const seen = new Set([...banned, ...steps.map((s) => s.index)]);
+    const segment = shortestPath(graph, stops[k].index, stops[k + 1].index, seen) || shortestPath(graph, stops[k].index, stops[k + 1].index, banned);
+    if (!segment) throw new PlanError('chemin_introuvable', stops[k + 1].query);
+    for (const index of segment.slice(1)) steps.push({index});
+    steps[steps.length - 1].stop = stops[k + 1];
+  }
+
+  await insertUnderground(graph, steps, banned, verify);
+  pad(graph, steps, target, banned);
+
+  const tracks: PlanTrack[] = steps.map((step, k) => {
+    const n = graph.nodes[step.index];
+    const track: PlanTrack = {id: n.tid!, artistId: n.id, title: n.t || '', artist: n.n, why: explain(graph, steps, k), fans: n.f, x: n.x, y: n.y};
+    if (step.underground) track.underground = true;
+    if (step.stop) track.stop = step.stop.label;
+    reasons.set(track.id, track.why);
+    return track;
+  });
+  return {
+    tracks,
+    artistIds: tracks.map((t) => t.artistId),
+    stops: stops.map((s) => ({role: s.role, query: s.query, label: s.label, artistId: graph.nodes[s.index].id, ...(s.zone ? {zone: s.zone} : {})})),
+    minutes,
+  };
+}
