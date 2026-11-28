@@ -261,7 +261,7 @@ export async function mount(root, dz) {
   if (!params.get('perso') && !essai && !replay) {
     const onPick = (key) => { if (moi && key !== 'tous' && map.perso) return setMoi(false); };
     map.ready.then((ok) => (ok && !gone ? import('./filtres.js') : null))
-      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick })).unmount; })
+      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick, variant: params.get('filtres') })).unmount; })
       .catch((e) => console.warn('carte : filtres indisponibles', e));
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
