@@ -16,14 +16,15 @@
 // Dès que `found` : la voix annonce le titre, puis le son part sans clic. « Pas ça » coupe et repasse aux autres candidats.
 // Résout au premier titre lancé avec { trackId, title, artist, artistId?, cover?, preview?, confidence, source, kind, transcript?, demo }.
 // À chaque titre lancé : dz.play(track) dans la réplique, sinon window.player?.play(trackId), sinon l'extrait ;, window.map?.flyTo(artistId), CustomEvent 'fredonner:found'.
-import { mountBeat, levelsFake } from '/brand/kit/beat.js';
+import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
 import { normalizeResponse, contourBars, verdict, foundPhrase } from './audio.js';
 import { createSpeaker, speakText, playCandidate, DEMO_TRACK } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
-const ASK_HELP = 'Je ne trouve pas… aide-moi : un style, une époque, une voix ?';
+const ASK_HELP = 'Je ne trouve pas… dis-moi un style, une époque, une voix.';
+const ASK_PRECISE = 'Vas-y : dis-moi un style, une époque, une voix.';
 const HEART = '/brand/logo-coeur-violet.png';
 const here = (f) => new URL(f, import.meta.url).href;
 
@@ -33,7 +34,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
   if (dz?.data?.img) imageProxy = (u) => dz.data.img(u); // la réplique Deezer relaie les images (/socle/img)
   const ui = mountUi(mount, panel, dz);
   const fil = createFil({ host: filHost, reserveRight: reserveRight ?? (panel ? 0 : 460) });
-  let usedDemo = false, refined = false, silentRetry = 0, playing = null, firstResolve, currentRec = null;
+  let usedDemo = false, refined = false, silentRetry = 0, playing = null, firstResolve, currentRec = null, playToken = 0, askText = ASK_HELP;
   const first = new Promise((r) => { firstResolve = r; });
 
   const speak = async (text, opts = {}) => {
@@ -42,7 +43,15 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     ui.speaking(null);
   };
 
-  async function capture(hint) {
+  // Toute lecture en pause (pas seulement baissée) : sinon le micro capte la musique.
+  function hushAll() {
+    try { dz?.pause?.(); } catch {}
+    try { if (!speaker.audio.paused) speaker.audio.pause(); } catch {}
+    try { window.player?.pause?.(); } catch {}
+  }
+
+  async function capture(hint, { listen = false } = {}) {
+    hushAll();
     fil.clear();
     ui.hint(hint, { stop: true });
     const tick = (t) => ui.time(t);
@@ -56,11 +65,16 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     }
     currentRec = rec;
     ui.onStop(() => rec.stop());
+    // si le lecteur du bas enchaîne tout seul (fin d'un extrait) pendant que le micro est ouvert, on le remet en pause
+    const offPlay = dz?.on ? dz.on('play', () => { try { dz.pause(); } catch {} }) : null;
+    if (listen && rec.stream) { try { ui.speaking(levelsFromStream(rec.stream)); } catch {} } // « Je t'écoute » : le beat suit ta voix
     const out = await rec.done;
+    try { offPlay?.(); } catch {}
+    ui.speaking(null);
     ui.hint(null);
     if (!out.voiced && !out.simulated && silentRetry++ < 1) { // rien entendu : on redemande une fois, sans rien envoyer
       await speak('Je n\'ai rien entendu. Encore une fois ?');
-      return capture(hint);
+      return capture(hint, { listen });
     }
     return out;
   }
@@ -86,12 +100,14 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     } finally { ui.thinking(false); }
   }
 
-  function stopPlaying() { playing?.ctl.stop(); playing = null; ui.nowPlaying(null); }
+  function stopPlaying() { playToken++; playing?.ctl.stop(); playing = null; hushAll(); ui.nowPlaying(null); }
 
   async function launch(c, res) {
     stopPlaying();
+    const token = ++playToken;
     ui.nowPlaying(c, { loading: true });
     const ctl = await playCandidate(c, speaker, { dz });
+    if (token !== playToken) { ctl.stop(); return; } // « Pas ça » ou « Préciser » pendant le chargement : on ne relance pas
     playing = { c, ctl };
     ui.nowPlaying(c, { ctl });
     const detail = { ...c, kind: res.kind, transcript: res.transcript, demo: usedDemo, playback: ctl.source };
@@ -102,6 +118,8 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     firstResolve(detail);
   }
 
+  ui.onInterrupt(() => stopPlaying()); // « Pas ça » / « Préciser » : la musique s'arrête tout de suite, même en plein chargement
+
   async function run() {
     await speak(ASK_HUM);
     let take = await capture('Ton air se dessine sur la carte');
@@ -111,8 +129,9 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       if (!res.found && !refined) {
         refined = true;
         stopPlaying(); ui.clearCards();
-        await speak(ASK_HELP);
-        const help = await capture('Dis-le avec tes mots');
+        await speak(askText); // le micro ne s'ouvre qu'après la fin de la phrase
+        askText = ASK_HELP;
+        const help = await capture('Je t\'écoute', { listen: true });
         res = await ask(`${endpoint}/refine`, help, res.candidates);
         pool = res.candidates;
         continue;
@@ -143,14 +162,22 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       for (;;) {
         const action = await ui.next();
         if (action.type === 'pick') { await launch(action.candidate, res); continue; }
+        if (action.type === 'refine') { // « Préciser » : on parle sans rejeter les candidats
+          stopPlaying();
+          res = { ...res, found: false, candidates: action.all };
+          refined = false; askText = ASK_PRECISE;
+          break;
+        }
         // « Pas ça » : on coupe, on écarte ce candidat, on propose les autres
         const rejected = action.candidate;
         stopPlaying();
+        if (!pool.includes(rejected)) continue; // double clic sur une carte déjà écartée
         pool = pool.filter((c) => c !== rejected);
         if (pool.length) {
           res = { ...res, found: false };
           ui.cards(pool, { label: 'Les autres pistes', bars, mode: 'choose' });
-          await speak(pool.length > 1 ? 'D\'accord. Un de ceux-là ?' : `D'accord. Alors ${pool[0].title} ?`);
+          // sans attendre la fin de la phrase : un nouveau clic reste pris tout de suite (la phrase suivante coupe celle-ci)
+          speak(pool.length > 1 ? 'D\'accord. Un de ceux-là ?' : `D'accord. Alors ${pool[0].title} ?`);
           continue;
         }
         res = { ...res, found: false, candidates: action.all };
@@ -195,7 +222,8 @@ function mountUi(mount, panelHost, dz) {
   mount.append(root);
   let thinkBeat, onStop = () => {}, waiter = null, queued = [], order = [], current = null, view = {};
   stopBtn.addEventListener('click', () => onStop());
-  const emit = (a) => { if (waiter) { const w = waiter; waiter = null; w(a); } else queued.push(a); };
+  let onInterrupt = () => {};
+  const emit = (a) => { if (a.type !== 'pick') onInterrupt(a); if (waiter) { const w = waiter; waiter = null; w(a); } else queued.push(a); };
   const bubbleBeat = () => (thinkBeat ??= mountBeat(think, { bars: 4 }));
 
   function render() {
@@ -246,7 +274,9 @@ function mountUi(mount, panelHost, dz) {
       go.addEventListener('click', () => flyToOnGalaxy(dz, order[0].artistId));
       actions.append(go);
     }
-    actions.append(no);
+    const precise = el('button', 'dz-btn dz-btn--ghost hum-preciser', 'Préciser'); precise.type = 'button';
+    precise.addEventListener('click', () => emit({ type: 'refine', all: order.slice() }));
+    actions.append(precise, no);
     foot.append(legend, actions);
     aside.append(big);
     if (rest.length) aside.append(el('p', 'dz-eyebrow hum-panneau__label hum-panneau__label--autres', 'Ou peut-être'), others);
@@ -276,6 +306,7 @@ function mountUi(mount, panelHost, dz) {
     hint(t, { stop = false } = {}) { hint.hidden = !t; hintText.textContent = t || ''; hintTime.textContent = ''; stopBtn.hidden = !stop; },
     time(ms) { const s = Math.floor(ms / 1000); hintTime.textContent = `0:${String(s).padStart(2, '0')}`; },
     onStop(fn) { onStop = fn; },
+    onInterrupt(fn) { onInterrupt = fn; },
     thinking(on) { think.hidden = !on; if (on) bubbleBeat().follow(levelsFake(96)); else thinkBeat?.stop(); },
     speaking(levels) { think.hidden = !levels; if (levels) bubbleBeat().follow(levels); else thinkBeat?.stop(); },
     demoBadge(on) { badge.hidden = !on; },
