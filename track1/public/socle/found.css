@@ -57,6 +57,10 @@
 .trc-tools .trc-check { display: none; }
 .trc-tools [data-act="queue"].is-on svg:first-child { display: none; }
 .trc-tools [data-act="queue"].is-on .trc-check { display: block; color: #D09AFF; }
+/* « Placer sur la galaxie » : l'action qui fait naître l'étoile porte son nom en permanence, pas seulement au survol. */
+.trc-tools [data-act="galaxy"]:not(:disabled) { box-shadow: inset 0 0 0 1.5px #A238FF; color: #D09AFF; }
+.trc-tools [data-act="galaxy"]:not(:disabled)::after { opacity: 1; transform: translate(0, -50%); background: #A238FF; color: #fff; }
+.trc-tools [data-act="galaxy"]:not(:disabled)::before { opacity: 1; transform: translate(0, -50%) rotate(45deg); background: #A238FF; }
 .trc-tools [data-act="galaxy"].is-on svg { animation: trc-orbit .9s cubic-bezier(.5,0,.3,1); color: #D09AFF; }
 @keyframes trc-orbit { to { transform: rotate(360deg); } }
 .trc-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid #A238FF; opacity: 0; pointer-events: none; }
