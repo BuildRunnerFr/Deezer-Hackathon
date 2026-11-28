@@ -5,9 +5,9 @@ import { colors, genreColors, fonts, fontsReady } from '/brand/kit/tokens.js';
 import {
   prepareData, buildGrid, fitCamera, zoomLimits, districtZoom, clampCamera, zoomAt, toWorld, wheelFactor,
   flight, hitTest, hoverSize, buildRoute, nearestNeighbourOrder, coreBounds, focusNeighbours, FrameStats, clamp, clamp01, COVER_CAP,
-  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant,
+  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity,
 } from './core.js';
-import { createRenderer, makeCanvas } from './draw.js';
+import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 import { createDeezer } from './deezer.js';
 
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
@@ -28,6 +28,8 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
  * @property {(artistId: number, opts?: { variant?: 'A'|'B'|'C', play?: boolean, duration?: number, lead?: number, cover?: number, label?: 'below'|'right'|'auto', at?: { x: number, y: number, zoom?: number } | 'fit' }) => Promise<boolean>} reveal l'étoile du son se pose sur fond noir puis la galaxie apparaît : A en onde, B continent par continent, C en reculant
  * @property {(artistId: number, at?: { x: number, y: number, zoom?: number } | 'fit') => Promise<{ x: number, y: number, z: number, cover: number, width: number, height: number } | null>} revealSpot où reveal(artistId, { at }) posera l'étoile (at : fractions du canvas, avec zoom × la vue d'ensemble si besoin, ou 'fit' pour la vue d'ensemble), en pixels du canvas
  * @property {() => void} hide carte noire (comme hidden: true)
+ * @property {(guest: { id: number, name: string, title?: string, trackId?: number, cover?: string, fans?: number, near?: number[], genre?: string }) => Promise<boolean>} addGuest ajoute un artiste absent de la carte, près d'un artiste connu
+ * @property {(artistId: number) => boolean} has l'artiste est sur la carte
  * @property {() => void} show carte visible tout de suite, sans animation
  * @property {(trackId: number|null, info?: { title?: string, artist?: string }) => void} nowPlaying titre joué par l'hôte (anneau « en lecture »)
  * @property {(artistIds: number[], color?: string) => void} setMine couche de constellation pour cette couleur ; [] la retire
@@ -48,7 +50,9 @@ const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(poi
 export function createMap(container, options = {}) {
   const dataUrl = options.dataUrl || '/map/data/map.json';
   const dataBase = new URL(dataUrl, location.href);
-  const coverUrl = options.coverUrl || ((id) => new URL(`covers/${id}.jpg`, dataBase).pathname);
+  const baseCoverUrl = options.coverUrl || ((id) => new URL(`covers/${id}.jpg`, dataBase).pathname);
+  const guestCovers = new Map(); // clé de pochette d'un invité → URL de sa pochette (hors de covers/)
+  const coverUrl = (id) => guestCovers.get(id) || baseCoverUrl(id);
   const previewUrl = options.previewUrl || ((tid) => `/map/api/preview/${tid}`);
   const profileUrl = options.profileUrl || new URL('profile.json', import.meta.url).pathname;
   const deezer = options.deezer || createDeezer();
@@ -90,6 +94,9 @@ export function createMap(container, options = {}) {
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button'; homeBtn.className = 'dz-btn dz-btn--ghost map-home'; homeBtn.textContent = 'Vue d’ensemble';
   homeBtn.title = 'Vue d’ensemble (Échap)';
+  // story (étape 6) : visible après un trajet dessiné ou une étoile née
+  const storyBtn = document.createElement('button');
+  storyBtn.type = 'button'; storyBtn.className = 'dz-btn map-story'; storyBtn.textContent = 'Partager en story';
   // indice d'usage, effacé au premier geste
   const hint = document.createElement('div');
   hint.className = 'map-hint';
@@ -102,9 +109,9 @@ export function createMap(container, options = {}) {
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button'; retryBtn.className = 'dz-btn map-status__retry'; retryBtn.textContent = 'Réessayer';
   status.append(statusText, retryBtn);
-  root.append(canvas, tip, homeBtn, hint, status, live);
+  root.append(canvas, tip, homeBtn, storyBtn, hint, status, live);
   // tant que map-ui.css n'est pas arrivé, ces commandes restent masquées (sinon elles s'affichent puis s'effacent en fondu)
-  const uiParts = [homeBtn, hint, status];
+  const uiParts = [homeBtn, storyBtn, hint, status];
   const uiReady = () => { for (const el of uiParts) el.hidden = false; };
   if (uiLink.sheet) uiReady();
   else { for (const el of uiParts) el.hidden = true; uiLink.addEventListener('load', uiReady, { once: true }); uiLink.addEventListener('error', uiReady, { once: true }); }
@@ -251,6 +258,7 @@ export function createMap(container, options = {}) {
     let away = false;
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
+    storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star));
     hint.classList.toggle('is-shown', visible && !hintGone);
   }
   function dismissHint() { if (!hintGone) { hintGone = true; updateUi(); } }
@@ -679,6 +687,19 @@ export function createMap(container, options = {}) {
   }
   root.addEventListener('keydown', onKey);
   homeBtn.addEventListener('click', () => { dismissHint(); goOverview(); canvas.focus({ preventScroll: true }); });
+  storyBtn.addEventListener('click', () => { dismissHint(); openStoryNow(); });
+  /** Infos de la ligne de titre de la story : titre du trajet, ou genres de départ et d'arrivée, ou artiste de l'étoile. */
+  function storyInfo() {
+    const R = scene.route, gname = (i) => data.genres?.[data.nodes[i].g] || '';
+    if (R && R.idxs?.length) return { title: R.title, from: gname(R.idxs[0]), to: gname(R.idxs[R.idxs.length - 1]) };
+    if (scene.star) return { artist: data.nodes[scene.star.idx].n };
+    return {};
+  }
+  async function openStoryNow(info) {
+    if (!(await loading)) return null;
+    const mod = await import('./story.js');
+    return mod.openStory(root, api, { ...storyInfo(), ...(info || {}) });
+  }
 
   // ---------- coutures ----------
   function startFlight(target, duration) {
@@ -727,7 +748,7 @@ export function createMap(container, options = {}) {
     const begin = (dur, follow = false) => {
       const now = performance.now();
       scene.ghost = ghost && prev ? { pts: prev.pts, a: animate ? 0 : 1, start: now } : null;
-      scene.route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow };
+      scene.route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
       refreshSets(); invalidate();
       return animate ? new Promise((resolve) => { routeState = { resolve }; }) : Promise.resolve(true);
     };
@@ -845,6 +866,57 @@ export function createMap(container, options = {}) {
     moved = false;
     invalidate();
   }
+  /**
+   * Ajoute un artiste absent de la carte (un invité), posé dans le trou le plus proche d'un artiste connu :
+   * le premier de near (artistes similaires) présent sur la carte, sinon le plus suivi du genre, sinon le plus suivi de tous.
+   * Renvoie true si l'artiste est sur la carte après l'appel (déjà présent ou ajouté).
+   * @param {{ id: number, name: string, title?: string, trackId?: number, cover?: string, fans?: number, near?: number[], genre?: string }} g
+   */
+  async function addGuest(g) {
+    if (!(await loading)) return false;
+    const id = Number(g?.id);
+    if (!id) return false;
+    if (data.byId.has(id)) return true;
+    if (guests >= GUEST_ROOM) return false;
+    const N = data.nodes;
+    let ai = (g.near || []).map((x) => data.byId.get(Number(x))).find((i) => i !== undefined);
+    const best = (keep) => { let b = -1; for (let i = 0; i < N.length; i++) if (keep(N[i]) && (b < 0 || N[i].f > N[b].f)) b = i; return b < 0 ? undefined : b; };
+    const gi = g.genre ? (data.genres || []).findIndex((x) => x.toLowerCase() === String(g.genre).toLowerCase()) : -1;
+    if (ai === undefined && gi >= 0) ai = best((n) => n.g === gi && !n.guest);
+    if (ai === undefined) ai = best((n) => !n.guest);
+    if (ai === undefined) return false;
+    const a = N[ai], at = guestSpot(a);
+    const key = `guest-${id}`; // sans pochette connue, une case vide plutôt que la pochette d'un autre
+    if (g.cover) guestCovers.set(key, g.cover);
+    const n = { id, n: g.name || 'Artiste', x: at.x, y: at.y, g: a.g, s: a.s, f: Number(g.fans) > 0 ? Number(g.fans) : a.f, c: key, t: g.title || '', tid: Number(g.trackId) || 0, guest: true, near: a.id };
+    n.pop = popularity(n.f); n.col = a.col; n.ci = a.ci; n.bucket = n.pop < 0.33 ? 0 : n.pop < 0.66 ? 1 : 2;
+    const idx = N.length;
+    N.push(n);
+    data.byId.set(id, idx);
+    if (n.tid) data.byTrack.set(n.tid, idx);
+    data.adj.push([ai]); data.adj[ai].push(idx);
+    data.grid = buildGrid(N.map((m) => m.x), N.map((m) => m.y), 24);
+    guests++;
+    invalidate();
+    return true;
+  }
+  let guests = 0;
+  // le point libre le plus proche de l'artiste a : on cherche autour de lui celui qui s'écarte le plus des autres points,
+  // en préférant les points proches de a (un pas de 1,5 unité monde, jusqu'à 24 unités, les points de la carte sont à environ 7)
+  function guestSpot(a) {
+    let best = { x: a.x + 3.5, y: a.y + 3.5 }, score = -Infinity;
+    for (let dy = -24; dy <= 24; dy += 1.5) for (let dx = -24; dx <= 24; dx += 1.5) {
+      const r = Math.hypot(dx, dy);
+      if (r < 3 || r > 24) continue;
+      const x = a.x + dx, y = a.y + dy;
+      let free = 12;
+      for (const i of gridQuery(data.grid, x - 12, y - 12, x + 12, y + 12)) { const m = data.nodes[i]; free = Math.min(free, Math.hypot(m.x - x, m.y - y)); }
+      const s = Math.min(free, 6) - r * 0.12;
+      if (s > score) { score = s; best = { x, y }; }
+    }
+    return best;
+  }
+
   /** Carte visible tout de suite, sans animation. */
   function show() {
     if (scene.reveal) { const old = scene.reveal; scene.reveal = null; old.done(false); }
@@ -988,12 +1060,16 @@ export function createMap(container, options = {}) {
   /** @type {MapApi & Record<string, any>} */
   const api = {
     get ready() { return loading; },
-    flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy,
+    flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
+    /** L'artiste est sur la carte (données chargées). */
+    has: (artistId) => Boolean(data?.byId.has(Number(artistId))),
     get hidden() { return scene.hidden; },
     /** Une apparition (reveal) est en cours. */
     get revealing() { return Boolean(scene.reveal); },
     stats: () => ({ ...stats.summary(), covers: renderer ? renderer.placements.length : 0, small: renderer ? renderer.smallPlacements.length : 0, prepMs, firstMs }),
     camera, setCamera, whenIdle, benchmark,
+    /** Ouvre l'aperçu de la story (étape 6) ; info.title remplace la ligne de titre. */
+    story: (info) => openStoryNow(info),
     /** Bornes de la galaxie en coordonnées monde (banc). */
     bounds: () => (data ? { ...data.bounds } : null),
     get canvas() { return canvas; },

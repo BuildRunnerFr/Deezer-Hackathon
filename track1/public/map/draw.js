@@ -26,12 +26,16 @@ const tierFor = (dev) => (dev <= 56 ? 48 : dev <= 112 ? 96 : 192);
 /**
  * @param {{ data: any, colors: Record<string,string>, fonts: Record<string,string>, coverUrl: (albumId:number)=>string, onChange?: ()=>void }} o
  */
+/** Nombre maximal d'artistes invités (absents de la carte, ajoutés par map.addGuest). */
+export const GUEST_ROOM = 16;
+
 export function createRenderer(o) {
   const { data, colors } = o;
   const N = data.nodes;
   const font = (role) => `${o.fonts[role] || 'sans-serif'}, system-ui, sans-serif`;
   const UI = font('ui'), TITLE = font('title');
-  const S = new Float32Array(N.length * 2);
+  // GUEST_ROOM places de plus : les artistes invités (map.addGuest) s'ajoutent à N après la création du dessin
+  const S = new Float32Array((N.length + GUEST_ROOM) * 2);
   let terrain = null;
   const continentsBySize = [...data.continents].sort((a, b) => (b.n || 0) - (a.n || 0));
   const districtsBySize = [...data.districts].sort((a, b) => (b.n || 0) - (a.n || 0));
@@ -173,6 +177,8 @@ export function createRenderer(o) {
   // ---------- sprites de pochettes ----------
   const sprites = new Map(TIERS.map((t) => [t, new LRU(t === 48 ? 1500 : t === 96 ? 500 : 140)]));
   let missingSprites = 0;
+  let drawMisses = 0; // pochettes et vignettes placées mais pas encore chargées, dans la dernière passe de fond
+  let revealCache = null; // passe de fond d'une apparition A ou B, sans masque (voir drawBase)
   function buildSprite(img, tier) {
     const pad = Math.ceil(tier * 0.32), side = tier + 2 * pad;
     const cv = makeCanvas(side, side), c = cv.getContext('2d');
@@ -275,7 +281,7 @@ export function createRenderer(o) {
   const visible = [];
   const pointLots = [];
   let lastPlacements = [], lastSmall = [], lastTaken = [];
-  const covered = new Uint8Array(N.length);
+  const covered = new Uint8Array(N.length + GUEST_ROOM);
   // Liens dessinés : pour chaque artiste, ses 3 liens vers les voisins les plus suivis (union). À 6 400 artistes, la toile
   // garde son allure avec 30 % de traits en moins ; les voisins mis en lumière au survol et au clic utilisent tous les liens.
   const shownLinks = (() => {
@@ -376,7 +382,7 @@ export function createRenderer(o) {
     const prof = opts.profile;
     let tp = prof ? performance.now() : 0;
     const mark = prof ? (name) => { c.getImageData(0, 0, 1, 1); const t = performance.now(); prof[name] = (prof[name] || 0) + t - tp; tp = t; } : () => {};
-    if (!opts.worldOnly) missingSprites = 0;
+    if (!opts.worldOnly) { missingSprites = 0; drawMisses = 0; }
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
     // worldOnly : seulement terrain, liens et points, sur fond transparent (calque du plan large, voir buildStill)
@@ -385,6 +391,19 @@ export function createRenderer(o) {
     else { c.fillStyle = colors.bg; c.fillRect(0, 0, W, H); }
     // carte cachée (étape 1, avant le son trouvé) : rien que le fond
     if (scene.hidden) { lastPlacements = []; lastSmall = []; lastTaken = []; return []; }
+    // Apparition A ou B : la caméra est immobile, la passe de fond ne change pas d'une image à l'autre. On la garde une
+    // fois dessinée et on ne repose que le masque (une copie au lieu de 6 400 pochettes par image, même rendu).
+    // Elle n'est gardée que si rien n'y manquait (pochette ou vignette encore en chargement).
+    if (!scene.reveal) revealCache = null;
+    const rvKey = scene.reveal && scene.reveal.kind !== 'C' && !worldOnly && !prof
+      ? `${W}|${H}|${dpr}|${cam.x}|${cam.y}|${z}|${stillKey(scene)}|${scene.priority?.size ?? 0}|${opts.deep !== false && scene.deep !== false}`
+      : null;
+    if (rvKey && revealCache && revealCache.key === rvKey) {
+      c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'copy'; c.drawImage(revealCache.cv, 0, 0); c.restore();
+      scene.reveal.deep = revealCache.deep; applyReveal(c, scene.reveal, view);
+      lastPlacements = revealCache.placed; lastSmall = revealCache.small; lastTaken = revealCache.taken;
+      return revealCache.placed;
+    }
 
     // ciel en profondeur (désactivable pour la mesure : opts.deep === false)
     const deep = !worldOnly && opts.deep !== false && scene.deep !== false;
@@ -502,7 +521,7 @@ export function createRenderer(o) {
       let ga = -1;
       for (const p of small) {
         const t = thumbs.get(N[p.idx].c);
-        if (!t) continue;
+        if (!t) { drawMisses++; continue; }
         const a = smallA * p.a * (lit && lit.has(p.idx) ? 1 : 1 - dim * 0.7);
         if (a !== ga) { c.globalAlpha = a; ga = a; }
         c.drawImage(t.cv, t.x, t.y, TH, TH, p.sx - p.size / 2, p.sy - p.size / 2, p.size, p.size);
@@ -520,7 +539,7 @@ export function createRenderer(o) {
       const keep = p.idx === hl || (lit && lit.has(p.idx));
       const alpha = p.a * (keep ? 1 : 1 - dim * 0.7);
       const s = sprite(n.c, size * dpr, budget);
-      if (!s) continue;
+      if (!s) { drawMisses++; continue; }
       const sc = size / s.tier;
       c.globalAlpha = alpha;
       c.drawImage(s.cv, x - s.pad * sc, y - s.pad * sc, s.side * sc, s.side * sc);
@@ -591,6 +610,13 @@ export function createRenderer(o) {
     }
     c.globalAlpha = 1;
     mark('etiquettes');
+    if (rvKey && missingSprites === 0 && drawMisses === 0) {
+      const cw = c.canvas.width, ch = c.canvas.height;
+      const rc = revealCache && revealCache.cv.width === cw && revealCache.cv.height === ch ? revealCache.cv : makeCanvas(cw, ch);
+      const x = rc.getContext('2d');
+      x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'copy'; x.drawImage(c.canvas, 0, 0); x.globalCompositeOperation = 'source-over';
+      revealCache = { key: rvKey, cv: rc, placed, small: smallA >= 0.5 ? small : [], taken, deep };
+    }
     if (scene.reveal) { scene.reveal.deep = deep; applyReveal(c, scene.reveal, view); }
     if (!opts.motion && !opts.noStill) scheduleStill(scene, { ...view, cam: { ...view.cam } });
     lastPlacements = placed; lastSmall = smallA >= 0.5 ? small : []; lastTaken = taken; // une vignette à peine visible ne s'attrape pas

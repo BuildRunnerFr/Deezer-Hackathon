@@ -85,7 +85,7 @@ function drawWave(ctx, w, now) {
 }
 
 // ---------------------------------------------------------------- état
-const listeners = { open: new Set(), close: new Set(), choose: new Set(), refine: new Set(), reject: new Set() };
+const listeners = { open: new Set(), close: new Set(), choose: new Set(), refine: new Set(), reject: new Set(), done: new Set() };
 let ui = null, dzRef = null;
 let state = 'repos', since = 0, fedLevel = null, fedAt = 0, timers = [], openedAt = 0;
 
@@ -134,6 +134,14 @@ function say(text) {
   if (!old || !p.firstChild) return put();
   sayAnim = p.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-.35em)' }], { duration: 150, easing: 'ease-in' });
   sayAnim.finished.then(put, () => {});
+}
+// Fin de l'écoute à la demande (bouton « J'ai fini », Entrée) : les lots abonnés à 'done' coupent leur micro ; sans
+// abonné, on coupe l'écoute du lot voix s'il est là (window.voice.stop), qui rend alors ce qu'il a entendu.
+function finishListening() {
+  if (!ui || ui.panel.hidden || state !== 'ecoute') return;
+  if (listeners.done.size) listeners.done.forEach((fn) => fn());
+  else { try { window.voice?.stop?.(); } catch { /* pas de lot voix */ } }
+  setState('cherche', '');
 }
 function clearTimers() { timers.forEach(clearTimeout); timers = []; }
 const later = (ms, fn) => timers.push(setTimeout(fn, ms));
@@ -184,7 +192,11 @@ function found(tracks) {
   const opts = {
     onChoose: (t) => listeners.choose.forEach((fn) => fn(t)),
     onRefine: listeners.refine.size ? (t, cands) => Promise.all([...listeners.refine].map((fn) => fn(t, cands))) : null,
-    onReject: (t) => listeners.reject.forEach((fn) => fn(t)),
+    // « Pas ça » : le candidat suivant est joué par la fiche. Quand il n'en reste plus, l'agent rouvre et réécoute.
+    onReject: (t, info = {}) => {
+      listeners.reject.forEach((fn) => fn(t, info));
+      if (!info.left) setTimeout(() => { open(); say('Pas celui-là. Refredonne-le-moi.'); }, reduced() ? 0 : 420);
+    },
   };
   const isOpen = ui && !ui.panel.hidden && !ui.panel.classList.contains('is-closing');
   if (!isOpen || currentFound() || reduced()) { close(); return Promise.resolve(showFound(list, opts)); }
@@ -249,7 +261,10 @@ function build() {
   const stage = el('div', 'ag-stage');
   const waveBox = el('div', 'ag-wavebox');
   const sayEl = el('p', 'ag-say');
-  stage.append(waveBox, sayEl);
+  // « J'ai fini » : visible pendant l'écoute, pour ne pas attendre que le silence soit détecté.
+  const doneB = el('button', 'ag-done', 'J’ai fini'); doneB.type = 'button';
+  doneB.addEventListener('click', finishListening);
+  stage.append(waveBox, sayEl, doneB);
   panel.append(canvas, head, stage);
   document.body.append(button, panel);
   ui = { button, panel, state: stateEl, say: sayEl, canvas, waveBox, ducked: false, condenseAt: 0 };
@@ -257,7 +272,11 @@ function build() {
 
   button.addEventListener('click', () => (panel.hidden || panel.classList.contains('is-closing') ? open() : close()));
   x.addEventListener('click', close);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !panel.hidden) close(); });
+  document.addEventListener('keydown', (e) => {
+    if (panel.hidden) return;
+    if (e.key === 'Escape') close();
+    else if (e.key === 'Enter' && state === 'ecoute' && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) { e.preventDefault(); finishListening(); }
+  });
 
   const loop = (now) => {
     if (!panel.hidden) {
@@ -303,7 +322,8 @@ export const agentApi = Object.freeze({
   choose: (trackOrIndex) => choose(trackOrIndex),
   /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre joué dans la fiche),
    *  'refine' (micro « Préciser » : fn(track, candidates), peut renvoyer une promesse ; rappelle found() avec la
-   *  nouvelle liste), 'reject' (« Pas ça »). Renvoie le désabonnement. */
+   *  nouvelle liste), 'reject' (« Pas ça » : fn(track, { left }), left = candidats restants ; à 0 l'agent rouvre),
+   *  'done' (« J'ai fini » ou Entrée pendant l'écoute : coupe ton micro et cherche). Renvoie le désabonnement. */
   on: (event, fn) => { listeners[event]?.add(fn); return () => listeners[event]?.delete(fn); },
   icon: (name) => setIcon(name),
 });

@@ -133,6 +133,8 @@ function wireAgent(dz) {
     } catch { if (mine === run) dz.agent.state('parle', 'La recherche par fredonnement ne répond pas.'); }
   };
   dz.agent.on('close', () => { run++; voice.stop(); });
+  // « J'ai fini » (ou Entrée) pendant l'écoute : on coupe le micro tout de suite, sans attendre le silence, et la suite s'enchaîne.
+  dz.agent.on('done', () => voice.stop());
   dz.agent.on('refine', (track, candidates) => refineByVoice(candidates?.length ? candidates : [track], dz).catch(() => voice.say('La recherche ne répond pas. Réessaie.').catch(() => {})));
   dz.agent.on('open', async () => {
     const mine = ++run;

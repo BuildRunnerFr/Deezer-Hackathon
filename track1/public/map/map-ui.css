@@ -59,3 +59,36 @@
   .map-root .map-home, .map-root .map-hint { transition: none; }
   .map-root .map-status[data-kind="loading"] .map-status__text { animation: none; }
 }
+
+/* Story (étape 6) : bouton « Partager en story », puis aperçu dans un cadre de téléphone par-dessus la carte */
+.map-root .map-story {
+  position: absolute; left: 16px; bottom: 16px; z-index: 2;
+  font: 700 14px/1 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif);
+  color: var(--dz-white, #fff); background: var(--dz-purple, #A238FF);
+  border: 0; border-radius: 999px; padding: 12px 18px; cursor: pointer;
+  opacity: 0; pointer-events: none; transform: translateY(4px);
+  transition: opacity 180ms ease, transform 180ms ease, background 120ms ease;
+}
+.map-root .map-story.is-shown { opacity: 1; pointer-events: auto; transform: none; }
+.map-root .map-story:hover { background: var(--dz-purple-700, #6E14BD); }
+.map-root .map-story:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: 3px; }
+.map-root .map-story-sheet {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  background: rgba(10, 9, 13, 0.78); padding: 24px 16px; box-sizing: border-box;
+}
+.map-root .map-story-phone {
+  height: min(78%, 760px); aspect-ratio: 9 / 16; max-width: 100%; box-sizing: border-box;
+  border-radius: 36px; padding: 10px; background: #000;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14), 0 24px 60px rgba(0, 0, 0, 0.6);
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.map-root .map-story-image { width: 100%; height: 100%; border-radius: 28px; display: block; }
+.map-root .map-story-wait { margin: 0; font: 500 14px/1.3 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif); color: rgba(255, 255, 255, 0.62); }
+.map-root .map-story-actions { display: flex; gap: 12px; }
+.map-root .map-story-actions .dz-btn {
+  font: 700 14px/1 var(--dz-font-ui, "Deezer Normal", system-ui, sans-serif); border: 0; border-radius: 999px; padding: 12px 20px; cursor: pointer;
+}
+.map-root .map-story-download { color: #fff; background: var(--dz-purple, #A238FF); }
+.map-root .map-story-download:disabled { opacity: 0.5; cursor: default; }
+.map-root .map-story-close { color: #fff; background: rgba(255, 255, 255, 0.1); }
+@media (prefers-reduced-motion: reduce) { .map-root .map-story { transition: none; } }
