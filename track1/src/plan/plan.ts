@@ -6,10 +6,12 @@ import {resolve, resolveAvoid, type Resolved} from './zones.ts';
 import {type HumanCheck, type Verifier} from './humans.ts';
 import {PREFERRED_UNDERGROUND} from './underground.ts';
 import {normalize} from './zones.ts';
+import {createTrackLookup, type TrackInfo, type TrackLookup} from './tracks.ts';
 
-export type PlanInput = {from: string | number; via?: (string | number)[]; to: string | number; minutes?: number; avoid?: (string | number)[]};
+// end : identifiant d'un titre sur lequel le voyage se termine (le son fredonné) ; « to » n'est alors que le nom de l'arrivée.
+export type PlanInput = {from: string | number; via?: (string | number)[]; to: string | number; minutes?: number; avoid?: (string | number)[]; end?: number};
 // verified : la fiche publique qui atteste qu'un artiste underground est humain (source à citer dans la fiche).
-export type PlanTrack = {id: number; artistId: number; title: string; artist: string; why: string; underground?: true; verified?: {source: string; url?: string}; stop?: string; fans: number; x: number; y: number};
+export type PlanTrack = {id: number; artistId: number; title: string; artist: string; why: string; underground?: true; verified?: {source: string; url?: string}; stop?: string; arrival?: true; offMap?: true; fans: number; x: number; y: number};
 export type PlanStop = {role: 'from' | 'via' | 'to'; query: string; label: string; artistId: number; zone?: string};
 // minutes : durée estimée du trajet rendu (un chemin trop long est gardé entier) ; askedMinutes : la durée demandée.
 export type PlanResult = {tracks: PlanTrack[]; artistIds: number[]; stops: PlanStop[]; minutes: number; askedMinutes: number};
@@ -33,13 +35,22 @@ const fans = (n: number) => new Intl.NumberFormat('fr-FR').format(n).replace(/\s
 // Phrases déjà calculées, pour why(trackId) après un plan.
 const reasons = new Map<number, string>();
 
-type Step = {index: number; stop?: Resolved & {role: PlanStop['role']}; underground?: HumanCheck & {between: number[]}};
+// index = -1 pour un titre d'arrivée absent de la carte (placé à côté de la dernière étape).
+type Step = {index: number; stop?: Resolved & {role: PlanStop['role']}; underground?: HumanCheck & {between: number[]}; end?: TrackInfo & {label: string}; x?: number; y?: number};
+
+const CITIES = new Set(['paris', 'londres', 'london', 'sao paulo', 'rio', 'rio de janeiro', 'lisbonne', 'berlin', 'new york', 'manchester']);
+const arriveAt = (label: string) => `${CITIES.has(normalize(label)) ? 'à' : 'en'} ${label}`;
 
 function explain(graph: Graph, steps: Step[], k: number): string {
   const step = steps[k], node = graph.nodes[step.index];
   const prev = k > 0 ? graph.nodes[steps[k - 1].index] : undefined;
-  const linked = k > 0 && graph.adj[steps[k - 1].index].has(step.index);
+  const linked = k > 0 && step.index >= 0 && graph.adj[steps[k - 1].index].has(step.index);
   const link = prev ? (linked ? `Artiste similaire à ${prev.n} selon Deezer.` : `Le trajet saute ici depuis ${prev.n}, sans lien Deezer direct.`) : '';
+  if (step.end) {
+    const count = step.end.fans ? `, ${fans(step.end.fans)} fans` : '';
+    const tie = linked ? ` ${link}` : ''; // l'arrivée ne cite qu'un vrai lien Deezer
+    return `On arrive ${arriveAt(step.end.label)} sur ${step.end.title} de ${step.end.artist}${count}.${tie}`.trim();
+  }
   if (step.underground) {
     const [a, b] = step.underground.between.map((i) => graph.nodes[i].n);
     return `${node.n} n'a que ${fans(node.f)} fans, similaire à ${a} et à ${b} selon Deezer. Sa fiche ${step.underground.source} confirme un artiste humain.`;
@@ -48,7 +59,7 @@ function explain(graph: Graph, steps: Step[], k: number): string {
     const {role, label, kind} = step.stop;
     const where = kind === 'artist' ? '' : `, dans le quartier ${node.s}`;
     if (role === 'from') return kind === 'artist' ? `On part de ${node.n}, ${fans(node.f)} fans sur Deezer.` : `On part de ${label} avec ${node.n}, l'une des figures du quartier ${node.s} (${fans(node.f)} fans).`;
-    if (role === 'to') return `On arrive en ${label} avec ${node.n}${where}. ${link}`.trim();
+    if (role === 'to') return `On arrive ${arriveAt(label)} avec ${node.n}${where}. ${link}`.trim();
     return `Escale ${label} avec ${node.n}${where}. ${link}`.trim();
   }
   if (prev && prev.s !== node.s) return `Avec ${node.n}, le voyage passe du quartier ${prev.s} au quartier ${node.s}. ${link}`;
@@ -70,6 +81,8 @@ export function why(trackId: number, graph?: Graph): string {
 // Le mieux placé est celui qui allonge le moins le trajet ; on garde le premier que Wikidata ou MusicBrainz confirme.
 // Bonus de coût d'un artiste de la liste du lot voix : il passe devant tout candidat qui n'y est pas.
 const PREFERRED_BONUS = 1e6;
+// Un détour par un pont passe après un artiste préféré voisin direct de deux étapes.
+const BRIDGE_COST = 500;
 function preferredIndices(graph: Graph, list: (string | number)[]): Set<number> {
   const keys = new Set(list.map((x) => normalize(String(x))));
   return new Set(graph.nodes.flatMap((n, i) => (keys.has(String(n.id)) || keys.has(normalize(n.n)) ? [i] : [])));
@@ -77,18 +90,24 @@ function preferredIndices(graph: Graph, list: (string | number)[]): Set<number> 
 
 async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number>, verify: Verifier, preferred: Set<number>) {
   const used = new Set(steps.map((s) => s.index));
-  const candidates = new Map<number, {cost: number; after: number; between: number[]}>();
-  const consider = (u: number, cost: number, after: number, between: number[]) => {
-    const n = graph.nodes[u];
-    if (used.has(u) || banned.has(u) || !n.tid || n.f >= UNDERGROUND_MAX_FANS) return;
+  // bridge : pour un artiste de la liste du lot voix seulement, un pont w qui le relie à l'étape suivante
+  // (a → u → w → b) ; u reste alors voisin direct de deux étapes consécutives du trajet final (a et w).
+  const candidates = new Map<number, {cost: number; after: number; between: number[]; bridge?: number}>();
+  const free = (u: number) => !used.has(u) && !banned.has(u) && !!graph.nodes[u].tid;
+  const consider = (u: number, cost: number, after: number, between: number[], bridge?: number) => {
+    if (!free(u) || graph.nodes[u].f >= UNDERGROUND_MAX_FANS) return;
     if (preferred.has(u)) cost -= PREFERRED_BONUS;
-    if (cost < (candidates.get(u)?.cost ?? Infinity)) candidates.set(u, {cost, after, between});
+    if (cost < (candidates.get(u)?.cost ?? Infinity)) candidates.set(u, {cost, after, between, ...(bridge !== undefined ? {bridge} : {})});
   };
+  const d = (x: number, y: number) => distance(graph.nodes[x], graph.nodes[y]);
   for (let k = 0; k + 1 < steps.length; k++) {
     const a = steps[k].index, b = steps[k + 1].index;
     for (const u of graph.adj[a]) {
-      const detour = distance(graph.nodes[a], graph.nodes[u]) + distance(graph.nodes[u], graph.nodes[b]) - distance(graph.nodes[a], graph.nodes[b]);
-      if (graph.adj[b].has(u)) consider(u, detour, k, [a, b]);
+      if (graph.adj[b].has(u)) consider(u, d(a, u) + d(u, b) - d(a, b), k, [a, b]);
+      else if (preferred.has(u)) {
+        const w = [...graph.adj[u]].filter((x) => x !== a && graph.adj[b].has(x) && free(x)).sort((x, y) => d(u, x) + d(x, b) - d(u, y) - d(y, b))[0];
+        if (w !== undefined) consider(u, d(a, u) + d(u, w) + d(w, b) - d(a, b) + BRIDGE_COST, k, [a, w], w);
+      }
     }
   }
   const ranked = [...candidates.entries()].sort((x, y) => x[1].cost - y[1].cost).slice(0, MAX_UNDERGROUND_CANDIDATES);
@@ -103,8 +122,8 @@ async function insertUnderground(graph: Graph, steps: Step[], banned: Set<number
   }
   const pick = ranked.find(([u]) => checks.get(graph.nodes[u].id)?.human);
   if (!pick) return;
-  const [u, {after, between}] = pick;
-  steps.splice(after + 1, 0, {index: u, underground: {...checks.get(graph.nodes[u].id)!, between}});
+  const [u, {after, between, bridge}] = pick;
+  steps.splice(after + 1, 0, {index: u, underground: {...checks.get(graph.nodes[u].id)!, between}}, ...(bridge !== undefined ? [{index: bridge}] : []));
 }
 
 // Allonge un trajet trop court : entre les deux étapes les plus éloignées, on intercale un voisin commun connu.
@@ -131,11 +150,13 @@ function pad(graph: Graph, steps: Step[], target: number, banned: Set<number>) {
   }
 }
 
-export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifier; preferred?: (string | number)[]}): Promise<PlanResult> {
+export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifier; preferred?: (string | number)[]; tracks?: TrackLookup}): Promise<PlanResult> {
   const {graph, verify} = deps;
   if (input.from === undefined || input.from === '' || input.to === undefined || input.to === '') throw new PlanError('depart_ou_arrivee_manquant');
   const wanted: [PlanStop['role'], string | number][] = [['from', input.from], ...(input.via || []).map((v): [PlanStop['role'], string | number] => ['via', v]), ['to', input.to]];
-  const stops = wanted.map(([role, q]) => {
+  const end = input.end ? await (deps.tracks || createTrackLookup())(Number(input.end)) : null;
+  // Avec un titre d'arrivée, « to » le nomme seulement : le trajet va de l'étape d'avant à ce titre.
+  const stops = (end ? wanted.slice(0, -1) : wanted).map(([role, q]) => {
     const r = resolve(graph, q);
     if (!r) throw new PlanError('zone_inconnue', String(q));
     return {...r, role};
@@ -156,13 +177,34 @@ export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifi
     for (const index of segment.slice(1)) steps.push({index});
     steps[steps.length - 1].stop = stops[k + 1];
   }
+  const endLabel = String(input.to).trim();
+  const endNode = end ? graph.byArtist.get(end.artistId) : undefined;
+  if (end && endNode !== undefined) {
+    const seen = new Set([...banned, ...steps.map((s) => s.index)]);
+    const last = steps[steps.length - 1].index;
+    const segment = endNode === last ? [last] : shortestPath(graph, last, endNode, seen) || shortestPath(graph, last, endNode, banned);
+    if (!segment) throw new PlanError('chemin_introuvable', endLabel);
+    for (const index of segment.slice(1)) steps.push({index});
+    steps[steps.length - 1].end = {...end, label: endLabel};
+  }
 
   await insertUnderground(graph, steps, banned, verify, preferredIndices(graph, deps.preferred ?? PREFERRED_UNDERGROUND));
   pad(graph, steps, target, banned);
+  if (end && endNode === undefined) {
+    const last = graph.nodes[steps[steps.length - 1].index];
+    steps.push({index: -1, end: {...end, label: endLabel}, x: last.x + 70, y: last.y - 50});
+  }
 
   const tracks: PlanTrack[] = steps.map((step, k) => {
+    const why = explain(graph, steps, k);
+    if (step.end && step.index < 0) {
+      const e = step.end;
+      reasons.set(e.id, why);
+      return {id: e.id, artistId: e.artistId, title: e.title, artist: e.artist, why, stop: e.label, arrival: true, offMap: true, fans: e.fans || 0, x: step.x!, y: step.y!};
+    }
     const n = graph.nodes[step.index];
-    const track: PlanTrack = {id: n.tid!, artistId: n.id, title: n.t || '', artist: n.n, why: explain(graph, steps, k), fans: n.f, x: n.x, y: n.y};
+    const track: PlanTrack = {id: n.tid!, artistId: n.id, title: n.t || '', artist: n.n, why, fans: n.f, x: n.x, y: n.y};
+    if (step.end) Object.assign(track, {id: step.end.id, title: step.end.title, stop: step.end.label, arrival: true});
     if (step.underground) {
       track.underground = true;
       track.verified = {source: step.underground.source || '', ...(step.underground.url ? {url: step.underground.url} : {})};
@@ -175,7 +217,10 @@ export async function plan(input: PlanInput, deps: {graph: Graph; verify: Verifi
   return {
     tracks,
     artistIds: tracks.map((t) => t.artistId),
-    stops: stops.map((s) => ({role: s.role, query: s.query, label: s.label, artistId: graph.nodes[s.index].id, ...(s.zone ? {zone: s.zone} : {})})),
+    stops: [
+      ...stops.map((s) => ({role: s.role, query: s.query, label: s.label, artistId: graph.nodes[s.index].id, ...(s.zone ? {zone: s.zone} : {})})),
+      ...(end ? [{role: 'to' as const, query: endLabel, label: endLabel, artistId: end.artistId}] : []),
+    ],
     minutes: Math.round((tracks.length * SECONDS_PER_TRACK) / 60),
     askedMinutes: minutes,
   };

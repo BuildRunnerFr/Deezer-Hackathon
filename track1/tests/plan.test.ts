@@ -29,8 +29,9 @@ const data: MapData = {
     node(9, 'India', 170, 0, 'Jazz', 9_000),             // 8 : underground non vérifié
     node(10, 'Juliet', 250, 0, 'Bossa Nova', 300_000),   // 9
     node(11, 'Kilo', 280, 0, 'Bossa Nova', 200_000),     // 10
+    node(12, 'Lima', 220, 0, 'Jazz', 5_000),             // 11 : underground de la liste du lot voix, voisin de Foxtrot et de Kilo
   ],
-  links: [[0, 1], [1, 2], [3, 4], [4, 5], [5, 9], [9, 6], [4, 7], [7, 5], [4, 8], [8, 5], [9, 10], [10, 6]],
+  links: [[0, 1], [1, 2], [3, 4], [4, 5], [5, 9], [9, 6], [4, 7], [7, 5], [4, 8], [8, 5], [9, 10], [10, 6], [5, 11], [11, 10]],
 };
 const graph = buildGraph(data);
 const humans = (ids: number[]): Verifier => async (asked) => new Map(asked.filter((id) => ids.includes(id)).map((id) => [id, {human: true, source: 'Wikidata' as const}]));
@@ -141,4 +142,28 @@ test('la durée rendue est celle du trajet, pas celle demandée', async () => {
   assert.equal(result.minutes, Math.round((result.tracks.length * 210) / 60));
   const under = result.tracks.find((t) => t.underground)!;
   assert.deepEqual(under.verified, {source: 'Wikidata'});
+});
+
+test('le voyage finit sur le titre d’arrivée, relié à la carte ou ajouté hors carte', async () => {
+  const tracks = async (id: number) => (id === 999 ? {id: 999, title: 'Son du Brésil', artist: 'Inconnu', artistId: 4242, fans: 900} : {id, title: 'Autre titre de Golf', artist: 'Golf', artistId: 7});
+  const off = await plan({from: 'Paris', via: ['drill UK', 'samba'], to: 'São Paulo', end: 999}, {graph, verify: humans([]), tracks});
+  const last = off.tracks.at(-1)!;
+  assert.deepEqual([last.id, last.artistId, last.offMap, last.arrival, last.stop], [999, 4242, true, true, 'São Paulo']);
+  assert.match(last.why, /On arrive à São Paulo sur Son du Brésil de Inconnu, 900 fans/);
+  assert.deepEqual(off.stops.map((s) => `${s.role}:${s.label}`), ['from:Paris', 'via:drill UK', 'via:samba', 'to:São Paulo']);
+  assert.equal(off.artistIds.at(-1), 4242);
+  const on = await plan({from: 'Paris', via: ['drill UK'], to: 'São Paulo', end: 555}, {graph, verify: humans([]), tracks});
+  const end = on.tracks.at(-1)!;
+  assert.deepEqual([end.id, end.artistId, end.title, end.offMap], [555, 7, 'Autre titre de Golf', undefined]);
+});
+
+test('un artiste de la liste du lot voix entre par un pont et reste entre deux étapes voisines', async () => {
+  const plain = await plan({from: 'Delta', to: 'Golf'}, {graph, verify: humans([12]), preferred: []});
+  assert.ok(!plain.tracks.some((t) => t.artist === 'Lima'));
+  const bridged = await plan({from: 'Delta', to: 'Golf'}, {graph, verify: humans([12]), preferred: ['Lima']});
+  const names = bridged.tracks.map((t) => t.artist);
+  const k = names.indexOf('Lima');
+  assert.deepEqual(names.slice(k - 1, k + 3), ['Foxtrot', 'Lima', 'Kilo', 'Juliet']);
+  assert.match(bridged.tracks[k].why, /similaire à Foxtrot et à Kilo selon Deezer/);
+  assert.equal(bridged.tracks[k].underground, true);
 });

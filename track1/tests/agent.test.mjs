@@ -19,8 +19,8 @@ test('la phrase exacte du pitch donne départ Paris, escale drill UK, arrivée s
   assert.deepEqual(p.via, ['drill UK']);
   assert.equal(p.to, 'samba');
   const r = handle({ text: PITCH });
-  assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'Paris', via: ['drill UK'], to: 'samba' } }]);
-  assert.equal(r.say, 'Je trace ton voyage de Paris à la samba, avec une escale par la drill UK.');
+  assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'Paris', via: ['drill UK'], to: 'samba', end: 3045191821 } }]);
+  assert.equal(r.say, 'Je trace ton voyage de Paris à la samba, avec une escale par la drill UK. On arrive sur Menina de Vermelho.');
 });
 
 test("l'ordre des morceaux de phrase ne change rien", () => {
@@ -29,9 +29,9 @@ test("l'ordre des morceaux de phrase ne change rien", () => {
 });
 
 test('départ et arrivée sans escale suffisent', () => {
-  const r = handle({ text: 'Je pars de Paris et je finis en samba' });
-  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: [], to: 'samba' });
-  assert.equal(r.say, 'Je trace ton voyage de Paris à la samba.');
+  const r = handle({ text: 'Je pars de Paris et je finis à Londres' });
+  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: [], to: 'Londres' });
+  assert.equal(r.say, 'Je trace ton voyage de Paris à Londres.');
   assert.deepEqual(planOf('Départ de Londres, arrivée en bossa nova'), { from: 'Londres', via: [], to: 'bossa nova', minutes: undefined, avoid: [] });
   assert.deepEqual(planOf('ça démarre à Paris, pour finir sur de la samba'), { from: 'Paris', via: [], to: 'samba', minutes: undefined, avoid: [] });
 });
@@ -45,8 +45,8 @@ test('deux escales, durée et genres à éviter', () => {
   assert.equal(parse('je pars de Paris, je finis en samba, 1h15').minutes, 75);
   assert.deepEqual(parse('je pars de Paris, je finis en samba, pas de rap ni de pop, évite la variété').avoid, ['rap', 'pop', 'variété']);
   assert.deepEqual(parse('je ne sais pas, je pars de Paris et je finis en samba').avoid, []);
-  const r = handle({ text: 'je pars de Paris, je finis en samba, en 30 minutes, sans rap' });
-  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: [], to: 'samba', minutes: 30, avoid: ['rap'] });
+  const r = handle({ text: 'je pars de Paris, je finis en jazz, en 30 minutes, sans rap' });
+  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: [], to: 'jazz', minutes: 30, avoid: ['rap'] });
   assert.match(r.say, /30 minutes/);
   assert.match(r.say, /pas de rap/);
 });
@@ -54,7 +54,7 @@ test('deux escales, durée et genres à éviter', () => {
 test('les fautes de dictée et les accents manquants passent', () => {
   assert.deepEqual(planOf('je par de paris je fini en samba en passent par la drill uk'), { from: 'paris', via: ['drill uk'], to: 'samba', minutes: undefined, avoid: [] });
   assert.deepEqual(planOf('Ca demarre a Paris, arrivee en samba'), { from: 'Paris', via: [], to: 'samba', minutes: undefined, avoid: [] });
-  assert.equal(handle({ text: 'je par de paris je fini en samba' }).say, 'Je trace ton voyage de Paris à la samba.');
+  assert.equal(handle({ text: 'je par de paris je fini en jazz' }).say, 'Je trace ton voyage de Paris au jazz.');
 });
 
 test('intentions fiche, pourquoi et inconnu', () => {
@@ -127,7 +127,7 @@ test('run dit la phrase, appelle le planificateur puis lance l’animation', asy
   const out = await run(result, env);
   assert.deepEqual(env.log.map((l) => l[0]), ['say', 'fetch', 'animate']);
   assert.equal(env.log[0][1], result.say);
-  assert.equal(env.log[1][1], '/plan/api/plan?from=Paris&via=drill+UK&to=samba');
+  assert.equal(env.log[1][1], '/plan/api/plan?from=Paris&via=drill+UK&to=samba&end=3045191821');
   assert.equal(out[0].ok, true);
   assert.equal(env.state.lastPlan.plan, lastPlan.plan);
   assert.equal(env.state.lastPlan.at, 5000);
@@ -176,4 +176,17 @@ test('le trajet animé ajoute un artiste à la fois, sans doublon consécutif', 
   assert.deepEqual(routePrefix(tracks, 0), [1]);
   assert.deepEqual(routePrefix(tracks, 1), [1]);
   assert.deepEqual(routePrefix(tracks, 3), [1, 2, 3]);
+});
+
+test('fil rouge : Paris → São Paulo passe par la drill UK et la samba, et finit sur le son retrouvé', () => {
+  const FIL = 'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.';
+  const r = handle({ text: FIL });
+  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: ['drill UK', 'samba'], to: 'São Paulo', end: 3045191821 });
+  assert.equal(r.say, 'Je trace ton voyage de Paris à São Paulo, avec des escales par la drill UK et la samba. On arrive sur Menina de Vermelho.');
+  // Le son qui joue (retrouvé par le fredonnement) devient l'arrivée.
+  const played = handle({ text: FIL }, { current: { id: '1109731', title: 'Un autre son', artist: 'X' } });
+  assert.equal(played.calls[0].args.end, 1109731);
+  assert.match(played.say, /On arrive sur Un autre son\./);
+  // Hors Brésil, pas d'arrivée imposée.
+  assert.equal(handle({ text: 'je pars de Paris, je vais à Londres' }).calls[0].args.end, undefined);
 });
