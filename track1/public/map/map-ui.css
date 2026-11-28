@@ -4,7 +4,7 @@
 .map-root canvas[data-map]:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: -3px; }
 
 .map-root .map-actions {
-  position: absolute; top: 16px; right: 16px; z-index: 2;
+  position: absolute; top: 8px; right: 24px; z-index: 2; /* centrés sur la rangée des filtres (48 px) */
   display: flex; align-items: center; gap: 8px;
 }
 /* boutons de la carte : le .pill-btn de l'appli (32 px, rayon 12, Inter 13 px 550, bordure --n140), sur fond sombre
