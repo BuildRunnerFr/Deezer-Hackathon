@@ -982,27 +982,41 @@ def produire_long(decoupes, n: int = 1000, nom: str | None = None):
     Mesure sur V impair (28 nov., 19:54) : les rangs 301 à 1 000 ajoutent +3,49 points de
     cachés HORS de l'union des 14 sources (titre seul +2,70 ; 25 au hasard +4,08). Ce n'est pas
     le format commun (300 au plus) : un nom de source à part, pour le tri en deux étages.
-    Mémoire : environ 12 octets × n × playlists pour les triplets (B à 1 000 : 0,7 Go de plus).
+    Mémoire : avec un seul réglage (le cas réel), écriture au fil de l'eau par
+    `candidats.ecrire_par_lots` : le modèle plus un lot de playlists, quelle que soit la
+    découpe. Avec des réglages par scénario : tout en mémoire (12 octets × n × playlists).
+    Les découpes partent une à une ; une vue est reconstruite pour chaque pli B2.
     """
+    from banc.journal import memoire_max_mo
+
     nom = nom or f"voisins_{n}"
+    parametres = {sc: rs.en_dict() for sc, rs in REGLAGES_VOISINS.items()} | {"n": n}
     for groupe in candidats.groupes_par_vue(decoupes):
         v = candidats.vue(groupe[0])
         comptes = v.comptes()
-        with lancer.reserver(f"liste longue {nom} {'+'.join(groupe)}", 2.5):
+        with lancer.reserver(f"liste longue {nom} {'+'.join(groupe)}", 1.5):
             modele = Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
             for decoupe in groupe:
                 e = candidats.entree(decoupe)
-                p, t, s = lancer.par_scenario(  # mêmes réglages par scénario que `voisins`
-                    e,
-                    REGLAGES_VOISINS,
-                    lambda sous, rs, m=modele: lancer.voisins(m, sous, rs, n=n),
-                )
-                parametres = {sc: rs.en_dict() for sc, rs in REGLAGES_VOISINS.items()}
-                chemin = candidats.ecrire(
-                    nom, decoupe, p, t, s, e.visibles, parametres | {"n": n}, n_max=n,
-                    compte_vue=comptes,
-                )  # fmt: skip
-                dire(f"écrit {chemin}")
+                if len(REGLAGES_VOISINS) == 1:
+                    lots = modele.par_lots(
+                        *e.visibles, REGLAGES_VOISINS["defaut"], e.lignes, e.titres,
+                        e.ordonnee, n_candidats=n,
+                    )  # fmt: skip
+                    chemin = candidats.ecrire_par_lots(
+                        nom, decoupe, lots, e.visibles, parametres, n_max=n, compte_vue=comptes
+                    )
+                else:
+                    p, t, s = lancer.par_scenario(  # mêmes réglages par scénario que `voisins`
+                        e,
+                        REGLAGES_VOISINS,
+                        lambda sous, rs, m=modele: lancer.voisins(m, sous, rs, n=n),
+                    )
+                    chemin = candidats.ecrire(
+                        nom, decoupe, p, t, s, e.visibles, parametres, n_max=n,
+                        compte_vue=comptes,
+                    )  # fmt: skip
+                dire(f"écrit {chemin} (pic mémoire du processus {memoire_max_mo():.0f} Mo)")
             del modele
 
 

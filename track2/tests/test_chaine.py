@@ -109,3 +109,17 @@ def test_liste_longue_des_voisins(faux_data):
             au_dessus[1].select("playlist_idx", "track_idx").sort(["playlist_idx", "track_idx"])
         )
     )
+
+
+def test_liste_longue_ecrite_au_fil_de_l_eau(faux_data, monkeypatch):
+    """Un seul réglage : écriture lot par lot, même contenu qu'une écriture d'un bloc."""
+    monkeypatch.setattr(etapes, "REGLAGES_VOISINS", {"defaut": RV(k=50, poids_titre=0.5)})
+    etapes.produire_long(["V"], n=400, nom="par_lots")
+    par_lots = candidats.lire("par_lots", "V")
+    e, v = candidats.entree("V"), candidats.vue("V")
+    modele = etapes.Voisinage(v.indptr, v.indices, v.n_morceaux, v.titres)
+    r = etapes.REGLAGES_VOISINS["defaut"]
+    p, t, s = modele.candidats(*e.visibles, r, e.lignes, e.titres, e.ordonnee, n_candidats=400)
+    bloc = candidats.normaliser(p, t, s, e.visibles, n_max=400)
+    assert par_lots.equals(bloc)
+    assert candidats.hors_vue(par_lots, v.comptes()) == 0
