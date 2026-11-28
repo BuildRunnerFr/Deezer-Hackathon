@@ -44,36 +44,53 @@ export function undergroundPicks(data, maxFans = UNDERGROUND_FANS, minFans = UND
 
 /**
  * Pose la rangée de filtres sur la carte.
+ * Variante (#/galaxie?filtres=…, à l'essai, Nicolas choisit) : par défaut, les pastilles .chip du socle ;
+ * 'A' : contrôle segmenté ancré en haut à gauche (« Tout · Pépites · Mes artistes », compteurs gris) ;
+ * 'D' : légende cliquable en bas à gauche, chaque filtre montre la marque qu'il pose sur les pochettes
+ * (point jaune des pépites, liseré blanc de mes artistes). Notes : notes/revue-ui.md, section 1.1.
  * @param {any} map API de createMap (setFilter, tastes)
- * @param {{ parent: HTMLElement, onPick?: (key: string) => any }} o conteneur de la carte ; onPick avant d'appliquer un filtre
+ * @param {{ parent: HTMLElement, onPick?: (key: string) => any, variant?: string }} o conteneur de la carte ;
+ *   onPick avant d'appliquer un filtre
  */
 export async function mountFiltres(map, o) {
   // mêmes données que la carte (même adresse, donc déjà dans le cache du navigateur) : mêmes indices de nœuds
   const data = await (await fetch(new URL('data/map.json', import.meta.url))).json();
   data.byId = new Map(data.nodes.map((n, i) => [n.id, i]));
   const mine = await map.tastes().then((t) => (t.artists || []).map((a) => data.byId.get(Number(a.id))).filter((i) => i !== undefined)).catch(() => []);
+  const variant = ['A', 'D'].includes(String(o.variant || '').toUpperCase()) ? String(o.variant).toUpperCase() : '';
+  const named = Boolean(variant); // libellés de produit dans les variantes
   const filters = [
-    { key: 'tous', label: 'Tous', idxs: null },
-    { key: 'underground', label: 'Underground', idxs: undergroundPicks(data) },
-    { key: 'mes-artistes', label: 'Mes artistes', idxs: mine },
+    { key: 'tous', label: named ? 'Tout' : 'Tous', idxs: null, n: data.nodes.length, mark: null },
+    { key: 'underground', label: named ? 'Pépites' : 'Underground', idxs: undergroundPicks(data), mark: 'pep' },
+    { key: 'mes-artistes', label: 'Mes artistes', idxs: mine, mark: 'ring' },
   ].filter((f) => !f.idxs || f.idxs.length);
   const bar = document.createElement('div');
-  bar.className = 'chips map-filtres';
-  bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Filtrer la galaxie');
+  bar.className = variant ? `map-filtres map-filtres--${variant.toLowerCase()}` : 'chips map-filtres';
+  bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Filtrer la galaxie');
+  const fmt = new Intl.NumberFormat('fr-FR');
   const buttons = [];
   for (const f of filters) {
     const b = document.createElement('button');
-    b.type = 'button'; b.className = f.key === 'tous' ? 'chip is-active' : 'chip';
-    b.textContent = f.idxs ? `${f.label} · ${f.idxs.length}` : f.label;
-    b.dataset.filtre = f.key;
-    b.setAttribute('aria-pressed', String(f.key === 'tous'));
+    b.type = 'button'; b.dataset.filtre = f.key;
+    const on0 = f.key === 'tous';
+    b.setAttribute('aria-pressed', String(on0));
+    if (!variant) {
+      b.className = on0 ? 'chip is-active' : 'chip';
+      b.textContent = f.idxs ? `${f.label} · ${f.idxs.length}` : f.label;
+    } else {
+      b.className = on0 ? 'map-filtre is-on' : 'map-filtre';
+      if (variant === 'D') { const mk = document.createElement('span'); mk.className = `map-mk map-mk--${f.mark || 'all'}`; mk.setAttribute('aria-hidden', 'true'); b.append(mk); }
+      const l = document.createElement('span'); l.className = 'map-filtre__l'; l.textContent = f.label;
+      const n = document.createElement('span'); n.className = 'map-filtre__n'; n.textContent = fmt.format(f.idxs ? f.idxs.length : f.n);
+      b.append(l, n);
+    }
     b.addEventListener('click', async () => {
       await o.onPick?.(f.key);
       for (const x of buttons) {
         const on = x === b;
-        x.classList.toggle('is-active', on); x.setAttribute('aria-pressed', String(on));
+        x.classList.toggle(variant ? 'is-on' : 'is-active', on); x.setAttribute('aria-pressed', String(on));
       }
-      map.setFilter(f.idxs);
+      map.setFilter(f.idxs, { mark: variant === 'D' ? f.mark : null });
     });
     buttons.push(b); bar.append(b);
   }
