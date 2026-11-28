@@ -3,7 +3,7 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice } from '/voice/voice.js';
+import { voice, trimWav } from '/voice/voice.js';
 
 const DUCKED = 0.25; // volume de la musique pendant que la voix parle ou écoute
 const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste underground du trajet du pitch (étape 3)
@@ -83,15 +83,45 @@ async function cestQuiPanelOnly(artistId) {
 }
 
 /**
+ * Envoie l'air au lot fredonnement (POST /api/hum) et rend ses candidats au format du socle, score dans `confidence`.
+ * La phrase dite avant l'air est coupée grâce à la fin du dernier mot transcrit.
+ */
+async function recognise(heard, dz) {
+  const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
+  const form = new FormData();
+  form.append('audio', await trimWav(heard.wav, heard.speechEnd), 'fredonnement.wav');
+  const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
+  const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
+  if (!response.ok) throw new Error('hum_failed');
+  const { candidates } = normalizeResponse(await response.json());
+  return Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence })));
+}
+
+/**
  * Le bouton « agent Deezer » du socle (dz.agent) est l'entrée unique de la voix : un appui ouvre le rideau, on écoute
  * jusqu'au silence, le modèle choisit l'outil. Un air sans paroles, ou une demande de fredonnement, part au lot
  * fredonnement par l'événement `agent:hum` avec l'enregistrement ({ wav, text, words, speechEnd }).
  */
 function wireAgent(dz) {
   let run = 0;
-  const hum = (heard) => {
+  const hum = async (heard) => {
     dz.agent.state('cherche', heard.text || '♪ …');
-    window.dispatchEvent(new CustomEvent('agent:hum', { detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } }));
+    // Le lot fredonnement peut prendre la main : s'il écoute `agent:hum` et appelle preventDefault(), on s'arrête là.
+    const event = new CustomEvent('agent:hum', { cancelable: true, detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } });
+    if (!window.dispatchEvent(event)) return;
+    const mine = run;
+    try {
+      const found = await recognise(heard, dz);
+      if (mine !== run) return;
+      if (!found.length) {
+        const sorry = 'Je ne trouve pas. Aide-moi : c’était plutôt quel style ?';
+        dz.agent.state('parle', sorry);
+        return void voice.say(sorry).catch(() => {});
+      }
+      dz.agent.found(found.length > 1 ? found : found[0]);
+      const first = found[0];
+      voice.say(found.length > 1 ? `J’ai ${found.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`).catch(() => {});
+    } catch { if (mine === run) dz.agent.state('parle', 'La recherche par fredonnement ne répond pas.'); }
   };
   dz.agent.on('close', () => { run++; voice.stop(); });
   dz.agent.on('open', async () => {

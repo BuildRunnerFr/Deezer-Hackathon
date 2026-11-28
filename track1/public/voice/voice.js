@@ -59,6 +59,21 @@ export function encodeWav(samples, sampleRate) {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+/**
+ * Coupe le début d'un WAV produit par listen() (PCM 16 bits mono, en-tête de 44 octets) : garde ce qui suit `fromSeconds`.
+ * Sert à ne garder que l'air fredonné après la phrase « c'est quoi cette musique déjà ? ». S'il reste moins de `minSeconds`, rend le WAV entier.
+ */
+export async function trimWav(blob, fromSeconds, minSeconds = 2) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const rate = new DataView(bytes.buffer).getUint32(24, true);
+  const skip = Math.max(0, Math.round(fromSeconds * rate)) * 2;
+  if (!(fromSeconds > 0) || bytes.length - 44 - skip < minSeconds * rate * 2) return blob;
+  const pcm = new Int16Array(bytes.buffer.slice(44 + skip));
+  const floats = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) floats[i] = pcm[i] / 0x8000;
+  return encodeWav(floats, rate);
+}
+
 /** Ce que le micro a enregistré → WAV mono à la fréquence attendue. */
 async function toWav(blob) {
   const context = new AudioContext();

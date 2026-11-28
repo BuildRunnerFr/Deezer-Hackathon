@@ -513,6 +513,12 @@ h1, h2, h3, p { margin: 0; }
 .player__right { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .player__right .icon-btn svg { width: 22px; height: 22px; }
 .player__right .icon-btn.is-on { color: var(--accent-text); }
+/* Source du son : morceau complet (SDK, compte connecté) ou extrait de 30 s */
+.player__src { font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--n150); color: var(--n70); white-space: nowrap; margin-right: 6px; }
+.player__src.is-full { color: var(--accent-text); border-color: var(--accent); }
+.player__login { margin: 0 6px 0 0; }
+.player__login button { font: inherit; font-size: 12px; color: var(--n20); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; white-space: nowrap; }
+.player__login button:hover { color: var(--white); }
 
 /* ============ Lecteur en grand + file d'attente ============ */
 .fullplayer {
