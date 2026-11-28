@@ -10,9 +10,11 @@ import {levelsFake} from '/room/brand/kit/beat.js';
 import {loadWords, FALLBACK_WORDS} from '/room/mix-client.js';
 
 const STORE_KEY = 'deezer-soiree-alchimie-v2';
-const W = 1920, H = 980; // la toile de Demo6, sans sa barre du haut (100 px)
-const CX = 560, CY = 478; // le centre du creuset (Demo6 : 560, 578)
-const MS = [220, 852]; // la case « − moins » (Demo6 : 220, 952)
+// La toile de Demo6 (1920 de large, sans sa barre du haut de 100 px), réduite à sa partie gauche : le panneau de
+// playlist vit à part, en vraies tailles CSS, pour rester lisible sur un portable.
+const W = 1000, X0 = 60, H_MIN = 1000; // fenêtre visible de la toile : x de 60 à 1060
+const CX = 560; // le centre du creuset (Demo6 : 560, 578), CY et la rangée du bas se calent sur la hauteur
+const SHELF_END = 236; // bas des libellés de l'étagère
 const SHELF_SLOTS = 7;
 const MAX_SEEDS = 8;
 const MAX_FRIENDS = 12;
@@ -131,7 +133,8 @@ export function mount(root, dz) {
   const shelf = h('div', {class: 'al-shelf'});
 
   // Le creuset (SVG : cercle en pointillés, anneau de barres, flèche du « moins »)
-  const svg = s('svg', {class: 'al-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true'});
+  let CY = 530, MS = [200, 870], HC = H_MIN;
+  const svg = s('svg', {class: 'al-svg', width: W, height: H_MIN, 'aria-hidden': 'true'});
   const dashed = s('circle', {cx: CX, cy: CY, r: 250, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 2, 'stroke-dasharray': '4 10'});
   const barsG = s('g');
   const BARS = 48;
@@ -142,22 +145,20 @@ export function mount(root, dz) {
   });
   const plusSign = s('text', {x: CX, y: CY + 6, 'text-anchor': 'middle', class: 'al-plus'});
   plusSign.textContent = '+';
-  const arrow = s('path', {d: `M${MS[0] + 70} ${MS[1] - 40} Q ${CX - 260} ${CY + 210} ${CX - 150} ${CY + 130}`, stroke: RED, 'stroke-width': 3, 'stroke-dasharray': '6 8', fill: 'none', opacity: 0.8});
+  const arrow = s('path', {stroke: RED, 'stroke-width': 3, 'stroke-dasharray': '6 8', fill: 'none', opacity: 0.8});
   svg.append(dashed, barsG, plusSign, arrow);
 
-  const slots = [CX - 140, CX + 140].map((x) => place(h('div', {class: 'al-slot'}), x - 95, CY - 95));
+  const slots = [h('div', {class: 'al-slot'}), h('div', {class: 'al-slot'})];
   const slotCover = h('img', {class: 'al-slot-cover', alt: '', draggable: false, hidden: true});
-  place(slotCover, CX - 140 - 90, CY - 90);
-  const disc = place(h('div', {class: 'al-disc'}), CX - 180, CY - 180);
-  const crucibleZone = place(h('div', {class: 'al-zone'}), CX - 250, CY - 250);
+  const disc = h('div', {class: 'al-disc'});
+  const crucibleZone = h('div', {class: 'al-zone'});
   const wordTags = h('div', {class: 'al-wordtags'});
-  const recipe = place(h('div', {class: 'al-recipe'}), CX - 400, CY + 262);
-  const minusBox = place(h('div', {class: 'al-minus'}, h('span', {class: 'al-minus__label'}, '− moins')), MS[0] - 70, MS[1] - 70);
+  const recipe = h('div', {class: 'al-recipe'});
+  const minusBox = h('div', {class: 'al-minus'}, h('span', {class: 'al-minus__label'}, '− moins'));
   const minusItem = h('div', {class: 'al-minus-item', hidden: true});
-  place(minusItem, MS[0] - 66, MS[1] - 66);
   const wordInput = h('input', {class: 'al-word__input', type: 'text', maxLength: 40, autocomplete: 'off', spellcheck: false, 'aria-label': 'Ajoute un mot'});
-  const wordField = place(h('label', {class: 'al-word'}, h('span', {class: 'al-word__plus'}, '+'), wordInput), 330, MS[1] - 36);
-  const wordMsg = place(h('p', {class: 'al-word__msg', role: 'status'}), 356, MS[1] + 42);
+  const wordField = h('label', {class: 'al-word'}, h('span', {class: 'al-word__plus'}, '+'), wordInput);
+  const wordMsg = h('p', {class: 'al-word__msg', role: 'status'});
 
   // Le panneau « Ton mélange » (Playlist.tsx)
   const panelSub = h('div', {class: 'al-panel__sub'});
@@ -167,19 +168,51 @@ export function mount(root, dz) {
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
   const panel = h('aside', {class: 'al-panel'}, reset, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), summary);
 
-  stage.append(svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, panel, head);
+  stage.append(svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
+  page.append(panel);
+
+  /** Répartit la hauteur de la toile : l'étagère en haut, la rangée « moins / mot » calée en bas, le creuset et sa
+   *  recette centrés entre les deux, avec une marge nette sous les libellés de l'étagère. */
+  function layout(hc) {
+    HC = hc;
+    MS = [200, HC - 110];
+    const top = SHELF_END + 40, bottom = MS[1] - 36 - 18; // haut du creuset, bas de la recette (au-dessus du champ mot)
+    CY = Math.max(top + 250, Math.round((top + bottom) / 2 - 28)); // bloc creuset + recette : CY - 250 → CY + 306
+    stage.style.setProperty('height', `${HC}px`);
+    stage.style.setProperty('--cy', `${CY}px`);
+    svg.setAttribute('height', String(HC));
+    svg.setAttribute('viewBox', `0 0 ${W} ${HC}`);
+    dashed.setAttribute('cy', String(CY));
+    plusSign.setAttribute('y', String(CY + 6));
+    arrow.setAttribute('d', `M${MS[0] + 70} ${MS[1] - 40} Q ${CX - 260} ${CY + 210} ${CX - 150} ${CY + 130}`);
+    place(slots[0], CX - 140 - 95, CY - 95); place(slots[1], CX + 140 - 95, CY - 95);
+    place(slotCover, CX - 140 - 90, CY - 90);
+    place(disc, CX - 180, CY - 180);
+    place(crucibleZone, CX - 250, CY - 250);
+    place(recipe, CX - 260, CY + 262);
+    place(minusBox, MS[0] - 70, MS[1] - 70);
+    place(minusItem, MS[0] - 66, MS[1] - 66);
+    place(wordField, 330, MS[1] - 36);
+    place(wordMsg, 356, MS[1] + 42);
+  }
+  layout(H_MIN);
 
   // La toile garde les proportions de la vidéo : un seul facteur d'échelle, calculé sur la zone de page
   // (entre la barre du haut et le lecteur du socle), collée en haut, centrée en largeur. Rien ne défile.
+  let ready = false; // le premier rendu a eu lieu
   function fit() {
     const parent = page.offsetParent;
     if (!parent) return;
     const top = Math.max(0, root.parentElement.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop);
     page.style.setProperty('--sx-top', `${top}px`);
-    const w = parent.clientWidth, hgt = parent.clientHeight - top;
-    if (w <= 0 || hgt <= 0) return;
-    const k = Math.min(w / W, hgt / H);
-    stage.style.setProperty('transform', `translate(${((w - W * k) / 2).toFixed(1)}px, 0px) scale(${k.toFixed(4)})`);
+    const pageW = parent.clientWidth, hgt = parent.clientHeight - top;
+    if (pageW <= 0 || hgt <= 0) return;
+    const w = pageW - panel.offsetWidth - 40; // la place à gauche du panneau
+    if (w < 200) return; // feuille de style pas encore chargée
+    const k = Math.min(w / W, hgt / H_MIN);
+    const hc = Math.round(hgt / k);
+    if (hc !== HC) { layout(hc); if (ready) renderPot(); }
+    stage.style.setProperty('transform', `translate(${(Math.max(0, (w - W * k) / 2) - X0 * k).toFixed(1)}px, 0px) scale(${k.toFixed(4)})`);
   }
   fit();
   requestAnimationFrame(fit);
@@ -187,6 +220,7 @@ export function mount(root, dz) {
   const observer = new ResizeObserver(() => fit());
   observer.observe(document.documentElement);
   if (page.offsetParent) observer.observe(page.offsetParent);
+  observer.observe(panel); // le panneau prend sa largeur quand socle.css arrive
   cleanups.push(() => { window.removeEventListener('resize', fit); observer.disconnect(); });
 
   // ---- L'animation : pointillés qui tournent, disque qui tourne doucement, barres qui battent pendant la lecture ----
@@ -364,8 +398,8 @@ export function mount(root, dz) {
     if (x >= m.left - 20 && x <= m.right + 20 && y >= m.top - 20 && y <= m.bottom + 20) return 'minus';
     return null;
   }
-  const scale = () => stage.getBoundingClientRect().width / W;
-  const toStage = (x, y) => { const r = stage.getBoundingClientRect(), k = r.width / W; return [(x - r.left) / k, (y - r.top) / k]; };
+  const scale = () => stage.getBoundingClientRect().width / (W + X0 + 20);
+  const toStage = (x, y) => { const r = stage.getBoundingClientRect(), k = r.width / (W + X0 + 20); return [(x - r.left) / k, (y - r.top) / k]; };
   function onMove(event) {
     if (!drag) return;
     if (!drag.ghost && Math.hypot(event.clientX - drag.x0, event.clientY - drag.y0) > 6) {
@@ -428,12 +462,13 @@ export function mount(root, dz) {
     fly(fromEl, track.album?.cover, target, {to: state.seeds.length === 0 ? 1 : 0.3});
     slot.taken = true;
     state.seeds.push({track, memberId});
+    startPreview(track); // Demo6 : on entend le son qui tombe dans le creuset
     if (state.seeds.length >= 2) { disc.classList.remove('is-fused'); void disc.offsetWidth; disc.classList.add('is-fused'); }
     gesture();
   }
   function toMinus(track, slot, fromEl) {
     if (state.minus.some((x) => x.track.id === track.id)) return;
-    fly(fromEl, track.album?.cover, MS, {to: 0.73, size: 180});
+    fly(fromEl, track.album?.cover, [...MS], {to: 0.73, size: 180});
     const was = state.seeds.find((x) => x.track.id === track.id);
     state.seeds = state.seeds.filter((x) => x.track.id !== track.id);
     if (slot) slot.taken = true;
@@ -507,6 +542,10 @@ export function mount(root, dz) {
     const text = state.result?.recipe ? state.result.recipe : localRecipe();
     recipe.textContent = text;
     recipe.classList.toggle('is-faint', n < 2);
+    // La recette garde la taille de Demo6 (38 px) tant qu'elle tient, sinon elle se resserre (sans toucher la case moins).
+    let size = 38;
+    recipe.style.setProperty('font-size', `${size}px`);
+    while (size > 24 && recipe.scrollWidth > recipe.clientWidth) { size -= 2; recipe.style.setProperty('font-size', `${size}px`); }
     // La case « moins »
     const last = state.minus[state.minus.length - 1];
     minusBox.classList.toggle('has-item', Boolean(last));
@@ -590,7 +629,7 @@ export function mount(root, dz) {
     panelSub.textContent = `Alchimie · ${items.length || SIZE} titres`;
     panelTitle.textContent = items.length ? 'Ton mélange' : panel.classList.contains('is-mixing') ? 'Le mélange se prépare…' : 'Le résultat apparaît ici';
     rowsBox.replaceChildren(...items.map((it, i) => {
-      const on = it.track.id === currentId;
+      const on = it.track.id === currentId && dz.isPlaying();
       const tag = tagText(it.tag);
       return h('button', {
         type: 'button', class: `al-row${on ? ' is-playing' : ''}${flash ? ' is-new' : ''}`, vars: {'--d': `${i * 300}ms`},
@@ -612,25 +651,87 @@ export function mount(root, dz) {
     renderPanel(flash);
   }
 
+  // ---- L'extrait du son qui tombe dans le creuset (Demo6 : <Sequence>/<Audio>) ----
+  // Il passe par le lecteur du socle (la barre du bas montre ce qu'on entend), démarre vers 8 s avec un fondu d'entrée,
+  // joue jusqu'au geste suivant ou s'éteint seul au bout de 11 s. Le son suivant le remplace par un fondu.
+  let preview = null; // {id, timer, startedAt}
+  let fadeRaf = 0;
+  let baseVolume = 1;
+  function fadeVolume(to, ms) {
+    cancelAnimationFrame(fadeRaf);
+    const from = dz.audio.volume, t0 = performance.now();
+    return new Promise((resolve) => {
+      const step = (t) => {
+        const p = Math.min(1, (t - t0) / ms);
+        dz.audio.volume = Math.max(0, Math.min(1, from + (to - from) * (p * p * (3 - 2 * p))));
+        if (p < 1) fadeRaf = requestAnimationFrame(step); else resolve();
+      };
+      fadeRaf = requestAnimationFrame(step);
+    });
+  }
+  async function startPreview(track) {
+    const tok = {id: track.id, timer: 0, startedAt: Date.now()};
+    const previous = preview;
+    preview = tok;
+    if (previous) clearTimeout(previous.timer);
+    else if (dz.audio.volume > 0.05) baseVolume = dz.audio.volume;
+    if (dz.isPlaying()) await fadeVolume(0, 350);
+    if (preview !== tok || destroyed) return;
+    dz.audio.volume = 0;
+    const seek = () => {
+      if (preview !== tok || dz.audio.currentTime > 3) return;
+      const d = Number.isFinite(dz.audio.duration) ? dz.audio.duration : 30;
+      try { dz.audio.currentTime = Math.max(0, Math.min(8, d - 14)); } catch { /* pas encore cherchable */ }
+    };
+    dz.audio.addEventListener('loadedmetadata', seek, {once: true});
+    dz.audio.addEventListener('playing', seek, {once: true});
+    dz.play(toDz(track));
+    if (dz.audio.readyState >= 1) seek();
+    fadeVolume(baseVolume, 700);
+    tok.timer = setTimeout(() => stopPreview(1200), 11000);
+  }
+  /** Éteint l'extrait en fondu puis met le lecteur en pause, au volume d'avant. */
+  async function stopPreview(ms = 900) {
+    const tok = preview;
+    if (!tok) return;
+    clearTimeout(tok.timer);
+    await fadeVolume(0, ms);
+    if (preview !== tok) return; // un autre son est tombé entre-temps
+    preview = null;
+    dz.pause();
+    dz.audio.volume = baseVolume;
+  }
+  function cancelPreview() {
+    if (!preview) return;
+    clearTimeout(preview.timer);
+    preview = null;
+    cancelAnimationFrame(fadeRaf);
+    dz.audio.volume = baseVolume;
+  }
+  cleanups.push(() => { if (preview) { clearTimeout(preview.timer); preview = null; dz.pause(); } cancelAnimationFrame(fadeRaf); dz.audio.volume = baseVolume; });
+
   // ---- La file d'attente du socle ----
+  // Le mélange prépare la file sans lancer la lecture ; un clic sur une ligne la joue. Une fois un titre du mélange
+  // en cours, un geste qui recompose le garde et remplace ce qui suit.
   let queueOwned = false;
   const dzTracks = () => (state.result?.items || []).map((it) => toDz(it.track));
   function playAt(index) {
     const tracks = dzTracks();
     if (!tracks[index]) return;
+    cancelPreview();
     dz.queue(tracks, {play: true, startIndex: index});
     queueOwned = true;
   }
-  function fillQueue(start) {
+  function fillQueue() {
     const tracks = dzTracks();
     if (!tracks.length) return;
     const current = dz.current();
-    if (!queueOwned || !current || !dz.isPlaying()) {
-      dz.queue(tracks, start ? {play: true, startIndex: 0} : {startIndex: 0});
-      queueOwned = true;
+    if (queueOwned && current && dz.isPlaying() && !preview) {
+      dz.queue([current, ...tracks.filter((t) => t.id !== current.id)], {startIndex: 0});
       return;
     }
-    dz.queue([current, ...tracks.filter((t) => t.id !== current.id)], {startIndex: 0});
+    dz.queue(tracks, {startIndex: 0});
+    queueOwned = true;
   }
 
   // ---- Le mélange ----
@@ -681,14 +782,22 @@ export function mount(root, dz) {
       return;
     }
     clearTimeout(timer);
+    // Demo6 : le son qui vient de tomber s'entend environ 1,8 s avant que le mélange apparaisse.
+    const wait = preview ? Math.max(0, preview.startedAt + 1800 - Date.now()) : 0;
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    if (version !== mixVersion || destroyed) return;
     panel.classList.remove('is-mixing');
     state.result = result;
     save();
     renderAll(true);
-    fillQueue(true);
+    await stopPreview(900); // l'extrait s'éteint en fondu, la lecture ne démarre pas toute seule
+    if (version !== mixVersion || destroyed) return;
+    fillQueue();
   }
 
   cleanups.push(dz.on('track', (track) => { currentId = track?.id ?? null; renderPanel(false); }));
+  cleanups.push(dz.on('play', () => renderPanel(false)));
+  cleanups.push(dz.on('pause', () => renderPanel(false)));
 
   // ---- Nouvelle soirée (deux clics) ----
   let resetArmed = 0;
@@ -732,6 +841,8 @@ export function mount(root, dz) {
 
   renderFriends();
   renderAll();
+  ready = true;
+  fit();
   loadSuggestions();
   if (state.seeds.length >= 2) mix(); // les extraits signés expirent : on recalcule au retour
 
