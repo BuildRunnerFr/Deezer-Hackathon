@@ -30,7 +30,7 @@ export type RoomOptions = {
 
 export type Room = {handleRequest(req: IncomingMessage, res: ServerResponse): boolean};
 
-export const LIMITS = {alchemySize: 12, minus: 5, members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 64 * 1024, pairMixes: 12, pairMixTracks: 60, words: 12, removed: 50};
+export const LIMITS = {baseTracks: 60, alchemySize: 12, minus: 5, members: 12, tracksPerMember: 5, nameLength: 24, queryLength: 80, bodyBytes: 64 * 1024, pairMixes: 12, pairMixTracks: 60, words: 12, removed: 50};
 
 // La page joue la playlist avec le SDK Deezer (servi par app.ts sur la même origine), d'où connect-src et worker-src.
 const CSP = [
@@ -144,14 +144,26 @@ export function parseMixRequest(body: unknown, known: (word: unknown) => WordDef
 }
 
 /** La requête du creuset, validée : les ingrédients, les retirés (« − moins »), les mots, et la taille du mélange. */
-export type AlchemyParsed = MixRequest & {minus: MixRequest['seeds']; size: number};
+export type AlchemyParsed = MixRequest & {minus: MixRequest['seeds']; size: number; base: Track[]};
+
+/** Un titre de la playlist de base, envoyé par la page : seuls les champs utiles, bornés. `null` s'il est illisible. */
+function baseTrack(t: any): Track | null {
+  const id = Number(t?.id), artistId = Number(t?.artist?.id);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const str = (v: unknown, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
+  return {
+    id, title: str(t.title), artist: {id: Number.isSafeInteger(artistId) ? artistId : 0, name: str(t.artist?.name)},
+    album: {id: Number(t.album?.id) || 0, title: str(t.album?.title), cover: str(t.album?.cover ?? t.coverUrl, 400)},
+    preview: str(t.preview, 600), duration: Number(t.duration) || 0,
+  };
+}
 
 /**
  * Valide le corps d'un POST /room/api/alchemy (mêmes règles que le mix pour les membres, sons, mots et trackMix).
  * `deezerMix` : une seule entrée utile, celle dont la clé est celle de tous les ingrédients.
  */
 export function parseAlchemyRequest(body: unknown, known: (word: unknown) => WordDef | null = resolveWord): AlchemyParsed | string {
-  const b = body as {minus?: unknown; size?: unknown; removed?: unknown};
+  const b = body as {minus?: unknown; size?: unknown; removed?: unknown; base?: unknown};
   if (!b || typeof b !== 'object') return 'Requête du creuset illisible.';
   const base = parseMixRequest({...b, removed: undefined}, known);
   if (typeof base === 'string') return base;
@@ -171,7 +183,16 @@ export function parseAlchemyRequest(body: unknown, known: (word: unknown) => Wor
     size = Number(b.size);
     if (!Number.isInteger(size) || size < 1 || size > LIMITS.alchemySize) return `Le mélange tient de 1 à ${LIMITS.alchemySize} titres.`;
   }
-  return {...base, minus, size};
+  const playlist: Track[] = [];
+  if (b.base !== undefined) {
+    if (!Array.isArray(b.base) || b.base.length > LIMITS.baseTracks) return `La playlist enrichie tient ${LIMITS.baseTracks} titres au plus.`;
+    for (const t of b.base) {
+      const track = baseTrack(t);
+      if (!track) return 'Un titre de la playlist est illisible.';
+      if (!playlist.some((x) => x.id === track.id)) playlist.push(track);
+    }
+  }
+  return {...base, minus, size, base: playlist};
 }
 
 /** Retire de la playlist les titres retirés par la salle (sauf les sons de départ), et recompte le titre de la phrase. */
@@ -378,6 +399,7 @@ export function createRoom(options: RoomOptions): Room {
         words: tunedWords(request.words ?? []),
         deezerMix: request.deezerMix?.find((p) => p.key === seedKey)?.trackIds,
         size: request.size,
+        base: request.base,
       };
       json(res, 200, await alchemy.run(input));
     } catch (error) {
