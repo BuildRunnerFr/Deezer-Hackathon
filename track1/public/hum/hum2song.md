@@ -60,6 +60,7 @@ par git) : le serveur les prend sans redémarrer.
 3. Sinon, hum2song dit « trouvé » seul à partir d'un score `H2S_SURE` avec `H2S_MARGIN` d'avance sur le suivant ;
    en dessous, ses titres ne sont que des suggestions, plafonnées à 0,55 (`H2S_WEAK_CAP`).
 4. Le 1er titre d'ACRCloud reste toujours dans les trois affichés.
+5. L'accord des deux moteurs renforce le score, mais n'annonce « trouvé » que si hum2song cite le titre à 0,55 au moins.
 
 Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s (`query_windows` dans `h2s.py`).
 

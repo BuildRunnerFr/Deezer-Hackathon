@@ -33,7 +33,10 @@ test('ACRCloud sûr reste premier, même si hum2song est sûr d’un autre titre
 
 test('accord des deux moteurs : le score monte, la fiche d’ACRCloud est gardée', () => {
   const base = [acr(5, 0.5, 'Autre'), {...acr(1, 0.45, 'Menina de Vermelho', 'MC Menor JP'), isrc: 'X', startMs: 1000}];
-  const r = blendHum2song(base, false, [h2s(1, 0.52, 'Menina de Vermelho', 'MC Menor JP'), h2s(7, 0.45)]);
+  // Accord sur un score faible de hum2song : le titre passe en tête et son score monte, sans être annoncé « trouvé ».
+  const faint = blendHum2song(base, false, [h2s(1, 0.4977, 'Menina de Vermelho', 'MC Menor JP'), h2s(7, 0.4937)]);
+  assert.equal(faint.list[0].trackId, 1); assert.ok(faint.list[0].confidence > 0.45); assert.equal(faint.found, false); assert.ok(faint.list[0].confidence < 0.75);
+  const r = blendHum2song(base, false, [h2s(1, 0.56, 'Menina de Vermelho', 'MC Menor JP'), h2s(7, 0.52)]);
   assert.equal(r.decidedBy, 'accord'); assert.equal(r.list[0].trackId, 1);
   assert.ok(r.list[0].confidence > 0.75); assert.equal(r.found, true);
   assert.equal(r.list[0].isrc, 'X'); assert.equal(r.list[0].source, 'acr'); assert.ok(sorted(r.list));

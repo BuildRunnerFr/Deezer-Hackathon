@@ -274,6 +274,7 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
   if (!kept.length) return {list: base, found: baseFound, decidedBy: 'base'};
   const alone = kept[0].score >= H2S_SURE && kept[0].score - (matches[1]?.score ?? 0) >= H2S_MARGIN;
   const agreed: number[] = [];     // identifiants (ceux de la liste de base) cités par les deux moteurs
+  const strong = new Set<number>(); // parmi eux, ceux que hum2song cite avec un score d'au moins H2S_SURE
   const extras: Candidate[] = [];
   let list = [...base];
   kept.forEach((m, i) => {
@@ -284,6 +285,7 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
       const [merged] = mergeCandidates([[own], [{...track, trackId: own.trackId, confidence: hum2songConfidence(score, i === 0 && alone), source: 'hum2song'}]]);
       list[at] = {...own, confidence: merged.confidence}; // la fiche d'origine est gardée (isrc, startMs, extrait)
       agreed.push(own.trackId);
+      if (score >= H2S_SURE) strong.add(own.trackId);
     } else if (at < 0) {
       const sure = i === 0 && alone, confidence = hum2songConfidence(score, sure);
       extras.push({...track, confidence: sure ? confidence : Math.min(confidence, H2S_WEAK_CAP), source: 'hum2song'});
@@ -301,8 +303,12 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
     return baseFound ? {list: leading(list[0], [...list.slice(1), ...extras]), found: true, decidedBy: 'base'}
       : {list: byConfidence, found: false, decidedBy: 'base'};
   }
-  const out = leading(chosen, all.filter(c => c !== chosen));
-  return {list: out, found: chosen.confidence >= FOUND_THRESHOLD, decidedBy: chosen === both ? 'accord' : 'hum2song'};
+  // L'accord renforce le score, mais ne suffit pas à dire « trouvé » quand hum2song n'y croit qu'à moitié : sur un grand
+  // catalogue, les deux moteurs tombent par hasard sur le même mauvais titre (« Le soldat », 0,50 à 0,004 d'avance).
+  const sayable = chosen === solo || strong.has(chosen.trackId);
+  const first = sayable ? chosen : {...chosen, confidence: Math.min(chosen.confidence, Math.round((FOUND_THRESHOLD - 0.01) * 100) / 100)};
+  const out = leading(first, all.filter(c => c !== chosen));
+  return {list: out, found: first.confidence >= FOUND_THRESHOLD, decidedBy: chosen === both ? 'accord' : 'hum2song'};
 }
 
 // Le 1er titre d'ACRCloud reste dans les trois affichés, même quand les suggestions hum2song sont mieux notées : à la
