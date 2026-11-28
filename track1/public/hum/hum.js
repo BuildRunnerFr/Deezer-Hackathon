@@ -19,7 +19,7 @@
 import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
-import { normalizeResponse, contourBars, verdict, foundPhrase } from './audio.js';
+import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition } from './audio.js';
 import { createSpeaker, speakText, playCandidate, DEMO_TRACK } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
@@ -290,7 +290,7 @@ function mountUi(mount, panelHost, dz) {
     if (current?.c === p.top && current.ctl) {
       const paused = current.ctl.paused === true;
       p.nowTitle.textContent = current.ctl.source === 'none' ? 'Extrait indisponible' : paused ? 'En pause' : 'En lecture';
-      p.nowSub.textContent = current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
+      p.nowSub.textContent = current.ctl.startMs ? `depuis ${formatPosition(current.ctl.startMs)}` : current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
       if (paused || current.ctl.source === 'none') { p.play.innerHTML = PLAY; p.play.setAttribute('aria-label', 'Lecture'); }
       else {
         p.play.replaceChildren(p.playBeat); p.play.setAttribute('aria-label', 'Pause');
