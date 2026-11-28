@@ -7,7 +7,7 @@ import {mkdtemp, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createVoice, cacheKey, normalizeText, VOICES, LIMITS} from '../src/voice/voice.ts';
-import {createGradium, parseTranscript, type Gradium} from '../src/voice/gradium.ts';
+import {createGradium, parseTranscript, fixHeard, type Gradium} from '../src/voice/gradium.ts';
 import {createFiches, spokenBio, BIO_MAX, type Fiche} from '../src/fiche/fiche.ts';
 
 const WAV = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVEfmt '), Buffer.alloc(40)]);
@@ -281,4 +281,11 @@ test('les fichiers de la voix pour la réplique Deezer sont servis, et le module
   assert.match(js.body.toString(), /export function setup\(/);
   assert.match(js.body.toString(), /export function mount\(root, dz\)/);
   assert.match(String((await call('GET', '/voice/socle.css')).headers['content-type']), /text\/css/);
+});
+
+test('les noms propres écorchés par la transcription sont remis d\'aplomb', () => {
+  assert.equal(fixHeard('je rejoins mes potes à San Paolo.'), 'je rejoins mes potes à São Paulo.');
+  assert.equal(fixHeard('direction sao paulo ou São Paulo'), 'direction São Paulo ou São Paulo');
+  assert.equal(fixHeard('je pars de Paris'), 'je pars de Paris');
+  assert.equal(parseTranscript('{"type":"text","text":"San","start_s":0}\n{"type":"end_text","stop_s":0.2}\n{"type":"text","text":"Paolo.","start_s":0.2}\n{"type":"end_text","stop_s":0.5}').text, 'São Paulo.');
 });

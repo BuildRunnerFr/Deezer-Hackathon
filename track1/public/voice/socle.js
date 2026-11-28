@@ -53,6 +53,8 @@ function toast(text) {
 
 /** Ce que la phrase entendue déclenche. Les intentions des autres lots partent en événement `voice:intent` sur window. */
 async function onHeard(heard, dz) {
+  // Sur la page du voyage, c'est l'agent du lot trajet qui comprend et agit (il appelle lui-même voice.understand).
+  if (location.hash.startsWith('#/voyage') && window.agentVoyage?.send) return window.agentVoyage.send(heard.text);
   const current = dz.current?.();
   const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
   const understood = await voice.understand(heard.text, { context });
@@ -61,10 +63,18 @@ async function onHeard(heard, dz) {
   if (!intent) return toast('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
   if (intent.intent === 'question') { if (intent.artistId) cestQuiPanelOnly(intent.artistId); return voice.say(intent.answer || 'Je ne sais pas.'); }
   if (intent.intent === 'fiche') return current?.artist?.id ? cestQui(current.artist.id) : voice.say('Lance un titre, puis redemande-moi qui c’est.');
-  if (intent.intent === 'plan') { if (!location.hash.startsWith('#/voyage')) dz.navigate('#/voyage'); return; } // la page du voyage (lot trajet) écoute voice:intent
+  if (intent.intent === 'plan') return toVoyage(heard.text, dz);
   if (intent.intent === 'hum') { window.dispatchEvent(new CustomEvent('agent:hum')); return; } // lot fredonnement
   if (intent.intent === 'why') return; // lot trajet
   if (understood.say) return voice.say(understood.say);
+}
+
+/** Un voyage demandé depuis une autre page : on ouvre #/voyage, puis on remet la phrase à l'agent du lot trajet dès qu'il est monté. */
+async function toVoyage(text, dz) {
+  dz.navigate('#/voyage');
+  for (let i = 0; i < 40 && !window.agentVoyage?.send; i++) await new Promise((r) => setTimeout(r, 100));
+  if (window.agentVoyage?.send) return window.agentVoyage.send(text);
+  toast('La page du voyage ne répond pas. Redis ta phrase une fois dessus.');
 }
 
 // Pour une question libre : on montre la fiche sans la lire, c'est la réponse du modèle qui est dite.
