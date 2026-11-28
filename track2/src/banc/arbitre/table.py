@@ -65,6 +65,7 @@ def ecrire(
     n_garde: int | None = None,
     familles=None,
     dire=print,
+    plafonds: dict | None = None,
 ) -> dict:
     """Écrit la table par lots dans `RACINE/arbitre/table/<decoupe>/<nom>/lot-XXXX.parquet`.
 
@@ -76,7 +77,7 @@ def ecrire(
     e = candidats.entree(decoupe)
     sit = variables.situation(e)
     ctx = variables.contexte(decoupe, suivi.dossier())
-    tables = union.lire_sources(sources, decoupe)
+    tables = union.lire_sources(sources, decoupe, plafonds=plafonds)
     playlists = np.arange(len(e)) if playlists is None else np.sort(np.asarray(playlists))
     sortie = dossier_table(decoupe, nom)
     sortie.mkdir(parents=True, exist_ok=True)
@@ -107,6 +108,7 @@ def ecrire(
         "lignes": lignes,
         "positifs": positifs,
         "n_garde": n_garde,
+        "plafonds": plafonds or {},
         "colonnes": colonnes,
         "duree_s": round(time.perf_counter() - debut, 1),
         "memoire_max_mo": round(journal.memoire_max_mo()),

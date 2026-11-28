@@ -77,7 +77,9 @@ dire("matrices playlists × morceaux et playlists × artistes")
 x = sparse.csr_matrix((np.ones(len(ind), dtype=np.int8), ind, ptr), shape=(N, n_morceaux))
 xt = x.T.tocsr()  # morceaux × playlists
 colonnes = np.where(artiste[ind] >= 0, artiste[ind], n_artistes).astype(np.int32)
-a = sparse.csr_matrix((np.ones(len(ind), dtype=np.int8), colonnes, ptr.copy()), shape=(N, n_artistes + 1))
+a = sparse.csr_matrix(
+    (np.ones(len(ind), dtype=np.int8), colonnes, ptr.copy()), shape=(N, n_artistes + 1)
+)
 a.sum_duplicates()
 a.data[:] = 1
 a = a[:, :n_artistes].tocsr().astype(np.int32)
@@ -112,7 +114,11 @@ voisins_artiste = {}  # artiste -> ses K_ARTISTES artistes les plus souvent réu
 
 def preparer_artistes(artistes: np.ndarray) -> None:
     """Artistes les plus souvent réunis (cosinus sur les playlists, la paire elle-même retirée)."""
-    a_faire = np.array([u for u in np.unique(artistes) if u >= 0 and u not in voisins_artiste])
+    a_faire = np.array(
+        [u for u in np.unique(artistes) if u >= 0 and u not in voisins_artiste], dtype=np.int64
+    )
+    if len(a_faire) == 0:
+        return
     a_faire = a_faire[np.argsort(nb_playlists_artiste[a_faire])]
     i = 0
     while i < len(a_faire):  # paquets bornés par le nombre de playlists à parcourir
@@ -126,7 +132,8 @@ def preparer_artistes(artistes: np.ndarray) -> None:
             vals = communs.data[communs.indptr[k] : communs.indptr[k + 1]]
             ok = (vals >= 3) & (cols != u)
             cols, vals = cols[ok], vals[ok]
-            cosinus = (vals - 1) / np.sqrt(nb_playlists_artiste[u] * nb_playlists_artiste[cols])
+            produit = float(nb_playlists_artiste[u]) * nb_playlists_artiste[cols].astype(np.float64)
+            cosinus = (vals - 1) / np.sqrt(produit)
             voisins_artiste[int(u)] = cols[np.argsort(-cosinus, kind="stable")[:K_ARTISTES]]
         i = j
 
