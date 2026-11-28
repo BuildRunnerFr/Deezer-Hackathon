@@ -26,6 +26,13 @@ const ALIASES: Record<string, string[]> = {
   'house': ['Deep House'],
 };
 
+// Lieux, artistes absents de la carte ou ambiances que Claude a traduits en zone (understand.ts), gardés pour la suite.
+const LEARNED: Record<string, string[]> = {};
+export function learn(raw: string, zone: string) {
+  const key = normalize(raw);
+  if (key && !ALIASES[key]) LEARNED[key] = [zone];
+}
+
 const MAX_REPRESENTATIVES = 10;
 
 function representative(graph: Graph, indices: number[], center: {x: number; y: number}): number {
@@ -63,7 +70,7 @@ export function resolve(graph: Graph, raw: string | number): Resolved | null {
     if (i !== undefined) return {query, label: graph.nodes[i].n, kind: 'artist', index: i};
   }
   const key = normalize(query);
-  for (const name of ALIASES[key] || []) {
+  for (const name of ALIASES[key] || LEARNED[key] || []) {
     const r = byDistrict(graph, name) || byGenre(graph, name);
     if (r) return asAsked(r);
   }
