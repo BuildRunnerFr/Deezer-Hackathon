@@ -498,8 +498,22 @@ def cmd_serveur(args) -> None:
     models()
     load_index()
     # Préchauffage sur 6 s d'un signal calculé (rien n'est joué) : la première vraie recherche tient dans le délai de l'app.
-    t = np.arange(6 * RATE) / RATE
-    search_audio((0.3 * np.sin(2 * np.pi * (220 + 40 * np.floor(t % 4)) * t)).astype(np.float32), 1)
+    t = np.arange(8 * RATE) / RATE
+    warm = (0.3 * np.sin(2 * np.pi * (220 + 40 * np.floor(t % 4)) * t)).astype(np.float32)
+    search_audio(warm, 1)
+    last_used = [time.time()]
+
+    def keep_warm() -> None:
+        """Après une pause, macOS compresse la mémoire des modèles et la première recherche dépasse le délai de
+        l'application : une recherche à vide toutes les 30 s d'inactivité les garde en mémoire."""
+        while True:
+            time.sleep(5)
+            if time.time() - last_used[0] >= 30:
+                with lock:
+                    search_audio(warm, 1)
+                last_used[0] = time.time()
+
+    threading.Thread(target=keep_warm, daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -523,7 +537,11 @@ def cmd_serveur(args) -> None:
                     tmp.flush()
                     with lock:
                         res = search_audio(tmp.name, 5)
-                self._send(200, {"candidates": res, "ms": round(1000 * (time.time() - t0))})
+                last_used[0] = time.time()
+                ms = round(1000 * (time.time() - t0))
+                best = f"{res[0]['score']:.3f} {res[0]['artist']} — {res[0]['title']}" if res else "rien"
+                print(f"{time.strftime('%H:%M:%S')} recherche {ms} ms : {best}", flush=True)
+                self._send(200, {"candidates": res, "ms": ms})
             except Exception:
                 self._send(422, {"error": "unreadable_audio"})
 

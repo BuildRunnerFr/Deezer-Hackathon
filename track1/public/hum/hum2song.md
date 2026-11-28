@@ -11,7 +11,7 @@ npm run hum2song
 ```
 
 Il écoute sur `http://127.0.0.1:3317`, garde les modèles en mémoire et relit l'index dès qu'il change. L'application
-l'appelle avec un délai de 3 s. `HUM2SONG_URL` change l'adresse ; `HUM2SONG_URL=off` le coupe.
+l'appelle avec un délai de 6 s ; chaque recherche s'affiche dans ce terminal avec sa durée. `HUM2SONG_URL` change l'adresse ; `HUM2SONG_URL=off` le coupe.
 
 ## Installation et catalogue (une fois, hors git, dans `data/hum/`)
 Les commandes sont en tête de `scripts/hum/h2s.py` (environnement `data/hum/py`, code et poids dans `data/hum/h2s/`).

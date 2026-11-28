@@ -2,7 +2,8 @@
 // garde les modèles en mémoire et compare l'air à l'index de mélodies. Serveur absent, lent ou en erreur : liste vide,
 // et la route répond comme sans lui. Réglage : HUM2SONG_URL (défaut http://127.0.0.1:3317 ; « off » le coupe).
 export const HUM2SONG_URL = 'http://127.0.0.1:3317';
-export const HUM2SONG_TIMEOUT_MS = 3000;
+// 6 s : une recherche prend 0,3 à 2 s ; à 3 s, un Mac chargé faisait perdre le second avis. ACRCloud, en parallèle, a 10 s.
+export const HUM2SONG_TIMEOUT_MS = 6000;
 
 // score : similarité cosinus entre le vecteur du fredonnement et la meilleure fenêtre du titre (1 = identique).
 export type Hum2songMatch = {trackId: number; title: string; artist: string; score: number};
@@ -23,5 +24,8 @@ export async function identifyWithHum2song(
       .map(c => ({trackId: Number(c?.trackId), title: String(c?.title || ''), artist: String(c?.artist || ''), score: Number(c?.score)}))
       .filter(c => Number.isSafeInteger(c.trackId) && c.trackId > 0 && Number.isFinite(c.score))
       .sort((a, b) => b.score - a.score).slice(0, 5);
-  } catch {return [];}
+  } catch (error) { // serveur non lancé : silencieux ; serveur trop lent : dit dans le terminal de l'application
+    if ((error as Error)?.name === 'TimeoutError') console.warn(`hum2song : pas de réponse en ${timeoutMs} ms`);
+    return [];
+  }
 }
