@@ -167,3 +167,21 @@ test('un artiste de la liste du lot voix entre par un pont et reste entre deux �
   assert.match(bridged.tracks[k].why, /similaire à Foxtrot et à Kilo selon Deezer/);
   assert.equal(bridged.tracks[k].underground, true);
 });
+
+test('Claude local : sortie validée, route réservée à la page', async () => {
+  const {validate, createUnderstand, systemPrompt} = await import('../src/plan/understand.ts');
+  const {understandRoute} = await import('../src/plan/routes.ts');
+  assert.deepEqual(validate('Voici : {"intent":"plan","from":"Jazz","via":[],"to":"Techno","minutes":20,"avoid":["Deep House"]}'), {intent: 'plan', from: 'Jazz', via: [], to: 'Techno', avoid: ['Deep House'], minutes: 20});
+  assert.equal(validate('{"intent":"plan","from":"Jazz"}'), null);
+  assert.equal(validate('{"intent":"rm -rf"}'), null);
+  assert.equal(validate('pas de json'), null);
+  assert.deepEqual(validate('{"intent":"fiche","extra":1}'), {intent: 'fiche'});
+  assert.match(systemPrompt(graph), /Bossa Nova/);
+  const seen: string[] = [];
+  const run = createUnderstand({graph: () => graph, run: async (_p, input) => { seen.push(input); return '{"intent":"why"}'; }});
+  const req = (body: string, headers: Record<string, string>) => Object.assign((async function* () { yield body; })(), {headers: {host: 'localhost:3000', ...headers}}) as never;
+  assert.deepEqual(await understandRoute(req('{"text":"pourquoi ?"}', {'content-type': 'application/json'}), run), {status: 200, data: {intent: {intent: 'why'}, source: 'claude'}});
+  assert.equal((await understandRoute(req('{"text":"x"}', {'content-type': 'application/json', origin: 'http://ailleurs.example'}), run)).status, 403);
+  assert.equal((await understandRoute(req('text=x', {'content-type': 'application/x-www-form-urlencoded'}), run)).status, 415);
+  assert.deepEqual(seen, ['pourquoi ?']);
+});
