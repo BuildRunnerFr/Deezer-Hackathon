@@ -52,6 +52,15 @@ test('relais API : une erreur de quota Deezer est réessayée une fois et jamais
   assert.equal(n, 3); // la bonne réponse, elle, est gardée
 });
 
+test('relais image : une pochette de la table COVER_SWAPS est servie à la place de celle de Deezer', async () => {
+  const calls: string[] = [];
+  const serve = createSocleRoutes({transport: async (url) => {calls.push(url); return {status: 200, type: 'image/jpeg', body: Buffer.from('x')};}});
+  const cdn = (md5: string) => `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg`;
+  await call(serve, '/socle/img?u=' + encodeURIComponent(cdn('fa4bd5cc4b37e4781e08083f3c3d4fde')));
+  await call(serve, '/socle/img?u=' + encodeURIComponent(cdn('69d1e459e5274eef43960e324f110eb9')));
+  assert.deepEqual(calls, [cdn('e5c2a22fa41a8c7bf4a7aa96d50d2e50'), cdn('69d1e459e5274eef43960e324f110eb9')]);
+});
+
 test('relais image : type image exigé, erreurs amont en 502', async () => {
   let reply: Upstream = {status: 200, type: 'image/jpeg', body: Buffer.from([0xff, 0xd8])};
   const serve = createSocleRoutes({transport: async () => reply});
