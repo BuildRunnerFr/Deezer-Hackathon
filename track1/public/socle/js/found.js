@@ -228,7 +228,16 @@ function build(initial, opts) {
     }
   });
   galaxyB.addEventListener('click', () => { if (!busy) { press(galaxyB); galaxyB.classList.add('is-on'); toGalaxy(); } });
-  next.addEventListener('click', () => { if (busy) return; options.onReject?.(main); try { dzRef.pause(); } catch { /* déjà en pause */ } hide('reject'); });
+  // « Pas ça » : le titre écarté quitte la liste et le candidat suivant prend sa place (il joue). Quand il n'en reste
+  // plus, la fiche se ferme ; onReject(titre, { left }) dit combien il en reste.
+  next.addEventListener('click', () => {
+    if (busy) return;
+    const rejected = main, rest = cands.filter((t) => !sameId(t, rejected));
+    options.onReject?.(rejected, { left: rest.length });
+    if (rest.length) { press(next); cands = rest; choose(rest[0]); return; }
+    try { dzRef.pause(); } catch { /* déjà en pause */ }
+    hide('reject');
+  });
   x.addEventListener('click', () => hide('close'));
   backdrop.addEventListener('click', () => { if (!busy) hide('close'); });
   const onKey = (e) => { if (e.key === 'Escape' && !busy) hide('close'); };
