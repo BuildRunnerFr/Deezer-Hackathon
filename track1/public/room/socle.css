@@ -34,7 +34,7 @@
 .al-head { display: flex; align-items: center; gap: 10px; width: 640px; height: 40px; z-index: 20; }
 .al-head .al-friends { transform-origin: 0 50%; }
 .al-friends { display: flex; align-items: center; gap: 6px; flex: none; }
-.al-friend { width: max(26px, calc(16px * var(--inv, 1))); height: max(26px, calc(16px * var(--inv, 1))); border: 0; padding: 0; border-radius: 50%; background: var(--friend); color: #000 !important; font: 800 max(13px, calc(9px * var(--inv, 1))) var(--f-ui); display: inline-grid; place-items: center; opacity: 0.45; cursor: pointer; transition: opacity 150ms, transform 150ms; }
+.al-friend { width: max(30px, calc(28px * var(--inv, 1))); height: max(30px, calc(28px * var(--inv, 1))); border: 0; padding: 0; border-radius: 50%; background: var(--friend); color: #000 !important; font: 800 max(14px, calc(13px * var(--inv, 1))) var(--f-ui); display: inline-grid; place-items: center; opacity: 0.45; cursor: pointer; transition: opacity 150ms, transform 150ms; }
 .al-friend:hover { opacity: 0.85; }
 .al-friend.is-turn { opacity: 1; transform: scale(1.12); box-shadow: 0 0 0 2px #08070B, 0 0 0 4px var(--friend); }
 .al-friend--add { background: transparent; color: rgba(255, 255, 255, 0.55) !important; box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.3); font-size: 17px; opacity: 1; }
@@ -212,3 +212,17 @@
   .al-stage.is-hint .al-shelf-slot:not(.is-empty) .al-shelf-img { animation: none; box-shadow: 0 0 0 calc(3px * var(--inv, 1)) var(--accent, #ad47ff); }
   .al-stage.is-hint .al-slot { animation: none; box-shadow: inset 0 0 0 calc(2px * var(--inv, 1)) var(--accent, #ad47ff); }
 }
+
+/* Les pochettes de l'étagère se cliquent : main, ombre, légère montée au survol. */
+.al-shelf-slot:not(.is-empty) { cursor: pointer; }
+.al-shelf-slot:not(.is-empty):hover .al-shelf-img { transform: translateY(-6px); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55); }
+/* Case vide du creuset : la place d'une pochette (silhouette de disque), sans texte. */
+.al-slot::after { content: ''; position: absolute; inset: 30%; border-radius: 50%; border: calc(2px * var(--inv, 1)) solid var(--n140, #4e4c51); box-shadow: inset 0 0 0 calc(10px * var(--inv, 1)) transparent, inset 0 0 0 calc(11px * var(--inv, 1)) var(--n140, #4e4c51); opacity: 0.7; }
+/* Le bouton de l'agent du socle, en bas à droite : en petit écran, le panneau lui laisse 88 px (revue à froid, point 19). */
+@media (max-width: 1100px) {
+  .al-panel { right: 88px; }
+  .al-panel__foot, .al-summary { padding-right: 0; }
+}
+/* L'initiale du pote se lit au vidéoprojecteur (la règle commune des boutons remettait 15 px). */
+.al-head .al-friend { font: 800 max(14px, calc(13px * var(--inv, 1))) var(--f-ui); }
+.al-head .al-friend--add { font-size: max(17px, calc(16px * var(--inv, 1))); }

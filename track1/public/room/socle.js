@@ -183,7 +183,8 @@ export function mount(root, dz) {
     // Petit écran (vidéoprojecteur 1024) : le titre de l'étagère cède sa place au tour et à la recherche.
     shelfLabel.hidden = INV > 2;
     const left = shelfLabel.hidden ? 90 : 90 + shelfLabel.offsetWidth + 28;
-    place(head, left, 28 + shelfLabel.offsetHeight / 2 - 20);
+    // Le cercle du tour (28 px à l'écran, agrandi de 12 %) ne doit pas passer sous la barre du haut.
+    place(head, left, Math.max(28 + shelfLabel.offsetHeight / 2 - 20, Math.round(16 * INV - 12)));
     head.style.setProperty('width', `${Math.max(360, 1050 - left)}px`);
   }
   const shelf = h('div', {class: 'al-shelf'});
@@ -238,11 +239,13 @@ export function mount(root, dz) {
 
   /** Répartit la hauteur de la toile : l'étagère en haut, la rangée « moins / mot » calée en bas, le creuset et sa
    *  recette centrés entre les deux, avec une marge nette sous les libellés de l'étagère. */
+  /** Petit écran : l'en-tête (cercles du tour agrandis) prend plus de hauteur, l'étagère descend d'autant. */
+  function shelfDy() { return INV > 2 ? 18 : 0; }
   function layout(hc) {
     HC = hc;
     MS = [190, HC - 110];
     // Les libellés « SUGGESTION » ont un plancher de 10 px à l'écran : leur hauteur sur la toile grandit aux petites tailles.
-    const shelfEnd = 214 + Math.max(14, 10 * INV) * 1.3;
+    const shelfEnd = 214 + shelfDy() + Math.max(14, 10 * INV) * 1.3;
     const top = shelfEnd + 40; // haut du cercle en pointillés
     const bottom = MS[1] - 80; // bas de la recette, au-dessus de la case moins et du champ mot
     const blockH = 250 + 262 + RH; // du haut du cercle au bas de la recette
@@ -277,7 +280,7 @@ export function mount(root, dz) {
     page.style.setProperty('--sx-top', `${top}px`);
     const pageW = parent.clientWidth, hgt = parent.clientHeight - top;
     if (pageW <= 0 || hgt <= 0) return;
-    const w = pageW - panel.offsetWidth - 40; // la place à gauche du panneau
+    const w = Math.min(pageW - panel.offsetWidth - 40, panel.offsetLeft - 20); // la place à gauche du panneau
     if (w < 200) return; // feuille de style pas encore chargée
     const k = Math.min(w / W, hgt / H_MIN);
     const hc = Math.round(hgt / k);
@@ -352,7 +355,7 @@ export function mount(root, dz) {
       }, f.name.charAt(0).toUpperCase())),
       state.friends.length < MAX_FRIENDS ? h('button', {type: 'button', class: 'al-friend al-friend--add', title: 'Ajouter un pote', 'aria-label': 'Ajouter un pote', onclick: () => { naming = true; input.value = ''; renderFriends(); input.focus(); }}, '+') : null,
     );
-    input.placeholder = naming ? 'Prénom du nouveau pote, puis Entrée' : `Au tour de ${current.name} · cherche un son`;
+    input.placeholder = naming ? 'Prénom du nouveau pote, puis Entrée' : (current.id === 'moi' ? 'À toi de chercher un son' : `À ${current.name} de chercher un son`);
     head.style.setProperty('--friend', current.color);
   }
   function addFriend(raw) {
@@ -452,7 +455,7 @@ export function mount(root, dz) {
 
   function renderShelf() {
     shelf.replaceChildren(...state.shelf.map((slot, i) => {
-      const x = 150 + i * 140 - 58, y = 150 - 58;
+      const x = 150 + i * 140 - 58, y = 150 - 58 + shelfDy();
       if (slot.taken || inPot(slot.track.id)) return place(h('div', {class: 'al-shelf-slot is-empty'}), x, y);
       const owner = slot.memberId ? friendById(slot.memberId) : null;
       const cover = h('img', {class: 'al-shelf-img', src: img(slot.track.album?.cover), alt: '', draggable: false});
@@ -552,7 +555,7 @@ export function mount(root, dz) {
   function toPot(slot, fromEl) {
     const track = slot.track;
     if (inPot(track.id)) return;
-    if (state.seeds.length >= MAX_SEEDS) { wordMsg.textContent = `Le creuset est plein (${MAX_SEEDS} sons).`; return; }
+    if (state.seeds.length >= MAX_SEEDS) { wordMsg.textContent = `${MAX_SEEDS} sons au maximum.`; return; }
     const memberId = slot.memberId || turnFriend().id;
     const target = state.seeds.length === 0 ? [CX - 140, CY] : [CX, CY];
     fly(fromEl, track.album?.cover, target, {to: state.seeds.length === 0 ? 1 : 0.3});
@@ -669,14 +672,13 @@ export function mount(root, dz) {
       title: w.pending ? 'Mot en cours de lecture' : 'Retirer ce mot', 'aria-busy': w.pending ? 'true' : null,
       onclick: () => { if (w.pending) return; state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
     }, `+ ${w.label.toLocaleLowerCase('fr')}`), wordPos(i)[0], wordPos(i)[1])));
-    wordInput.placeholder = state.words.length ? 'un autre mot' : 'un mot : cuivres, voix, piano…';
+    wordInput.placeholder = state.words.length ? 'Un autre mot' : 'Ajoute un mot (cuivres, voix…)';
     updateHint();
   }
-  /** Un mot sans deux sons ne mélange rien : les pochettes de l'étagère et les deux cases pulsent doucement pour
-   *  montrer quoi faire (retour de Titouan, 29 nov. : « taper un mot ne montre rien »). Pas de phrase d'aide. */
+  /** Tant que le creuset n'a pas ses deux sons, les pochettes de l'étagère et les cases vides pulsent doucement :
+   *  la soirée montre quoi faire sans phrase d'aide (revue à froid, point 11 ; retour de Titouan sur les mots). */
   function updateHint() {
-    const wants = state.words.length > 0 || wordInput.value.trim() !== '' || document.activeElement === wordInput;
-    stage.classList.toggle('is-hint', state.seeds.length < 2 && wants);
+    stage.classList.toggle('is-hint', state.seeds.length < 2);
   }
   /** Place du i-ième mot : en haut du creuset, à droite puis à gauche, en remontant par paires (pas sur l'étagère). */
   function wordPos(i) {
@@ -930,7 +932,7 @@ export function mount(root, dz) {
       h('span', {class: 'al-row__dur'}, fmtDur(it.track.duration)))));
     renderSave(items);
     const done = saved && saved.key === mixKeyOf(items);
-    summary.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''} ${done ? (items.length > 1 ? 'ajoutés' : 'ajouté') : 'à ajouter'} pour tout le monde` : '';
+    summary.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''} ${done ? (items.length > 1 ? 'ajoutés' : 'ajouté') : 'à ajouter'}` : '';
     summary.dataset.kind = '';
   }
 
