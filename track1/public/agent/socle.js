@@ -110,21 +110,29 @@ async function optional(src) {
 
 
 // Un titre du plan ({ id, title, artist, artistId }) devient un titre complet de l'appli (extrait, pochette).
-function createTracks(dz) {
+// Le détail des titres (durée, pochette) vient du serveur du lot, en une seule demande pour tout le voyage
+// (/plan/api/tracks, gardé sur disque) : dans la salle du pitch, quinze équipes se partagent le quota de l'API
+// publique Deezer, et 31 appels d'un coup depuis la page le dépassaient. Sans réponse, titre et artiste restent ;
+// l'extrait, lui, est demandé frais par le lecteur du socle au moment de jouer.
+function createTracks() {
   const cache = new Map();
-  const full = (t) => {
-    const key = String(t.id);
-    if (!cache.has(key)) {
-      const fallback = { id: t.id, title: t.title, artist: { id: t.artistId, name: t.artist } };
-      cache.set(key, dz.data.api(`track/${t.id}`).then((raw) => (raw?.id ? {
-        id: raw.id, title: raw.title, duration: raw.duration, preview: raw.preview,
-        artist: { id: raw.artist?.id ?? t.artistId, name: raw.artist?.name ?? t.artist },
-        album: { id: raw.album?.id, title: raw.album?.title ?? '', md5: raw.album?.md5_image ?? raw.md5_image ?? '' },
-      } : fallback)).catch(() => fallback));
+  const fallback = (t) => ({ id: t.id, title: t.title, artist: { id: t.artistId, name: t.artist } });
+  const all = async (tracks) => {
+    const missing = [...new Set(tracks.filter((t) => !cache.has(String(t.id))).map((t) => String(t.id)))];
+    if (missing.length) {
+      const got = fetch(`/plan/api/tracks?${missing.map((id) => `id=${encodeURIComponent(id)}`).join('&')}`, { credentials: 'same-origin' })
+        .then((res) => (res.ok ? res.json() : { tracks: [] }))
+        .then((body) => new Map((body?.tracks ?? []).map((d) => [String(d.id), d])))
+        .catch(() => new Map());
+      // un titre sans réponse n'est pas gardé : la demande suivante le redemande
+      for (const id of missing) cache.set(id, got.then((m) => { const d = m.get(id) ?? null; if (!d) cache.delete(id); return d; }));
     }
-    return cache.get(key);
+    return Promise.all(tracks.map(async (t) => {
+      const d = await cache.get(String(t.id));
+      return d ? { ...d, artist: { id: d.artist?.id ?? t.artistId, name: d.artist?.name ?? t.artist } } : fallback(t);
+    }));
   };
-  return { full, all: (tracks) => Promise.all(tracks.map(full)) };
+  return { full: async (t) => (await all([t]))[0], all };
 }
 
 export async function mount(root, dz) {
@@ -188,7 +196,7 @@ export async function mount(root, dz) {
   };
 
   // Lecteur : le plan passe des identifiants, l'appli veut des titres complets.
-  const tracks = createTracks(dz);
+  const tracks = createTracks();
   const camera = ['A', 'B', 'C'].includes(new URLSearchParams(location.hash.split('?')[1] ?? '').get('camera')) ? new URLSearchParams(location.hash.split('?')[1]).get('camera') : ROUTE_CAMERA;
   let queueTimer = 0;
   let lastPhrase = '';
