@@ -920,7 +920,9 @@ function stop() {
   try { speaking?.cancel(); } catch { /* déjà coupée */ }
 }
 
-const fromDeezer = (f) => (f?.sources || []).some((url) => url.includes('deezer.com/artist'));
+// Une vraie biographie Deezer cite la page de l'artiste (www.deezer.com/…/artist/…) ; une fiche préparée qui cite l'API
+// (api.deezer.com/artist/…) pour un fait de catalogue n'en est pas une.
+const fromDeezer = (f) => !f?.prepared && (f?.sources || []).some((url) => /\/\/(?:www\.)?deezer\.com\/(?:\w\w\/)?artist\//.test(url));
 
 /**
  * La fiche d'un artiste. Ordre des sources : la biographie écrite par Deezer d'abord (compte connecté), puis Wikidata et
