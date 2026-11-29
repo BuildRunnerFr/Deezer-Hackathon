@@ -50,6 +50,17 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * dz : l'API du socle (window.dz par défaut) : pas d'extrait de survol pendant qu'elle joue.
  * @returns {MapApi}
  */
+// Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
+const ROUTE_RAMP = 0.12, ROUTE_CAM_MS = 180;
+function routeEase(x) {
+  const e = ROUTE_RAMP, v = 1 / (1 - e);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  if (x < e) return (v * x * x) / (2 * e);
+  if (x > 1 - e) return 1 - (v * (1 - x) ** 2) / (2 * e);
+  return v * (x - e / 2);
+}
+
 export function createMap(container, options = {}) {
   const dataUrl = options.dataUrl || '/map/data/map.json';
   const dataBase = new URL(dataUrl, location.href);
@@ -242,12 +253,14 @@ export function createMap(container, options = {}) {
     const R = scene.route;
     if (R) {
       active = true; // tirets qui avancent le long du trajet
-      if (R.progress < 1) { R.progress = clamp01((now - R.start) / R.dur); if (R.progress >= 1 && routeState) { const r = routeState; routeState = null; r.resolve(true); } }
+      if (R.progress < 1) { R.progress = routeEase(clamp01((now - R.start) / R.dur)); if (R.progress >= 1 && routeState) { const r = routeState; routeState = null; r.resolve(true); } }
     }
     if (R && R.follow && R.progress < 1 && !flightState && !drag?.moved && !pinch) {
       // caméra B : elle suit la tête du trajet qui se dessine
-      const [hx, hy] = pointAt(R.pts, R.cum, R.progress);
-      cam = clampCamera({ x: cam.x + (hx - cam.x) * 0.16, y: cam.y + (hy - cam.y) * 0.16, z: cam.z }, data.bounds, limits, W, H);
+      // lissage indépendant de la cadence : même allure à 30, 60 ou 120 images/s
+      const [hx, hy] = pointAt(R.pts, R.cum, R.progress), dt = Math.min(100, now - (R.camT ?? now)), k = 1 - Math.exp(-dt / ROUTE_CAM_MS);
+      R.camT = now;
+      cam = clampCamera({ x: cam.x + (hx - cam.x) * k, y: cam.y + (hy - cam.y) * k, z: cam.z }, data.bounds, limits, W, H);
       baseDirty = true;
     }
     const RV = scene.reveal;
@@ -1212,6 +1225,8 @@ export function createMap(container, options = {}) {
   const api = {
     get ready() { return loading; },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
+    /** Avance du trait du voyage en cours (0 à 1, adoucie aux deux bouts), null quand aucun trait ne se dessine. */
+    routeProgress: () => (scene.route && scene.route.progress < 1 ? scene.route.progress : null),
     /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null. */
     setFilter,
     /** Son trouvé : l'étoile porte la pochette du titre (voir socle.js). */

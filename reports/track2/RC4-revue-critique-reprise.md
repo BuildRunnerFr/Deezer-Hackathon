@@ -3,7 +3,7 @@
 28 nov., vers 22h30. Relecture par la session principale, à la main, sans agent. Chaque constat porte sa preuve (commande lancée ou fichier lu). Ce qui n'a pas été vérifié est dit à la fin.
 
 ## En une image
-On a construit une très grosse machine à comptages (14 sources de candidats, plus de 100 variables, un reclasseur) et on la règle au millième depuis cinq heures. Elle est à égalité en tête du classement, mais elle a cessé d'avancer. Le travail récent ajoute des pièces de plus en plus petites à la même machine. Il ne change pas de machine.
+On a construit une très grosse machine (14 sources de candidats, dont un seul modèle appris, plus de 100 variables, un reclasseur) et on la règle au millième depuis cinq heures. Elle est à égalité en tête du classement, mais elle a cessé d'avancer. Le travail récent ajoute des pièces de plus en plus petites à la même machine. Il ne change pas de machine.
 
 ## Ce qui tient (vérifié)
 1. **Le fichier déposé à 21h53 est valide.** `2128-arbitre-final+f12.csv` passe la fonction `predictions()` du script officiel `data/_officiel/evaluate.py` : 7 000 playlists, 350 000 lignes (commande relancée ce soir).
@@ -27,10 +27,14 @@ Dans la journée, on a trouvé une fuite par `album` et `artiste` (des morceaux 
 - Pistes fermées ce soir pour moins de +0,002 chacune : vagues (+0,11 point hors union), `cooc_pleine` (+0,16), tubes de l'époque (+0,23), lecteurs LLM (+0,0000), 69 signaux (F1, rien), géométrie des vecteurs (E3, rien), taux de réussite (X8, rien).
 - Une soixantaine de rapports dans `reports/track2/`. Le ratio effort / gain est le pire de la journée.
 
-### 5. Toute la machine fait la même chose : compter
-Les 14 sources sont des voisinages et des comptages : voisins de playlists, cooccurrences, suites, même album, même artiste, deux sauts (`deuxtours` est un voisinage à deux sauts, pas un modèle à deux tours). Aucun modèle appris n'est en production, alors que les gagnants du défi Spotify 2018 (même problème sur 1 M de playlists) partent d'une factorisation de matrice. Une factorisation résume chaque titre par un vecteur de goût appris sur toutes les playlists. Le rapport G recommandait un modèle de séquence et parlait d'ALS : ni l'un ni l'autre n'a été construit. Les vecteurs fournis par Deezer ne rapportent presque rien (`vecteurs_propages` : +0,0001).
-- Le diagnostic chiffré dit que le manque est là. **57 % des cachés ne sont dans aucune des 14 listes de 300**, et parmi eux, 94 % n'ont ni leur artiste ni leur album parmi les visibles (`etat/candidats.md`, « où se perdent les points »). Un comptage ne peut pas trouver un morceau qui ne partage rien avec les graines. Un vecteur de goût, lui, le peut.
-- C'est un raisonnement, pas une mesure : rien ne prouve qu'ALS ou un modèle de séquence fera mieux ici. Il faut le mesurer.
+### 5. Les modèles appris ne rapportent presque rien comme sources de candidats
+Correction après relecture des tickets #20 et #21 : la première version de cette revue disait qu'aucun modèle appris n'était en production. C'est faux. `deuxtours` est un modèle à deux tours appris sur le Mac d'Ethan (ticket #21, « produit scalaire exact du deux tours ») ; `etat/candidats.md`, qui l'appelle « voisinage à deux sauts », se trompe. C'est la source qui rapporte le plus : +0,0018 (`etat/arbitre.md`).
+- Le diagnostic chiffré : **57 % des cachés ne sont dans aucune des 14 listes de 300**, et 94 % de ceux-là n'ont ni leur artiste ni leur album parmi les visibles (`etat/candidats.md`, « où se perdent les points »).
+- Trois factorisations mesurées comme sources, toutes sous la porte de +2 points hors union :
+  - iALS du Mac de Titouan, 128 facteurs : rappel à 300 de 0,219, **+0,59 point** (800 playlists de V impair, ticket #20, ÉTAT 28) ;
+  - ALS du PC, 64 facteurs, pondération BM25, morceaux vus au moins 5 fois (R2, essai 1, `scripts/als_mesure.py`) : 0,075 au score seule, rappel à 300 de 16,5 %, **+0,35 point** (+0,34 et +0,36 sur les moitiés impaire et paire ; +0,21 avec `voisins_1000` dans l'union).
+- Lecture : les cachés que les comptages ratent, un vecteur de goût les rate aussi. Le manque n'est plus dans les candidats.
+- Reste à mesurer : ces modèles comme **variables du reclasseur** (score du couple playlist-morceau), ce qui répond au manque relevé par Y2 (« information par couple »). Les colonnes `als_*` (Mac de Titouan) et `dot_deuxtours_b2` (Mac d'Ethan) sont commandées sur l'union de l'arbitre.
 
 ### 6. Le reclasseur apprend sur 3 à 6 % des données
 Il est entraîné sur 30 000 à 60 000 playlists de B, alors que le train en compte 1 000 000. Chaque doublement de B a rapporté +0,0011 (`etat/arbitre.md`). Les plis B2 (240 000 playlists) sont prêts pour une partie des sources, mais pas encore branchés.
@@ -45,7 +49,7 @@ Il est entraîné sur 30 000 à 60 000 playlists de B, alors que le train en com
 
 ## Plan de reprise (à choisir)
 - **R1. Mettre l'acquis à l'abri** (obligatoire, petit) : commit du travail en cours, `node tools/verif.mjs` au vert, fusion sur `main`, une commande unique qui refait le dépôt à partir des candidats.
-- **R2. Changer de machine pour les candidats** : un vrai modèle appris (ALS avec la bibliothèque `implicit`, ou EASE sur les titres fréquents) sur les 1 M de playlists, branché comme source et comme variable. Porte : +2 points hors union, ou +0,003 au score sur V. Mémoire : ALS à 64 facteurs demande environ 1,5 Go. Un Mac à 24 Go si le PC ne suffit pas.
+- **R2. Modèle appris** (ALS) : comme source, fermé (+0,35 et +0,59 point, porte +2). Comme variable du reclasseur : en cours sur les Mac (`als_*`, `dot_deuxtours_b2`), porte +0,003 au score sur V.
 - **R3. Modèle de séquence** (rapport G) pour « titre + 10 » : les 10 premiers dans l'ordre, prédire la suite. Plus lourd, carte graphique.
 - **R4. Reclasseur sur 240 000 playlists** (plis B2) : gain attendu d'environ +0,003, sûr mais petit.
 - **R5. Un reclasseur dédié à « titre + 10 »**, entraîné et réglé sur ce seul scénario.
