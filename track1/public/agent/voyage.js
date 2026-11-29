@@ -136,7 +136,10 @@ export function animate(plan, env = {}) {
   // env.camera ('A', 'B' ou 'C') : la carte (#6) dessine tout le trajet en un appel et mène la caméra elle-même,
   // au rythme de la liste. Sans caméra : un préfixe par titre, sans animation, puis un cadrage final.
   const camera = env.camera;
+  let ended = false;
   const end = () => {
+    if (ended) return;
+    ended = true;
     const map = seam(env, 'map');
     if (tracks.length && !camera) call(map?.showRoute?.bind(map), routePrefix(tracks, tracks.length - 1), { ghost: false, animate: false, fit: true });
     call(view?.done?.bind(view), plan);
@@ -178,6 +181,12 @@ export function animate(plan, env = {}) {
   const follow = camera && typeof env.progress === 'function' && Array.isArray(env.stops) && env.stops.length === tracks.length;
   if (tracks.length && follow) {
     const t0 = Date.now();
+    // Garde-fou au minuteur, indépendant du rendu : à la durée prévue + 1,5 s, toutes les lignes sont là et le
+    // voyage est fini, même si aucune image n'a été dessinée (Chromium sans écran, onglet en arrière-plan).
+    later(() => {
+      while (i < tracks.length) { call(view?.reveal?.bind(view), i, tracks[i]); shown = ++i; }
+      end();
+    }, (env.leadMs ?? 1200) + stepMs * tracks.length + 1500);
     const poll = () => {
       if (cancelled) return;
       const p = env.progress(stepMs * tracks.length);
@@ -187,7 +196,7 @@ export function animate(plan, env = {}) {
         shown = ++i;
       }
       if (i >= tracks.length) return end();
-      later(poll, 40);
+      if (!ended) later(poll, 40);
     };
     later(poll, 0);
   } else if (tracks.length) later(tick, env.firstDelayMs ?? (camera ? 1200 : 300));
