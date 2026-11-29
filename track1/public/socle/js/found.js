@@ -63,6 +63,7 @@ function build(initial, opts) {
   let main = cands[0];
   let options = { kicker: 'Trouvé en fredonnant', play: true, ...opts };
   let busy = false, closed = false, raf = 0, resolveDone;
+  let introing = false, pending = null; // un clic sur « Voir sur la galaxie » pendant l'intro est gardé et joué à sa fin
   const done = new Promise((r) => { resolveDone = r; });
 
   // ---------------- structure (DOM construit à la main : pas de style en ligne, CSP du kit)
@@ -236,7 +237,12 @@ function build(initial, opts) {
       setTimeout(() => { if (micB.classList.contains('is-listening')) { micB.classList.remove('is-listening'); flash(micB, 'Je cherche encore'); } }, 3200);
     }
   });
-  galaxyB.addEventListener('click', () => { if (!busy) { press(galaxyB); galaxyB.classList.add('is-on'); toGalaxy(); } });
+  galaxyB.addEventListener('click', () => {
+    if (closed || galaxyB.classList.contains('is-on')) return;
+    if (busy && !introing) return;
+    press(galaxyB); galaxyB.classList.add('is-on');
+    if (introing) pending = 'galaxy'; else toGalaxy();
+  });
   // « Pas ça » : le titre écarté quitte la liste et le candidat suivant prend sa place (il joue). Quand il n'en reste
   // plus, la fiche se ferme ; onReject(titre, { left }) dit combien il en reste.
   next.addEventListener('click', () => {
@@ -323,7 +329,7 @@ function build(initial, opts) {
   // la musique monte en fondu (S + 80), la carte se déplie (U = S + 60) : titre depuis la gauche, actions depuis la
   // droite, beats qui naissent contre la pochette, en-tête et pied, et la couleur de la pochette déborde en dernier.
   function intro() {
-    busy = true;
+    busy = true; introing = true;
     // Ce qui jouait avant s'arrête : le titre trouvé montera en fondu une fois la pochette révélée.
     if (options.play !== false && dzRef?.isPlaying?.() && !sameId(dzRef.current?.(), main)) dzRef.pause();
     ov.classList.add('is-intro'); void ov.offsetWidth; // voile à 0 d'abord, pour que son fondu ait lieu
@@ -364,7 +370,10 @@ function build(initial, opts) {
     enter(head, 'translateY(-10px)', U + 220, 360);
     enter(foot, 'translateY(12px)', U + 280, 380);
     tint.animate([{ opacity: 0, transform: 'scale(.6)' }, { opacity: 0.26, transform: 'none' }], { duration: 560, delay: U + 340, easing: 'ease-out', fill: 'backwards' });
-    setTimeout(() => { busy = false; }, U + 400); // les actions répondent dès que la carte est lisible
+    setTimeout(() => { // les actions répondent dès que la carte est lisible
+      busy = false; introing = false;
+      if (pending === 'galaxy' && !closed) { pending = null; toGalaxy(); }
+    }, U + 400);
     setTimeout(() => { ov.classList.remove('is-intro'); }, U + 900);
   }
 }
