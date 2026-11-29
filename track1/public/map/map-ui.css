@@ -200,8 +200,7 @@
     padding: 2px 0;
   }
   .map-root .map-actions::-webkit-scrollbar { display: none; }
-  .map-root .map-actions .pill-btn { position: relative; flex: 0 0 auto; height: 40px; white-space: nowrap; }
-  .map-root .map-actions .pill-btn::before { content: ""; position: absolute; inset: -2px 0; }
+  .map-root .map-actions .pill-btn { flex: 0 0 auto; height: 44px; white-space: nowrap; }
   /* « Mon récap 2026 » en premier : l'action principale reste visible sans faire défiler la rangée */
   .map-root .map-actions .map-story { order: -1; }
   /* la fiche de l'artiste touché : une feuille basse pleine largeur, au-dessus du bouton de l'agent (56 px + 14 px) */
