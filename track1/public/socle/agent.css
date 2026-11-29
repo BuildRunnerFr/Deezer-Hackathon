@@ -4,7 +4,9 @@
 .ag-button:hover { transform: scale(1.06); }
 .ag-button:active { transform: scale(.94); }
 .ag-button:focus-visible { outline: 3px solid #D09AFF; outline-offset: 3px; }
-/* Pas d'anneau qui pulse au repos : la pastille ne réclame pas l'attention sur chaque page (revue d'interface du 28 nov.). */
+/* L'anneau qui pulse autour de la pastille au repos (demande de Nicolas du 29 nov. : la revue d'interface l'avait retiré). */
+.ag-button::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid rgba(162,56,255,.5); animation: ag-ring 2.4s ease-out infinite; pointer-events: none; }
+@keyframes ag-ring { 0% { transform: scale(.9); opacity: .9; } 100% { transform: scale(1.35); opacity: 0; } }
 .agent-open .ag-button { opacity: 0; transform: scale(.6); pointer-events: none; transition-duration: .18s; }
 
 /* Cœur « lueur » : les barres s'allument une à une, aucune ne bouge ni ne se déforme (seule l'opacité varie) */
