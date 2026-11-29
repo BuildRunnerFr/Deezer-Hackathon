@@ -21,6 +21,8 @@ import { arrive, fakeHandoff } from './arrivee.js';
 export const DEFAULT_VARIANT = 'A';
 /** « Ma galaxie » (#/galaxie?moi=1) : la galaxie personnelle montrée, en attendant le choix de Nicolas (A, B, C ou D). */
 export const MOI_KIND = 'A';
+/** « Ma galaxie » : délai maximal avant d'afficher la carte, même si la constellation n'est pas prête (ms). */
+export const HOLD_MS = 2500;
 const ARRIVAL_WINDOW_S = 8; // un son trouvé il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
 const FALLBACK_MS = 3000;
 const GUEST_MS = 3000; // délai maximal de la recherche d'une place pour un artiste absent de la carte
@@ -141,6 +143,11 @@ export async function mount(root, dz) {
   root.classList.add('map-socle');
   const box = document.createElement('div');
   box.className = 'map-socle__box';
+  // « Ma galaxie » : la carte reste cachée jusqu'à ce que la constellation soit posée et cadrée, puis entre d'un seul
+  // fondu (sans cela, la galaxie entière s'affichait 300 ms avant de basculer et de se recadrer). Filet : HOLD_MS au plus.
+  if (moi) box.classList.add('is-holding');
+  const release = () => box.classList.remove('is-holding');
+  if (moi) setTimeout(release, HOLD_MS);
   root.append(box);
 
   const map = createMap(box, {
@@ -252,32 +259,48 @@ export async function mount(root, dz) {
   }
   // filtres (Pépites, Mes artistes) : sur la carte ordinaire et dans « Ma galaxie » (?moi=1), voir filtres.js.
   // Dans « Ma galaxie », un filtre montre toute la galaxie (le relief personnel couvrirait les pochettes retenues).
-  let filtresOff = null;
+  let filtresOff = null, filtres = null;
+  // « Ma galaxie » : un filtre montre toute la galaxie ; « Tout » ramène la constellation si le filtre l'avait retirée
+  let moiBeforeFilter = false;
   if (!params.get('perso') && !essai && !replay) {
-    const onPick = (key) => { if (moi && key !== 'tous' && map.perso) return setMoi(false); };
+    const onPick = (key) => {
+      if (!moi) return;
+      if (key !== 'tous' && map.perso) { moiBeforeFilter = true; return setMoi(false); }
+      if (key === 'tous' && moiBeforeFilter && !map.perso) { moiBeforeFilter = false; return setMoi(true); }
+    };
     map.ready.then((ok) => (ok && !gone ? import('./filtres.js') : null))
-      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick })).unmount; })
+      .then(async (m) => { if (m && !gone) { filtres = await m.mountFiltres(map, { parent: box, onPick }); filtresOff = filtres.unmount; } })
       .catch((e) => console.warn('carte : les filtres ne se chargent pas', e));
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
   // « Ma galaxie » : la variante MOI_KIND sans barre d'essai, un seul bouton pour passer à toute la galaxie et revenir
   let moiBtn = null;
-  const setMoi = async (on) => {
+  const setMoi = async (on, opts) => {
     if (!moiBtn) return;
     moiBtn.textContent = on ? 'Toute la galaxie' : 'Ma galaxie';
     moiBtn.title = on ? 'Revenir à toutes les pochettes' : 'Montrer mes artistes et leurs liens';
-    await map.setPerso(on ? MOI_KIND : null);
+    await map.setPerso(on ? MOI_KIND : null, opts);
   };
   if (moi) {
     map.ready.then((ok) => {
-      if (!ok || gone) return;
+      if (!ok || gone) return release();
       moiBtn = document.createElement('button');
       moiBtn.type = 'button'; moiBtn.className = 'pill-btn map-moi';
-      moiBtn.addEventListener('click', () => setMoi(!map.perso));
+      moiBtn.addEventListener('click', async () => {
+        moiBeforeFilter = false;
+        // la constellation revient sous l'onglet « Tout » (un filtre et la constellation ensemble se brouillent)
+        if (!map.perso && filtres && filtres.current !== 'tous') await filtres.select('tous');
+        return setMoi(!map.perso);
+      });
       const actions = box.querySelector('.map-actions');
       if (actions) actions.prepend(moiBtn); else (box.querySelector('.map-root') || box).append(moiBtn);
       map.pinRecap?.(true); // « Mon récap 2026 » reste visible même sous un filtre ou sur toute la galaxie
-      setMoi(true).then(async () => {
+      setMoi(true, { instant: true }).catch(() => {}).then(async () => {
+        // la planche des pochettes chargée (sinon des points de couleur s'affichent puis basculent), puis deux images :
+        // la constellation est dessinée avant que le fondu commence. HOLD_MS borne l'attente.
+        const t0 = performance.now();
+        while (!gone && !map.coversReady?.() && performance.now() - t0 < HOLD_MS) await new Promise((r) => setTimeout(r, 40));
+        requestAnimationFrame(() => requestAnimationFrame(release));
         // l'étoile du son trouvé plus tôt dans la session reste sur « Ma galaxie »
         const t = loadStar();
         if (t && !gone && (await place(t)) && !gone) map.setStar(t.artist.id);

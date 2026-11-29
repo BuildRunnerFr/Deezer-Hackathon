@@ -59,6 +59,8 @@ type LiveEntry = {session: LiveAsr; life: ReturnType<typeof setTimeout>; idle: R
 export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes: 16 * 1024};
 
 export type VoiceOptions = {
+  /** Port du serveur (3000 par défaut). La vraie appli à côté de la démo du pitch tourne sur 3001 : la voix n'accepte que l'adresse de son propre serveur. */
+  port?: number;
   gradium?: Gradium; // absent : pas de clé, seules les phrases déjà en cache se jouent
   /** Rythme de la voix : débit (padding_bonus de Gradium, négatif = plus vif) et pause maximale entre deux phrases, en secondes. */
   pace?: {paddingBonus?: number; maxPause?: number};
@@ -135,6 +137,8 @@ export function createVoice(options: VoiceOptions = {}): Voice {
     if (!entry) return;
     live.delete(id); clearTimeout(entry.life); clearTimeout(entry.idle); entry.session.close();
   };
+  // L'adresse que la voix accepte : celle de son propre serveur, et aucune autre (une autre page ne dépense pas nos crédits).
+  const ownHost = `localhost:${Number.isInteger(options.port) && options.port! > 0 && options.port! < 65536 ? options.port : 3000}`;
   const pending = new Map<string, Promise<Buffer>>(); // une même phrase demandée deux fois ne coûte qu'un appel
   // Un identifiant de voix Gradium fait 16 caractères alphanumériques ; autre chose est ignoré.
   const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
@@ -234,7 +238,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Content-Security-Policy', CSP);
     try {
-      if (req.headers.host !== 'localhost:3000') throw new HttpError(403, 'forbidden');
+      if (req.headers.host !== ownHost) throw new HttpError(403, 'forbidden');
       if (req.method === 'GET') {
         const page = PAGES[path];
         if (page) {
@@ -265,7 +269,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
       }
       if (req.method !== 'POST') throw new HttpError(405, 'method_not_allowed');
       // Une autre page web ne doit pas pouvoir dépenser nos crédits de voix.
-      if (req.headers.origin !== ORIGIN) throw new HttpError(403, 'forbidden');
+      if (req.headers.origin !== `http://${ownHost}`) throw new HttpError(403, 'forbidden');
       const type = String(req.headers['content-type'] || '');
       if (path === '/api/voice/say') {
         if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
@@ -514,7 +518,18 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   // Les réponses de l'API publique Deezer sont gardées sur le disque : au pitch, le quota se partage entre toutes les
   // équipes de la salle, et une demande déjà répétée ne doit plus en dépendre (deezer-cache.ts).
   const deezer = createDeezerCache({dir: join(data, 'voix', 'deezer'), log});
-  const fiches = createFiches({cacheDir: join(data, 'fiches'), fetcher: deezer});
+  // Version de démo du pitch (DEMO_PITCH=1, #10) : la fiche de l'artiste peu connu du voyage figé dit pourquoi il est dans
+  // ce voyage. Le texte est composé à partir du trajet réellement en place ; sans la variable, rien ne change.
+  let demoFiches: Record<string, Fiche> | null = null;
+  if (env.DEMO_PITCH === '1') {
+    try {
+      const {tailorFiches} = await import('../fiche/demo.ts');
+      demoFiches = tailorFiches(JSON.parse(await readFile(join(data, 'trajet-demo.json'), 'utf8')));
+      log(`fiche : version de démo, ${Object.keys(demoFiches).length} fiche(s) écrite(s) pour le voyage figé (${Object.values(demoFiches).map(f => f.name).join(', ') || 'aucune'})`);
+    } catch (error) { log('fiche : version de démo demandée, mais le trajet figé est illisible : fiches habituelles', error); }
+  }
+  const {PREPARED} = await import('../fiche/preparees.ts');
+  const fiches = createFiches({cacheDir: join(data, 'fiches'), fetcher: deezer, ...(demoFiches && Object.keys(demoFiches).length ? {prepared: {...PREPARED, ...demoFiches}} : {})});
   // Clé Gemini dans GEMINI_API_KEY ; GEMINI_MODELS (noms séparés par des virgules) change l'ordre des modèles essayés.
   const gemini = (env.GEMINI_API_KEY || '').trim();
   const models = (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean);
@@ -568,6 +583,8 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   const themesCount = themesIndex?.keys ? Object.keys(themesIndex.keys).length : 0;
   if (!themesCount) log('thèmes : index absent (data/voix/themes.json) ; les thèmes passeront par la recherche Deezer. Pour le construire : uv run --project track2 python -I track1/src/voice/themes.py');
   return createVoice({
+    // PORT=3001 pour la vraie appli lancée à côté de la démo du pitch (demo/PITCH.md) ; sans variable, 3000.
+    port: Number(env.PORT) || undefined,
     gradium: key ? createGradium(key) : undefined,
     customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
     // Rythme par défaut : un peu plus vif, et jamais plus de 0,28 s de blanc entre deux phrases. VOICE_PADDING_BONUS=0 et VOICE_MAX_PAUSE=0 rendent le rythme d'origine.

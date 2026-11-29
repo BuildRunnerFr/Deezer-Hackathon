@@ -925,3 +925,17 @@ test('une phrase qui s’arrête sur « playlist » attend sa suite', async () =
   for (const text of ['Fais-moi une playlist', 'fais moi une playlist,', 'je veux une playlist']) assert.ok(looksUnfinished(text), text);
   for (const text of ['Fais-moi une playlist pour mon voyage à São Paulo.', 'Fais-moi une playlist Ghibli', 'Qui est l’artiste underground de ce trajet ?', 'C’est qui ?']) assert.ok(!looksUnfinished(text), text);
 });
+
+test('ficheSpeech : une fiche écrite pour le voyage (version de démo) se dit telle quelle, sans redire la raison du trajet', async () => {
+  const { ficheSpeech } = await import('../public/voice/voice.js');
+  const bio20s = 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. Elle a été choriste du groupe Raça Negra et chante sur l’album Serenata da GG, sorti en 2024.';
+  const why = 'Gina García n’a que 107 fans, et Deezer rapproche sa musique de celle de Matheus Pessanha.';
+  // Fiche habituelle : les premières phrases, puis la raison du trajet, qui reste affichée sous le texte.
+  assert.deepEqual(ficheSpeech({ name: 'Gina García', bio20s }, why), { text: `Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. ${why}`, why });
+  assert.deepEqual(ficheSpeech({ name: 'Gina García', bio20s }), { text: 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove.', why: null });
+  // Fiche de démo : son propre texte, et pas de seconde raison, ni dite ni affichée.
+  const spoken = 'Gina García, 107 fans seulement, est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, elle chante en duo avec Péricles, la voix de l’escale samba.';
+  assert.deepEqual(ficheSpeech({ name: 'Gina García', bio20s, spoken, tailored: true }, why), { text: spoken, why: null });
+  // Fiche sans texte : au moins le nom.
+  assert.deepEqual(ficheSpeech({ name: 'Inconnu', bio20s: '' }), { text: 'Inconnu', why: null });
+});
