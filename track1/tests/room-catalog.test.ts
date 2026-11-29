@@ -255,3 +255,12 @@ test('un extrait gardé dont la signature a expiré n’est pas resservi comme b
   const [top] = await down.topTracks(3);
   assert.deepEqual([top.preview, top.stale], ['', true]);
 });
+
+test('recherche : une seule question quelle que soit la casse ; la réponse gardée sous une autre écriture sert quand Deezer refuse', async () => {
+  const store = memoryStore();
+  store.set('/search?q=The%20Girl%20from%20Ipanema&limit=10', {data: [deezerTrack(602454222, 3), deezerTrack(1133394322, 3)]});
+  const quota = fakeFetch(() => ({error: {code: 4, message: 'Quota limit exceeded'}}));
+  const cat = createDeezerCatalog({fetch: quota.fetch, store, minIntervalMs: 0, quotaRetryMs: 5000, staleMs: 40});
+  for (const q of ['the girl from ipanema', '  The  GIRL from ipanema ']) assert.equal((await cat.search(q))[0]?.id, 602454222, q);
+  assert.ok(quota.urls.every((u) => u.includes('q=the%20girl%20from%20ipanema&')), quota.urls.join(' '));
+});

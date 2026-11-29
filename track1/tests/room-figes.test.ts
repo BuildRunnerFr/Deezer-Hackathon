@@ -15,14 +15,15 @@ const H2 = [seed(MENINA, 1, 'moi'), seed(LUCKY, 2, 'bia')];
 const piano = (memberId = 'caio') => ({def: resolveWord('piano')!, memberId});
 const key = (over: Partial<Parameters<typeof frozenMixKey>[0]> = {}) => frozenMixKey({seeds: H2, minus: [], words: [], size: 4, ...over});
 
-test('figés : seuls les gestes exacts du pitch ont une clé (sons dans l’ordre, avec qui les ajoute, mot de la liste)', () => {
+test('figés : seuls les gestes exacts du pitch ont une clé (sons dans l’ordre, mot de la liste), qui que soit la personne active', () => {
   assert.ok(key());
   assert.ok(key({seeds: [...H2, seed(IPANEMA, 3, 'caio')], words: [piano('moi')]}), 'H complète avec « piano »');
   assert.equal(key({seeds: H2.slice(0, 1)}), null, 'un seul son : pas de mélange');
   assert.equal(key({seeds: [H2[0], seed(67238735, 2, 'bia')]}), key(), 'une autre version de Get Lucky, trouvée par la recherche');
   assert.equal(key({seeds: [...H2, seed(602454222, 3, 'caio')]}), key({seeds: [...H2, seed(IPANEMA, 3, 'caio')]}), 'une autre version d’Ipanema');
   assert.equal(key({seeds: [H2[1], H2[0]]}), null, 'autre ordre');
-  assert.equal(key({seeds: [H2[0], seed(LUCKY, 2, 'caio')]}), null, 'autre personne');
+  assert.equal(key({seeds: [H2[0], seed(LUCKY, 2, 'caio')]}), key(), 'une autre personne : même clé');
+  assert.equal(key({seeds: [seed(MENINA, 1, 'moi'), seed(LUCKY, 2, 'moi')], words: [piano('bia')]}), key({words: [piano('moi')]}), 'sans changer de pastille');
   assert.equal(key({seeds: [H2[0], seed(123, 9, 'bia')]}), null, 'autre son');
   assert.equal(key({minus: [seed(LUCKY, 2, 'bia')]}), null, 'un retrait');
   assert.equal(key({words: [{def: resolveWord('guitare')!, memberId: 'caio'}]}), null, 'un mot hors liste');
@@ -66,7 +67,7 @@ test('figés : le creuset ressert le mélange gardé même si Deezer et l’éco
   const again = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(input);
   assert.deepEqual(again.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
   // Hors des gestes du pitch, rien n'est gardé : le mélange reste calculé en direct.
-  const other = {...input, seeds: [H2[0], seed(LUCKY, 2, 'caio')]};
+  const other = {...input, seeds: [H2[0], seed(IPANEMA, 3, 'caio')]};
   await createAlchemy({catalog: pool([11, 12, 13]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(other);
   const live = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(other);
   assert.ok(live.items.every((i) => [21, 22, 23].includes(i.track.id)));
@@ -100,4 +101,29 @@ test('figés : titre de tête du premier mélange, pris dans le vivier écouté,
   // Hors écriture, le titre de tête ne change rien : le serveur du pitch calcule ou ressert, il ne choisit pas.
   const readOnly = await createAlchemy({catalog: pool, mixes: memoryStore(), space, frozen: createFrozenMixes(memoryStore(), {lead: 14})}).run(input);
   assert.deepEqual(readOnly.items.map((i) => i.track.id), natural.items.map((i) => i.track.id));
+});
+
+test('figés : rejoués par d’autres personnes, mêmes titres, parts rendues à qui a ajouté chaque son', async () => {
+  const pool: Catalog = {
+    search: async () => [], track: async () => null, relatedArtists: async () => [], topTracks: async () => [],
+    artistRadio: async () => [11, 12, 13, 14].map((id) => track(id, id)),
+  };
+  const vectors: Record<number, number[]> = {[MENINA]: [1, 0, 0], [LUCKY]: [0, 1, 0], 11: [1, 0.3, 0], 12: [0.3, 1, 0], 13: [0.6, 0.6, 0], 14: [0.5, 0.2, 0.8]};
+  const space: AudioSpace = {tracks: async (ts) => new Map(ts.filter((t) => vectors[t.id]).map((t) => [t.id, vectors[t.id]])), word: async () => null};
+  const store = memoryStore();
+  const run = (seeds: typeof H2, record = false) => createAlchemy({catalog: pool, mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record})}).run({members, seeds, minus: [], words: [], size: 4});
+  const first = await run(H2, true);
+  // Bia et Moi échangés : mêmes titres, parts échangées.
+  const swapped = await run([seed(MENINA, 1, 'bia'), seed(LUCKY, 2, 'moi')]);
+  assert.deepEqual(swapped.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
+  for (const [a, b] of first.items.map((it, k) => [it, swapped.items[k]] as const)) {
+    if (a.tag.kind !== 'shares' || b.tag.kind !== 'shares') continue;
+    const pct = (t: typeof a.tag, m: string) => t.shares.find((s) => s.memberId === m)?.pct;
+    assert.deepEqual([pct(b.tag, 'bia'), pct(b.tag, 'moi')], [pct(a.tag, 'moi'), pct(a.tag, 'bia')]);
+    assert.match(b.reason, /% (Moi|Bia)/);
+  }
+  // Moi ajoute les deux sons (pastille jamais changée) : toute la part est à Moi.
+  const alone = await run([seed(MENINA, 1, 'moi'), seed(LUCKY, 2, 'moi')]);
+  assert.deepEqual(alone.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
+  for (const it of alone.items) if (it.tag.kind === 'shares') assert.deepEqual([it.tag.shares.length, it.tag.shares[0].memberId, it.reason], [1, 'moi', `${it.tag.shares[0].pct} % Moi`]);
 });

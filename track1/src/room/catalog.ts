@@ -161,8 +161,19 @@ export function createDeezerCatalog(opts: CatalogOptions = {}): Catalog {
   const fresh1 = (t: Track | null) => (t ? fresh(t, now()) : t);
   const freshAll = (ts: Track[]) => ts.map((t) => fresh(t, now()));
   const view = (low: boolean): Catalog => ({
-    search: query =>
-      query.trim() ? get(low, `/search?q=${encodeURIComponent(query.trim())}&limit=10`, 0, b => toTracks(b).slice(0, 10)).then(freshAll) : Promise.resolve([]),
+    search: query => {
+      // La recherche de Deezer ignore la casse et les espaces en trop : « the girl from ipanema » et « The Girl from
+      // Ipanema » sont une seule question, donc une seule réponse gardée (Deezer coupé au pitch, 29 nov.). Une réponse
+      // gardée sous une autre écriture de la même question sert de réponse gardée.
+      const q = normalizeQuery(query);
+      if (!q) return Promise.resolve([]);
+      const path = `/search?q=${encodeURIComponent(q)}&limit=10`;
+      if (opts.store && opts.store.get(path) === undefined) {
+        const twin = opts.store.keys?.().find((k) => k.startsWith('/search?q=') && k.endsWith('&limit=10') && normalizeQuery(safeDecode(k.slice(10, -9))) === q);
+        if (twin) opts.store.set(path, opts.store.get(twin));
+      }
+      return get(low, path, 0, b => toTracks(b).slice(0, 10)).then(freshAll);
+    },
     track: id => get(low, `/track/${Number(id)}`, TRACK_TTL_MS, b => (b ? toTrack(b) : null)).then(fresh1),
     relatedArtists: id =>
       get(low, `/artist/${Number(id)}/related?limit=20`, Infinity, b =>
@@ -195,3 +206,11 @@ export function toTrack(t: any): Track | null {
 }
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+/** Une question de recherche sous sa forme unique : minuscules, espaces simples. */
+export function normalizeQuery(query: string): string {
+  return query.trim().toLocaleLowerCase('fr').replace(/\s+/g, ' ');
+}
+function safeDecode(s: string): string {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
