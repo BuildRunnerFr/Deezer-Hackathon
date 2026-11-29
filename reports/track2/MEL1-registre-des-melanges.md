@@ -22,6 +22,7 @@ Pour les vérifications de surapprentissage (OV1 à OV3). Un mélange est une mo
 | `0613-final-h12ct-xgb12t-b240c` | **h12ct-final** 1 / xgb12t 0,5 / b240c 0,5 | V pair, avec h12ct (B seul) à la place de final | 0,2058 (avec h12ct) | 0,2078 (h12ct) ; **0,2082** (final) | **6h37 : 0,210** |
 | `0644-final2-h12ct-moy789-xgb` | h12ct-final 1 / moy789 0,5 / xgb12t 0,25 | V pair, avec h12ct | 0,2061 (avec h12ct) | **0,2087** | **7h40 : 0,210, Retenue** |
 | (non écrit) | final, final2, final3 à 1/3 chacun / moy789 0,5 / xgb12t 0,25 | poids repris de 0644 (aucun choix) | (appris sur V) | 0,20869 (+0,00002) | non : sous le seuil de +0,0003 |
+| (non écrit) | h12ct-final 1 / moy789 0,5 / **xgb12t-final** 0,25 | poids repris de 0644 | (appris sur V) | 0,20865 (−0,00002) | non : sans gain |
 
 Sources des chiffres : sorties `scratchpad/melange1.txt` à `melange8.txt` et `data/_scratch/p1/note_v2.py` (session « Nouvelles bases »), rejouables par les commandes ci-dessus.
 
