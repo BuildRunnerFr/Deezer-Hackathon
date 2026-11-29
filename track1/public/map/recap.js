@@ -221,12 +221,13 @@ const TITLES = {
   genres: [['Mes genres', 500, 136]],
   top5: [['Mon top 5', 500, 136]],
   gem: [['Mon artiste', 500, 118], ['le plus rare', 612, 118]],
-  trip: [['Ma constellation', 500, 136], ['se dessine', 630, 136]],
+  trip: [['Ma constellation', 500, 136]],
 };
 // « 43 % de mes favoris sont du rap », « de la pop », « de l'électro » : l'article de chaque genre de la carte
 const GENRE_DU = { Afro: "de l'afro", Alternative: "de l'alternatif", Ambient: "de l'ambient", 'Chanson française': 'de la chanson française', Country: 'de la country', Dance: 'de la dance', Electro: "de l'électro", Films: 'des musiques de films', 'K-pop': 'de la K-pop', Pop: 'de la pop', 'R&B': 'du R&B', 'Soul & Funk': 'de la soul et du funk' };
 const duGenre = (name) => GENRE_DU[name] || `du ${name.toLowerCase()}`;
-// textes affichés : v6 (la vidéo validée) et v7 (réécriture, notes/recap-textes.md) ; recap-final.js garde les siens
+// textes affichés : v6 (la base ; deux textes du temps 6 repris le 29 nov. après la revue à froid : « Ma constellation »
+// sans « se dessine », « artistes que j'aime le plus ») et v7 (réécriture, notes/recap-textes.md) ; recap-final.js garde les siens
 const TEXTS = {
   v6: {
     titles: TITLES,
@@ -235,10 +236,10 @@ const TEXTS = {
     genre: (g) => `de mes coups de cœur vont au ${g.toLowerCase()}`,
     top5: 'classés par coups de cœur',
     gem: "fans sur Deezer. J'en fais partie.",
-    trip: 'étoiles : mes artistes les plus aimés',
+    trip: "artistes que j'aime le plus",
   },
   v7: {
-    titles: { ...TITLES, gem: [['Mon artiste', 500, 118], ['le moins suivi', 612, 118]], trip: [['Ma constellation', 500, 136]] },
+    titles: { ...TITLES, gem: [['Mon artiste', 500, 118], ['le moins suivi', 612, 118]] },
     open: (all, mine) => `${all} artistes, ${mine} dans mes favoris`,
     n1: 'titres aimés ou ajoutés en playlist',
     genre: (g) => `de mes favoris sont ${duGenre(g)}`,
