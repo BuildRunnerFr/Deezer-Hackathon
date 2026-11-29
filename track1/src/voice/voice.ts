@@ -518,16 +518,16 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   // Les réponses de l'API publique Deezer sont gardées sur le disque : au pitch, le quota se partage entre toutes les
   // équipes de la salle, et une demande déjà répétée ne doit plus en dépendre (deezer-cache.ts).
   const deezer = createDeezerCache({dir: join(data, 'voix', 'deezer'), log});
-  // Version de démo du pitch (DEMO_PITCH=1, #10) : la fiche de l'artiste peu connu du voyage figé dit pourquoi il est dans
-  // ce voyage. Le texte est composé à partir du trajet réellement en place ; sans la variable, rien ne change.
+  // Le voyage figé du pitch (#10) : la fiche de l'artiste peu connu dit pourquoi il est dans ce voyage. Le texte est composé
+  // à partir du trajet réellement en place, et la page ne le prend que si la fiche est ouverte depuis ce voyage. Servi
+  // sans drapeau de démo (consigne de la session de Nicolas : un contenu préparé pour une entrée précise). Sans fichier
+  // de trajet sur le poste, rien ne change.
   let demoFiches: Record<string, Fiche> | null = null;
-  if (env.DEMO_PITCH === '1') {
-    try {
-      const {tailorFiches} = await import('../fiche/demo.ts');
-      demoFiches = tailorFiches(JSON.parse(await readFile(join(data, 'trajet-demo.json'), 'utf8')));
-      log(`fiche : version de démo, ${Object.keys(demoFiches).length} fiche(s) écrite(s) pour le voyage figé (${Object.values(demoFiches).map(f => f.name).join(', ') || 'aucune'})`);
-    } catch (error) { log('fiche : version de démo demandée, mais le trajet figé est illisible : fiches habituelles', error); }
-  }
+  try {
+    const {tailorFiches} = await import('../fiche/demo.ts');
+    demoFiches = tailorFiches(JSON.parse(await readFile(join(data, 'trajet-demo.json'), 'utf8')));
+    log(`fiche : ${Object.keys(demoFiches).length} fiche(s) écrite(s) pour le voyage figé (${Object.values(demoFiches).map(f => f.name).join(', ') || 'aucune'})`);
+  } catch { /* pas de trajet figé sur ce poste : fiches habituelles */ }
   const {PREPARED} = await import('../fiche/preparees.ts');
   const fiches = createFiches({cacheDir: join(data, 'fiches'), fetcher: deezer, ...(demoFiches && Object.keys(demoFiches).length ? {prepared: {...PREPARED, ...demoFiches}} : {})});
   // Clé Gemini dans GEMINI_API_KEY ; GEMINI_MODELS (noms séparés par des virgules) change l'ordre des modèles essayés.
