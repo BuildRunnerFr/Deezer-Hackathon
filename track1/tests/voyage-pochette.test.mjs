@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 globalThis.window ??= {addEventListener() {}, removeEventListener() {}};
-const {dropGalaxyCovers} = await import('../public/agent/socle.js');
+const {dropGalaxyCovers, arrivalCover, viaRelay} = await import('../public/agent/socle.js');
 
 test('les playlists de voyage à l’image de la galaxie repassent en mosaïque ; les autres pochettes restent', () => {
   const items = [
@@ -21,8 +21,25 @@ test('les playlists de voyage à l’image de la galaxie repassent en mosaïque 
   assert.equal(dropGalaxyCovers(undefined), 0);
 });
 
-test('la création ne passe plus de capture de la galaxie, seulement une pochette vide', () => {
+test('la pochette de la playlist est celle du titre d’arrivée (jamais la galaxie) ; sans pochette, la mosaïque', () => {
   const src = readFileSync(new URL('../public/agent/socle.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /toDataURL|snapshot\(/);
-  assert.match(src, /kind: 'voyage', cover: '' \}/);
+  assert.match(src, /kind: 'voyage', cover: viaRelay\(dz, arrivalCover\(list\)\) \}/);
+  const md5 = '0123456789abcdef0123456789abcdef';
+  assert.equal(arrivalCover([{id: 1}, {id: 2, album: {md5}}]), `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg`);
+  assert.equal(arrivalCover([{id: 1, coverUrl: 'https://a/1.jpg'}, {id: 2, coverUrl: 'https://a/2.jpg'}]), 'https://a/2.jpg');
+  assert.equal(arrivalCover([{id: 2, album: {}}]), '');
+  assert.equal(arrivalCover([]), '');
+});
+
+test('la pochette passe par le relais du socle (CSP) ; une ancienne adresse directe du CDN est convertie', () => {
+  const dz = {data: {img: (u) => `/socle/img?u=${encodeURIComponent(u)}`}};
+  const cdn = 'https://cdn-images.dzcdn.net/images/cover/abc/500x500-000000-80-0-0.jpg';
+  assert.equal(viaRelay(dz, cdn), `/socle/img?u=${encodeURIComponent(cdn)}`);
+  assert.equal(viaRelay(dz, ''), '');
+  assert.equal(viaRelay({}, cdn), cdn);
+  const patches = [];
+  const api = {list: () => [{id: 'v', kind: 'voyage', cover: cdn}, {id: 's', kind: 'soiree', cover: cdn}], update: (id, patch) => patches.push([id, patch])};
+  dropGalaxyCovers(api, (u) => viaRelay(dz, u));
+  assert.deepEqual(patches, [['v', {cover: viaRelay(dz, cdn)}]]);
 });

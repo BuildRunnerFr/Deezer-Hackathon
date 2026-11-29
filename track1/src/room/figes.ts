@@ -16,6 +16,13 @@ import type {JsonStore} from './store.ts';
 import {previewExpired} from './catalog.ts';
 
 const MENINA = 3045191821, LUCKY = 66609426, IPANEMA = 70734536, DOJA = 1824910267;
+/** Les autres versions d'un même titre que la recherche de la soirée rend en premier (relevé du 29 nov. : « Get Lucky
+ *  Daft Punk » donne 67238735, « Girl from Ipanema » donne 602454222). Elles comptent comme le titre de la séquence :
+ *  la clé les ramène à lui, et le mélange figé tient quelle que soit la version touchée. */
+const SAME_SONG = new Map<number, number>([
+  [67238735, LUCKY], [2271581007, LUCKY],
+  [602454222, IPANEMA], [1133394322, IPANEMA], [1133394242, IPANEMA],
+]);
 
 /** Les séquences du pitch : les sons dans l'ordre, avec la personne qui les ajoute (Moi, puis le tour passe). */
 export const DEMO_SEQUENCES: [number, string][][] = [
@@ -33,7 +40,7 @@ export type FrozenInput = {seeds: Seed[]; minus: Seed[]; words: TunedWord[]; siz
 export function frozenMixKey(input: FrozenInput): string | null {
   if (input.minus.length || input.seeds.length < 2 || input.words.length > 1) return null;
   if (input.words.some((w) => !DEMO_WORDS.has(w.def.id))) return null;
-  const steps = input.seeds.map((s) => [s.track.id, s.memberId] as const);
+  const steps = input.seeds.map((s) => [SAME_SONG.get(s.track.id) ?? s.track.id, s.memberId] as const);
   const known = DEMO_SEQUENCES.some((seq) => steps.length <= seq.length && steps.every(([id, m], i) => seq[i][0] === id && seq[i][1] === m));
   if (!known) return null;
   const base = (input.base ?? []).map((t) => t.id).join(',');

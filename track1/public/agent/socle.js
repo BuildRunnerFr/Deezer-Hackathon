@@ -137,17 +137,33 @@ function createTracks() {
 
 // Les playlists de voyage enregistrées avec l'ancienne pochette (la capture de la galaxie, une image data:) repassent
 // en mosaïque de 4 pochettes, dans la barre latérale, la page playlist et la soirée. Les autres pochettes restent.
-export function dropGalaxyCovers(api) {
+// La pochette du dernier titre (l'arrivée), en 500 px : coverUrl du titre, sinon sa pochette d'album, sinon '' .
+export function arrivalCover(list) {
+  const last = Array.isArray(list) ? list.at(-1) : null;
+  if (!last) return '';
+  const album = last.album || {};
+  const url = last.coverUrl || last.cover || album.cover_big || album.cover_medium || album.cover || '';
+  if (url) return String(url);
+  const md5 = album.md5 || album.md5_image || '';
+  return /^[0-9a-f]{32}$/.test(md5) ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : '';
+}
+
+// Une image du CDN Deezer passe par le relais du socle (/socle/img?u=, dz.data.img) : la CSP de l'appli refuse le CDN direct.
+export const viaRelay = (dz, url) => (url && typeof dz?.data?.img === 'function' ? dz.data.img(url) : url);
+
+export function dropGalaxyCovers(api, relay = (u) => u) {
   let n = 0;
   for (const p of api?.list?.() ?? []) {
-    if (p.kind === 'voyage' && /^data:image\//.test(p.cover || '')) { api.update(p.id, { cover: '' }); n++; }
+    if (p.kind !== 'voyage') continue;
+    if (/^data:image\//.test(p.cover || '')) { api.update(p.id, { cover: '' }); n++; }
+    else if (/^https:\/\/cdn-images\.dzcdn\.net\//.test(p.cover || '') && relay(p.cover) !== p.cover) { api.update(p.id, { cover: relay(p.cover) }); n++; }
   }
   return n;
 }
 
 export async function mount(root, dz) {
   loadStyles();
-  try { dropGalaxyCovers(dz.playlists); } catch { /* socle sans playlists */ }
+  try { dropGalaxyCovers(dz.playlists, (u) => viaRelay(dz, u)); } catch { /* socle sans playlists */ }
   // Modules facultatifs chargés AVANT de poser #map : à son premier import, /map/map.js monte d'office
   // une carte dans tout élément #map présent, et on en aurait deux l'une sur l'autre.
   const [mapModule, voiceModule, mapCore] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js'), optional('/map/core.js')]);
@@ -384,12 +400,12 @@ export async function mount(root, dz) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        // Pochette : la mosaïque des 4 premiers titres du socle (Nicolas, 29 nov. : pas l'image de la galaxie) ;
-        // cover vide efface aussi l'image d'une playlist du même titre créée avant. Description : une ligne propre,
-        // départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
+        // Pochette : celle du titre d'arrivée (Nicolas, 29 nov. 10 h 22 : « le truc jaune du son qu'on hum »), jamais
+        // l'image de la galaxie ; sans pochette connue, cover vide et le socle montre sa mosaïque. Description : une
+        // ligne propre, départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
         const list = await tracks.all(plan.tracks ?? []);
         const sub = routeLine(plan);
-        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', cover: '' });
+        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', cover: viaRelay(dz, arrivalCover(list)) });
         api.open(created.id);
       } catch (err) {
         console.warn('[voyage] playlist non créée', err);
