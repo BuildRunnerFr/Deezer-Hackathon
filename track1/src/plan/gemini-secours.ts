@@ -10,7 +10,7 @@
 // La clé et l'en-tête x-goog-api-key ne sont jamais lus ni journalisés.
 // Modèle : celui de l'agent (sonnet). Mesuré le 29 nov. sur le K8 : claude -p haiku 2,4 à 3,0 s, sonnet 3,2 à 3,5 s ;
 // l'écart (0,7 s) ne fait entrer aucun appelant de plus dans son délai, donc pas de choix selon le temps restant.
-import {claudeBin, claudeMissing, claudeRunner, type Runner} from './understand.ts';
+import {claudeBin, claudeMissing, claudeRunner, stripMarkdown, type Runner} from './understand.ts';
 
 const GEMINI = /^https:\/\/generativelanguage\.googleapis\.com\/[^?#]*:generateContent(?:[?#]|$)/;
 export const BREAKER_MS = 5 * 60_000;
@@ -47,7 +47,7 @@ export function toClaude(request: GeminiRequest): {system: string; input: string
 export function geminiReply(text: string, json: boolean): unknown {
   let out = text.trim();
   // Texte libre (un résumé à dire à voix haute) : sans la mise en forme markdown que claude -p ajoute parfois.
-  if (!json) out = out.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/`([^`]+)`/g, '$1').trim();
+  if (!json) out = stripMarkdown(out);
   if (json) {
     const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(out)?.[1];
     const body = (fenced ?? out).trim();

@@ -19,7 +19,10 @@ export const NEUTRAL_PROMPT = [
 export const wrapMessage = (prompt: string, input: string) =>
   `<consigne>\n${prompt}\n</consigne>\n\n<donnee>\n${input.replace(/<\/?\s*donnee\s*>/gi, '')}\n</donnee>\n\nApplique la consigne ci-dessus à la lettre.`;
 
-export const RESERVE_SIZE = 2;
+export const RESERVE_SIZE = 4; // CLAUDE_RESERVE_SIZE pour changer : trois questions rapprochées trouvent chacune un processus prêt
+// claude -p n'écrit rien avant sa première question : un processus est tenu pour chaud après ce temps (démarrage mesuré
+// de 2,5 à 5 s sur le K8 chargé). Un plus jeune sert quand même, mais après un plus ancien.
+export const WARMUP_MS = 4000;
 export const MAX_AGE_MS = 10 * 60_000;
 const MAX_EARLY_DEATHS = 3;
 
@@ -30,6 +33,7 @@ export type Reserve = {
   ask(prompt: string, input: string, call: {timeoutMs: number; signal?: AbortSignal}): Promise<string> | null; // null : aucun processus prêt
   close(): void;
   ready(): number;
+  oldestAge(): number; // âge (ms) du plus ancien processus prêt, -1 si aucun
 };
 
 // wrap : faux pour un processus lancé avec la vraie consigne en --system-prompt (le message ne porte que la donnée).
@@ -134,7 +138,8 @@ export function createReserve(options: {start: () => ChildProcess; size?: number
   return {
     ask(prompt, input, call) {
       if (call.signal?.aborted) return null;
-      if (!ready.length && !closed && options.refillOnRetire === false) spawnOne(); // pour la question suivante
+      // Réserve apprise vide : on lance son processus pour la question suivante ; celle-ci va ailleurs (pas à froid ici).
+      if (!ready.length && !closed && options.refillOnRetire === false) { spawnOne(); return null; }
       while (ready.length) {
         const w = ready.shift()!;
         if (!alive(w) || Date.now() - w.born > maxAgeMs) { w.retired = true; kill(w.child); continue; }
@@ -147,5 +152,6 @@ export function createReserve(options: {start: () => ChildProcess; size?: number
     },
     close,
     ready: () => ready.length,
+    oldestAge: () => { const w = ready.find(alive); return w ? Date.now() - w.born : -1; },
   };
 }
