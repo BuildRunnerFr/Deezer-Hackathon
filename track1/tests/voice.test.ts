@@ -814,3 +814,10 @@ test('ttsStream : une lecture arrêtée en route rend la connexion à Gradium', 
   assert.equal(signal?.aborted, true);
   await assert.rejects(createGradium('k', (async () => new Response('', {status: 500})) as typeof fetch).ttsStream!('a', 'v'), /tts_failed/);
 });
+
+test('transcription : « mac menor » redevient MC Menor JP', async () => {
+  const {fixHeard} = await import('../src/voice/gradium.ts');
+  assert.equal(fixHeard('une playlist qui part de mac menor'), 'une playlist qui part de MC Menor JP');
+  assert.equal(fixHeard('mais que menor jp, tu connais'), 'MC Menor JP, tu connais');
+  assert.equal(fixHeard('Mac Miller, tu connais'), 'Mac Miller, tu connais');
+});
