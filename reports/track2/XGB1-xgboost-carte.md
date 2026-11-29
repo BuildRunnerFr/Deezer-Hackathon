@@ -76,6 +76,13 @@ La courbe est presque plate après 2 500 arbres. rank:ndcg fait un peu mieux à 
 - **Mémoire** : l'écriture des classements est montée à 2,1 Go, au-dessus de la réservation de 1,5 Go.
 - **Pas fait** : le mélange, et la lecture de V2.
 
+## xgb12t-final : xgb12t réappris sur B + V (29 nov., 08h)
+- **Réglages** : les colonnes (166), les réglages et la graine (20261129) de xgb12t. Le nombre d'arbres est fixé d'avance : 3 000 × 1,15 = 3 450. Les lots de V sont ajoutés après ceux de B.
+- **Choix fait ici** : dans V, on garde tous les morceaux cachés et 10 % des autres candidats, tirés au hasard avec une graine fixe. C'est la même proportion que la table B (`n10`), et la carte n'aurait pas tenu les 20,6 millions de lignes entières de V. Total : 12 942 592 lignes. Les playlists de V sont renumérotées à part de celles de B (+1 000 000 pour les paires, +2 000 000 pour les impaires).
+- **Piège** : le premier essai ralentissait jusqu'à 2,5 s par arbre. La réserve de mémoire de cupy gardait les gros lots de V sur la carte (7,8 Go utilisés sur 8). Libérer cette réserve après chaque lot ramène la carte à 3,7 Go et le temps à 0,35 s par arbre. Apprentissage : 1 193 s, pic de mémoire vive 1,8 Go. Le premier passage a été arrêté à la demande du coordinateur (mémoire du PC), puis relancé à l'identique après h12ct-final2.
+- **Contrôle sur V2, modèles seuls** : xgb12t-final fait **0,2062** (NDCG 0,2517, Recall 0,1747), contre 0,2059 pour xgb12t appris sur B seul. Écart : +0,0003 [−0,0001 ; +0,0008]. Il n'y a pas de recul : la consigne tolérait −0,0005 (`noter_seul.py arbitre-xgb12t-final arbitre-xgb12t V2`, `journal_noter_v2_final.txt`).
+- **Fichiers** : `classement_{V2,test}_arbitre-xgb12t-final.parquet` dans `C:\Users\Adem\deezer-cache\arbitre\` (pas de V, puisque le modèle a appris dessus), et le modèle `modeles_xgb\tf.ubj`. Rejouer avec `bash lancer_xgb12t_final.sh`.
+
 ## Suites possibles (non faites)
 1. Le poids de xgb12 bute sur le haut de la grille (2,0). Une grille qui monte à 3 ou 4 pourrait gagner encore un peu.
 2. Ajouter aussi xgb12n (rank:ndcg) au mélange ne rapporte rien. Avec 7 modèles, on a « commun » V 0,2051 et V impair 0,2023 (+0,0018 sur h12). Le poids de xgb12n vaut 1,0, celui de xgb12 reste à 2,0 (`melange_verrou.py xgb12_et_n …`, `journal_melange_xgb12_et_n.txt`). Les deux XGBoost se ressemblent trop.
