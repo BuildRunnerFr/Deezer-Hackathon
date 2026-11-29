@@ -45,11 +45,15 @@ def main() -> None:
     p.add_argument("--pas-courbe", type=int, default=100)
     p.add_argument("--graine", type=int, default=20261128)
     p.add_argument("--memoire", type=float, default=3.0)
+    p.add_argument("--plus-colonnes", nargs="*", default=[], help="colonnes ajoutées (greffes)")
+    p.add_argument("--base", default=None, help="modèle de comparaison (défaut : --modele)")
     a = p.parse_args()
     d = suivi.dossier()
     colonnes = json.loads((d / "modeles" / f"{a.modele}.json").read_text(encoding="utf-8"))[
         "colonnes"
     ]
+    colonnes = colonnes + [c for c in a.plus_colonnes if c not in colonnes]
+    a.base = a.base or a.modele
     params = dict(reclasseur.PARAMETRES) | {
         "lambdarank_truncation_level": 300,
         "num_leaves": a.feuilles,
@@ -60,7 +64,7 @@ def main() -> None:
     e = candidats.entree("V")
     ref = candidats.lire("voisins", "V")
     repli = candidats.vue("V").populaires()
-    base = np.load(d / f"pred_V_{a.modele}.npy")
+    base = np.load(d / f"pred_V_{a.base}.npy")
     notes_base = comparer.noter(base, e.masques_indptr, e.masques_indices)
     pair = np.arange(len(e)) % 2 == 0
     suivi.attendu(
@@ -92,7 +96,7 @@ def main() -> None:
                 for x in (pair, ~pair)
             ]
             print(
-                f"  {n:>4} arbres : V {r['b']['score']:.4f} ; contre {a.modele} {v:+.4f} "
+                f"  {n:>4} arbres : V {r['b']['score']:.4f} ; contre {a.base} {v:+.4f} "
                 f"[{bas:+.4f} ; {haut:+.4f}], moitiés {m[0]:+.4f} / {m[1]:+.4f}",
                 flush=True,
             )
