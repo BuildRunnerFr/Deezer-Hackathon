@@ -1,25 +1,31 @@
-// Version de démo du pitch, par onglet. dz.demo est vrai seulement si :
+// Version de démo du pitch : elle a sa propre adresse. dz.demo est vrai seulement si :
 //  (a) le serveur tourne avec DEMO_PITCH=1 (GET /socle/demo.json → {"demo": true}) ;
-//  (b) cet onglet a été mis en démo en ouvrant une fois /socle/?pitch (ou ?pitch=1) : sessionStorage.pitch = '1',
-//      propre à l'onglet, garde le mode au rechargement. ?pitch=0 le retire. Le paramètre quitte l'adresse aussitôt.
+//  (b) la page est ouverte à l'adresse /socIe/ (un i majuscule à la place du l : la même page, servie par app.ts).
+// /socle/ reste la vraie appli, toujours. L'adresse dit le mode : rien n'est gardé dans l'onglet, un onglet dupliqué
+// ou rechargé garde le mode de son adresse. Raccourcis : /socle/?pitch mène à /socIe/, /socIe/?pitch=0 ramène à /socle/.
 // En démo, les fetch de la page vers la même origine portent l'en-tête X-Pitch: 1 (lu par isDemoRequest côté serveur).
-// Rien ne s'affiche. Importé en premier par app.js, pour que l'adresse soit nettoyée et fetch enveloppé avant tout.
+// Rien ne s'affiche. Importé en premier par app.js, pour que fetch soit enveloppé avant tout.
 const MARK = Symbol.for('dz.pitchFetch');
+const PATHS = /^\/soc(le|Ie)\//;
 
-/** Lit puis retire ?pitch de l'adresse ; renvoie true si l'onglet est en démo (sessionStorage). */
+/**
+ * Lit l'adresse. Renvoie { pitch, go } : pitch = la page est à l'adresse de démo ; go = adresse où aller quand ?pitch
+ * (ou l'ancien drapeau d'onglet, sessionStorage.pitch, toujours effacé) demande l'autre mode, sinon null.
+ * Un ?pitch sans effet quitte l'adresse sans recharger.
+ */
 export function readTabPitch(loc, hist, storage) {
   let url = null;
   try { url = new URL(loc.href); } catch { /* adresse illisible */ }
-  if (url && url.searchParams.has('pitch')) {
-    const v = url.searchParams.get('pitch');
-    try {
-      if (v === '' || v === '1') storage?.setItem('pitch', '1');
-      else if (v === '0') storage?.removeItem('pitch');
-    } catch { /* sessionStorage bloqué */ }
-    url.searchParams.delete('pitch');
-    try { hist?.replaceState(hist.state, '', url.pathname + url.search + url.hash); } catch { /* rien */ }
-  }
-  try { return storage?.getItem('pitch') === '1'; } catch { return false; }
+  let old = false;
+  try { old = storage?.getItem('pitch') === '1'; storage?.removeItem('pitch'); } catch { /* sessionStorage bloqué */ }
+  if (!url || !PATHS.test(url.pathname)) return { pitch: false, go: null };
+  const here = url.pathname.startsWith('/socIe/');
+  const asked = url.searchParams.has('pitch') ? url.searchParams.get('pitch') : null;
+  url.searchParams.delete('pitch');
+  const want = asked === '' || asked === '1' ? true : asked === '0' ? false : here || old;
+  if (want !== here) return { pitch: false, go: (want ? '/socIe/' : '/socle/') + url.pathname.replace(PATHS, '') + url.search + url.hash };
+  if (asked !== null) { try { hist?.replaceState(hist.state, '', url.pathname + url.search + url.hash); } catch { /* rien */ } }
+  return { pitch: here, go: null };
 }
 
 /** Enveloppe fetch : ajoute X-Pitch: 1 aux requêtes vers `origin` quand isOn() est vrai, sans rien toucher d'autre. */
@@ -53,11 +59,13 @@ const hasWindow = typeof window !== 'undefined' && typeof window.fetch === 'func
 if (hasWindow) {
   let storage = null;
   try { storage = window.sessionStorage; } catch { /* bloqué */ }
-  tabPitch = readTabPitch(window.location, window.history, storage);
+  const at = readTabPitch(window.location, window.history, storage);
+  tabPitch = at.pitch;
+  if (at.go) window.location.replace(at.go);
   window.fetch = wrapFetch(window.fetch, window.location.origin, isDemo);
 }
 
-/** Résolue avec le booléen final (false si l'onglet n'est pas en démo, si le serveur ne l'est pas ou ne répond pas). */
+/** Résolue avec le booléen final (false si la page n'est pas à l'adresse de démo, si le serveur ne l'est pas ou ne répond pas). */
 export const demoReady = !hasWindow || !tabPitch ? Promise.resolve(false)
   : fetch('/socle/demo.json', { cache: 'no-store', signal: AbortSignal.timeout?.(2000) })
     .then((r) => (r.ok ? r.json() : null))

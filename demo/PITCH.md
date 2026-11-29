@@ -6,7 +6,7 @@ Sources : commentaires de NgrimaldiN sur le ticket #10 (9 h 05, convention corri
 ## La convention (9 h 20)
 
 - **Un seul serveur** : `DEMO_PITCH=1 npm start` dans `track1/`, sur `http://localhost:3000`. Plus de second serveur ni de port 3001.
-- **L'onglet du pitch** s'ouvre une fois par `http://localhost:3000/socle/?pitch`. Le socle le retient pour cet onglet (sessionStorage) et efface le paramètre de l'adresse. Les autres onglets, ouverts normalement, restent la vraie appli.
+- **L'onglet du pitch** s'ouvre à `http://localhost:3000/socIe/` (un i majuscule à la place du l : à l'écran, la même adresse). **La vraie appli** reste à `http://localhost:3000/socle/`. L'adresse dit le mode : un onglet rechargé ou dupliqué garde le sien. L'ancien `/socle/?pitch` mène à `/socIe/`.
 - **Page** : `dz.demo` est vrai seulement dans l'onglet du pitch. Rien ne s'affiche.
 - **Serveur** : `isDemoRequest(env, req)` dans `track1/src/socle/demo.ts`, vrai si `DEMO_PITCH=1` **et** si la requête vient de l'onglet du pitch (en-tête `x-pitch: 1` posé par le socle sur les `fetch`, ou paramètre `pitch=1` pour ce qui ne passe pas par `fetch`). Ne jamais lire `env.DEMO_PITCH` seul : la vraie appli des autres onglets serait figée aussi.
 - **Seul le fredonnement dépend du drapeau.** La fiche personnalisée, le trajet figé et le mix figé sont du contenu préparé pour des entrées précises : ils sont servis dans les deux modes, sans drapeau.
@@ -36,4 +36,4 @@ Dernière fusion voix 11 h 15, dernier rejeu 11 h 30, plus aucune fusion après 
 - voyage : 31 titres de Koba LaD à Menina, et une réponse dite ;
 - artiste : clic sur sa ligne, puis « C'est qui ? » ouvre la fiche avec une phrase du texte préparé ;
 - mix : Menina présente à l'ouverture, ajouts et mot choisis, premier titre attendu ;
-- discrétion : aucun texte « démo » à l'écran, et un onglet sans `?pitch` garde le vrai fredonnement.
+- discrétion : aucun texte « démo » à l'écran, et un onglet à `/socle/` garde le vrai fredonnement.
