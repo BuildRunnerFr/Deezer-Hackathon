@@ -45,6 +45,8 @@ const MARKERS = [
         `\\b(?:(?:je|on|tu|nous|vous|j')\\s*(?:pars|part|par|pare|parts|partons|partez|partirai|partira|vais partir|veux partir)|pars|partons|partant|partir)\\s+${prep("de la|de l'|de|du|des|d'|depuis")}`,
         `\\b(?:ca|sa|on|je|j')?\\s*(?:demarre|demarrer|demarrons|commence|commencer|commencons|debute|debuter)\\s+${prep("a|au|aux|par|avec|en|sur|de|du|des|d'|depuis")}`,
         `\\bqui\\s+(?:part|parte)\\s+${prep("de la|de l'|de|du|des|d'|depuis")}`,
+        // « une playlist qui parle de la variété française … » (dit par Ethan, 29 nov.) : le thème est le départ.
+        `\\b(?:playlist|voyage|trajet|mix|musique)\\s+qui\\s+(?:parle|parlerait|commence|commencerait|demarre|debute)\\s+${prep("de la|de l'|de|du|des|d'|par|avec")}`,
         `\\b(?:point de )?depart\\s*:?\\s*(?:${prep("de|du|des|d'|a|au|aux|depuis|en|sur")})?`,
       ].join('|'),
       'g',
@@ -76,6 +78,11 @@ const MARKERS = [
       ].join('|'),
       'g',
     ),
+  },
+  {
+    // Fin d'une étape sans en ouvrir une autre : « …, je veux qu'elle dure deux heures » (la durée est lue à part).
+    role: 'stop',
+    re: /[,;]\s*(?:et\s+)?(?:je\s+veux|je\s+voudrais|j'aimerais|qu'elle|elle\s)/g,
   },
   {
     role: 'avoid',
@@ -194,7 +201,7 @@ export function parse(text) {
   const out = { intent: 'plan', from: null, via: [], to: null, avoid: [] };
   const articles = {};
   kept.forEach((h, i) => {
-    if (h.role === 'minutes') return;
+    if (h.role === 'minutes' || h.role === 'stop') return;
     const end = i + 1 < kept.length ? kept[i + 1].start : norm.length;
     // Un segment s'arrête à la fin de la phrase (« … à São Paulo. Fais-moi une playlist »).
     const raw = src.slice(map[h.end], map[end]).split(/[.!?…](?:\s|$)/u)[0];
@@ -211,6 +218,12 @@ export function parse(text) {
       }
     }
   });
+
+  // « … qui finisse par ce son de MC Menor JP » : l'artiste nommé est l'arrivée.
+  if (out.to) {
+    const bare = out.to.replace(/^(?:ce|le|un)\s+(?:son|titre|morceau|track)\s+(?:de\s+|d['’]\s*)/iu, '');
+    if (bare && bare !== out.to) { delete articles[out.to]; out.to = bare; }
+  }
 
   // « de Bolide allemand de SDM jusqu'à … » : sans « je pars », le départ est ce qui précède « jusqu'à », « vers » ou
   // « qui aille ». Et si rien ne suit, la destination manque : on la demandera.
@@ -596,7 +609,9 @@ export async function understand(text, context = {}, env = {}) {
   const fromClaude = env.claude !== false ? askClaude(text, env) : null;
   const voiced = fromVoice && (await within(fromVoice, env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS));
   // 1. La voix répond à temps, avec un vrai modèle : elle garde la main.
-  if (voiced && voiced.model !== 'table') return fromModel(voiced, text, local);
+  //    Sauf un conseil ou une question alors que la grammaire entend un voyage (étapes, arrivée) : Claude tranche.
+  const travel = local.intent === 'plan' && (local.to || local.via?.length) && ['conseil', 'question'].includes(voiced?.intent?.intent);
+  if (voiced && voiced.model !== 'table' && !(travel && fromClaude)) return fromModel(voiced, text, local);
   if (fromClaude) {
     env.onThinking?.(); // « Je réfléchis… » seulement quand on attend Claude
     const intent = await within(fromClaude, env.claudeTimeoutMs ?? CLAUDE_TIMEOUT_MS);
