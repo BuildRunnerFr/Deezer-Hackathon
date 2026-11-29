@@ -41,3 +41,9 @@ test('le 503 de /plan/api/understand dit sa cause', async () => {
     assert.deepEqual([reply.status, reply.data.cause], [503, cause]);
   }
 });
+
+test('un artiste dont le nom commence par un sigle n’a pas d’article : « puis MC Menor JP », « DJ Snake » ; un sigle seul le garde', async () => {
+  const {sayPlan} = await import('../public/agent/agent.js');
+  assert.equal(sayPlan({from: 'variété française', via: ['drill UK'], to: 'MC Menor JP'}), 'La variété française, la drill UK, puis MC Menor JP.');
+  assert.equal(sayPlan({from: 'DJ Snake', via: [], to: 'EDM'}), 'DJ Snake, puis l\'EDM.');
+});
