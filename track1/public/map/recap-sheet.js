@@ -50,7 +50,6 @@ export function openRecapSheet(root, map, o = {}) {
       <div class="map-recap__phone">
         <canvas class="map-recap__screen" width="1080" height="1920" aria-label="Mon récap 2026, vidéo de 30 secondes"></canvas>
         <p class="map-recap__wait">Préparation du récap…</p>
-        <button type="button" class="map-recap__replay" hidden>${svg('music')}<span>Activer le son</span></button>
       </div>
       <div class="map-recap__targets" role="group" aria-label="Mon récap">
         <button type="button" class="map-recap__target" data-cible="revoir"><span class="map-recap__ico">${svg('replay')}</span><span>Revoir</span></button>
@@ -83,7 +82,7 @@ export function openRecapSheet(root, map, o = {}) {
   }
   /** Pleine page (true) ou cadre de téléphone (false, pendant « Partager en story »). */
   const setPage = (on) => { stage.on = on; sheet.classList.toggle('is-page', on); };
-  const phone = $('.map-recap__phone'), screen = $('.map-recap__screen'), wait = $('.map-recap__wait'), sound = $('.map-recap__replay'), replay = $('[data-cible="revoir"]');
+  const phone = $('.map-recap__phone'), screen = $('.map-recap__screen'), wait = $('.map-recap__wait'), replay = $('[data-cible="revoir"]');
   const save = $('[data-cible="enregistrer"]'), share = $('[data-cible="partager"]');
   const ctx = screen.getContext('2d');
   ctx.fillStyle = '#0f0d13'; ctx.fillRect(0, 0, 1080, 1920);
@@ -96,16 +95,30 @@ export function openRecapSheet(root, map, o = {}) {
   // son du récap : la piste audio de la vidéo exportée, lue depuis un blob (la politique de sécurité de l'appli
   // n'autorise les médias que blob: et Deezer) ; absente, le récap se joue sans son, à l'horloge. Le même fichier est
   // gardé pour la feuille de partage du téléphone (navigator.share doit partir dans la foulée du geste).
+  // Pas de bouton de son : il part d'office. Un clic vient d'ouvrir la feuille, donc on fait jouer tout de suite un
+  // silence de 0,1 s à l'élément audio (un blob, comme l'exige la politique de sécurité) : les navigateurs qui exigent un
+  // geste par élément le laissent ensuite jouer la musique. Ouvert par l'adresse seule (#/galaxie?recap), le navigateur
+  // peut refuser : le son part alors au premier clic ou à la première touche, où que ce soit.
   const audio = new Audio(); audio.preload = 'auto';
-  let hasAudio = false, file = null, blobUrl = '';
+  let hasAudio = false, file = null, blobUrl = '', blocked = false, silentUrl = '';
+  try {
+    const n = 800, wav = new Uint8Array(44 + n).fill(128, 44), dv = new DataView(wav.buffer), str = (o, t) => [...t].forEach((ch, i) => dv.setUint8(o + i, ch.charCodeAt(0)));
+    str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); str(36, 'data'); dv.setUint32(40, n, true);
+    silentUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })); audio.src = silentUrl;
+    audio.play().catch((e) => { if (e?.name === 'NotAllowedError') blocked = true; });
+  } catch { /* pas de déverrouillage : le son partira au premier geste */ }
+  const wake = () => { if (blocked) startSound(); };
+  document.addEventListener('pointerdown', wake, true); document.addEventListener('keydown', wake, true);
   videoExists().then((ok) => {
     if (!ok || gone) return;
     save.hidden = false;
     return fetch(VIDEO).then((r) => r.blob()).then((b) => {
       if (gone) return;
       file = new File([b], FILE_NAME, { type: 'video/mp4' });
-      blobUrl = URL.createObjectURL(b); audio.src = blobUrl; hasAudio = true;
-      if (playing) startSound();
+      blobUrl = URL.createObjectURL(b); audio.src = blobUrl; audio.loop = true; hasAudio = true; // en boucle : la musique continue sur la carte finale
+      if (silentUrl) { URL.revokeObjectURL(silentUrl); silentUrl = ''; }
+      startSound();
     });
   }).catch(() => {});
 
@@ -119,7 +132,8 @@ export function openRecapSheet(root, map, o = {}) {
     if (!hasAudio || audio.paused || audio.readyState < 2) return c;
     const a = audio.currentTime * 1000;
     if (Math.abs(a - c) < 400) return a;
-    if (c - resyncAt > 1000 && !audio.seeking) { resyncAt = c; try { audio.currentTime = c / 1000; } catch { /* le son reste où il est */ } }
+    // pas de recalage dans la dernière seconde et demie : la boucle repart seule
+    if (c - resyncAt > 1000 && !audio.seeking && c < TOTAL_MS - 1500) { resyncAt = c; try { audio.currentTime = c / 1000; } catch { /* le son reste où il est */ } }
     return c;
   };
   const frame = () => {
@@ -133,19 +147,19 @@ export function openRecapSheet(root, map, o = {}) {
       ctx.clearRect(0, 0, 1080, 1920); ctx.drawImage(recap.frame(t, true), 0, 0, 1080, 1920);
     } else ctx.drawImage(recap.frame(t), 0, 0, 1080, 1920);
     screen.dataset.t = String(Math.round(t)); screen.dataset.son = String(hasAudio && !audio.paused); // lus par les tests de parcours
-    if (t >= TOTAL_MS - 1) { playing = false; audio.pause(); sound.hidden = true; sheet.classList.add('is-ended'); return; } // fin : la carte finale reste
+    if (t >= TOTAL_MS - 1) { playing = false; sheet.classList.add('is-ended'); return; } // fin : la carte finale reste, la musique continue en boucle
     raf = requestAnimationFrame(frame);
   };
-  /** Lance le son à l'instant de l'image. Refusé par le navigateur (aucun geste encore, cas de #/galaxie?recap) : le
-   *  récap continue à l'horloge et « Activer le son » apparaît dans le cadre. */
+  /** Lance le son à l'instant de l'image (ou le laisse continuer en boucle si le récap est fini). Refusé par le
+   *  navigateur (aucun geste encore, cas de #/galaxie?recap) : le récap continue à l'horloge et le son partira au premier geste. */
   function startSound() {
-    if (!hasAudio || !playing) return;
-    if (performance.now() < t0) { soundDue = true; return; } // pendant l'intro (?intro=), pas encore de musique
-    try { audio.currentTime = Math.max(0, (performance.now() - t0) / 1000); } catch { /* pas encore de durée connue */ }
-    audio.play().then(() => { sound.hidden = true; }, () => { if (playing && !gone) sound.hidden = false; });
+    if (!hasAudio || gone) return;
+    if (playing && performance.now() < t0) { soundDue = true; return; } // pendant l'intro, la musique ne repart pas encore à zéro
+    if (playing) { try { audio.currentTime = Math.max(0, (performance.now() - t0) / 1000); } catch { /* pas encore de durée connue */ } }
+    audio.play().then(() => { blocked = false; }, (e) => { if (e?.name === 'NotAllowedError') blocked = true; });
   }
   const play = () => {
-    sheet.classList.remove('is-ended'); sound.hidden = true; playing = true; t0 = performance.now() + (recap?.introMs || 0); resyncAt = 0; // avec ?intro=, l'horloge part avant zéro
+    sheet.classList.remove('is-ended'); playing = true; t0 = performance.now() + (recap?.introMs || 0); resyncAt = 0; // avec ?intro=, l'horloge part avant zéro
     sheet.classList.remove('is-prep');
     if (wantStage && recap?.stage && stage.ctx && !phone.querySelector('.map-recap-ed')) {
       setupStage();
@@ -163,7 +177,7 @@ export function openRecapSheet(root, map, o = {}) {
   // précédent. Après le dernier temps, « suivant » pose la carte finale. Rien de tout ça sur ordinateur.
   const seek = (ms, withSound = true) => {
     sheet.classList.remove('is-ended'); playing = true; t0 = performance.now() - ms; resyncAt = 0;
-    if (withSound) startSound(); else audio.pause();
+    if (withSound) startSound(); // sinon la musique continue où elle en est
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
   };
   screen.addEventListener('click', (e) => {
@@ -174,7 +188,6 @@ export function openRecapSheet(root, map, o = {}) {
     else if (k < starts.length - 1) seek(starts[k + 1]);
     else seek(TOTAL_MS - 1, false);
   });
-  sound.addEventListener('click', startSound);
 
   { // variante de l'adresse (?ouverture=, ?textes=, ?rythme=, ?courbure=, ?top5=, ?intro=, ?rendu=, ?trouvaille) ; avec ?trouvaille, le son gardé en session compte aussi
     const v = variant(); let found = '';
@@ -239,7 +252,8 @@ export function openRecapSheet(root, map, o = {}) {
     gone = true; cancelAnimationFrame(raf);
     audio.pause(); audio.removeAttribute('src'); audio.load();
     if (blobUrl) URL.revokeObjectURL(blobUrl);
-    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', wake, true); document.removeEventListener('keydown', wake, true);
+    if (silentUrl) URL.revokeObjectURL(silentUrl);
     sheet.classList.add('is-leaving');
     setTimeout(() => sheet.remove(), 180);
     if (wasPlaying) dz?.resume?.();
