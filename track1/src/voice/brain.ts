@@ -55,6 +55,14 @@ export type BrainOptions = {
   onMap?: (term: string) => boolean;
   /** Ce terme est-il un thème que des auditeurs ont donné comme titre à leurs playlists (index du dataset) ? */
   isTheme?: (term: string) => boolean;
+  /**
+   * Modèle de secours du poste : la commande `claude -p` (consigne, entrée) → texte rendu. Il prend le relais dès que
+   * Gemini refuse (quota), tarde ou n'a pas de clé ; Gemini est alors laissé au repos quelques minutes. Même consigne,
+   * mêmes outils, même forme de réponse : seule la source change (demande de Nicolas, 29 nov., clés Gemini à court de quota).
+   */
+  local?: (system: string, input: string) => Promise<string>;
+  /** Le nom de ce modèle dans les réponses (« claude sonnet »). */
+  localName?: string;
   /** Réponses gardées, par phrase et par contexte : la même demande ne rappelle pas le modèle (quota de 500 appels par jour). */
   cache?: {get(key: string): Understanding | undefined; set(key: string, value: Understanding): void};
   log?: (message: string, error?: unknown) => void;
@@ -255,6 +263,8 @@ function asSaid(term: string, text: string): string {
 
 // Temps laissé au modèle, tous essais confondus, pour une même compréhension.
 const MODEL_BUDGET_MS = 8000;
+// Quand un modèle local attend derrière : patience pour l'unique essai de Gemini, puis durée de son repos après un refus.
+const LOCAL_PATIENCE_MS = 3500, GEMINI_REST_MS = 3 * 60_000, GEMINI_REST_QUOTA_MS = 10 * 60_000;
 // Mots trop banals pour être un univers à eux seuls, même si des playlists portent ce titre.
 const UNIVERSE_NOT = new Set('habitude avant apres toujours hier demain moi toi nous vous autres reste faire dire voir fois temps chose truc trucs personne tout tous toute rien bien sons musique musiques playlist titres morceaux chanson chansons ceux celle celui'.split(' '));
 // Mots qui annoncent un déplacement : sans l'un d'eux, une phrase n'est pas lue comme un voyage sans le modèle.
@@ -361,14 +371,84 @@ export function createBrain(options: BrainOptions) {
   }
 
   /** Un tour de conversation avec le premier modèle qui répond. */
+  // ---- Le modèle de secours du poste (claude -p) ----
+
+  // Gemini est laissé au repos après un refus : pendant ce temps, chaque phrase va droit au modèle local.
+  let geminiRestUntil = 0;
+  const clock = () => (options.now?.() ?? new Date()).getTime();
+  const TOOL_NAMES = new Set(TOOLS[0].functionDeclarations.map(tool => tool.name));
+  // La même consigne, suivie du mode d'emploi des outils : `claude -p` n'a pas d'appel de fonction, il écrit du JSON.
+  const localSystem = `${system}
+
+ICI, IL N'Y A PAS D'APPEL DE FONCTION : tu choisis un outil en écrivant du JSON.
+Outils :
+${TOOLS[0].functionDeclarations.map((tool: any) => `- ${tool.name} : ${tool.description} Arguments : ${JSON.stringify(tool.parameters?.properties ?? {})}${tool.parameters?.required?.length ? ` ; obligatoires : ${tool.parameters.required.join(', ')}` : ''}`).join('\n')}
+Réponds par UN SEUL objet JSON, sans texte autour ni balises de code :
+{"outil": "<nom de l'outil>", "arguments": { ... }} pour choisir un outil ;
+{"texte": "<ta phrase>"} pour répondre sans outil (après le résultat d'un outil, ou si aucun outil ne convient).`;
+
+  /** La conversation en clair pour le modèle local : la demande, puis les appels d'outil et leurs résultats. */
+  function renderForLocal(contents: unknown[]): string {
+    const lines: string[] = [];
+    for (const content of contents as any[]) {
+      for (const part of Array.isArray(content?.parts) ? content.parts : []) {
+        if (part?.functionCall) lines.push(`Tu as choisi l'outil ${part.functionCall.name} avec les arguments ${JSON.stringify(part.functionCall.args ?? {})}.`);
+        else if (part?.functionResponse) lines.push(`Résultat de l'outil ${part.functionResponse.name} :\n${JSON.stringify(part.functionResponse.response ?? {})}`);
+        else if (typeof part?.text === 'string' && part.text.trim()) lines.push(content.role === 'model' ? `Tu as répondu : ${part.text.trim()}` : part.text.trim());
+      }
+    }
+    return `${lines.join('\n\n')}\n\nRéponds maintenant par un seul objet JSON.`;
+  }
+  /** Ce que le modèle local a rendu, dans la forme d'une réponse Gemini. Jamais cru sur parole : outil connu, arguments en objet. */
+  function parseLocal(raw: string): any | null {
+    const text = String(raw || '').trim();
+    const found = text.match(/\{[\s\S]*\}/);
+    if (found) {
+      let parsed: any = null;
+      try { parsed = JSON.parse(found[0]); } catch { parsed = null; }
+      if (parsed && typeof parsed.outil === 'string' && TOOL_NAMES.has(parsed.outil)) return {functionCall: {name: parsed.outil, args: parsed.arguments && typeof parsed.arguments === 'object' && !Array.isArray(parsed.arguments) ? parsed.arguments : {}}};
+      if (parsed && typeof parsed.texte === 'string' && parsed.texte.trim()) return {text: parsed.texte.trim()};
+      return null;
+    }
+    // Une phrase sans JSON (il arrive qu'il réponde en clair après un résultat d'outil) : gardée si elle est courte.
+    return text && text.length <= LIMITS.sayLength && !/[{}]/.test(text) ? {text} : null;
+  }
+  async function askLocal(contents: unknown[], from: number): Promise<{content: any; model: string; index: number}> {
+    const part = parseLocal(await options.local!(localSystem, renderForLocal(contents)));
+    if (!part) throw new Error('local_invalid');
+    return {content: {role: 'model', parts: [part]}, model: options.localName || 'claude', index: from};
+  }
+
+  /**
+   * Une réponse du modèle. Sans modèle local : Gemini seul, comme avant. Avec : Gemini a un seul essai court ; au moindre
+   * refus (quota, panne, lenteur) le modèle local répond tout de suite et Gemini reste au repos quelques minutes (dix
+   * après un quota dépassé), pour que les phrases suivantes n'attendent pas.
+   */
   async function generate(contents: unknown[], from = 0, deadline = Date.now() + (options.budgetMs ?? MODEL_BUDGET_MS)): Promise<{content: any; model: string; index: number}> {
+    if (!options.local) return askGemini(contents, from, deadline, false);
+    let refused: unknown = null;
+    if (options.apiKey && clock() >= geminiRestUntil) {
+      try { return await askGemini(contents, from, Math.min(deadline, Date.now() + LOCAL_PATIENCE_MS), true); }
+      catch (error) {
+        refused = error;
+        const quota = error instanceof Error && error.message === 'model_429';
+        geminiRestUntil = clock() + (quota ? GEMINI_REST_QUOTA_MS : GEMINI_REST_MS);
+        log(`cerveau : Gemini au repos ${quota ? 'dix' : 'trois'} minutes, le modèle du poste prend le relais`, error);
+      }
+    }
+    try { return await askLocal(contents, from); }
+    catch (error) { log('cerveau : modèle du poste muet', error); throw refused ?? error; }
+  }
+
+  async function askGemini(contents: unknown[], from: number, deadline: number, single: boolean): Promise<{content: any; model: string; index: number}> {
     let last: unknown = new Error('no_model');
     // Un passage sur chaque modèle, puis une seconde chance au premier : un délai dépassé est souvent passager.
 // Le premier modèle répond d'ordinaire en moins d'une seconde ; ses lenteurs sont passagères (vu en essai : deux
     // délais dépassés en quelques minutes, puis 0,6 s). On le réessaie donc tout de suite, avant le modèle de secours,
     // avec des délais courts : la page n'attend pas plus de 9 s en tout.
     const rest = [...models.keys()].filter(i => i >= from);
-    const order = rest.length ? [rest[0], rest[0], ...rest.slice(1)] : [];
+    // `single` (un modèle local attend derrière) : un seul essai, sur le premier modèle.
+    const order = !rest.length ? [] : single ? [rest[0]] : [rest[0], rest[0], ...rest.slice(1)];
     let slow = false; // le premier modèle a dépassé son délai (lenteur passagère) : lui seul mérite un second essai immédiat
     for (const [turn, i] of order.entries()) {
       const model = models[i];
