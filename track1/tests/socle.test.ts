@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {apiUrl, imageUrl, createSocleRoutes, type Upstream} from '../src/socle/routes.ts';
+import {isDemo} from '../src/socle/demo.ts';
 
 function fakeRes() {
   const headers: Record<string, string> = {};
@@ -264,4 +265,25 @@ test('extraits gardés : le MP3 du lot carte (data/map/previews/) est réutilis�
   await call(serve, '/socle/api/track/11');
   online = false; t += 3600_000;
   assert.equal(JSON.parse(String((await call(serve, '/socle/api/track/11')).res.body)).preview, '/map/data/previews/11.mp3');
+});
+
+test('drapeau de démo : DEMO_PITCH=1 seulement, sinon false et rien ne change', async () => {
+  assert.equal(isDemo({DEMO_PITCH: '1'}), true);
+  for (const env of [undefined, null, {}, {DEMO_PITCH: ''}, {DEMO_PITCH: '0'}, {DEMO_PITCH: 'true'}, {DEMO_PITCH: ' 1'}]) assert.equal(isDemo(env as any), false, JSON.stringify(env));
+  const off = await call(createSocleRoutes({env: {}}), '/socle/demo.json');
+  assert.equal(off.handled, true); assert.equal(off.res.statusCode, 200); assert.equal(String(off.res.body), '{"demo":false}');
+  assert.equal(off.res.headers['cache-control'], 'no-store');
+  const on = await call(createSocleRoutes({env: {DEMO_PITCH: '1'}}), '/socle/demo.json');
+  assert.equal(String(on.res.body), '{"demo":true}');
+  assert.equal((await call(createSocleRoutes({env: {DEMO_PITCH: '1'}}), '/socle/demo.json', 'POST')).res.statusCode, 405);
+  assert.equal((await call(createSocleRoutes({env: {DEMO_PITCH: '1'}}), '/socle/demo.jsonx')).handled, false);
+});
+
+test('drapeau de démo : la page expose dz.demo (false par défaut) et attend la réponse avant de monter les lots', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const src = await readFile(new URL('../public/socle/app.js', import.meta.url), 'utf8');
+  assert.match(src, /let demo = false;/);
+  assert.match(src, /get demo\(\) \{ return demo; \}/);
+  assert.match(src, /demoReady,/);
+  assert.ok(src.indexOf('await demoReady;') < src.indexOf('await render();'), 'dz.demo connu avant render()');
 });

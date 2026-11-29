@@ -27,6 +27,10 @@ export const MAX_AGE_MS = 10 * 60_000;
 const MAX_EARLY_DEATHS = 3;
 
 export class WarmDied extends Error { constructor() { super('claude_prechauffe_mort'); } }
+// Claude non connecté (« Not logged in · Please run /login ») : toujours un échec, jamais une réponse du modèle.
+// Mesuré le 29 nov. : à froid, code 1 et ce texte sur la sortie standard ; en stream-json, is_error vrai avec ce texte.
+export const NOT_LOGGED_IN = /not logged in|please run \/login/i;
+export class ClaudeNotLoggedIn extends Error { constructor() { super('claude_non_connecte'); } }
 
 type Warm = {child: ChildProcess; born: number; used: boolean; retired: boolean; timer?: ReturnType<typeof setTimeout>; listener: ((line: string) => void) | null; buf: string};
 export type Reserve = {
@@ -108,6 +112,7 @@ export function createReserve(options: {start: () => ChildProcess; size?: number
         let o: {type?: string; subtype?: string; is_error?: boolean; result?: unknown};
         try { o = JSON.parse(line); } catch { return; }
         if (o.type !== 'result') return;
+        if (typeof o.result === 'string' && NOT_LOGGED_IN.test(o.result)) return finish(() => reject(new ClaudeNotLoggedIn()));
         if (!o.is_error && typeof o.result === 'string') { early = 0; finish(() => resolve(o.result as string)); }
         else finish(() => reject(new Error(`claude a échoué : ${o.subtype || 'erreur'}`)));
       };

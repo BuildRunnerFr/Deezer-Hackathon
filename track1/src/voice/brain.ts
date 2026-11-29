@@ -60,7 +60,7 @@ export type BrainOptions = {
    * Gemini refuse (quota), tarde ou n'a pas de clé ; Gemini est alors laissé au repos quelques minutes. Même consigne,
    * mêmes outils, même forme de réponse : seule la source change (demande de Nicolas, 29 nov., clés Gemini à court de quota).
    */
-  local?: (system: string, input: string) => Promise<string>;
+  local?: (system: string, input: string) => Promise<string | {text: string; model: string}>;
   /** Le nom de ce modèle dans les réponses (« claude sonnet »). */
   localName?: string;
   /** Réponses gardées, par phrase et par contexte : la même demande ne rappelle pas le modèle (quota de 500 appels par jour). */
@@ -414,9 +414,11 @@ Réponds par UN SEUL objet JSON, sans texte autour ni balises de code :
     return text && text.length <= LIMITS.sayLength && !/[{}]/.test(text) ? {text} : null;
   }
   async function askLocal(contents: unknown[], from: number): Promise<{content: any; model: string; index: number}> {
-    const part = parseLocal(await options.local!(localSystem, renderForLocal(contents)));
+    // Un modèle du poste rend son texte seul, ou son texte et son nom quand plusieurs se relaient (Antigravity puis Claude).
+    const said = await options.local!(localSystem, renderForLocal(contents));
+    const part = parseLocal(typeof said === 'string' ? said : said.text);
     if (!part) throw new Error('local_invalid');
-    return {content: {role: 'model', parts: [part]}, model: options.localName || 'claude', index: from};
+    return {content: {role: 'model', parts: [part]}, model: (typeof said === 'string' ? '' : said.model) || options.localName || 'claude', index: from};
   }
 
   /**
