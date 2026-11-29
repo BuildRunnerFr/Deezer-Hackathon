@@ -42,6 +42,7 @@ export const icons = {
   more: F('<circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/>'),
   clock: S('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
   close: S('<path d="m6 6 12 12M18 6 6 18"/>'),
+  trash: S('<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 11.2a2 2 0 0 0 2 1.8h5.2a2 2 0 0 0 2-1.8L17.5 7M10 11v5.5M14 11v5.5"/>'),
   sort: S('<path d="M8 19V5M5 8l3-3 3 3M16 5v14M13 16l3 3 3-3"/>'),
   ask: S('<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M9.6 9.6a2.4 2.4 0 1 1 3.4 2.2c-.6.3-1 .8-1 1.5v.4M12 16.6h.01"/>'),
   noteAdd: S('<path d="M9 17.5V6l9-2v4M9 9l9-2"/><circle cx="6.5" cy="17.5" r="2.5"/><path d="M17 13v7M13.5 16.5h7"/>'),
