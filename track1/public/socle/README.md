@@ -96,6 +96,24 @@ Rappeler `dz.agent.found()` pendant que la fiche est ouverte la met à jour sur 
 
 Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredonnement, recherche, trois titres du chart).
 
+## Sur téléphone (moins de 760 px de large)
+
+Secours de la démo : la réplique s'ouvre dans le navigateur d'un téléphone. Tout est dans `mobile.css`, sous
+`@media (max-width: 760px)` ; l'affichage ordinateur n'en lit rien.
+
+- La barre latérale devient une barre d'onglets en bas (Accueil, Explorer, Ma galaxie, Favoris, Playlists), le lecteur
+  un mini-lecteur de 56 px posé dessus (toucher le titre ouvre le lecteur en grand), les pages passent en une colonne.
+- Variables : `--sidebar-w: 0px`, `--topbar-h: 60px`, `--page-x: 16px`, et `--player-h` vaut « mini-lecteur + onglets »
+  (112 px + zone sûre iOS). Un lot qui se cale sur `var(--player-h)` reste juste ; un `81px` écrit en dur est faux.
+- `.view` : marges `0 16px 96px`. `#/galaxie` garde les marges ordinateur (la carte les annule elle-même), `#/voyage`
+  a `0 8px`.
+- Le menu « … » et « Créer une playlist » s'ouvrent en feuille basse, la fiche du son trouvé en feuille pleine largeur.
+- **Sans micro** (`http://<machine>:3200` n'est pas un contexte sécurisé, `navigator.mediaDevices` n'existe pas) : le
+  bouton de l'agent ouvre la carte en mode saisie. La phrase écrite part au voyage (`window.agentVoyage.send`, ou
+  `#/voyage?q=` depuis une autre page), « Fredonner un air (démo) » ouvre `#/lot/hum?demo`. Les lots ne reçoivent pas
+  `open`. Ce mode n'existe que sous 760 px.
+- Un lot règle sa propre page dans ses fichiers, sous le même `@media (max-width: 760px)`.
+
 ## `window.dz` : l'API de l'appli
 
 ```js
