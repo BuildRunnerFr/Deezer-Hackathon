@@ -113,11 +113,13 @@ export function createMap(container, options = {}) {
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button'; homeBtn.className = 'pill-btn map-home'; homeBtn.textContent = 'Vue d’ensemble';
   homeBtn.title = 'Vue d’ensemble (Échap)';
-  // story (étape 6) : visible après un trajet dessiné ou une étoile née
+  // le récap de 30 s (étape 6) : bouton principal de la carte, visible après un trajet dessiné ou une étoile née, et
+  // en permanence dans « Ma galaxie » (pinRecap). Il ouvre la feuille où se trouve l'action « Partager en story ».
   const storyBtn = document.createElement('button');
   storyBtn.type = 'button'; storyBtn.className = 'pill-btn map-story';
-  // icône « partager » de l'appli (socle/js/icons.js)
-  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 5.5 20 12l-7 6.5v-3.8c-4.5 0-7.4 1.3-9.5 4.3.6-5 3.2-8.8 9.5-9.6z"/></svg><span>Partager en story</span>';
+  storyBtn.title = 'Mon récap 2026 : 30 secondes à partager en story';
+  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Mon récap 2026</span>';
+  let recapPinned = false;
   // les commandes de la carte, regroupées en haut à droite (socle.js y ajoute « Toute la galaxie »)
   const actions = document.createElement('div');
   actions.className = 'map-actions';
@@ -299,7 +301,7 @@ export function createMap(container, options = {}) {
     let away = false;
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
-    storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
+    storyBtn.classList.toggle('is-shown', visible && Boolean(recapPinned || (scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
     // les commandes réservent leur place : les étiquettes de genre ne passent pas dessous
     const rr = root.getBoundingClientRect(), res = [];
     for (const b of actions.children) {
@@ -723,10 +725,12 @@ export function createMap(container, options = {}) {
   homeBtn.addEventListener('click', () => { goOverview(); canvas.focus({ preventScroll: true }); });
   // « Partager en story » : la feuille de partage du récap de 30 s (recap-sheet.js) ; l'ancienne image fixe reste
   // derrière map.story() pour le mode essai
-  storyBtn.addEventListener('click', async () => {
-    if (!(await loading)) return;
-    (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
-  });
+  /** Ouvre la feuille du récap par-dessus la carte (bouton « Mon récap 2026 », ou adresse #/galaxie?recap). */
+  async function openRecap() {
+    if (!(await loading)) return null;
+    return (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
+  }
+  storyBtn.addEventListener('click', () => openRecap());
   // proposition en module qui tourne en boucle : un clic, un glisser ou la molette la met en pause (voir interact)
   const persoInteract = () => { const P = scene.perso; if (P?.mod?.interact) P.mod.interact(P, performance.now()); };
   canvas.addEventListener('pointerdown', persoInteract);
@@ -1243,6 +1247,9 @@ export function createMap(container, options = {}) {
   /** @type {MapApi & Record<string, any>} */
   const api = {
     get ready() { return loading; },
+    openRecap,
+    /** « Ma galaxie » : le bouton du récap reste visible quel que soit le filtre ou la vue. */
+    pinRecap: (on = true) => { recapPinned = Boolean(on); updateUi(); },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
     /** Avance du trait du voyage en cours (0 à 1, adoucie aux deux bouts), null quand aucun trait ne se dessine. */
     routeProgress: () => (scene.route && scene.route.progress < 1 ? scene.route.progress : null),
