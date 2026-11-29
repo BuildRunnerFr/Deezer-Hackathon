@@ -90,6 +90,59 @@ type Focus = {phrase: string; title: string; zones: Set<string>; main: string};
 const isMapData = (v: unknown): v is MapData => !!v && typeof v === 'object' && Array.isArray((v as MapData).nodes) && Array.isArray((v as MapData).links);
 const EMPTY: Graph = buildGraph({genres: [], continents: [], districts: [], nodes: [], links: []});
 
+/**
+ * Le thème d'une demande (« avec les Disney » → « Disney »), ou '' quand l'envie n'en est pas un : une humeur ou une
+ * activité (la table des humeurs s'en charge), ou une envie de découverte dans ses goûts.
+ */
+export function themeOf(envie: string | null | undefined): string {
+  let t = String(envie || '').replace(/[«»"“”]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || findMoods(t).length) return '';
+  const plain = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/\b(?:decouv\w*|nouveau\w*|recent\w*|mon style|mes gouts|pour moi|que je ne connais\w*|comme d habitude|des sons|de la musique|une playlist|un truc|quelque chose)\b/.test(plain.replace(/'/g, ' '))) return '';
+  for (let before = ''; before !== t;) { before = t; t = t.replace(/^(?:avec|sur|de|du|des|d'|d’|les|le|la|l'|l’|un peu de|plutot|plutôt|genre|style|que du|que des|uniquement|seulement)\s+/i, '').trim(); }
+  return t.length >= 2 && t.length <= 60 ? t : '';
+}
+
+/**
+ * Une playlist sur un thème, par la recherche de Deezer : les titres les mieux classés pour ce thème, deux au plus par
+ * artiste. La raison dit d'où viennent les titres et ce que le thème a (ou non) à voir avec ses goûts. Rend null si la
+ * recherche ne donne pas au moins quatre titres (quota, thème inconnu) : l'appelant propose alors selon les goûts.
+ */
+export async function themed(theme: string, tastes: AdvisorTastes, count = 10, fetcher: typeof fetch = fetch): Promise<Suggestion | null> {
+  let found: any = null;
+  try {
+    const response = await fetcher('https://api.deezer.com/search?limit=50&q=' + encodeURIComponent(theme), {signal: AbortSignal.timeout(6000), headers: {Accept: 'application/json'}});
+    found = response.ok ? await response.json() : null;
+  } catch { return null; }
+  const rows: any[] = Array.isArray(found?.data) ? found.data : [];
+  const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const liked = new Map<string, number>();
+  for (const like of tastes.likes || []) liked.set(fold(like.artist), (liked.get(fold(like.artist)) || 0) + 1);
+  const perArtist = new Map<string, number>(), titles = new Set<string>(), tracks: SuggestedTrack[] = [];
+  for (const row of rows.sort((x, y) => (Number(y?.rank) || 0) - (Number(x?.rank) || 0))) {
+    const name = String(row?.artist?.name || ''), title = String(row?.title || '');
+    if (!Number.isInteger(row?.id) || !name || !title) continue;
+    const key = fold(name), short = fold(String(row?.title_short || title));
+    if (titles.has(short) || (perArtist.get(key) || 0) >= 2) continue;
+    titles.add(short); perArtist.set(key, (perArtist.get(key) || 0) + 1);
+    const mine = liked.get(key);
+    tracks.push({
+      id: row.id, title: title.slice(0, 160), duration: Number(row.duration) || undefined,
+      artist: {id: Number(row.artist.id) || 0, name: name.slice(0, 120)},
+      album: {id: Number(row?.album?.id) || undefined, title: String(row?.album?.title || '').slice(0, 160), cover_medium: typeof row?.album?.cover_medium === 'string' ? row.album.cover_medium : undefined},
+      why: mine ? `dans les résultats « ${theme} » les plus écoutés sur Deezer, et tu as déjà aimé ${mine} titre${mine > 1 ? 's' : ''} de ${name}` : `parmi les titres « ${theme} » les plus écoutés sur Deezer`,
+    });
+    if (tracks.length >= count) break;
+  }
+  if (tracks.length < 4) return null;
+  const known = tracks.filter(t => liked.has(fold(t.artist.name))).length;
+  const top = [...liked].sort((x, y) => y[1] - x[1])[0];
+  const about = known
+    ? `${known} ${known > 1 ? 'viennent' : 'vient'} d'artistes que tu as déjà aimés.`
+    : top ? `Ce n'est pas ce que tu écoutes d'habitude, alors je suis partie des plus écoutés.` : 'Je suis partie des plus écoutés.';
+  return {title: `Playlist ${theme}`, why: `Tu m'as demandé ${theme} : voici ${tracks.length} titres trouvés sur Deezer pour ce thème. ${about}`, tracks};
+}
+
 export function createAdvisor(options: {fetcher?: typeof fetch; map?: unknown; retryMs?: number} = {}) {
   const fetcher = options.fetcher ?? globalThis.fetch;
   const retryMs = options.retryMs ?? 1500;

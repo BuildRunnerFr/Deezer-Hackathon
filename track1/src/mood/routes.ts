@@ -5,13 +5,14 @@
 //           tracks: [{id, title, artist, album, preview, duration, bpm, mood: {v, a}, target: {v, a}, at}],
 //           engine: 'gemini'|'rules', source: 'live'|'cache', bpmJumps, duration_s}
 // Données dans data/mood/ (ignoré par git) : humeurs.json (scripts/mood/build.py), deezer.json (fiches), reponses.json
-// (la dernière réponse réussie de chaque phrase : elle ressert quand le réseau ou la bibliothèque manque).
+// (la dernière réponse réussie de chaque phrase : elle ressert quand le réseau ou la bibliothèque manque),
+// trajectoires.json (ce que Gemini a compris de chaque phrase : jamais redemandé).
 // MOOD_DIR remplace ce dossier ; MOOD_DEMO=1 répond depuis le cache d'abord.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {join} from 'node:path';
 import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {understand, describe, curve, plain, MIN_MINUTES, MAX_MINUTES, type Trajectory} from './trajectory.ts';
+import {understand, describe, curve, phraseKey, createGeminiGate, MIN_MINUTES, MAX_MINUTES, type Trajectory, type TrajectoryStore} from './trajectory.ts';
 import {loadLibrary, type Library} from './library.ts';
 import {proposableSongs, type Picked} from './selector.ts';
 import {createResolver, type Resolver} from './deezer.ts';
@@ -30,6 +31,7 @@ export type MoodDeps = {
   library?: () => Promise<Library>;
   resolve?: Resolver;
   answers?: JsonStore;
+  trajectories?: TrajectoryStore;
   memoMs?: number;
 };
 
@@ -40,7 +42,7 @@ const LAST = '__last__';
 export const BUDGET = {geminiMs: 2500, totalMs: 4000, deezerMinMs: 900, memoMs: 90_000};
 export const WARM_PHRASE = 'une playlist triste qui, dans une heure, me motive';
 
-export const cacheKey = (text: string) => plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const cacheKey = phraseKey;
 
 export function readSeeds(raw: unknown): string[] {
   return (Array.isArray(raw) ? raw : [])
@@ -51,7 +53,8 @@ export function readSeeds(raw: unknown): string[] {
 
 export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
   const env = overrides.env ?? process.env;
-  let ready: {library: () => Promise<Library>; resolve: Resolver; answers: JsonStore} | undefined;
+  let ready: {library: () => Promise<Library>; resolve: Resolver; answers: JsonStore; trajectories: TrajectoryStore} | undefined;
+  const gate = createGeminiGate();
   // La même demande (la voix la pose, puis la page l'affiche) attend le calcul en cours ou reprend sa réponse.
   const memo = new Map<string, {at: number; result: Promise<Plan | null>}>();
   function setup(root: string) {
@@ -63,6 +66,7 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
       library: overrides.library ?? (() => (loading ??= loadLibrary(join(dir, 'humeurs.json')).catch(error => {loading = undefined; throw error;}))),
       resolve: overrides.resolve ?? createResolver({store: createJsonStore(join(dir, 'deezer.json'), log), fetch: overrides.fetch, log}),
       answers: overrides.answers ?? createJsonStore(join(dir, 'reponses.json'), log),
+      trajectories: overrides.trajectories ?? createJsonStore(join(dir, 'trajectoires.json'), log),
     };
     return ready;
   }
@@ -86,7 +90,7 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
 
   async function compose(root: string, text: string, seeds: string[], minutes?: number): Promise<Plan | null> {
     const started = Date.now();
-    const {library, resolve, answers} = setup(root);
+    const {library, resolve, answers, trajectories} = setup(root);
     const deezerUntil = () => Math.max(started + BUDGET.totalMs, Date.now() + BUDGET.deezerMinMs);
     const key = [cacheKey(text), ...seeds.map(cacheKey).sort(), minutes ?? ''].join('|');
     const saved = () => answers.get(key) as Plan | undefined;
@@ -110,6 +114,7 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
       models: (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean),
       timeoutMs: BUDGET.geminiMs,
       fetch: overrides.fetch, log: m => console.error('humeur :', m),
+      cache: trajectories, gate,
     });
     if (minutes) trajectory.duration_min = minutes;
     // Gemini en panne alors qu'on a déjà une réponse à cette phrase : elle vaut mieux que les règles.
