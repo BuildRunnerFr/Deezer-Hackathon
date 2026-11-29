@@ -19,6 +19,8 @@ test('figés : seuls les gestes exacts du pitch ont une clé (sons dans l’ordr
   assert.ok(key());
   assert.ok(key({seeds: [...H2, seed(IPANEMA, 3, 'caio')], words: [piano('moi')]}), 'H complète avec « piano »');
   assert.equal(key({seeds: H2.slice(0, 1)}), null, 'un seul son : pas de mélange');
+  assert.equal(key({seeds: [H2[0], seed(67238735, 2, 'bia')]}), key(), 'une autre version de Get Lucky, trouvée par la recherche');
+  assert.equal(key({seeds: [...H2, seed(602454222, 3, 'caio')]}), key({seeds: [...H2, seed(IPANEMA, 3, 'caio')]}), 'une autre version d’Ipanema');
   assert.equal(key({seeds: [H2[1], H2[0]]}), null, 'autre ordre');
   assert.equal(key({seeds: [H2[0], seed(LUCKY, 2, 'caio')]}), null, 'autre personne');
   assert.equal(key({seeds: [H2[0], seed(123, 9, 'bia')]}), null, 'autre son');

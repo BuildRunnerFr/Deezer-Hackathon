@@ -1,6 +1,6 @@
 // La soirée dans la réplique Deezer (#/soiree) : la maquette 6 « L'alchimie » (kickoff/maquettes/remotion, Demo6.tsx),
 // reprise à l'identique et jouée en vrai, en groupe. Chaque pote, à son tour, cherche un son (il arrive sur l'étagère
-// avec sa pastille) et glisse sa pochette dans le creuset ; la case « − moins » retire un son ; un mot fait pencher.
+// avec sa pastille) et glisse sa pochette dans le creuset ; un mot fait pencher. Plus de case « − moins » (Nicolas, 29 nov.).
 // Le mélange (POST /room/api/alchemy) remplit la vraie file du socle.
 //
 // La scène est dessinée sur la toile de la vidéo (1920 × 980 sous sa barre du haut, mêmes positions et tailles que
@@ -19,7 +19,6 @@ const MAX_SEEDS = 8;
 const MAX_FRIENDS = 12;
 const SIZE = 6;
 const BASE_SIZE = 4; // sur une playlist existante, le mélange ajoute quelques titres sans noyer le voyage
-const RED = '#FF3D3D';
 const FRIEND_COLORS = [
   colors.orange, colors.teal, genreColors.Pop, genreColors.Dance, genreColors.Afro, genreColors.Rock,
   colors.acid, genreColors.Latino, genreColors.Jazz, genreColors.Reggae, genreColors.Alternative, colors.purple300,
@@ -69,6 +68,7 @@ function loadState(key = STORE_KEY) {
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
       const st = {...emptyState(), ...saved};
       for (const k of ['shelf', 'minus', 'words', 'collected']) if (!Array.isArray(st[k])) st[k] = [];
+      st.minus = []; // la case « − moins » n'existe plus : une soirée gardée d'avant ne garde pas d'exclusion invisible
       st.words = st.words.filter((w) => w && !w.pending && typeof w.word === 'string'); // un mot resté « en cours » ne revient pas
       return st;
     }
@@ -207,7 +207,7 @@ export function mount(root, dz) {
   }
   const shelf = h('div', {class: 'al-shelf'});
 
-  // Le creuset (SVG : cercle en pointillés, anneau de barres, flèche du « moins »)
+  // Le creuset (SVG : cercle en pointillés, anneau de barres)
   let CY = 530, MS = [190, 910], HC = H_MIN, INV = 1, RH = 44; // INV = 1 / échelle, RH = hauteur de la recette
   const svg = s('svg', {class: 'al-svg', width: W, height: H_MIN, 'aria-hidden': 'true'});
   const dashed = s('circle', {cx: CX, cy: CY, r: 250, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 2, 'stroke-dasharray': '4 10'});
@@ -220,8 +220,7 @@ export function mount(root, dz) {
   });
   const plusSign = s('text', {x: CX, y: CY + 6, 'text-anchor': 'middle', class: 'al-plus'});
   plusSign.textContent = '+';
-  const arrow = s('path', {stroke: RED, 'stroke-width': 3, 'stroke-dasharray': '6 8', fill: 'none', opacity: 0.8});
-  svg.append(barsG, plusSign, arrow); // le cercle en pointillés (« dashed ») n'est plus posé : revue UI du 28 nov.
+  svg.append(barsG, plusSign); // le cercle en pointillés (« dashed ») n'est plus posé : revue UI du 28 nov.
 
   const slots = [h('div', {class: 'al-slot'}), h('div', {class: 'al-slot'})];
   const slotCover = h('img', {class: 'al-slot-cover', alt: '', draggable: false, hidden: true});
@@ -230,9 +229,6 @@ export function mount(root, dz) {
   const glow = h('div', {class: 'al-glow'}); // halo violet du survol
   const wordTags = h('div', {class: 'al-wordtags'});
   const recipe = h('div', {class: 'al-recipe'});
-  const minusLabel = h('span', {class: 'al-minus__label'}, '− moins');
-  const minusBox = h('div', {class: 'al-minus'}, minusLabel);
-  const minusItem = h('div', {class: 'al-minus-item', hidden: true});
   const wordInput = h('input', {class: 'al-word__input', type: 'text', maxLength: 40, autocomplete: 'off', spellcheck: false, 'aria-label': 'Ajoute un mot'});
   const wordField = h('label', {class: 'al-word'}, h('span', {class: 'al-word__plus'}, '+'), wordInput);
   const wordMsg = h('p', {class: 'al-word__msg', role: 'status'});
@@ -252,7 +248,7 @@ export function mount(root, dz) {
     h('span', {class: 'al-basehead__text'}, h('span', {class: 'al-basehead__title'}), baseCount));
   const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, panelSub, panelTitle, baseHead, h('div', {class: 'al-rows-wrap'}, rowsBox), h('div', {class: 'al-panel__foot'}, saveBtn, reset), summary);
 
-  stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
+  stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, wordField, wordMsg, head);
   page.append(panel);
   let stageBox = null;
   if (PHONE) {
@@ -265,7 +261,7 @@ export function mount(root, dz) {
     page.insertBefore(head, stageBox);
   }
 
-  /** Répartit la hauteur de la toile : l'étagère en haut, la rangée « moins / mot » calée en bas, le creuset et sa
+  /** Répartit la hauteur de la toile : l'étagère en haut, le champ du mot calé en bas, le creuset et sa
    *  recette centrés entre les deux, avec une marge nette sous les libellés de l'étagère. */
   /** Petit écran : l'en-tête (cercles du tour agrandis) prend plus de hauteur, l'étagère descend d'autant. */
   function shelfDy() { return INV > 2 ? 18 : 0; }
@@ -275,7 +271,7 @@ export function mount(root, dz) {
     // Les libellés « SUGGESTION » ont un plancher de 10 px à l'écran : leur hauteur sur la toile grandit aux petites tailles.
     const shelfEnd = 214 + shelfDy() + Math.max(14, 10 * INV) * 1.3;
     const top = shelfEnd + 40; // haut du cercle en pointillés
-    const bottom = MS[1] - 80; // bas de la recette, au-dessus de la case moins et du champ mot
+    const bottom = MS[1] - 80; // bas de la recette, au-dessus du champ mot
     const blockH = 250 + 262 + RH; // du haut du cercle au bas de la recette
     CY = Math.round(Math.max(top + 250, Math.min(bottom - 262 - RH, (top + bottom - blockH) / 2 + 250)));
     stage.style.setProperty('height', `${HC}px`);
@@ -284,17 +280,14 @@ export function mount(root, dz) {
     svg.setAttribute('viewBox', `0 0 ${W} ${HC}`);
     dashed.setAttribute('cy', String(CY));
     plusSign.setAttribute('y', String(CY + 6));
-    arrow.setAttribute('d', `M${MS[0] + 70} ${MS[1] - 40} Q ${CX - 260} ${CY + 210} ${CX - 150} ${CY + 130}`);
     place(slots[0], CX - 140 - 95, CY - 95); place(slots[1], CX + 140 - 95, CY - 95);
     place(slotCover, CX - 140 - 90, CY - 90);
     place(disc, CX - 180, CY - 180);
     place(crucibleZone, CX - 250, CY - 250);
     place(glow, CX - 300, CY - 300);
     place(recipe, CX - 340, CY + 262);
-    place(minusBox, MS[0] - 70, MS[1] - 70);
-    place(minusItem, MS[0] - 66, MS[1] - 66);
-    place(wordField, 330, MS[1] - 36);
-    place(wordMsg, 356, PHONE ? MS[1] - 36 + (wordField.offsetHeight || 72) + 4 : MS[1] + 36);
+    place(wordField, MS[0] - 70, MS[1] - 36); // la place de l'ancienne case « − moins », sans trou
+    place(wordMsg, MS[0] - 44, PHONE ? MS[1] - 36 + (wordField.offsetHeight || 72) + 4 : MS[1] + 36);
   }
   layout(H_MIN);
 
@@ -375,7 +368,6 @@ export function mount(root, dz) {
     disc.style.setProperty('box-shadow', `0 0 ${(60 + 40 * amp + 70 * hover).toFixed(0)}px rgba(162,56,255,${(0.55 + 0.35 * hover).toFixed(2)})`);
     glow.style.setProperty('opacity', hover.toFixed(3));
     for (const sl of slots) sl.style.setProperty('transform', `scale(${(1 + 0.05 * hover).toFixed(3)})`);
-    arrow.setAttribute('stroke-dashoffset', String(-(t / 33) % 1000));
     for (const eq of rowsBox.querySelectorAll('.al-eq i')) eq.style.setProperty('--h', String(Math.min(1, 0.22 + (bins[[...eq.parentNode.children].indexOf(eq)] ?? 0) * 1.2)));
     raf = requestAnimationFrame(frame);
   }
@@ -523,8 +515,6 @@ export function mount(root, dz) {
   function zoneAt(x, y) {
     const c = crucibleZone.getBoundingClientRect();
     if (Math.hypot(x - (c.left + c.width / 2), y - (c.top + c.height / 2)) <= c.width / 2) return 'crucible';
-    const m = minusBox.getBoundingClientRect();
-    if (x >= m.left - 20 && x <= m.right + 20 && y >= m.top - 20 && y <= m.bottom + 20) return 'minus';
     return null;
   }
   const scale = () => stage.getBoundingClientRect().width / (W + X0 + 20);
@@ -541,9 +531,9 @@ export function mount(root, dz) {
     drag.ghost.style.setProperty('--x', `${x}px`);
     drag.ghost.style.setProperty('--y', `${y}px`);
     const zone = zoneAt(event.clientX, event.clientY);
-    setHover(zone === 'crucible' && drag.payload.kind === 'shelf' ? 'pot' : zone === 'minus' ? 'minus' : null, drag.payload);
+    setHover(zone === 'crucible' && drag.payload.kind === 'shelf' ? 'pot' : null, drag.payload);
   }
-  /** Le survol d'une zone de dépôt réagit avant le lâcher : creuset qui aspire, ou case moins qui rougit. */
+  /** Le survol d'une zone de dépôt réagit avant le lâcher : le creuset qui aspire. */
   let hoverZone = null;
   let ghostTrack = null;
   let hoverTarget = 0; // 0 → 1 : l'animation du creuset suit en douceur (frame)
@@ -551,10 +541,8 @@ export function mount(root, dz) {
     if (zone === hoverZone) return;
     hoverZone = zone;
     stage.classList.toggle('is-over-pot', zone === 'pot');
-    stage.classList.toggle('is-over-minus', zone === 'minus');
     drag?.ghost?.classList.toggle('is-over', Boolean(zone));
     hoverTarget = zone === 'pot' ? 1 : 0;
-    minusLabel.textContent = zone === 'minus' ? 'retirer' : '− moins';
     const next = zone === 'pot' && payload?.kind === 'shelf' && state.seeds.length < MAX_SEEDS ? payload.slot.track : null;
     if (next !== ghostTrack) { ghostTrack = next; renderPot(); }
   }
@@ -564,11 +552,9 @@ export function mount(root, dz) {
     drag = null;
     el.classList.remove('is-dragging');
     setHover(null);
-    const track = payload.kind === 'shelf' ? payload.slot.track : payload.track;
     if (!ghost) { if (payload.kind === 'shelf') toPot(payload.slot, visual); return; }
     const zone = zoneAt(event.clientX, event.clientY);
     if (zone === 'crucible' && payload.kind === 'shelf') toPot(payload.slot, ghost);
-    else if (zone === 'minus') toMinus(track, payload.kind === 'shelf' ? payload.slot : null, ghost);
     ghost.remove();
   }
   document.addEventListener('pointermove', onMove);
@@ -609,33 +595,6 @@ export function mount(root, dz) {
     if (state.seeds.length >= 2) { disc.classList.remove('is-fused'); void disc.offsetWidth; disc.classList.add('is-fused'); }
     gesture();
   }
-  function toMinus(track, slot, fromEl) {
-    if (state.minus.some((x) => x.track.id === track.id)) return;
-    fly(fromEl, track.album?.cover, [...MS], {to: 0.73, size: 180});
-    const was = state.seeds.find((x) => x.track.id === track.id);
-    state.seeds = state.seeds.filter((x) => x.track.id !== track.id);
-    if (slot) slot.taken = true;
-    state.minus.push({track, memberId: was?.memberId || slot?.memberId || turnFriend().id});
-    gesture();
-  }
-
-  // Un ingrédient se reprend depuis sa part du disque, pour le glisser dans « − moins ».
-  disc.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || state.seeds.length < 2) return;
-    const r = disc.getBoundingClientRect();
-    const n = state.seeds.length;
-    let a = Math.atan2(event.clientY - (r.top + r.height / 2), event.clientX - (r.left + r.width / 2)) - (rot * 0.3 * Math.PI) / 180;
-    const start = n === 2 ? -Math.PI / 4 : -Math.PI / 2;
-    a = ((((a - start) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
-    const seed = state.seeds[Math.min(n - 1, Math.floor(a / (Math.PI * 2 / n)))];
-    event.preventDefault();
-    drag = {payload: {kind: 'seed', track: seed.track}, visual: disc, el: disc, x0: event.clientX, y0: event.clientY, ghost: null};
-  });
-  slotCover.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || state.seeds.length !== 1) return;
-    event.preventDefault();
-    drag = {payload: {kind: 'seed', track: state.seeds[0].track}, visual: slotCover, el: slotCover, x0: event.clientX, y0: event.clientY, ghost: null};
-  });
 
   // ---- Le creuset : deux pochettes en diagonale (Demo6), au-delà des parts de tarte ----
   function slice(a0, a1) {
@@ -699,17 +658,6 @@ export function mount(root, dz) {
     while (size > minSize && recipe.offsetHeight > size * 1.6) { size = Math.max(minSize, size - 2); recipe.style.setProperty('font-size', `${size}px`); }
     const rh = recipe.offsetHeight || RH;
     if (Math.abs(rh - RH) > 1) { RH = rh; layout(HC); }
-    // La case « moins »
-    const last = state.minus[state.minus.length - 1];
-    minusBox.classList.toggle('has-item', Boolean(last));
-    arrow.style.setProperty('display', last ? '' : 'none');
-    minusItem.hidden = !last;
-    if (last) {
-      minusItem.replaceChildren(
-        h('img', {class: 'al-minus-item__img', src: img(last.track.album?.cover), alt: ''}),
-        h('button', {type: 'button', class: 'al-minus-item__badge', title: 'Ne plus éviter ce son', 'aria-label': `Ne plus éviter ${last.track.artist.name}`, onclick: () => { state.minus = state.minus.filter((x) => x !== last); save(); renderAll(); mix(); }}, '−'),
-        h('div', {class: 'al-minus-item__name'}, state.minus.length > 1 ? `${last.track.artist.name} +${state.minus.length - 1}` : last.track.artist.name));
-    }
     // Les mots : des étiquettes acides dans le creuset (t17)
     wordTags.replaceChildren(...state.words.map((w, i) => place(h('button', {
       type: 'button', class: ['al-wordtag', w.pending && 'is-pending', wordPos(i)[2] && 'is-left'].filter(Boolean).join(' '),
@@ -1188,6 +1136,7 @@ export function mount(root, dz) {
       const cover = pl.cover || (pl.md5 && dz.data.playlistPicture ? dz.data.playlistPicture(pl, 500) : '');
       basePl = {id: String(id), title: pl.title, cover, tracks, remote: true};
       baseTracks = tracks.map(fromSocle).filter(Boolean);
+      if (preselect()) renderFriends();
       renderAll();
     } catch { /* quota, hors ligne : la soirée continue sans en-tête */ }
     finally { if (!destroyed) loadSuggestions(); } // l'étagère attend les titres de la playlist Deezer
@@ -1314,6 +1263,7 @@ export function mount(root, dz) {
       state = emptyState();
       state.shelf = suggestions;
       naming = false;
+      preselect();
       save(); renderFriends(); renderAll(); loadSuggestions();
       return;
     }
@@ -1349,6 +1299,29 @@ export function mount(root, dz) {
     renderShelf();
   }
 
+  /** Ouverte depuis une playlist, la soirée part déjà du son de la séance (demande de Nicolas, 29 nov.) : le titre trouvé
+   *  en fredonnant s'il est dans la playlist (la carte le garde sous « carte:etoile »), sinon le titre d'arrivée d'un
+   *  voyage. Il compte comme le premier geste : Moi le pose et le tour passe, comme si on l'avait touché. Le mélange
+   *  figé du pitch (src/room/figes.ts) se déclenche donc sur les mêmes gestes. Rien d'affiché en plus. */
+  function preselect() {
+    if (!basePl || state.seeds.length || state.minus.length || !baseTracks.length) return false;
+    let star = null;
+    try { star = JSON.parse(sessionStorage.getItem('carte:etoile') || 'null'); } catch { /* stockage refusé */ }
+    const hummed = star?.id != null ? baseTracks.find((t) => String(t.id) === String(star.id)) : null;
+    const track = hummed || (basePl.kind === 'voyage' ? baseTracks[baseTracks.length - 1] : null);
+    if (!track) return false;
+    const memberId = turnFriend().id;
+    const there = state.shelf.find((x) => x.track.id === track.id);
+    if (there) { there.taken = true; there.memberId = there.memberId || memberId; }
+    else state.shelf.unshift({track, memberId, taken: true});
+    state.seeds.push({track, memberId});
+    warm(track.id);
+    passTurn();
+    save();
+    return true;
+  }
+
+  preselect();
   renderFriends();
   renderAll();
   ready = true;
