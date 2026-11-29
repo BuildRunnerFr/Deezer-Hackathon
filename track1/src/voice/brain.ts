@@ -48,6 +48,8 @@ export type BrainOptions = {
   /** La zone de la carte où se trouve un artiste (son quartier), ou null : sert à déduire les styles aimés des artistes favoris. */
   zoneOfArtist?: (name: string) => string | null;
   now?: () => Date;
+  /** Réponses gardées, par phrase et par contexte : la même demande ne rappelle pas le modèle (quota de 500 appels par jour). */
+  cache?: {get(key: string): Understanding | undefined; set(key: string, value: Understanding): void};
   log?: (message: string, error?: unknown) => void;
 };
 
@@ -75,14 +77,14 @@ Règles :
 - "trajet" : il veut un voyage ou une playlist qui VA quelque part : d'un endroit, d'un style ou d'un artiste à un autre. Traduis chaque LIEU en STYLE MUSICAL emblématique de ce lieu, en t'appuyant sur ses goûts quand ils sont donnés (ex. Paris + goûts rap → "rap parisien" ; Londres → "drill UK" ; Rio, São Paulo ou Brésil → "samba" ; Lagos → "afrobeats" ; Kingston → "reggae"). Garde un style ou un artiste tel quel s'il en nomme un. Vocabulaire que la carte connaît bien : rap parisien, rap français, drill UK, grime, samba, bossa nova, années 80, deep house. Ne mets jamais un nom de ville dans from, via ou to.
 - Une humeur, une émotion, une activité ou un moment de la journée (« j'ai le moral à zéro », « fais-moi une playlist pour courir », « un truc pour ce soir », « quelque chose de plus calme ») est aussi un "trajet" : traduis-la en zone de la carte avec la table des humeurs plus bas.
 - Dans "trajet", quand ses goûts sont donnés, remplis "raison" : UNE phrase de 160 caractères au plus, à dire à voix haute, en le tutoyant, qui explique le départ et l'arrivée PAR SES GOÛTS, en citant ses artistes et ses styles les plus présents tels qu'ils sont écrits (ex. « Je pars du rap français, que tu écoutes le plus avec Damso et Ninho, et je t'emmène vers le funk brésilien que tu aimes aussi »). La raison parle du départ et de l'arrivée que tu mets dans from et to, et d'eux seuls. Ne cite AUCUN artiste qui n'est pas dans ses goûts, n'invente aucun chiffre ; ne dis « que tu aimes » ou « que tu écoutes » que d'un style ou d'un artiste de ses goûts : un style qui n'y est pas, présente-le par son lieu ou son humeur (« la samba de Rio », « pour te booster »). Goûts inconnus : laisse "raison" vide.
-- "conseiller" : il veut des propositions de titres ou une playlist POUR LUI, sans départ, sans arrivée et sans humeur ni activité : « propose-moi des sons », « fais-moi une playlist », « un truc dans mon style », « qu'est-ce que je pourrais écouter ? », « fais-moi découvrir des trucs », « mets-moi de la musique ». Mets dans "envie" ce qu'il a précisé (« des découvertes », « du récent », « que je ne connais pas »), sinon laisse vide.
+- "conseiller" : il veut des propositions de titres ou une playlist POUR LUI, sans départ, sans arrivée et sans humeur ni activité : « propose-moi des sons », « fais-moi une playlist », « un truc dans mon style », « qu'est-ce que je pourrais écouter ? », « fais-moi découvrir des trucs », « mets-moi de la musique ». Une playlist SUR UN THÈME, sans départ ni arrivée, est aussi "conseiller" : « fais-moi une playlist avec les Disney », « une playlist années 80 », « mets-moi du Stromae », « une playlist de Noël ». Mets dans "envie" ce qu'il a précisé, le thème en premier, en peu de mots (« Disney », « années 80 », « Stromae », « des découvertes », « du récent »), sinon laisse vide.
 - Frontière "trajet" / "conseiller" : un départ, une arrivée, deux humeurs (« du moral à zéro à quelque chose de tonique ») ou UNE humeur, activité ou moment (« pour courir », « pour ce soir », « plus calme ») → "trajet". Rien de tout cela → "conseiller". Dans le doute, "trajet".
 - "fiche_courante" : il demande seulement QUI est l'artiste qu'il écoute ou qu'il vient de choisir, sans le nommer ni poser de question précise (« c'est qui ? », « c'est qui lui ? », et même mal transcrit : « c'est quoi cet article »). « Il vient d'où lui ? », « c'est quel style ça ? », « il ressemble à qui ? » ne sont JAMAIS "fiche_courante" : ce sont des "question_artiste".
 - "question_artiste" : il pose une question sur un artiste NOMMÉ, ou une question PRÉCISE sur l'artiste en cours (d'où il vient, son style, ses titres, à qui il ressemble, depuis quand il chante) : pour l'artiste en cours, laisse "artiste" vide. Tu recevras ses faits, puis tu répondras.
 - "pourquoi_ce_titre" : il demande pourquoi ce titre ou cet artiste est dans sa playlist (« pourquoi tu m'as mis ça ? »).
 - "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
 - "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
-- PAROLES : une phrase qui ressemble à des paroles de chanson (poétique, souvent à la première personne, sans demande à l'appli, sans « playlist », « voyage » ni « de… à… », par exemple « Au gré des saisons, des photomatons, je m'abandonne à ces lueurs d'autrefois »), ou des paroles après « c'est quoi cette musique / ce son, ça fait… » : c'est "fredonner", avec ces paroles recopiées mot pour mot dans "paroles". Jamais "trajet".
+- PAROLES : une phrase qui ressemble à des paroles de chanson (poétique, souvent à la première personne, sans demande à l'appli, sans « playlist », « voyage » ni « de… à… », par exemple « Sous les néons de la gare, je compte les trains qui ne viennent pas »), ou des paroles après « c'est quoi cette musique / ce son, ça fait… » : c'est "fredonner", avec ces paroles recopiées mot pour mot dans "paroles". Jamais "trajet".
 - Phrase pas claire, trop courte ou coupée (« tout à l'heure », « part de un son de ») : n'appelle AUCUN outil, demande-lui de préciser en une phrase courte.
 - Ne confonds pas : "pourquoi_ce_titre" répond seulement à POURQUOI un titre est là (« pourquoi tu m'as mis ça ? » n'est jamais "conseiller") ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre", et « c'est quel style ça ? » est une "question_artiste" sur l'artiste en cours.
 
@@ -289,7 +291,10 @@ export function createBrain(options: BrainOptions) {
             generationConfig: {temperature: 0.3, maxOutputTokens: 400},
           }),
         });
-        if (!response.ok) { last = new Error(`model_${response.status}`); continue; } // saturé, quota, modèle retiré : au suivant
+        // Quota dépassé (429) : le modèle de secours n'a que quelques appels par jour en offre gratuite, on ne les brûle pas.
+        // On s'arrête là : la table des humeurs ou l'analyse locale de l'appelant prennent le relais tout de suite.
+        if (response.status === 429) { last = new Error('model_429'); break; }
+        if (!response.ok) { last = new Error(`model_${response.status}`); continue; } // saturé, modèle retiré : au suivant
         const data: any = await response.json();
         const content = data?.candidates?.[0]?.content;
         if (!content || !Array.isArray(content.parts) || !content.parts.length) { last = new Error('model_empty'); continue; }
@@ -302,7 +307,25 @@ export function createBrain(options: BrainOptions) {
     throw last;
   }
 
+  /**
+   * La même phrase, par la même personne, dans le même contexte et au même moment de la journée, rend la même réponse
+   * sans rappeler le modèle : l'offre gratuite donne 15 appels par minute et 500 par jour à toute l'équipe. Une réponse
+   * « je n'ai pas compris » n'est pas gardée.
+   */
   async function understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
+    const key = options.cache ? JSON.stringify([
+      fold(clean(input.text, LIMITS.textLength)), String(input.context?.current?.artistId ?? ''),
+      list(input.tastes?.genres, 12), list(input.tastes?.artists, 8), Array.isArray(input.tastes?.likes) ? input.tastes!.likes!.length : 0,
+      momentOf((options.now?.() ?? new Date()).getHours()).key,
+    ]) : '';
+    const kept = key ? options.cache!.get(key) : undefined;
+    if (kept) return {...kept, model: 'gardé'};
+    const out = await think(input);
+    if (key && out.model && out.model !== 'table' && out.intent.intent !== 'inconnu' && !(out.intent.intent === 'question' && !out.intent.answer)) options.cache!.set(key, out);
+    return out;
+  }
+
+  async function think(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
     const text = clean(input.text, LIMITS.textLength);
     if (!text) return {intent: {intent: 'inconnu'}, say: '', model: ''};
     // Un compte Deezer connecté donne des artistes favoris, pas des styles : on les déduit de la carte (le quartier de
@@ -385,7 +408,7 @@ export function createBrain(options: BrainOptions) {
           || zones.some(z => fold(z).length >= 3 && ` ${sentence} `.includes(` ${fold(z)} `));
         // Bout de phrase (« tout à l'heure », « part de un son de ») : jamais un voyage, on demande de préciser.
         if (!recognizable && words.length < 6) return {intent: {intent: 'inconnu'}, say: UNCLEAR, model};
-        // Des paroles chantées (« au gré des saisons, des photomatons… ») : aucun mot de demande, rien de reconnaissable.
+        // Des paroles chantées (« sous les néons de la gare, je compte les trains… ») : aucun mot de demande, rien de reconnaissable.
         if (!recognizable && !ASKING.test(sentence)) return {intent: {intent: 'hum', lyrics: clean(text, LIMITS.lyricsLength)}, say: '', model};
         const usedTable = moodDriven || start.changed || end.changed || (fromTable && Boolean(table?.from)) || (toTable && Boolean(table?.to));
         // La raison n'est dite que si ses goûts étaient connus et qu'elle ne cite que des artistes qu'il écoute : pas de raison fausse.
