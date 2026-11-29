@@ -140,6 +140,24 @@ export function drawLegend(c, P, view, h, kicker, text) {
  * Renvoie true tant qu'elle s'anime (B qui se dissipe, C qui tourne).
  */
 const PHONE = () => globalThis.matchMedia?.('(max-width: 760px)').matches ?? false;
+/** Police des noms de la constellation (A). */
+export const persoLabelFont = (fonts) => `700 13px ${fonts.ui}, system-ui, sans-serif`;
+/**
+ * Noms de la constellation (A) : mes 14 artistes les plus aimés, sans chevauchement, chacun avec sa boîte écran.
+ * Le dessin de la carte s'en sert aussi pour ne poser aucun nom de genre dessous. c.font doit être persoLabelFont.
+ */
+export function persoLabels(c, M, N, sc, W) {
+  const out = [];
+  for (const i of M.idxs.slice(0, 14)) {
+    const [x, y] = sc(i), w = c.measureText(N[i].n).width;
+    // sur téléphone, un nom qui sortirait à droite se pose à gauche de son étoile
+    const left = PHONE() && x + 12 + w > W - 4 && x - 12 - w >= 4;
+    const bx = left ? [x - 12 - w, y - 9, x - 8, y + 9] : [x + 8, y - 9, x + 12 + w, y + 9];
+    if (out.some((q) => bx[0] < q.bx[2] && bx[2] > q.bx[0] && bx[1] < q.bx[3] && bx[3] > q.bx[1])) continue;
+    out.push({ i, x: left ? x - 10 - w : x + 10, y, bx });
+  }
+  return out;
+}
 export function drawPerso(c, P, view, now, h) {
   const { W, H, dpr, cam } = view, z = cam.z, N = h.N, M = P.model;
   if (!M || !M.idxs.length) return false;
@@ -164,18 +182,10 @@ export function drawPerso(c, P, view, now, h) {
       c.globalAlpha = 0.55 * tw * fa; c.drawImage(h.glow, x - r * 5, y - r * 5, r * 10, r * 10);
       c.globalAlpha = fa; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
     }
-    c.font = `700 13px ${UI}`; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#FFFFFF';
+    c.font = persoLabelFont(h.fonts); c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#FFFFFF';
     c.shadowColor = 'rgba(0,0,0,0.9)'; c.shadowBlur = 6;
     // noms de mes artistes les plus aimés, sans chevauchement
-    const boxes = [];
-    for (const i of M.idxs.slice(0, 14)) {
-      const [x, y] = sc(i), w = c.measureText(N[i].n).width;
-      // sur téléphone, un nom qui sortirait à droite se pose à gauche de son étoile
-      const left = PHONE() && x + 12 + w > W - 4 && x - 12 - w >= 4;
-      const bx = left ? [x - 12 - w, y - 9, x - 8, y + 9] : [x + 8, y - 9, x + 12 + w, y + 9];
-      if (boxes.some((q) => bx[0] < q[2] && bx[2] > q[0] && bx[1] < q[3] && bx[3] > q[1])) continue;
-      boxes.push(bx); c.fillText(N[i].n, left ? x - 10 - w : x + 10, y);
-    }
+    for (const l of persoLabels(c, M, N, sc, W)) c.fillText(N[l.i].n, l.x, l.y);
     c.shadowBlur = 0; c.globalAlpha = 1;
     // pas d'encart « TA GALAXIE » : la navigation dit déjà « Ma galaxie » (revue d'interface du 28 nov.)
     return true; // scintillement
