@@ -6,8 +6,8 @@ import type {PlanResult, PlanTrack} from './plan.ts';
 import {DEMO_ARRIVAL} from './figes.ts';
 
 export type RecipeTrack = {id: number; artistId: number; title: string; artist: string; why: string; stop?: string; underground?: boolean; verified?: {source: string; url?: string}};
-// Les arrêts que la voix énumère (« Paris, la drill UK, la samba, puis São Paulo. », PITCH_ARGS de public/agent/agent.js).
-export const PITCH_STOPS = ['Paris', 'drill UK', 'samba', 'São Paulo'];
+// Les arrêts que la voix énumère (« Paris, la drill UK, puis São Paulo. », PITCH_ARGS de public/agent/agent.js).
+export const PITCH_STOPS = ['Paris', 'drill UK', 'São Paulo']; // 29 nov. 10 h 29 : plus d'escale samba annoncée
 // Une raison qui parle de son voisin (« l'invité du titre précédent », « qu'on vient d'entendre ») : à relire si le voisin change.
 const NEIGHBOUR = /pr[ée]c[ée]dent|vient d.entendre|vient juste|juste avant|juste apr[èe]s|titre suivant|plus t[ôo]t|qu.on a entendu/i;
 

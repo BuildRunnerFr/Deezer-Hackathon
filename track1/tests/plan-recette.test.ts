@@ -11,7 +11,7 @@ const graph = {nodes, byArtist: new Map(nodes.map((n, i) => [n.id, i]))} as unkn
 const recipe = (): RecipeTrack[] => [
   {id: 10, artistId: 1, title: 'T1', artist: 'A1', why: 'On part de Paris.', stop: 'Paris'},
   {id: 20, artistId: 2, title: 'T2', artist: 'A2', why: "L'invité du titre précédent.", stop: 'drill UK'},
-  {id: 30, artistId: 3, title: 'T3', artist: 'A3', why: 'A3 n’a que 300 fans.', stop: 'samba', underground: true, verified: {source: 'Wikidata'}},
+  {id: 30, artistId: 3, title: 'T3', artist: 'A3', why: 'A3 n’a que 300 fans.', underground: true, verified: {source: 'Wikidata'}},
   {id: 40, artistId: 4, title: 'T4', artist: 'A4', why: 'Funk.'},
   {id: DEMO_ARRIVAL, artistId: 5, title: 'Menina de Vermelho', artist: 'MC Menor JP', why: 'Arrivée.', stop: 'São Paulo'},
 ];
@@ -22,7 +22,7 @@ test('recette valable : fans et position viennent de la carte, arrêts et arriv�
   assert.equal(plan.tracks[2].fans, 300);
   assert.equal(plan.tracks.at(-1)!.arrival, true);
   assert.deepEqual(plan.stops.map((s) => s.label), PITCH_STOPS);
-  assert.deepEqual(plan.stops.map((s) => s.role), ['from', 'via', 'via', 'to']);
+  assert.deepEqual(plan.stops.map((s) => s.role), ['from', 'via', 'to']);
   assert.deepEqual(fromRecipe(toRecipe(plan), graph, plan).plan, plan);
 });
 

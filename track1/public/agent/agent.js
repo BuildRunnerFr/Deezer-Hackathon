@@ -354,7 +354,8 @@ const DETOURS = ['drill UK', 'samba'];
 // Seule exception : un autre son retrouvé par le fredonnement, sur lequel le voyage doit arriver (calcul en direct).
 const PITCH_TO = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro']);
 const PITCH_SAID = /\b(?:a|au|en|vers|pour|jusqu ?a|jusqu ?au|direction)\s+(?:le\s+)?(?:sao paulo|bresil|rio)\b/;
-export const PITCH_ARGS = Object.freeze({ from: 'Paris', via: DETOURS, to: 'São Paulo', end: ARRIVAL.id });
+// Les arrêts du trajet figé (29 nov. 10 h 29) : variété française au départ de Paris, drill UK, São Paulo.
+export const PITCH_ARGS = Object.freeze({ from: 'Paris', via: ['drill UK'], to: 'São Paulo', end: ARRIVAL.id });
 function pitchTrip(to, context, endTrack) {
   const found = context.found?.id != null && /^\d+$/.test(String(context.found.id)) ? Number(context.found.id) : ARRIVAL.id;
   if (found !== ARRIVAL.id) return false;
