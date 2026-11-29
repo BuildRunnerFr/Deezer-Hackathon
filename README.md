@@ -1,6 +1,6 @@
 # Parle à Deezer
 
-Projet de l'équipe d'Adem, Titouan, Ethan et Nicolas pour le hackathon Deezer × Unaite (28-29 novembre 2026), track 1.
+Projet de l'équipe Double track pour le hackathon Deezer × Unaite (28-29 novembre 2026), track 1 : Titouan Destors (ESSEC), Nicolas Grimaldi (HEC Paris · ENSAE), Ethan Blombou (IMT Atlantique), Adem Banni (ESSEC).
 
 Un agent vit dans l'appli Deezer, derrière un bouton en bas à droite. On lui parle ou on lui fredonne un air, et il agit sur la page où l'on est : il retrouve un titre, compose une playlist, présente un artiste, mélange les goûts d'un groupe. Les titres sont placés sur une carte, la galaxie, où deux morceaux qui se ressemblent à l'écoute sont voisins.
 
@@ -11,8 +11,8 @@ Ce fichier explique comment installer et lancer l'application.
 | Outil | Version | Pour quoi |
 |---|---|---|
 | [Node.js](https://nodejs.org) | 22.18 ou plus (testé avec 24) | le serveur, qui exécute le TypeScript directement |
-| git et [`gh`](https://cli.github.com) | récents | cloner le dépôt et télécharger les données |
-| [uv](https://docs.astral.sh/uv/) | récent, facultatif | le fredonnement (uv installe lui-même son Python) |
+| git | récent | cloner le dépôt |
+| [uv](https://docs.astral.sh/uv/) | récent | les scripts Python des données et du fredonnement (uv installe lui-même son Python) |
 | Chrome | récent | ouvrir l'application |
 
 ## 2. Cloner le dépôt
@@ -61,19 +61,29 @@ cd ..
 
 `npm ci` efface ce lecteur : après un nouveau `npm ci`, relancer `npm run sdk:install`.
 
-## 5. Installer les données
+## 5. Préparer les données
 
-La galaxie, ses pochettes et les données de l'accueil ne sont pas dans git. Elles sont dans une archive jointe à la release `donnees-demo` du dépôt. Depuis la racine du dépôt :
+Les données ne sont pas dans git : le dataset du hackathon et tout ce qui en est tiré sont réservés au hackathon. Elles se reconstruisent dans le dossier `data/`, à la racine du dépôt, que git ignore. Compter 30 à 45 minutes la première fois.
 
-```sh
-gh release download donnees-demo -p 'donnees-demo.tar.gz*'
-shasum -a 256 -c donnees-demo.tar.gz.sha256
-tar -xzf donnees-demo.tar.gz
-```
+1. Placer dans `data/` les fichiers du dataset fournis par Deezer (playlists, titres, embeddings).
+2. Construire l'accueil et la bibliothèque (API publique, sans clé) :
+   ```sh
+   python3 -I track1/scripts/socle/construire-donnees.py
+   ```
+3. Construire la galaxie (environ 15 minutes d'appels à l'API la première fois, puis tout vient du cache) :
+   ```sh
+   cd track1 && npm run map:build && cd ..
+   ```
+4. Calculer les notes d'humeur et d'énergie des titres :
+   ```sh
+   uv run track1/scripts/mood/build.py --data "$PWD/data"
+   ```
+5. Construire l'index des paroles :
+   ```sh
+   uv run --project track2 python -I track1/scripts/hum/paroles_index.py
+   ```
 
-L'archive crée le dossier `data/`, que git ignore : `git status --short` ne doit rien montrer. Ces données viennent du dataset et des API de Deezer, réservés au hackathon : ne pas les rediffuser.
-
-La galaxie peut aussi être reconstruite depuis l'API, en 15 minutes environ : `npm run map:build` depuis `track1/`.
+Le fredonnement complet s'appuie en plus sur le modèle ouvert hum2song et sur un index de titres. Son installation, plus longue, est décrite pas à pas dans [`INSTALLATION.md`](INSTALLATION.md), étape 4. Sans lui, l'application démarre et le fredonnement passe par ACRCloud.
 
 ## 6. Lancer l'application
 
@@ -81,6 +91,8 @@ La galaxie peut aussi être reconstruite depuis l'API, en 15 minutes environ : `
 cd track1
 npm start
 ```
+
+Si hum2song est installé, le lancer d'abord dans un second terminal : `cd track1 && npm run hum2song`.
 
 Ouvrir dans Chrome, à cette adresse exactement :
 
@@ -119,6 +131,6 @@ npm test
 
 ## Le reste du dépôt
 
-Le détail du serveur et du lecteur est dans [`track1/README.md`](track1/README.md). Le dossier [`track2/`](track2/) contient le travail de l'équipe sur le track 2, avec sa propre notice.
+Le détail du serveur et du lecteur est dans [`track1/README.md`](track1/README.md), et le guide d'installation complet, avec hum2song, dans [`INSTALLATION.md`](INSTALLATION.md). Le dossier [`track2/`](track2/) contient le travail de l'équipe sur le track 2, qui a aussi son propre dépôt pour le jury : [`adembnn/Deezer-T2`](https://github.com/adembnn/Deezer-T2).
 
 Le dossier `track1/` part du kit de démarrage officiel du hackathon (`PaulCailly/unaite-deezer-sample-typescript`, licence MIT, voir [`track1/LICENSE`](track1/LICENSE)). Le SDK et les services Deezer restent soumis à leurs propres conditions.
