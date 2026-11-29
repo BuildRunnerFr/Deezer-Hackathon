@@ -488,13 +488,13 @@ async function ux(browser, base, out, step, data) {
     await page.goto(`${base}/map/`);
     await page.waitForSelector('.map-status.is-shown .map-status__retry', { state: 'visible', timeout: 10000 });
     const msg = await page.textContent('.map-status__text');
-    if (msg !== 'Carte indisponible') throw new Error(`message d'échec : ${msg}`);
+    if (msg !== 'La galaxie ne s’est pas chargée.') throw new Error(`message d'échec : ${msg}`);
     await page.screenshot({ path: join(out, 'ux-echec.png') });
     fail = false;
     await page.click('.map-status__retry');
     const ok = await page.evaluate(() => window.map.ready);
     if (!ok || (await page.isVisible('.map-status.is-shown'))) throw new Error('« Réessayer » ne recharge pas la carte');
-    step('échec de map.json : « Carte indisponible » + « Réessayer », puis la carte se charge au clic');
+    step('échec de map.json : « La galaxie ne s’est pas chargée. » + « Réessayer », puis la carte se charge au clic');
     await context.close();
   }
   // chargement : le message s'affiche tant que map.json n'est pas arrivé
@@ -506,7 +506,7 @@ async function ux(browser, base, out, step, data) {
     await page.goto(`${base}/map/`);
     await page.waitForSelector('.map-status.is-shown', { timeout: 5000 });
     const msg = await page.textContent('.map-status__text');
-    if (msg !== 'Chargement de la galaxie…') throw new Error(`message de chargement : ${msg}`);
+    if (msg !== 'La galaxie se charge…') throw new Error(`message de chargement : ${msg}`);
     release();
     await page.evaluate(() => window.map.ready);
     step(`chargement : « ${msg} » centré, retiré une fois la carte prête`);

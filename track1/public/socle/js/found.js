@@ -33,6 +33,9 @@ let card = null; // la fiche à l'écran (une seule à la fois)
 
 export function initFound(dz) { dzRef = dz; }
 export const currentFound = () => card;
+// Le dernier son joué dans une fiche, même fermée : le voyage, ouvert après coup, arrive dessus (dz.agent.lastFound()).
+let lastFound = null;
+export const lastFoundTrack = () => lastFound;
 
 /** Ressemblance affichée : track.confidence (0 à 1, ou déjà en %), sinon rien. */
 const scoreWords = (s) => (s >= 90 ? 'Pile dessus' : s >= 75 ? 'Très proche' : s >= 55 ? 'Ça y ressemble' : 'Pas sûr');
@@ -185,6 +188,7 @@ function build(initial, opts) {
     }
     paint();
     startMusic();
+    lastFound = main;
     options.onChoose?.(main);
     if (!reduced()) {
       text.getAnimations().forEach((a) => a.cancel()); coverImg.getAnimations().forEach((a) => a.cancel());
@@ -321,6 +325,7 @@ function build(initial, opts) {
     ov.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
     startMusic();
   } else intro();
+  lastFound = main;
   options.onChoose?.(main);
   return api;
 

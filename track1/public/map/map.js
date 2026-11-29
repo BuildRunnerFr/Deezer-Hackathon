@@ -6,6 +6,7 @@ import {
   prepareData, buildGrid, fitCamera, zoomLimits, districtZoom, clampCamera, zoomAt, toWorld, wheelFactor,
   flight, hitTest, hoverSize, buildRoute, nearestNeighbourOrder, coreBounds, focusNeighbours, FrameStats, clamp, clamp01, COVER_CAP,
   pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity, routeEase, routeProgressAt, ROUTE_CAM_MS,
+  insetBox, centerIn,
 } from './core.js';
 import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
@@ -81,11 +82,11 @@ export function createMap(container, options = {}) {
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'application');
   canvas.setAttribute('aria-roledescription', 'carte');
-  canvas.setAttribute('aria-label', 'Galaxie des artistes. Flèches pour se déplacer, plus et moins pour zoomer, Entrée pour écouter l’artiste au centre, Échap pour la vue d’ensemble.');
+  canvas.setAttribute('aria-label', 'Galaxie des artistes. Les flèches déplacent la carte, plus et moins zooment, Entrée lance l’artiste au centre, Échap revient à la vue d’ensemble.');
   Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' });
   const tip = document.createElement('div');
   Object.assign(tip.style, {
-    position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 140ms ease',
+    position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 160ms ease',
     // comme les menus de l'appli : Inter, fond --n190, rayon 8 px
     background: 'var(--n190, #141216)', color: '#FFFFFF', borderRadius: '8px', padding: '8px 12px 9px', whiteSpace: 'nowrap',
     boxShadow: '0 6px 24px rgba(0,0,0,0.5)', border: '1px solid var(--n170, #2e2c30)', maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis',
@@ -106,7 +107,7 @@ export function createMap(container, options = {}) {
   // en permanence dans « Ma galaxie » (pinRecap). Il ouvre la feuille où se trouve l'action « Partager en story ».
   const storyBtn = document.createElement('button');
   storyBtn.type = 'button'; storyBtn.className = 'pill-btn map-story';
-  storyBtn.title = 'Mon récap en 30 secondes';
+  storyBtn.title = 'Lire mon récap (30 s)';
   storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Mon récap 2026</span>';
   let recapPinned = false;
   // les commandes de la carte, regroupées en haut à droite (socle.js y ajoute « Toute la galaxie »)
@@ -166,7 +167,10 @@ export function createMap(container, options = {}) {
    * avec une marge pour le halo du terrain et les étiquettes des continents du bord.
    */
   let ovBounds = null; // calculé une fois par chargement (tri des positions)
-  const overview = () => fitCamera((ovBounds ||= coreBounds(data.nodes, 0.002, 0.998)), W, H, 0.08);
+  // marges : la page pose un panneau sur la carte (aperçu du voyage) ; cadrages et bornes visent la zone libre
+  let insets = null;
+  const fitIn = (b, pad, zmax = Infinity) => { const v = insetBox(W, H, insets), f = fitCamera(b, v.w, v.h, pad); return centerIn(f.x, f.y, Math.min(f.z, zmax), W, H, insets); };
+  const overview = () => fitIn((ovBounds ||= coreBounds(data.nodes, 0.002, 0.998)), 0.08);
   const invalidate = () => { baseDirty = true; kick(); };
   function kick() { if (!raf && !destroyed) raf = requestAnimationFrame(frame); }
 
@@ -200,14 +204,14 @@ export function createMap(container, options = {}) {
     if (wheel) {
       const d = Math.log(wheel.target / cam.z);
       const z = Math.abs(d) < 0.003 ? wheel.target : Math.exp(Math.log(cam.z) + d * 0.3);
-      cam = clampCamera(zoomAt(cam, W, H, wheel.sx, wheel.sy, z), data.bounds, limits, W, H);
+      cam = clampCamera(zoomAt(cam, W, H, wheel.sx, wheel.sy, z), data.bounds, limits, W, H, insets);
       if (z === wheel.target) wheel = null;
       baseDirty = true; active = true;
     }
     if (inertia) {
       // élan après un glisser : la vitesse du relâché s'éteint en 300 ms environ
       const dt = Math.min(50, now - inertia.last); inertia.last = now;
-      cam = clampCamera({ x: cam.x - (inertia.vx * dt) / cam.z, y: cam.y - (inertia.vy * dt) / cam.z, z: cam.z }, data.bounds, limits, W, H);
+      cam = clampCamera({ x: cam.x - (inertia.vx * dt) / cam.z, y: cam.y - (inertia.vy * dt) / cam.z, z: cam.z }, data.bounds, limits, W, H, insets);
       const k = Math.exp(-dt / 90); inertia.vx *= k; inertia.vy *= k;
       if (Math.hypot(inertia.vx, inertia.vy) < 0.02 || now - inertia.start > 450) inertia = null;
       baseDirty = true; active = true;
@@ -255,7 +259,8 @@ export function createMap(container, options = {}) {
       // lissage indépendant de la cadence : même allure à 30, 60 ou 120 images/s
       const [hx, hy] = pointAt(R.pts, R.cum, R.progress), dt = Math.min(100, now - (R.camT ?? now)), k = 1 - Math.exp(-dt / ROUTE_CAM_MS);
       R.camT = now;
-      cam = clampCamera({ x: cam.x + (hx - cam.x) * k, y: cam.y + (hy - cam.y) * k, z: cam.z }, data.bounds, limits, W, H);
+      const goal = centerIn(hx, hy, cam.z, W, H, insets); // la tête au centre de la zone libre
+      cam = clampCamera({ x: cam.x + (goal.x - cam.x) * k, y: cam.y + (goal.y - cam.y) * k, z: cam.z }, data.bounds, limits, W, H, insets);
       baseDirty = true;
     }
     const RV = scene.reveal;
@@ -327,11 +332,11 @@ export function createMap(container, options = {}) {
     canvas.width = Math.max(1, Math.round(W * dpr)); canvas.height = Math.max(1, Math.round(H * dpr));
     base = makeCanvas(canvas.width, canvas.height); baseCtx = base.getContext('2d');
     if (data && W && H) {
-      limits = zoomLimits(data.bounds, W, H);
+      { const v = insetBox(W, H, insets); limits = zoomLimits(data.bounds, v.w, v.h); }
       // vue d'ensemble : le gros de la galaxie (centiles 2 à 98), pas les quelques artistes isolés aux bords
       // tant que personne n'a bougé, chaque redimensionnement recadre (projecteur branché après le chargement)
       if (!fitted || !moved) { cam = overview(); fitted = true; }
-      cam = clampCamera(cam, data.bounds, limits, W, H);
+      cam = clampCamera(cam, data.bounds, limits, W, H, insets);
     }
     invalidate();
   }
@@ -349,7 +354,7 @@ export function createMap(container, options = {}) {
   // ---------- chargement ----------
   function showStatus(kind) {
     status.dataset.kind = kind || '';
-    statusText.textContent = kind === 'error' ? 'Carte indisponible' : kind === 'loading' ? 'Chargement de la galaxie…' : '';
+    statusText.textContent = kind === 'error' ? 'La galaxie ne s’est pas chargée.' : kind === 'loading' ? 'La galaxie se charge…' : '';
     status.classList.toggle('is-shown', Boolean(kind));
   }
   let loading = null;
@@ -376,10 +381,11 @@ export function createMap(container, options = {}) {
       pendingMine = [];
       W = 0; resize();
       showStatus(null);
+      root.classList.add('is-loaded'); // la galaxie entre en fondu (map-ui.css)
       root.dispatchEvent(new CustomEvent('map:ready'));
       return true;
     } catch (error) {
-      console.error('Carte : chargement impossible.', error);
+      console.error('carte : la galaxie ne se charge pas', error);
       if (!destroyed) showStatus('error');
       return false;
     }
@@ -432,8 +438,9 @@ export function createMap(container, options = {}) {
       soundBtn.hidden = !now;
       if (now) {
         soundBtn.innerHTML = now.paused ? ICON_PLAY : ICON_PAUSE;
-        soundBtn.title = now.paused ? 'Relancer' : 'Mettre en pause';
-        soundBtn.setAttribute('aria-label', `${soundBtn.title} : ${data.nodes[now.idx].n}`);
+        const who = data.nodes[now.idx].n;
+        soundBtn.title = now.paused ? 'Reprendre' : 'Pause';
+        soundBtn.setAttribute('aria-label', now.paused ? `Reprendre ${who}` : `Mettre ${who} en pause`);
         placeSoundBtn();
       }
       invalidate();
@@ -542,7 +549,7 @@ export function createMap(container, options = {}) {
     if (idx < 0) return;
     const n = data.nodes[idx];
     let ids = [];
-    try { ids = await deezer.mix(n.id, n.tid); } catch (e) { console.warn('carte : mix Deezer indisponible', e); }
+    try { ids = await deezer.mix(n.id, n.tid); } catch (e) { console.warn('carte : le mix Deezer ne répond pas', e); }
     if (!ids.length || clickFocus !== idx || destroyed) return;
     const a = scene.focus?.idx === idx ? scene.focus.a : 0;
     if (hoverFocus < 0 || hoverFocus === idx) { scene.focus = { ...focusNeighbours(data, idx, mixIdxs(ids)), a, leaving: false }; refreshSets(); invalidate(); }
@@ -593,7 +600,7 @@ export function createMap(container, options = {}) {
       const [a, b] = [...pointers.values()];
       const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       const z = clamp(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.dist, limits.min, limits.max);
-      cam = clampCamera({ x: pinch.world[0] - (mid[0] - W / 2) / z, y: pinch.world[1] - (mid[1] - H / 2) / z, z }, data.bounds, limits, W, H);
+      cam = clampCamera({ x: pinch.world[0] - (mid[0] - W / 2) / z, y: pinch.world[1] - (mid[1] - H / 2) / z, z }, data.bounds, limits, W, H, insets);
       moved = true; invalidate();
       return;
     }
@@ -601,7 +608,7 @@ export function createMap(container, options = {}) {
       const dx = pt[0] - drag.x, dy = pt[1] - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) > drag.slop) { drag.moved = true; stopMotion(); setHover(-1); canvas.style.cursor = 'grabbing'; }
       if (drag.moved) {
-        cam = clampCamera({ x: drag.cam.x - dx / cam.z, y: drag.cam.y - dy / cam.z, z: cam.z }, data.bounds, limits, W, H);
+        cam = clampCamera({ x: drag.cam.x - dx / cam.z, y: drag.cam.y - dy / cam.z, z: cam.z }, data.bounds, limits, W, H, insets);
         moved = true; invalidate();
         const now = performance.now(); drag.trail.push([now, pt[0], pt[1]]);
         while (drag.trail.length > 2 && now - drag.trail[0][0] > 100) drag.trail.shift();
@@ -652,7 +659,7 @@ export function createMap(container, options = {}) {
     const trackpadPan = !e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
     if (trackpadPan) {
       wheel = null;
-      cam = clampCamera({ x: cam.x + e.deltaX / cam.z, y: cam.y + e.deltaY / cam.z, z: cam.z }, data.bounds, limits, W, H);
+      cam = clampCamera({ x: cam.x + e.deltaX / cam.z, y: cam.y + e.deltaY / cam.z, z: cam.z }, data.bounds, limits, W, H, insets);
       gestureUntil = performance.now() + 150; clearTimeout(gestureTimer); gestureTimer = setTimeout(invalidate, 170);
       setHover(-1); invalidate();
       return;
@@ -779,7 +786,7 @@ export function createMap(container, options = {}) {
     if (EXTRA_KINDS.includes(k)) {
       // proposition en module (perso-<lettre>.js) : elle part de la galaxie 2D, vue d'ensemble, prise en image juste avant
       let mod;
-      try { mod = await import(`./perso-${k.toLowerCase()}.js`); } catch (e) { console.warn(`carte : proposition ${k} introuvable`, e); return null; }
+      try { mod = await import(`./perso-${k.toLowerCase()}.js`); } catch (e) { console.warn(`carte : la proposition ${k} ne se charge pas`, e); return null; }
       scene.perso = null; refreshSets(); invalidate();
       await startFlight(overview(), 700);
       const flat = await flatView();
@@ -787,7 +794,7 @@ export function createMap(container, options = {}) {
       refreshSets(); invalidate();
       return { kind: k, source: t.source, artists: model.idxs.length, title: mod.title(model, scene.perso) };
     }
-    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined };
+    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined, t0: performance.now() };
     if (k === 'B') persoClear(scene.perso, 0);
     refreshSets(); invalidate();
     if (!isRelief(k) && model.idxs.length) {
@@ -830,7 +837,7 @@ export function createMap(container, options = {}) {
   function startFlight(target, duration) {
     stopMotion();
     setHover(-1); // la souris ne bouge pas, mais ce qu'elle survolait s'en va
-    const to = clampCamera(target, data.bounds, limits, W, H);
+    const to = clampCamera(target, data.bounds, limits, W, H, insets);
     const path = flight(cam, to, W || 1);
     // mouvement réduit (réglage du système) : un vol dure 200 ms au plus
     const dur = reducedMotion() ? Math.min(200, duration ?? path.duration) : duration ?? path.duration;
@@ -845,7 +852,7 @@ export function createMap(container, options = {}) {
   async function flyTo(artistId, opts = {}) {
     if (!(await loading)) return false;
     const idx = data.byId.get(Number(artistId));
-    if (idx === undefined) { console.warn(`Carte : artiste ${artistId} absent de la carte.`); return false; }
+    if (idx === undefined) { console.warn(`carte : l’artiste ${artistId} n’est pas sur la carte`); return false; }
     const n = data.nodes[idx];
     scene.highlight = idx; scene.marker = null; refreshSets(); invalidate();
     const arrived = await startFlight({ x: n.x, y: n.y, z: districtZoom(W, H) }, opts.duration);
@@ -867,7 +874,7 @@ export function createMap(container, options = {}) {
     if (placing) {
       Promise.all([placing, done]).then(() => {
         const placed = missing.filter((id) => data.byId.has(id));
-        if (placed.length < missing.length) console.warn(`Carte : ${missing.length - placed.length} artiste(s) du trajet sans place sur la carte.`);
+        if (placed.length < missing.length) console.warn(`carte : ${missing.length - placed.length} artiste(s) du trajet ne sont pas sur la carte`);
         if (placed.length && call === routeCalls) drawRoute(artistIds, { ...opts, animate: false, camera: null, ghost: false });
       });
     }
@@ -904,7 +911,7 @@ export function createMap(container, options = {}) {
     const prev = scene.route;
     const r = buildRoute(data.nodes, idxs);
     const defDur = opts.duration ?? clamp(700 + r.total * 3, 900, 3500);
-    const fitCam = () => { const f = fitCamera(r.bounds, W, H, 0.25); f.z = Math.min(f.z, districtZoom(W, H) * 1.2); return f; };
+    const fitCam = () => { const v = insetBox(W, H, insets); return fitIn(r.bounds, 0.25, districtZoom(v.w, v.h) * 1.2); };
     /** Pose le trajet et le dessine en dur ms ; résolue à la fin du dessin. */
     const begin = (dur, follow = false) => {
       const now = performance.now();
@@ -931,14 +938,14 @@ export function createMap(container, options = {}) {
       const drawn = begin(defDur);
       if (!(opts.fit || camera)) return drawn;
       const f = fitCam();
-      const flown = animate ? startFlight(f) : (cam = clampCamera(f, data.bounds, limits, W, H), invalidate(), Promise.resolve(true));
+      const flown = animate ? startFlight(f) : (cam = clampCamera(f, data.bounds, limits, W, H, insets), invalidate(), Promise.resolve(true));
       const [a, b] = await Promise.all([drawn, flown]);
       return a && b;
     }
     if (camera === 'B') {
       // caméra B : on se pose sur le départ, la caméra suit la tête du trajet, puis recule sur tout le voyage
       const zf = districtZoom(W, H) * 0.6, [x0, y0] = r.pts[0];
-      if (!(await startFlight({ x: x0, y: y0, z: zf })) || !still()) return false;
+      if (!(await startFlight(centerIn(x0, y0, zf, W, H, insets))) || !still()) return false;
       const dur = opts.duration ?? clamp((r.total * zf) / 0.42, 2500, 9000);
       if (!(await begin(dur, true)) || !still()) return false;
       return startFlight(fitCam());
@@ -971,20 +978,20 @@ export function createMap(container, options = {}) {
     if (at && typeof at === 'object' && at.zoom) {
       // cadrage resserré : zoom × la vue d'ensemble, l'étoile posée au point (x, y) du canvas
       const z = Math.min(limits.max, overview().z * at.zoom), ax = (at.x ?? 0.5) - 0.5, ay = (at.y ?? 0.5) - 0.5;
-      return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H);
+      return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H, insets);
     }
     if (at === 'fit') {
       // la vue d'ensemble un peu reculée, l'étoile là où elle vit ; remontée si elle tombe trop près du bas (son nom dessous)
       const ov = overview(), z = ov.z * 0.9;
       const sy = H / 2 + (n.y - ov.y) * z, room = H - 110;
-      return clampCamera({ x: ov.x, y: sy > room ? ov.y + (sy - room) / z : ov.y, z }, data.bounds, limits, W, H);
+      return clampCamera({ x: ov.x, y: sy > room ? ov.y + (sy - room) / z : ov.y, z }, data.bounds, limits, W, H, insets);
     }
     const ov = overview(), b = coreBounds(data.nodes, 0.002, 0.998);
     const half = { x: Math.max(n.x - b.minX, b.maxX - n.x) * 1.08, y: Math.max(n.y - b.minY, b.maxY - n.y) * 1.08 };
     const zc = Math.min(W / (2 * Math.max(1, half.x)), H / (2 * Math.max(1, half.y)));
     const z = Math.min(ov.z, Math.max(ov.z * 0.6, zc));
     const ax = at ? at.x - 0.5 : 0, ay = at ? at.y - 0.5 : 0;
-    return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H);
+    return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H, insets);
   }
   /** Où se posera l'étoile de reveal(artistId, { at }), en pixels du canvas (null si l'artiste est absent). */
   async function revealSpot(artistId, at) {
@@ -999,7 +1006,7 @@ export function createMap(container, options = {}) {
   async function reveal(artistId, opts = {}) {
     if (!(await loading)) return false;
     const idx = data.byId.get(Number(artistId));
-    if (idx === undefined) { console.warn(`Carte : artiste ${artistId} absent de la carte.`); return false; }
+    if (idx === undefined) { console.warn(`carte : l’artiste ${artistId} n’est pas sur la carte`); return false; }
     const my = ++revealSeq;
     if (scene.reveal) { const old = scene.reveal; scene.reveal = null; old.done(false); }
     stopMotion(); setHover(-1);
@@ -1009,7 +1016,7 @@ export function createMap(container, options = {}) {
     const n = data.nodes[idx], galaxy = calm ? 400 : opts.duration ?? REVEAL.galaxy, lead = calm ? 250 : opts.lead ?? REVEAL.star;
     moved = true;
     const over = revealCamera(n, opts.at);
-    cam = kind === 'C' ? clampCamera({ x: n.x, y: n.y, z: Math.min(limits.max, districtZoom(W, H) * 1.6) }, data.bounds, limits, W, H) : over;
+    cam = kind === 'C' ? clampCamera({ x: n.x, y: n.y, z: Math.min(limits.max, districtZoom(W, H) * 1.6) }, data.bounds, limits, W, H, insets) : over;
     scene.hidden = false;
     // cover : l'étoile entoure la pochette de l'artiste (arrivée) ; label : nom dessous ('below'), à droite ('right'),
     // ou du côté qui cache le moins de pochettes voisines ('auto')
@@ -1035,7 +1042,7 @@ export function createMap(container, options = {}) {
     stopMotion(); setHover(-1);
     hoverFocus = -1; clickFocus = -1; scene.focus = null;
     scene.hidden = true; scene.star = null; scene.route = null; scene.ghost = null; scene.highlight = -1; scene.marker = null;
-    if (data) { cam = clampCamera(overview(), data.bounds, limits, W, H); refreshSets(); }
+    if (data) { cam = clampCamera(overview(), data.bounds, limits, W, H, insets); refreshSets(); }
     moved = false;
     invalidate();
   }
@@ -1114,7 +1121,7 @@ export function createMap(container, options = {}) {
     if (!(await loading)) return { source: 'simulé', count: 0 };
     let ids = null;
     try { const m = await deezer.mine(); if (m) ids = m.all.filter((id) => data.byId.has(id)); }
-    catch (e) { console.warn('carte : favoris Deezer indisponibles, profil simulé à la place', e); }
+    catch (e) { console.warn('carte : les favoris Deezer ne répondent pas, un profil simulé les remplace', e); }
     if (ids && ids.length) { setMine(ids, color); return { source: 'deezer', count: ids.length }; }
     const r = await fetch(profileUrl, { cache: 'no-store' });
     if (!r.ok) throw new Error(`profil simulé introuvable (${r.status})`);
@@ -1200,7 +1207,7 @@ export function createMap(container, options = {}) {
   /** Caméra et vue courantes. */
   const camera = () => ({ ...cam, width: W, height: H, dpr });
   /** Place la caméra (interrompt un vol). */
-  function setCamera(c) { stopMotion(); setHover(-1); moved = true; cam = clampCamera({ ...cam, ...c }, data.bounds, limits, W, H); invalidate(); }
+  function setCamera(c) { stopMotion(); setHover(-1); moved = true; cam = clampCamera({ ...cam, ...c }, data.bounds, limits, W, H, insets); invalidate(); }
   /** Résolue quand plus rien ne charge ni ne bouge (ou au bout de timeout ms). background : attendre aussi toutes les vignettes. */
   async function whenIdle(timeout = 10_000, { background = false } = {}) {
     await loading;
@@ -1251,6 +1258,16 @@ export function createMap(container, options = {}) {
     openRecap,
     /** « Ma galaxie » : le bouton du récap reste visible quel que soit le filtre ou la vue. */
     pinRecap: (on = true) => { recapPinned = Boolean(on); updateUi(); },
+    /**
+     * Marges en pixels ({ top, right, bottom, left }) couvertes par un panneau de la page, ou null : le cadrage des
+     * trajets, la caméra qui suit la tête, la vue d'ensemble et les bornes du zoom visent alors la zone libre.
+     */
+    setInsets(m) {
+      const ok = m && ['top', 'right', 'bottom', 'left'].some((k) => Number(m[k]) > 0);
+      insets = ok ? { top: Math.max(0, Number(m.top) || 0), right: Math.max(0, Number(m.right) || 0), bottom: Math.max(0, Number(m.bottom) || 0), left: Math.max(0, Number(m.left) || 0) } : null;
+      if (data && W && H) { const v = insetBox(W, H, insets); limits = zoomLimits(data.bounds, v.w, v.h); cam = clampCamera(cam, data.bounds, limits, W, H, insets); }
+      invalidate();
+    },
     /** L'étoile du son, posée sans animation (retour sur « Ma galaxie » après un fredonnement, voir socle.js). */
     async setStar(artistId) {
       if (!(await loading)) return false;
