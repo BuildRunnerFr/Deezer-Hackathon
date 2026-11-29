@@ -49,3 +49,6 @@
 
 /* Page du voyage : la fiche à gauche, sur la carte, pour laisser la colonne de la playlist libre (revue de Nicolas, 1280×720). */
 .vx-fiche[data-side="left"] { right: auto; left: calc(var(--sidebar-w, 243px) + 24px); width: min(360px, calc(100vw - var(--sidebar-w, 243px) - 48px)); }
+.vx-conseil[data-side="left"] { right: auto; left: calc(var(--sidebar-w, 243px) + 24px); width: min(380px, calc(100vw - var(--sidebar-w, 243px) - 48px)); }
+
+.vx-toast { box-sizing: border-box; width: max-content; max-width: min(440px, calc(100vw - 32px)); text-align: center; line-height: 1.4; } /* deux ou trois lignes ; 440 px au plus : en 1280×720 il ne déborde pas sur la colonne de la playlist du voyage */

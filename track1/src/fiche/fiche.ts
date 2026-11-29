@@ -28,6 +28,8 @@ export type Fiche = {
   facts?: Facts;
   /** Fiche relue à la main (preparees.ts) : rien ne la remplace, ni Wikidata, ni la biographie Deezer. */
   prepared?: true;
+  /** Fiche préparée seulement : genres fixés à la main, qui remplacent ceux lus sur les albums Deezer quand ils trompent. */
+  genres?: string[];
 };
 
 export type FicheOptions = {
@@ -386,7 +388,8 @@ export function createFiches(options: FicheOptions = {}) {
     const mb = found ? null : await fromMusicBrainz(artistId);
     const facts = found || mb ? await deezerFacts(artistId).catch(() => null) : null;
     if (mb) found = musicBrainzFiche(artistId, mb, facts);
-    if (found && facts) found.facts = facts;
+    // Genres d'une fiche préparée : ils priment sur ceux des albums (Eduardo Gudin, compositeur de samba rangé en « Pop »).
+    if (found && facts) found.facts = found.prepared && found.genres?.length ? {...facts, genres: found.genres} : facts;
     // Fiche préparée sans faits (hors ligne) : on la rend, sans la figer, pour réessayer les faits plus tard.
     if (prepared[artistId] && !found!.facts) return found;
     memory.set(artistId, found);

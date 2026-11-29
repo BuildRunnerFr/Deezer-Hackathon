@@ -148,7 +148,7 @@ test('status, pages et fiche par la route', async t => {
   const fiche: Fiche = {artistId: '27', name: 'Daft Punk', country: 'France', bio20s: 'Daft Punk est un groupe français.', human: true, sources: ['https://www.wikidata.org/wiki/Q185828']};
   const asked: string[] = [];
   const {call} = await serve(createVoice({fiches: {async fiche(id) {asked.push(id); return id === '27' ? fiche : null;}}}), t);
-  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: false, brain: false, voice: 'clemence', voices: Object.keys(VOICES)});
+  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: false, brain: false, voice: 'clemence', voices: Object.keys(VOICES), themes: 0});
   assert.deepEqual(JSON.parse((await call('GET', '/api/fiche/27')).body.toString()), fiche);
   const unknown = await call('GET', '/api/fiche/999');
   assert.deepEqual([unknown.status, JSON.parse(unknown.body.toString())], [404, {error: 'not_verified'}]);
@@ -277,7 +277,7 @@ test('le chargeur de lots de l\'application monte la voix (src/voice/routes.ts)'
   });
   const status = await get('/api/voice/status');
   assert.equal(status.status, 200);
-  assert.deepEqual(Object.keys(JSON.parse(status.body.toString())), ['configured', 'brain', 'voice', 'voices']);
+  assert.deepEqual(Object.keys(JSON.parse(status.body.toString())), ['configured', 'brain', 'voice', 'voices', 'themes']);
   assert.equal((await get('/voice/')).headers['permissions-policy'], 'microphone=(self)');
   assert.equal((await get('/api/voice/say', 'POST', {'content-type': 'application/json'})).status, 403, 'sans origine : refusé');
   assert.equal((await get('/api/session')).status, 200, 'les routes de base restent à l\'application');
@@ -306,6 +306,9 @@ test('le profil de démo des goûts est servi en JSON, avec des artistes et des 
 test('les noms propres écorchés par la transcription sont remis d\'aplomb', () => {
   assert.equal(fixHeard('je rejoins mes potes à San Paolo.'), 'je rejoins mes potes à São Paulo.');
   assert.equal(fixHeard('direction sao paulo ou São Paulo'), 'direction São Paulo ou São Paulo');
+  // La phrase du pitch, écorchée de toutes les façons plausibles ; et ce qui ne doit pas bouger.
+  for (const heard of ['Sao Polo', 'Saint-Paulo', 'Saint Paulo', 'Saopaulo', 'Santo Paulo', 'San Paolo']) assert.equal(fixHeard(`Fais-moi une playlist pour mon voyage à ${heard}.`), 'Fais-moi une playlist pour mon voyage à São Paulo.', heard);
+  for (const kept of ['un sandwich au poulet', 'Saint-Paul de Vence', 'sans pollution']) assert.equal(fixHeard(kept), kept);
   assert.equal(fixHeard('je pars de Paris'), 'je pars de Paris');
   assert.equal(parseTranscript('{"type":"text","text":"San","start_s":0}\n{"type":"end_text","stop_s":0.2}\n{"type":"text","text":"Paolo.","start_s":0.2}\n{"type":"end_text","stop_s":0.5}').text, 'São Paulo.');
 });
@@ -313,7 +316,7 @@ test('les noms propres écorchés par la transcription sont remis d\'aplomb', ()
 test('une voix personnalisée du compte devient la voix par défaut, sous le nom « maison »', async t => {
   const {gradium, calls} = fakeGradium();
   const {call, json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
-  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: true, brain: false, voice: 'maison', voices: ['maison', ...Object.keys(VOICES)]});
+  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: true, brain: false, voice: 'maison', voices: ['maison', ...Object.keys(VOICES)], themes: 0});
   await json('/api/voice/say', {text: 'Bonjour.'});
   await json('/api/voice/say', {text: 'Bonjour.', voice: 'clemence'});
   assert.deepEqual(calls.tts.map(c => c[1]), ['n6qqLsKXtw4XbktZ', VOICES.clemence]);

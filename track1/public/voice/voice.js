@@ -4,6 +4,7 @@
 //   await voice.listen({ maxMs?, onLevel?, autoStop? })  écoute le micro jusqu'à voice.stop(), ou jusqu'au silence si autoStop
 //                                                  → { text, words: [{text, start, stop}], wav (Blob), speechEnd (s) }
 //                                                  onWav(wav, texteEnDirect) est appelé dès que l'enregistrement est prêt, avant la transcription
+//                                                  onLive(texte) est appelé à chaque réponse de la transcription en direct, pendant l'écoute
 //   voice.stop()                                   termine l'écoute en cours, coupe la phrase en cours, ou annule celle que
 //                                                  le serveur prépare encore (say rend alors { cancelled: true })
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
@@ -14,7 +15,7 @@
 //   voice.mount(zone)                              pose la barre de voix (bouton maintenu) et la transcription dans une zone
 //
 // Événements sur `document` : `voice:state` { state: 'idle' | 'listening' | 'thinking' | 'speaking' },
-// `voice:heard` { text, words }, `voice:word` { index, text, source: 'heard' | 'said' }, `fiche:open` { fiche }, `fiche:close`.
+// `voice:heard` { text, words }, `voice:say` { text } (phrase que la voix va dire), `voice:word` { index, text, source: 'heard' | 'said' }, `fiche:open` { fiche }, `fiche:close`.
 //
 // Pannes : toute attente a un délai (VOICE_LIMITS). Une voie rapide qui échoue (son au fil de l'eau, transcription en
 // direct) retombe sur la voie d'avant ; un échec définitif lève une erreur dont `message` (et `code`) dit quoi :
@@ -461,6 +462,7 @@ let sayRun = null; // la phrase en cours : { controller, cancelled }
 async function say(text, { voice: voiceName, onWord } = {}) {
   stop();
   if (!String(text ?? '').trim()) throw voiceError('voice_empty_text');
+  emit('voice:say', { text: String(text) }); // avant le son : la phrase peut s'afficher même si la voix tombe en panne
   // stop() annule cette phrase à tout moment, y compris pendant que le serveur la prépare : la requête est interrompue.
   const run = { controller: new AbortController(), cancelled: false };
   sayRun = run;
@@ -621,6 +623,9 @@ export function looksUnfinished(text) {
   if (/[,;:]$/.test(raw)) return true;
   const words = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/'/g, ' ').trim().split(/\s+/);
   const last = words.at(-1) || '';
+  // « Qui » ne laisse la phrase en suspens qu'après un nom (« l'artiste qui », « une playlist qui ») : « c'est qui ? »,
+  // la question la plus courante, est finie et ne doit pas attendre 2,4 s de silence. (« C'est que… » reste inachevé.)
+  if (last === 'qui' && words.at(-2) === 'est') return false;
   return DANGLING.has(last) || (last === 'a' && words.at(-2) === 'jusqu');
 }
 
@@ -691,7 +696,7 @@ function createCapture(context, source, onBlock) {
  * envoi. `finish()` rend { text, words } ou null si la voie directe a échoué ou n'a reçu aucun son (l'appelant transcrit
  * alors l'enregistrement entier). Aucune erreur ne remonte : cette voie est un gain de temps, pas une dépendance.
  */
-function startLive() {
+function startLive(onText) {
   let id = null, failed = false, waiting = [], sending = Promise.resolve(), latest = { text: '', quiet: null, seq: 0 }, sent = 0;
   const turn = createTurnDetector();
   const call = async (path, body, type, ms) => {
@@ -711,7 +716,11 @@ function startLive() {
     waiting = []; sent += total;
     sending = sending
       .then(() => call(`/api/voice/live/${encodeURIComponent(id)}`, body, 'application/octet-stream', VOICE_LIMITS.liveSendMs))
-      .then((now) => { latest = { text: now?.text || '', quiet: now?.quiet, seq: latest.seq + 1 }; })
+      .then((now) => {
+        latest = { text: now?.text || '', quiet: now?.quiet, seq: latest.seq + 1 };
+        // L'appelant suit le texte au fil de l'eau (la pastille s'en sert pour repérer un air sans paroles).
+        try { onText?.(latest.text); } catch { /* rappel de l'appelant */ }
+      })
       .catch(() => { failed = true; });
     return sending;
   };
@@ -769,7 +778,7 @@ function micLevel(analyser, floats, bytes) {
   return Math.sqrt(sum / bytes.length);
 }
 
-async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
+async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, onLive, transcribe = true } = {}) {
   stop();
   const level = (v) => { try { onLevel?.(v); } catch { /* rappel de l'appelant */ } };
   // stop() pendant que le micro s'ouvre (fenêtre d'autorisation comprise) : l'écoute s'arrête avant d'avoir commencé.
@@ -794,7 +803,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
 
   // Niveau du micro, pour animer le beat pendant qu'on parle ; copie PCM de secours ; transcription en direct.
   // Si la voie directe échoue à n'importe quel moment, l'enregistrement entier est transcrit d'un bloc, comme avant.
-  const pcm = [], live = transcribe ? startLive() : null;
+  const pcm = [], live = transcribe ? startLive(onLive) : null;
   let micSource = null, analyser = null, capture = null;
   if (context) {
     try { micSource = context.createMediaStreamSource(stream); analyser = context.createAnalyser(); analyser.fftSize = 256; micSource.connect(analyser); } catch { analyser = null; }
@@ -911,7 +920,9 @@ function stop() {
   try { speaking?.cancel(); } catch { /* déjà coupée */ }
 }
 
-const fromDeezer = (f) => (f?.sources || []).some((url) => url.includes('deezer.com/artist'));
+// Une vraie biographie Deezer cite la page de l'artiste (www.deezer.com/…/artist/…) ; une fiche préparée qui cite l'API
+// (api.deezer.com/artist/…) pour un fait de catalogue n'en est pas une.
+const fromDeezer = (f) => !f?.prepared && (f?.sources || []).some((url) => /\/\/(?:www\.)?deezer\.com\/(?:\w\w\/)?artist\//.test(url));
 
 /**
  * La fiche d'un artiste. Ordre des sources : la biographie écrite par Deezer d'abord (compte connecté), puis Wikidata et
@@ -1243,7 +1254,10 @@ export function speaksOfMood(text) {
 // fin (« déjà », « stp », et le « la la la » d'un air qui commence), puis comparée à des phrases ENTIÈRES : un seul mot
 // en plus (un nom, un lieu, un style, « il vient d'où ») et la phrase va au modèle.
 const LEAD = /^(?:(?:deezer|dis moi|dis|et|euh|eh|hey|ok|bon|alors|attends|ecoute|tiens|du coup|mais|oui|ah) )+/;
-const TAIL = / (?:deezer|deja|la|stp|s il te plait|s il vous plait|en fait|du coup|euh|hum+|hm+|m+|na|da|lalala|nanana)$/;
+// Un air transcrit en syllabes (« mmh », « ouh ouh », « dou dou dou », « tu tu tu », « ça fait na na na ») est retiré
+// syllabe après syllabe, autant qu'il y en a : sinon « c'est quoi ce son ? Mmh » n'était pas reconnu comme l'annonce
+// d'un air, et l'avis de fin de phrase de la transcription pouvait couper l'air en plein milieu.
+const TAIL = / (?:deezer|deja|stp|s il te plait|s il vous plait|en fait|du coup|euh|ca fait|hum+|h*m+h*m*|(?:ouh+)+|(?:la|na|da|dou|tu|pa|ta)+)$/;
 // « Qui » au sens de l'artiste qui joue. « Cet article » : la transcription entend souvent « cet artiste » ainsi.
 const WHO = '(?:lui|elle|ca|cet artiste|cet article|ce chanteur|cette chanteuse|ce rappeur|cette rappeuse|ce mec|ce gars|ce type|ce groupe|l artiste|le chanteur|la chanteuse|le rappeur|le groupe)';
 const SONG = '(?:ca|ce titre|cette chanson|ce morceau|ce son|cette musique)';
