@@ -358,7 +358,10 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           // Le thème est le nom d'un artiste (ses playlists ne contiennent que lui) : ses titres les plus écoutés valent
           // mieux que ceux « propres au thème », qui écartent justement ses tubes (« Michael Jackson » sans Billie Jean).
           const byName = suggestion ? suggestion.tracks.filter(t => foldTheme(t.artist.name) === foldTheme(theme)).length : 0;
-          if (suggestion && byName >= Math.ceil(suggestion.tracks.length * 0.6)) suggestion = await within(byArtist(theme, tastes, count, options.deezerFetch, onMap), Math.min(4000, left())) || suggestion;
+          // Même chose quand le thème est un artiste de la carte et que ces playlists contiennent au moins un titre de lui
+          // (« Coldplay », 18 playlists : des remix et deux titres du groupe) ; sans aucun titre de lui, le thème parle
+          // d'autre chose (« Avatar » le film, pas le groupe) et l'index reste.
+          if (suggestion && (byName >= Math.ceil(suggestion.tracks.length * 0.6) || (byName >= 1 && onMap(theme)))) suggestion = await within(byArtist(theme, tastes, count, options.deezerFetch, onMap), Math.min(4000, left())) || suggestion;
           suggestion = suggestion
             || (zone ? zonePlaylist(zone.name, zone.artists, tastes, count) : null)
             || await within(byArtist(theme, tastes, count, options.deezerFetch, onMap), Math.min(5000, left() - 1500))
