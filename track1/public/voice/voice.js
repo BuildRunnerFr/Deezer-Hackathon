@@ -957,7 +957,7 @@ async function prepare(artistIds, onStep) {
   for (let i = 0; i < artistIds.length; i++) {
     const found = await fiche(artistIds[i]).catch(() => null);
     // Une phrase neuve arrive au fil de l'eau : on ferme la réponse, le serveur finit la synthèse et la garde en cache.
-    if (found) await post('/api/voice/say', JSON.stringify({ text: shortBio(found.bio20s) }), { 'Content-Type': 'application/json' }).then((r) => { try { r.body?.cancel?.()?.catch?.(() => {}); } catch { /* déjà lue */ } }).catch(() => null);
+    if (found) await post('/api/voice/say', JSON.stringify({ text: ficheSpeech(found).text }), { 'Content-Type': 'application/json' }).then((r) => { try { r.body?.cancel?.()?.catch?.(() => {}); } catch { /* déjà lue */ } }).catch(() => null);
     done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (found.catalog ? 'Catalogue' : fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
     onStep?.(i + 1, artistIds.length, found?.name || null);
     await new Promise((r) => setTimeout(r, 400));
@@ -1026,12 +1026,22 @@ export function shortBio(text, max = 130) {
   return out;
 }
 
+/**
+ * Ce que la voix dit d'une fiche, et la raison affichée dessous. Une fiche écrite pour le voyage en cours (version de
+ * démo, `spoken`) porte déjà sa raison dans son texte : on dit ce texte, et la raison du trajet n'est ni dite ni affichée
+ * une seconde fois. Une fiche sans texte lisible dit au moins le nom : la voix ne reste pas muette.
+ */
+export function ficheSpeech(found, why) {
+  if (typeof found?.spoken === 'string' && found.spoken.trim()) return { text: found.spoken.trim(), why: null };
+  return { text: [shortBio(found?.bio20s) || found?.name, why].filter(Boolean).join(' '), why: why || null };
+}
+
 async function openFiche(artistId, { why } = {}) {
   const found = await fiche(artistId);
   if (!found) return null;
-  emit('fiche:open', { fiche: found, why: why || null });
-  // Une fiche sans texte lisible dit au moins le nom : la voix ne reste pas muette.
-  try { await say([shortBio(found.bio20s) || found.name, why].filter(Boolean).join(' ')); }
+  const speech = ficheSpeech(found, why);
+  emit('fiche:open', { fiche: found, why: speech.why });
+  try { await say(speech.text); }
   finally { emit('fiche:close', { artistId: String(artistId) }); }
   return found;
 }

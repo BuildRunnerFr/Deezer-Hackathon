@@ -3,7 +3,7 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice, trimWav, shortcut, closeTo, shortBio, expectsHum, startsWithHum } from '/voice/voice.js';
+import { voice, trimWav, shortcut, closeTo, shortBio, ficheSpeech, expectsHum, startsWithHum } from '/voice/voice.js';
 
 const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
 // Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
@@ -316,9 +316,10 @@ async function cestQui(artistId, { why } = {}) {
       return null;
     }
     // Même enchaînement que voice.openFiche, avec le contrôle ci-dessus entre la recherche et la parole.
-    emit('fiche:open', { fiche: found, why: why || null });
+    const speech = ficheSpeech(found, why); // une fiche écrite pour le voyage (version de démo) dit déjà sa raison
+    emit('fiche:open', { fiche: found, why: speech.why });
     // La fiche reste affichée si la voix ne part pas, et on le dit : un silence sans explication ne se diagnostique pas.
-    try { await voice.say(why ? `${shortBio(found.bio20s)} ${why}` : shortBio(found.bio20s)); }
+    try { await voice.say(speech.text); }
     catch (error) { if (mine === ficheRun) toast(error?.name === 'NotAllowedError' ? 'Le navigateur bloque le son : clique dans la page, puis redemande.' : 'La voix n’a pas pu lire la fiche. Elle reste affichée.'); }
     finally { emit('fiche:close', { artistId: String(artistId) }); }
     return found;

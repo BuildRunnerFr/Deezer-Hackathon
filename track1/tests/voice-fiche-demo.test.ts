@@ -1,0 +1,78 @@
+// Version de démo du pitch (DEMO_PITCH=1) : la fiche de l'artiste peu connu dit pourquoi il est dans le voyage figé
+// (src/fiche/demo.ts). Le texte suit le trajet réellement en place et ne dit rien que ce trajet ne montre.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {tailorFiches, type Trip} from '../src/fiche/demo.ts';
+import {PREPARED} from '../src/fiche/preparees.ts';
+import {BIO_MAX} from '../src/fiche/fiche.ts';
+
+const stops = [{role: 'from', label: 'Paris'}, {role: 'via', label: 'drill UK'}, {role: 'via', label: 'samba'}, {role: 'to', label: 'São Paulo'}];
+const filler = (n: number, from = 9000) => Array.from({length: n}, (_, i) => ({id: from + i, artistId: from + i, artist: `Artiste ${from + i}`}));
+
+// Le trajet figé d'origine : Abou Tall au rang 6, Gina García au rang 27 sur 31, entre deux artistes de samba.
+const current: Trip = {stops, tracks: [
+  {id: 1, artistId: 14621667, artist: 'Koba LaD', stop: 'Paris'}, ...filler(3),
+  {id: 5, artistId: 144952352, artist: 'mademoiselle lou'}, {id: 6, artistId: 4775444, artist: 'Abou Tall', fans: 25589}, {id: 7, artistId: 162338597, artist: 'Angie'},
+  ...filler(15, 9100), {id: 23, artistId: 188053, artist: 'Zeca Pagodinho', stop: 'samba'}, ...filler(2, 9200),
+  {id: 26, artistId: 4904544, artist: 'Thiago Martins'}, {id: 3265022451, artistId: 13191619, artist: 'Gina García', fans: 107}, {id: 28, artistId: 9743952, artist: 'Matheus Pessanha'},
+  ...filler(2, 9300), {id: 3045191821, artistId: 286253401, artist: 'MC Menor JP', stop: 'São Paulo', arrival: true},
+]};
+// La playlist d'Ethan : PNL ouvre, French The Kid juste avant Jul, puis Péricles (escale samba), Gina García, Gloria Groove.
+const ethan: Trip = {stops, tracks: [
+  {id: 1, artistId: 1519461, artist: 'PNL', stop: 'Paris'}, ...filler(13),
+  {id: 15, artistId: 77112962, artist: 'French The Kid', fans: 15779}, {id: 16, artistId: 1191615, artist: 'Jul'},
+  {id: 17, artistId: 423066, artist: 'Péricles', stop: 'samba'}, {id: 3265022451, artistId: 13191619, artist: 'Gina García', fans: 107}, {id: 19, artistId: 9848068, artist: 'Gloria Groove'},
+  ...filler(11, 9500), {id: 3045191821, artistId: 286253401, artist: 'MC Menor JP', stop: 'São Paulo', arrival: true},
+]};
+
+test('trajet figé d’origine : Gina García et Abou Tall reçoivent une phrase tirée du trajet', () => {
+  assert.equal(current.tracks!.length, 31);
+  const made = tailorFiches(current);
+  assert.deepEqual(Object.keys(made).sort(), ['13191619', '4775444']);
+  const gina = made['13191619'];
+  assert.equal(gina.spoken, "Gina García, 107 fans seulement, est une chanteuse brésilienne, mère de l'artiste Gloria Groove. Dans ton voyage, c'est la découverte de l'escale samba, à 4 titres de l'arrivée à São Paulo.");
+  assert.ok(gina.bio20s.startsWith(PREPARED['13191619'].bio20s), 'le texte affiché garde la biographie vérifiée entière');
+  assert.ok(gina.bio20s.endsWith("Dans ton voyage, c'est la découverte de l'escale samba, à 4 titres de l'arrivée à São Paulo."));
+  assert.equal(gina.tailored, true);
+  assert.deepEqual(gina.sources, PREPARED['13191619'].sources);
+  assert.equal(made['4775444'].spoken, "Abou Tall est un rappeur et chanteur de RnB franco-sénégalais, né à Paris. Dans ton voyage, c'est la découverte du départ : le sixième titre, entre mademoiselle lou et Angie.");
+});
+
+test('playlist d’Ethan : le duo avec Péricles et Gloria Groove juste après ne sont dits que parce que le trajet les montre', () => {
+  assert.equal(ethan.tracks!.length, 31);
+  const made = tailorFiches(ethan);
+  assert.deepEqual(Object.keys(made).sort(), ['13191619', '77112962']);
+  assert.equal(made['13191619'].spoken, "Gina García, 107 fans seulement, est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, elle chante en duo avec Péricles, la voix de l'escale samba.");
+  assert.ok(made['13191619'].bio20s.endsWith("Dans ton voyage, elle chante en duo avec Péricles, la voix de l'escale samba, et le titre suivant est de Gloria Groove."));
+  assert.equal(made['77112962'].spoken, 'French The Kid est un rappeur britannique qui a découvert PNL et Jul en vivant dans le sud-ouest de la France. Dans ton voyage, PNL ouvre la route, et Jul arrive juste après lui.');
+  // Un autre titre de Gina García à la même place : plus de « duo », la phrase retombe sur ce qui reste vrai.
+  const other = structuredClone(ethan); other.tracks![17].id = 3263997801;
+  assert.match(tailorFiches(other)['13191619'].spoken!, /c'est la découverte de l'escale samba/);
+  assert.doesNotMatch(tailorFiches(other)['13191619'].spoken!, /duo/);
+  // Gloria Groove ailleurs dans le trajet : on ne dit plus qu'elle arrive juste après.
+  const moved = structuredClone(ethan); moved.tracks![18] = {id: 77, artistId: 77, artist: 'Quelqu’un'};
+  assert.doesNotMatch(tailorFiches(moved)['13191619'].spoken!, /juste après/);
+  assert.match(tailorFiches(moved)['13191619'].spoken!, /en duo avec Péricles, la voix de l'escale samba\.$/);
+});
+
+test('chaque fiche de démo commence par le nom, tient dans la fiche, et se dit en une douzaine de secondes au plus', () => {
+  for (const trip of [current, ethan]) {
+    for (const fiche of Object.values(tailorFiches(trip))) {
+      assert.ok(fiche.bio20s.startsWith(fiche.name), fiche.name);
+      assert.ok(fiche.spoken!.startsWith(fiche.name), fiche.name);
+      assert.ok(fiche.bio20s.length <= BIO_MAX, `${fiche.name} : ${fiche.bio20s.length} caractères affichés`);
+      assert.ok(fiche.spoken!.length <= 200, `${fiche.name} : ${fiche.spoken!.length} caractères dits`);
+      assert.equal(fiche.human, true); assert.equal(fiche.prepared, undefined, 'posé par createFiches, pas ici');
+    }
+  }
+});
+
+test('trajet sans ces artistes, vide ou illisible : aucune fiche de démo, les fiches habituelles restent', () => {
+  assert.deepEqual(tailorFiches({stops, tracks: filler(12)}), {});
+  assert.deepEqual(tailorFiches(null), {});
+  assert.deepEqual(tailorFiches({} as Trip), {});
+  assert.deepEqual(tailorFiches({tracks: [{id: 3265022451, artistId: 13191619, artist: 'Gina García'}]}), {}, 'un seul titre : pas un voyage');
+  // French The Kid sans PNL en tête ni Jul ensuite : rien à dire de vrai sur sa place, donc pas de fiche de démo.
+  const lonely: Trip = {tracks: [...filler(3), {id: 15, artistId: 77112962, artist: 'French The Kid'}, ...filler(3, 9700)]};
+  assert.deepEqual(tailorFiches(lonely), {});
+});
