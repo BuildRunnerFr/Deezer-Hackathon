@@ -1,9 +1,11 @@
 // Les mélanges figés du pitch : la soirée de la démo doit donner les mêmes titres sur le K8 et sur le Mac du pitch,
 // avec ou sans réseau, avec ou sans le service d'écoute. Recherche du 29 nov. (sorties/demo/mix.html) : sur un même
 // serveur le creuset rend toujours la même liste, mais d'un serveur à l'autre le premier titre change (les réponses
-// Deezer gardées et les vecteurs déjà calculés diffèrent). Comme les plans figés du trajet (src/plan/figes.ts), le
-// premier mélange calculé AVEC écoute pour un geste exact de la démo est gardé dans data/room/mix-figes.json (jamais
-// dans git, il part avec l'archive), puis resservi tel quel, dans les deux modes. Tout autre geste reste en direct.
+// Deezer gardées et les vecteurs déjà calculés diffèrent). Un mélange d'un geste exact de la démo, lu dans
+// data/room/mix-figes.json (jamais dans git, il part avec l'archive donnees-demo), est resservi tel quel, dans les deux
+// modes. Tout autre geste reste en direct. Le serveur n'écrit ce fichier que lancé avec ROOM_FIGER_MIX=1 (décision du
+// 29 nov. : le choix du mélange figé revient à Nicolas) : il y garde alors le premier mélange calculé AVEC écoute de
+// chaque geste, sans jamais remplacer une entrée existante. Sans la variable, le fichier n'est que lu.
 import {createHash} from 'node:crypto';
 import type {AlchemyResponse, Seed} from './types.ts';
 import type {TunedWord} from './pairs.ts';
@@ -37,7 +39,8 @@ export function frozenMixKey(input: FrozenInput): string | null {
 }
 
 /** Le magasin des mélanges figés. Seul un mélange classé à l'écoute est gardé, jamais un repli. */
-export function createFrozenMixes(store: JsonStore, now: () => number = Date.now) {
+export function createFrozenMixes(store: JsonStore, opts: {record?: boolean; now?: () => number} = {}) {
+  const now = opts.now ?? Date.now;
   return {
     get(key: string): AlchemyResponse | null {
       const hit = store.get(key) as AlchemyResponse | undefined;
@@ -46,7 +49,7 @@ export function createFrozenMixes(store: JsonStore, now: () => number = Date.now
       return {...hit, items: hit.items.map((it) => (it.track.preview && previewExpired(it.track.preview, now()) ? {...it, track: {...it.track, preview: '', stale: true as const}} : it))};
     },
     put(key: string, response: AlchemyResponse): void {
-      if (response.source !== 'clap' || !response.tuning?.applied || !response.items.length || store.get(key)) return;
+      if (!opts.record || response.source !== 'clap' || !response.tuning?.applied || !response.items.length || store.get(key)) return;
       store.set(key, response);
     },
   };

@@ -31,7 +31,7 @@ test('figés : seuls les gestes exacts du pitch ont une clé (sons dans l’ordr
 
 test('figés : seul un mélange classé à l’écoute est gardé, le premier ; un extrait expiré part sans adresse', () => {
   const store = memoryStore();
-  const frozen = createFrozenMixes(store, () => 2_000_000_000_000);
+  const frozen = createFrozenMixes(store, {record: true, now: () => 2_000_000_000_000});
   const item = (id: number, preview?: string) => ({track: track(id, 9, preview), tag: {kind: 'shares' as const, shares: []}, reason: ''});
   const tuning = {words: [], removed: 0, applied: true};
   frozen.put('k', {items: [item(1)], recipe: '', summary: '', source: 'deezer-order', tuning: {...tuning, applied: false}});
@@ -53,13 +53,19 @@ test('figés : le creuset ressert le mélange gardé même si Deezer et l’éco
   const space: AudioSpace = {tracks: async (ts) => new Map(ts.filter((t) => vectors[t.id]).map((t) => [t.id, vectors[t.id]])), word: async () => null};
   const store = memoryStore();
   const input = {members, seeds: H2, minus: [], words: [], size: 2};
-  const first = await createAlchemy({catalog: pool([11, 12, 13]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(input);
+  // Sans ROOM_FIGER_MIX, rien n'est écrit : le serveur du pitch ne fait que lire le fichier.
+  await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(input);
+  assert.equal(store.keys!().length, 0);
+  const first = await createAlchemy({catalog: pool([11, 12, 13]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(input);
   assert.equal(first.source, 'clap');
   const later = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(input);
   assert.deepEqual(later.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
+  // Une entrée existante n'est jamais remplacée, même en mode écriture.
+  const again = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(input);
+  assert.deepEqual(again.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
   // Hors des gestes du pitch, rien n'est gardé : le mélange reste calculé en direct.
   const other = {...input, seeds: [H2[0], seed(LUCKY, 2, 'caio')]};
-  await createAlchemy({catalog: pool([11, 12, 13]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(other);
+  await createAlchemy({catalog: pool([11, 12, 13]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(other);
   const live = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(other);
   assert.ok(live.items.every((i) => [21, 22, 23].includes(i.track.id)));
 });
