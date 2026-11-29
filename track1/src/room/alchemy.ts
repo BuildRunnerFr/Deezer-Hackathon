@@ -50,6 +50,14 @@ export const ALCHEMY = {
   budgetMs: 25_000, // au-delà, on rend l'ordre du vivier plutôt que de bloquer
   levelTwo: 1.5, // score z du mot au-dessus duquel le titre est « cuivres ++ »
   levelOne: 0.3,
+  /**
+   * Pastille du mot seulement si le titre est VRAIMENT proche du mot : son cosinus, en score z sur tous les titres
+   * déjà écoutés (wordPrior), dépasse ce seuil. Mesure du 29 nov. (1 475 titres) : les vrais morceaux au piano sont
+   * entre 5,5 et 6, la drill la plus « piano » à 2,3 ; les vrais cuivres vers 3,2, le reste sous 1,2. Le score z sur
+   * le vivier (levelOne) ne suffit pas : dans un vivier de drill, le titre le plus « piano » reste de la drill
+   * (retour de Titouan : « Done With Yuh Ex (Slowed) » pour « cuivres + piano »). La sélection ne change pas.
+   */
+  wordReal: 2.5,
 };
 
 /**
@@ -175,6 +183,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
 
     // L'écoute : les vecteurs du vivier, dans le temps qui reste.
     let listening: Listening | null = null;
+    const wordPriors = new Map<string, {mean: number; sd: number}>();
     if (space) {
       const left = budgetMs - (now() - start);
       const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat(), ...(input.base ?? [])], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
@@ -182,6 +191,8 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
       for (const d of wordIds) {
         const v = await space.word(d).catch(() => null);
         if (v) wordVectors.set(d.id, v);
+        const prior = v ? space.wordPrior?.(v) : null;
+        if (prior && prior.sd > 1e-9) wordPriors.set(d.id, prior);
       }
       listening = buildListening(vectors, wordVectors, balancedCenter(vectors, pool, origin, minusNear));
     }
@@ -198,7 +209,13 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
       && wordIds.every((d) => l.words.includes(d.id)) && vectored.length >= size);
     tuning.applied = applied;
 
-    const ear = (inp: AlchemyInput) => byEar(vectored, l!, inp, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight);
+    // Le titre est-il vraiment proche du mot (pas seulement le plus proche du vivier) ? Sans référence : oui.
+    const close = (wordId: string, trackId: number) => {
+      const prior = wordPriors.get(wordId);
+      const cos = l?.wordCos(wordId, trackId);
+      return !prior || cos === undefined || (cos - prior.mean) / prior.sd >= ALCHEMY.wordReal;
+    };
+    const ear = (inp: AlchemyInput) => byEar(vectored, l!, inp, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight, close);
     const chosen = applied ? ear(input) : byOrder(kept, origin, groups, size);
     const items = l && input.base?.length ? placeAfter(chosen, input.base, l) : chosen;
     // Un mot « a fait bouger » le mélange si, sans lui, la sélection serait autre, et qu'au moins un titre entré grâce
@@ -207,7 +224,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     if (applied) {
       for (const d of wordIds) {
         const without = new Set(ear({...input, words: input.words.filter((w) => w.def.id !== d.id)}).map((it) => it.track.id));
-        if (items.some((it) => !without.has(it.track.id) && (l!.wordZ(d.id, it.track.id) ?? 0) > ALCHEMY.levelOne)) moved.add(d.id);
+        if (items.some((it) => !without.has(it.track.id) && (l!.wordZ(d.id, it.track.id) ?? 0) > ALCHEMY.levelOne && close(d.id, it.track.id))) moved.add(d.id);
       }
     }
     // Le geste suivant est souvent « retirer un de ces titres » : on préchauffe leurs voisinages en arrière-plan.
@@ -329,7 +346,7 @@ function memberCosines(l: Listening, id: number, groups: Group[]): number[] {
 
 // ---- Le mélange à l'oreille ----
 
-function byEar(candidates: Track[], l: Listening, input: AlchemyInput, groups: Group[], size: number, wordWeight: number, fairWeight: number): AlchemyItem[] {
+function byEar(candidates: Track[], l: Listening, input: AlchemyInput, groups: Group[], size: number, wordWeight: number, fairWeight: number, close: (wordId: string, trackId: number) => boolean = () => true): AlchemyItem[] {
   const words = [...new Set(input.words.map((w) => w.def.id))];
   const removed = input.minus.map((s) => l.vector(s.track.id)).filter((v) => v !== undefined);
   // Chaque terme en score z sur les candidats : un pote dont le son est au centre du vivier pèse autant que les autres,
@@ -371,7 +388,7 @@ function byEar(candidates: Track[], l: Listening, input: AlchemyInput, groups: G
     chosen.push(best);
     artists.add(normalize(best.t.artist.name));
   }
-  return chosen.map((c) => ({track: c.t, ...tagOf(c.t.id, c.shares, l, input, groups)}));
+  return chosen.map((c) => ({track: c.t, ...tagOf(c.t.id, c.shares, l, input, groups, close)}));
 }
 
 /** Le pote en tête d'un titre : celui dont les sons en sont le plus proches (la plus grande part). */
@@ -385,11 +402,11 @@ function zScores(xs: number[]): number[] {
   return xs.map((x) => (sd > 1e-9 ? (x - m) / sd : 0));
 }
 
-function tagOf(id: number, shares: number[], l: Listening, input: AlchemyInput, groups: Group[]): {tag: AlchemyTag; reason: string} {
+function tagOf(id: number, shares: number[], l: Listening, input: AlchemyInput, groups: Group[], close: (wordId: string, trackId: number) => boolean): {tag: AlchemyTag; reason: string} {
   let best: {def: TunedWord['def']; z: number} | null = null;
   for (const w of input.words) {
     const z = l.wordZ(w.def.id, id);
-    if (z !== undefined && z > ALCHEMY.levelOne && (!best || z > best.z)) best = {def: w.def, z};
+    if (z !== undefined && z > ALCHEMY.levelOne && close(w.def.id, id) && (!best || z > best.z)) best = {def: w.def, z};
   }
   if (best) {
     const names = askers(input, best.def.id);
