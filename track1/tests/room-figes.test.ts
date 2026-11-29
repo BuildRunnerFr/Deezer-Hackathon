@@ -69,3 +69,33 @@ test('figés : le creuset ressert le mélange gardé même si Deezer et l’éco
   const live = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(other);
   assert.ok(live.items.every((i) => [21, 22, 23].includes(i.track.id)));
 });
+
+test('figés : titre de tête du premier mélange, pris dans le vivier écouté, avec sa vraie raison', async () => {
+  const pool: Catalog = {
+    search: async () => [], track: async () => null, relatedArtists: async () => [], topTracks: async () => [],
+    artistRadio: async () => [11, 12, 13, 14].map((id) => track(id, id)),
+  };
+  const vectors: Record<number, number[]> = {[MENINA]: [1, 0, 0], [LUCKY]: [0, 1, 0], 11: [1, 0.3, 0], 12: [0.3, 1, 0], 13: [0.6, 0.6, 0], 14: [0, 0.1, 1]};
+  const space: AudioSpace = {tracks: async (ts) => new Map(ts.filter((t) => vectors[t.id]).map((t) => [t.id, vectors[t.id]])), word: async () => null};
+  const input = {members, seeds: H2, minus: [], words: [], size: 4};
+  // Sans titre de tête : le classement à l'écoute ; on y relève la raison du titre 14 (le moins proche de tous).
+  const natural = await createAlchemy({catalog: pool, mixes: memoryStore(), space}).run(input);
+  const fourteen = natural.items.find((i) => i.track.id === 14)!;
+  assert.notEqual(natural.items[0].track.id, 14);
+  const store = memoryStore();
+  const run = (lead?: number, record = true) => createAlchemy({catalog: pool, mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record, lead})}).run(input);
+  const led = await run(14);
+  assert.equal(led.items[0].track.id, 14);
+  assert.deepEqual([led.items[0].tag, led.items[0].reason], [fourteen.tag, fourteen.reason], 'les parts sont celles des vrais vecteurs');
+  assert.equal(led.items.length, 4);
+  assert.equal(new Set(led.items.map((i) => i.track.id)).size, 4, 'pas de doublon');
+  // Figé : resservi tel quel, même sans écriture ni titre de tête.
+  assert.deepEqual((await run(undefined, false)).items.map((i) => i.track.id), led.items.map((i) => i.track.id));
+  // Un titre absent du vivier ne s'invente pas : le mélange est figé tel que le serveur le calcule.
+  const other = memoryStore();
+  const absent = await createAlchemy({catalog: pool, mixes: memoryStore(), space, frozen: createFrozenMixes(other, {record: true, lead: 999})}).run(input);
+  assert.deepEqual(absent.items.map((i) => i.track.id), natural.items.map((i) => i.track.id));
+  // Hors écriture, le titre de tête ne change rien : le serveur du pitch calcule ou ressert, il ne choisit pas.
+  const readOnly = await createAlchemy({catalog: pool, mixes: memoryStore(), space, frozen: createFrozenMixes(memoryStore(), {lead: 14})}).run(input);
+  assert.deepEqual(readOnly.items.map((i) => i.track.id), natural.items.map((i) => i.track.id));
+});
