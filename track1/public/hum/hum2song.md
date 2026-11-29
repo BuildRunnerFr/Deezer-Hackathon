@@ -104,6 +104,11 @@ Offre gratuite : 15 requêtes par minute et 500 par jour en flash-lite. `src/hum
 dans `data/hum/gemini-cache.jsonl`. Les lots voix et ambiance appellent Gemini de leur côté, sans ce compte. Tests et
 bancs : Gemini toujours simulé.
 
+## Sans réseau
+ACRCloud injoignable : hum2song, qui tourne sur la machine, passe avant l'ancien moteur de mélodies (`melody.ts`) ;
+celui-ci ne sert que si hum2song ne répond pas, et n'annonce plus jamais « trouvé ». Sur la page, un serveur
+injoignable affiche « Réessayer » (l'air est gardé) ; la réponse enregistrée est réservée au mode `?demo`.
+
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
 la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde
