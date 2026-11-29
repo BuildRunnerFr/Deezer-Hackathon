@@ -5,7 +5,7 @@ Dépôt de l'équipe d'Adem, Titouan, Ethan et Nicolas. On travaille sur les deu
 | | Track 1 : Hyper-personnalisation | Track 2 : Data catalogue |
 |---|---|---|
 | Le sujet | Une expérience d'écoute qui s'adapte aux goûts, aux envies ou aux personnes avec qui on écoute | Deviner la suite d'une playlist à partir de son début |
-| Le dossier | [`track1/`](track1/) | [`track2/`](track2/) |
+| Le code | [`track1/`](track1/) | Dépôt à part : [adembnn/Deezer-T2](https://github.com/adembnn/Deezer-T2) |
 | La technique | Serveur TypeScript et page web, lecteur Deezer, API du catalogue, voix Gradium | Python, modèles de recommandation, banc de test local |
 | Ce qui compte | Une démo qui tourne en direct, comprise en 4 minutes | Le score au classement : moyenne harmonique du NDCG@50 et du Recall@50 |
 
@@ -32,12 +32,7 @@ Ouvrir `http://localhost:3000` (cette adresse exactement : la connexion Deezer r
 
 ### Track 2
 
-```sh
-cd track2
-uv run python -m banc evaluer --data ../data --modele cooccurrence
-```
-
-Le banc cache une partie des playlists comme le fait le test officiel et calcule le même score. Les données se placent dans `data/` à la racine. Détail : [`track2/README.md`](track2/README.md).
+Le track 2 (complétion de playlists, 0,210 au classement public) a son propre dépôt, avec le code, la méthode et les slides : [github.com/adembnn/Deezer-T2](https://github.com/adembnn/Deezer-T2).
 
 ### Tout vérifier
 
@@ -50,7 +45,6 @@ node tools/verif.mjs
 | Dossier | Contenu |
 |---|---|
 | `track1/` | L'application du track 1 |
-| `track2/` | Le modèle et le banc de test du track 2 |
 | `data/` | Les données du hackathon, sur chaque machine seulement (jamais dans git) |
 | `kickoff/` | Le cadrage : brief officiel, terrain, idées, concept, démo, pitch |
 | `demo/` | Le script de démo, étape par étape |
