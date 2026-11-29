@@ -257,16 +257,22 @@ export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<
   // Voie « both » : la prise nettoyée part aussi en audio ; un refus (code 2004) n'annule pas les empreintes.
   if (route === 'both' && prints.length) jobs.push(() => askAcr(transport, host, key, secret, opts.now, null, audioSample(wav, rate)).then(body => parseAcrResponse(body, sampleMs)));
   const results: PromiseSettledResult<Raw[]>[] = [];
+  let wave = 0;
   for (let i = 0; i < jobs.length; i += QPS) {
-    if (i) await new Promise(resolve => setTimeout(resolve, opts.qpsDelayMs ?? 1000));
+    // La seconde se compte depuis le départ de la vague précédente (limite : QPS requêtes par seconde), pas depuis son retour.
+    if (i) await new Promise(resolve => setTimeout(resolve, Math.max(0, wave + (opts.qpsDelayMs ?? 1000) - Date.now())));
+    wave = Date.now();
     results.push(...await Promise.allSettled(jobs.slice(i, i + QPS).map(job => job())));
   }
   const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (failed && results.every(r => r.status === 'rejected')) throw failed.reason;
   const raws = mergeWindows(results.flatMap(r => r.status === 'fulfilled' ? [r.value] : [])).slice(0, MAX * 2);
   const byId = new Map<number, Raw & {deezerId: number}>();
-  for (const raw of raws) {
-    const id = raw.deezerId ?? await searchDeezer(transport, raw.title, raw.artist);
+  // Identifiants manquants cherchés à plusieurs en même temps (par paquets de 4), puis lus dans l'ordre : même résultat.
+  const found = new Map<Raw, Promise<number | undefined>>();
+  for (const [n, raw] of raws.entries()) {
+    if (!found.has(raw)) for (const next of raws.slice(n, n + 4)) found.set(next, Promise.resolve(next.deezerId ?? searchDeezer(transport, next.title, next.artist)));
+    const id = await found.get(raw);
     if (!id) continue;
     const seen = byId.get(id);
     if (!seen || seen.confidence < raw.confidence) byId.set(id, {...raw, deezerId: id});

@@ -1,6 +1,6 @@
 // La soirée dans la réplique Deezer (#/soiree) : la maquette 6 « L'alchimie » (kickoff/maquettes/remotion, Demo6.tsx),
 // reprise à l'identique et jouée en vrai, en groupe. Chaque pote, à son tour, cherche un son (il arrive sur l'étagère
-// avec sa pastille) et glisse sa pochette dans le creuset ; la case « − moins » retire un son ; un mot fait pencher.
+// avec sa pastille) et glisse sa pochette dans le creuset ; un mot fait pencher. Plus de case « − moins » (Nicolas, 29 nov.).
 // Le mélange (POST /room/api/alchemy) remplit la vraie file du socle.
 //
 // La scène est dessinée sur la toile de la vidéo (1920 × 980 sous sa barre du haut, mêmes positions et tailles que
@@ -19,8 +19,6 @@ const MAX_SEEDS = 8;
 const MAX_FRIENDS = 12;
 const SIZE = 6;
 const BASE_SIZE = 4; // sur une playlist existante, le mélange ajoute quelques titres sans noyer le voyage
-const RED = '#FF3D3D';
-const DEMO_TRACKS = [3045191821, 70734536, 1824910267]; // MC Menor JP, Stan Getz, Central Cee
 const FRIEND_COLORS = [
   colors.orange, colors.teal, genreColors.Pop, genreColors.Dance, genreColors.Afro, genreColors.Rock,
   colors.acid, genreColors.Latino, genreColors.Jazz, genreColors.Reggae, genreColors.Alternative, colors.purple300,
@@ -51,6 +49,10 @@ function s(tag, attrs = {}) {
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
   return el;
 }
+// Téléphone (sous 760 px, demande de Nicolas du 29 nov.) : une seule colonne qui défile. Décidé au montage ;
+// au-dessus, l'affichage ordinateur reste exactement le même.
+const isPhone = () => matchMedia('(max-width: 760px)').matches;
+const CROP = 80; // sur téléphone, le haut de la toile (où se posait l'en-tête) est coupé : l'en-tête passe au-dessus
 const place = (el, x, y) => { el.style.setProperty('left', `${x}px`); el.style.setProperty('top', `${y}px`); return el; };
 
 const emptyState = () => ({
@@ -62,10 +64,11 @@ const emptyState = () => ({
 });
 function loadState(key = STORE_KEY) {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) || 'null');
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
       const st = {...emptyState(), ...saved};
       for (const k of ['shelf', 'minus', 'words', 'collected']) if (!Array.isArray(st[k])) st[k] = [];
+      st.minus = []; // la case « − moins » n'existe plus : une soirée gardée d'avant ne garde pas d'exclusion invisible
       st.words = st.words.filter((w) => w && !w.pending && typeof w.word === 'string'); // un mot resté « en cours » ne revient pas
       return st;
     }
@@ -155,14 +158,20 @@ export function mount(root, dz) {
   let baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
   // « Coups de cœur » arrive en `favorites` ; tout autre identifiant inconnu donne une soirée simple.
   const remoteId = !basePl && (/^\d+$/.test(baseId || '') || baseId === 'favorites') ? baseId : null;
-  const storeKey = basePl || remoteId ? `${STORE_KEY}:${baseId}` : STORE_KEY;
+  // Une playlist locale porte sa date de création dans la clé : un « local-1 » recréé ne reprend pas l'ancienne soirée.
+  const storeKey = basePl || remoteId ? `${STORE_KEY}:${baseId}${basePl?.created ? `:${basePl.created}` : ''}` : STORE_KEY;
   let state = loadState(storeKey);
-  const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
+  // L'état vit le temps de la page (sessionStorage) : on peut quitter la soirée et y revenir, mais un nouvel onglet
+  // repart de zéro (contre-visite du 29 nov. : une soirée neuve montrait des sons d'une autre séance).
+  const save = () => { try { sessionStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
   const cleanups = [];
   let destroyed = false;
+  const PHONE = isPhone();
 
+  const styled = [];
   for (const href of ['/room/brand/kit/fonts.css', '/room/socle.css']) {
     const link = h('link', {rel: 'stylesheet', href});
+    styled.push(new Promise((done) => { link.addEventListener('load', done); link.addEventListener('error', done); }));
     document.head.append(link);
     cleanups.push(() => link.remove());
   }
@@ -170,7 +179,15 @@ export function mount(root, dz) {
   // ---- La toile ----
   const stage = h('div', {class: 'al-stage'});
   const page = h('div', {class: 'sx-page al-page'}, stage);
+  // La soirée reste invisible tant que sa feuille de style n'est pas là (1,5 s au plus) : sans elle, la page se
+  // dessinait sans style puis sautait en place (décalage mesuré à 0,56 sur la vitrine, revue du socle).
+  page.style.setProperty('visibility', 'hidden');
   root.replaceChildren(page);
+  Promise.race([Promise.all(styled), new Promise((done) => setTimeout(done, 1500))]).then(() => {
+    if (destroyed) return;
+    fit();
+    page.style.removeProperty('visibility');
+  });
 
   // Étagère « Récemment écoutés » et son en-tête discret : le tour, la recherche.
   const shelfLabel = place(h('div', {class: 'al-shelf-label'}, 'Récemment écoutés'), 90, 28);
@@ -180,13 +197,17 @@ export function mount(root, dz) {
   const head = place(h('div', {class: 'al-head'}, friendsBox, input, menu), 380, 20);
   /** L'en-tête suit le titre de l'étagère, dont la taille a un plancher aux petites tailles. */
   function placeHead() {
-    const left = 90 + shelfLabel.offsetWidth + 28;
-    place(head, left, 28 + shelfLabel.offsetHeight / 2 - 20);
+    // Petit écran (vidéoprojecteur 1024) : le titre de l'étagère cède sa place au tour et à la recherche.
+    shelfLabel.hidden = PHONE || INV > 2;
+    if (PHONE) return; // l'en-tête est dans le flux de la page, au-dessus de la toile
+    const left = shelfLabel.hidden ? 90 : 90 + shelfLabel.offsetWidth + 28;
+    // Le cercle du tour (28 px à l'écran, agrandi de 12 %) ne doit pas passer sous la barre du haut.
+    place(head, left, Math.max(28 + shelfLabel.offsetHeight / 2 - 20, Math.round(16 * INV - 12)));
     head.style.setProperty('width', `${Math.max(360, 1050 - left)}px`);
   }
   const shelf = h('div', {class: 'al-shelf'});
 
-  // Le creuset (SVG : cercle en pointillés, anneau de barres, flèche du « moins »)
+  // Le creuset (SVG : cercle en pointillés, anneau de barres)
   let CY = 530, MS = [190, 910], HC = H_MIN, INV = 1, RH = 44; // INV = 1 / échelle, RH = hauteur de la recette
   const svg = s('svg', {class: 'al-svg', width: W, height: H_MIN, 'aria-hidden': 'true'});
   const dashed = s('circle', {cx: CX, cy: CY, r: 250, fill: 'none', stroke: 'rgba(255,255,255,0.12)', 'stroke-width': 2, 'stroke-dasharray': '4 10'});
@@ -199,8 +220,7 @@ export function mount(root, dz) {
   });
   const plusSign = s('text', {x: CX, y: CY + 6, 'text-anchor': 'middle', class: 'al-plus'});
   plusSign.textContent = '+';
-  const arrow = s('path', {stroke: RED, 'stroke-width': 3, 'stroke-dasharray': '6 8', fill: 'none', opacity: 0.8});
-  svg.append(barsG, plusSign, arrow); // le cercle en pointillés (« dashed ») n'est plus posé : revue UI du 28 nov.
+  svg.append(barsG, plusSign); // le cercle en pointillés (« dashed ») n'est plus posé : revue UI du 28 nov.
 
   const slots = [h('div', {class: 'al-slot'}), h('div', {class: 'al-slot'})];
   const slotCover = h('img', {class: 'al-slot-cover', alt: '', draggable: false, hidden: true});
@@ -209,9 +229,6 @@ export function mount(root, dz) {
   const glow = h('div', {class: 'al-glow'}); // halo violet du survol
   const wordTags = h('div', {class: 'al-wordtags'});
   const recipe = h('div', {class: 'al-recipe'});
-  const minusLabel = h('span', {class: 'al-minus__label'}, '− moins');
-  const minusBox = h('div', {class: 'al-minus'}, minusLabel);
-  const minusItem = h('div', {class: 'al-minus-item', hidden: true});
   const wordInput = h('input', {class: 'al-word__input', type: 'text', maxLength: 40, autocomplete: 'off', spellcheck: false, 'aria-label': 'Ajoute un mot'});
   const wordField = h('label', {class: 'al-word'}, h('span', {class: 'al-word__plus'}, '+'), wordInput);
   const wordMsg = h('p', {class: 'al-word__msg', role: 'status'});
@@ -222,7 +239,7 @@ export function mount(root, dz) {
   const rowsBox = h('div', {class: 'al-rows'});
   const summary = h('p', {class: 'al-summary'});
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
-  const saveBtn = h('button', {type: 'button', class: 'al-save', hidden: true}, 'Enregistrer la playlist');
+  const saveBtn = h('button', {type: 'button', class: 'al-save is-idle', tabIndex: -1}, 'Enregistrer la playlist');
   // Playlist invitée (« Inviter des amis ») : UNE ligne d'en-tête (pochette, titre, nombre de titres) ; la liste dessous
   // ne montre que ce que la soirée y ajoute (Nicolas, 29 nov. : « faut pas que ce soit rempli pour qu'on voie les mix
   // qui s'ajoutent »).
@@ -231,18 +248,30 @@ export function mount(root, dz) {
     h('span', {class: 'al-basehead__text'}, h('span', {class: 'al-basehead__title'}), baseCount));
   const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, panelSub, panelTitle, baseHead, h('div', {class: 'al-rows-wrap'}, rowsBox), h('div', {class: 'al-panel__foot'}, saveBtn, reset), summary);
 
-  stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
+  stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, wordField, wordMsg, head);
   page.append(panel);
+  let stageBox = null;
+  if (PHONE) {
+    // Une colonne : l'en-tête (tour, recherche) en vraie taille, la toile à la largeur de l'écran, puis le panneau.
+    page.classList.add('is-phone');
+    head.style.removeProperty('left'); head.style.removeProperty('top');
+    stageBox = h('div', {class: 'al-stagebox'});
+    page.insertBefore(stageBox, stage);
+    stageBox.append(stage);
+    page.insertBefore(head, stageBox);
+  }
 
-  /** Répartit la hauteur de la toile : l'étagère en haut, la rangée « moins / mot » calée en bas, le creuset et sa
+  /** Répartit la hauteur de la toile : l'étagère en haut, le champ du mot calé en bas, le creuset et sa
    *  recette centrés entre les deux, avec une marge nette sous les libellés de l'étagère. */
+  /** Petit écran : l'en-tête (cercles du tour agrandis) prend plus de hauteur, l'étagère descend d'autant. */
+  function shelfDy() { return INV > 2 ? 18 : 0; }
   function layout(hc) {
     HC = hc;
     MS = [190, HC - 110];
     // Les libellés « SUGGESTION » ont un plancher de 10 px à l'écran : leur hauteur sur la toile grandit aux petites tailles.
-    const shelfEnd = 214 + Math.max(14, 10 * INV) * 1.3;
+    const shelfEnd = 214 + shelfDy() + Math.max(14, 10 * INV) * 1.3;
     const top = shelfEnd + 40; // haut du cercle en pointillés
-    const bottom = MS[1] - 80; // bas de la recette, au-dessus de la case moins et du champ mot
+    const bottom = MS[1] - 80; // bas de la recette, au-dessus du champ mot
     const blockH = 250 + 262 + RH; // du haut du cercle au bas de la recette
     CY = Math.round(Math.max(top + 250, Math.min(bottom - 262 - RH, (top + bottom - blockH) / 2 + 250)));
     stage.style.setProperty('height', `${HC}px`);
@@ -251,31 +280,44 @@ export function mount(root, dz) {
     svg.setAttribute('viewBox', `0 0 ${W} ${HC}`);
     dashed.setAttribute('cy', String(CY));
     plusSign.setAttribute('y', String(CY + 6));
-    arrow.setAttribute('d', `M${MS[0] + 70} ${MS[1] - 40} Q ${CX - 260} ${CY + 210} ${CX - 150} ${CY + 130}`);
     place(slots[0], CX - 140 - 95, CY - 95); place(slots[1], CX + 140 - 95, CY - 95);
     place(slotCover, CX - 140 - 90, CY - 90);
     place(disc, CX - 180, CY - 180);
     place(crucibleZone, CX - 250, CY - 250);
     place(glow, CX - 300, CY - 300);
     place(recipe, CX - 340, CY + 262);
-    place(minusBox, MS[0] - 70, MS[1] - 70);
-    place(minusItem, MS[0] - 66, MS[1] - 66);
-    place(wordField, 330, MS[1] - 36);
-    place(wordMsg, 356, MS[1] + 36);
+    place(wordField, MS[0] - 70, MS[1] - 36); // la place de l'ancienne case « − moins », sans trou
+    place(wordMsg, MS[0] - 44, PHONE ? MS[1] - 36 + (wordField.offsetHeight || 72) + 4 : MS[1] + 36);
   }
   layout(H_MIN);
 
   // La toile garde les proportions de la vidéo : un seul facteur d'échelle, calculé sur la zone de page
   // (entre la barre du haut et le lecteur du socle), collée en haut, centrée en largeur. Rien ne défile.
   let ready = false; // le premier rendu a eu lieu
+  function fitPhone() {
+    const parent = page.offsetParent;
+    if (!parent) return;
+    const top = Math.max(0, root.parentElement.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop);
+    page.style.setProperty('--sx-top', `${top}px`);
+    const w = stageBox.clientWidth;
+    if (w < 200) return;
+    const k = w / W;
+    const inv = 1 / k;
+    if (Math.abs(inv - INV) > 0.001) { INV = inv; stage.style.setProperty('--inv', inv.toFixed(4)); placeHead(); }
+    if (H_MIN !== HC || ready) { layout(H_MIN); if (ready) renderPot(); }
+    stageBox.style.setProperty('height', `${Math.round((HC - CROP) * k)}px`);
+    stage.style.setProperty('transform', `translate(${(-X0 * k).toFixed(1)}px, ${(-CROP * k).toFixed(1)}px) scale(${k.toFixed(4)})`);
+  }
+
   function fit() {
+    if (PHONE) return fitPhone();
     const parent = page.offsetParent;
     if (!parent) return;
     const top = Math.max(0, root.parentElement.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop);
     page.style.setProperty('--sx-top', `${top}px`);
     const pageW = parent.clientWidth, hgt = parent.clientHeight - top;
     if (pageW <= 0 || hgt <= 0) return;
-    const w = pageW - panel.offsetWidth - 40; // la place à gauche du panneau
+    const w = Math.min(pageW - panel.offsetWidth - 40, panel.offsetLeft - 20); // la place à gauche du panneau
     if (w < 200) return; // feuille de style pas encore chargée
     const k = Math.min(w / W, hgt / H_MIN);
     const hc = Math.round(hgt / k);
@@ -326,7 +368,6 @@ export function mount(root, dz) {
     disc.style.setProperty('box-shadow', `0 0 ${(60 + 40 * amp + 70 * hover).toFixed(0)}px rgba(162,56,255,${(0.55 + 0.35 * hover).toFixed(2)})`);
     glow.style.setProperty('opacity', hover.toFixed(3));
     for (const sl of slots) sl.style.setProperty('transform', `scale(${(1 + 0.05 * hover).toFixed(3)})`);
-    arrow.setAttribute('stroke-dashoffset', String(-(t / 33) % 1000));
     for (const eq of rowsBox.querySelectorAll('.al-eq i')) eq.style.setProperty('--h', String(Math.min(1, 0.22 + (bins[[...eq.parentNode.children].indexOf(eq)] ?? 0) * 1.2)));
     raf = requestAnimationFrame(frame);
   }
@@ -350,7 +391,7 @@ export function mount(root, dz) {
       }, f.name.charAt(0).toUpperCase())),
       state.friends.length < MAX_FRIENDS ? h('button', {type: 'button', class: 'al-friend al-friend--add', title: 'Ajouter un pote', 'aria-label': 'Ajouter un pote', onclick: () => { naming = true; input.value = ''; renderFriends(); input.focus(); }}, '+') : null,
     );
-    input.placeholder = naming ? 'Prénom du nouveau pote, puis Entrée' : `Au tour de ${current.name} · cherche un son`;
+    input.placeholder = naming ? 'Prénom du nouveau pote, puis Entrée' : (current.id === 'moi' ? 'À toi de chercher un son' : `À ${current.name} de chercher un son`);
     head.style.setProperty('--friend', current.color);
   }
   function addFriend(raw) {
@@ -450,8 +491,13 @@ export function mount(root, dz) {
 
   function renderShelf() {
     shelf.replaceChildren(...state.shelf.map((slot, i) => {
-      const x = 150 + i * 140 - 58, y = 150 - 58;
-      if (slot.taken || inPot(slot.track.id)) return place(h('div', {class: 'al-shelf-slot is-empty'}), x, y);
+      const x = 150 + i * 140 - 58, y = 150 - 58 + shelfDy();
+      // Un son déjà dans le creuset garde sa pochette, grisée et inerte : une case vide se lisait comme une pochette
+      // absente (Nicolas, 29 nov., deux tuiles grises en tête de « Récemment écoutés »).
+      if (slot.taken || inPot(slot.track.id)) {
+        return place(h('div', {class: 'al-shelf-slot is-taken', title: `${slot.track.title} · ${slot.track.artist?.name || ''} (dans le mélange)`},
+          h('img', {class: 'al-shelf-img', src: img(slot.track.album?.cover), alt: '', draggable: false})), x, y);
+      }
       const owner = slot.memberId ? friendById(slot.memberId) : null;
       const cover = h('img', {class: 'al-shelf-img', src: img(slot.track.album?.cover), alt: '', draggable: false});
       const el = place(h('div', {class: 'al-shelf-slot', title: `${slot.track.title} · ${slot.track.artist?.name || ''}`},
@@ -474,8 +520,6 @@ export function mount(root, dz) {
   function zoneAt(x, y) {
     const c = crucibleZone.getBoundingClientRect();
     if (Math.hypot(x - (c.left + c.width / 2), y - (c.top + c.height / 2)) <= c.width / 2) return 'crucible';
-    const m = minusBox.getBoundingClientRect();
-    if (x >= m.left - 20 && x <= m.right + 20 && y >= m.top - 20 && y <= m.bottom + 20) return 'minus';
     return null;
   }
   const scale = () => stage.getBoundingClientRect().width / (W + X0 + 20);
@@ -492,9 +536,9 @@ export function mount(root, dz) {
     drag.ghost.style.setProperty('--x', `${x}px`);
     drag.ghost.style.setProperty('--y', `${y}px`);
     const zone = zoneAt(event.clientX, event.clientY);
-    setHover(zone === 'crucible' && drag.payload.kind === 'shelf' ? 'pot' : zone === 'minus' ? 'minus' : null, drag.payload);
+    setHover(zone === 'crucible' && drag.payload.kind === 'shelf' ? 'pot' : null, drag.payload);
   }
-  /** Le survol d'une zone de dépôt réagit avant le lâcher : creuset qui aspire, ou case moins qui rougit. */
+  /** Le survol d'une zone de dépôt réagit avant le lâcher : le creuset qui aspire. */
   let hoverZone = null;
   let ghostTrack = null;
   let hoverTarget = 0; // 0 → 1 : l'animation du creuset suit en douceur (frame)
@@ -502,10 +546,8 @@ export function mount(root, dz) {
     if (zone === hoverZone) return;
     hoverZone = zone;
     stage.classList.toggle('is-over-pot', zone === 'pot');
-    stage.classList.toggle('is-over-minus', zone === 'minus');
     drag?.ghost?.classList.toggle('is-over', Boolean(zone));
     hoverTarget = zone === 'pot' ? 1 : 0;
-    minusLabel.textContent = zone === 'minus' ? 'retirer' : '− moins';
     const next = zone === 'pot' && payload?.kind === 'shelf' && state.seeds.length < MAX_SEEDS ? payload.slot.track : null;
     if (next !== ghostTrack) { ghostTrack = next; renderPot(); }
   }
@@ -515,11 +557,9 @@ export function mount(root, dz) {
     drag = null;
     el.classList.remove('is-dragging');
     setHover(null);
-    const track = payload.kind === 'shelf' ? payload.slot.track : payload.track;
     if (!ghost) { if (payload.kind === 'shelf') toPot(payload.slot, visual); return; }
     const zone = zoneAt(event.clientX, event.clientY);
     if (zone === 'crucible' && payload.kind === 'shelf') toPot(payload.slot, ghost);
-    else if (zone === 'minus') toMinus(track, payload.kind === 'shelf' ? payload.slot : null, ghost);
     ghost.remove();
   }
   document.addEventListener('pointermove', onMove);
@@ -550,7 +590,7 @@ export function mount(root, dz) {
   function toPot(slot, fromEl) {
     const track = slot.track;
     if (inPot(track.id)) return;
-    if (state.seeds.length >= MAX_SEEDS) { wordMsg.textContent = `Le creuset est plein (${MAX_SEEDS} sons).`; return; }
+    if (state.seeds.length >= MAX_SEEDS) { wordMsg.textContent = `${MAX_SEEDS} sons au maximum.`; return; }
     const memberId = slot.memberId || turnFriend().id;
     const target = state.seeds.length === 0 ? [CX - 140, CY] : [CX, CY];
     fly(fromEl, track.album?.cover, target, {to: state.seeds.length === 0 ? 1 : 0.3});
@@ -560,33 +600,6 @@ export function mount(root, dz) {
     if (state.seeds.length >= 2) { disc.classList.remove('is-fused'); void disc.offsetWidth; disc.classList.add('is-fused'); }
     gesture();
   }
-  function toMinus(track, slot, fromEl) {
-    if (state.minus.some((x) => x.track.id === track.id)) return;
-    fly(fromEl, track.album?.cover, [...MS], {to: 0.73, size: 180});
-    const was = state.seeds.find((x) => x.track.id === track.id);
-    state.seeds = state.seeds.filter((x) => x.track.id !== track.id);
-    if (slot) slot.taken = true;
-    state.minus.push({track, memberId: was?.memberId || slot?.memberId || turnFriend().id});
-    gesture();
-  }
-
-  // Un ingrédient se reprend depuis sa part du disque, pour le glisser dans « − moins ».
-  disc.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || state.seeds.length < 2) return;
-    const r = disc.getBoundingClientRect();
-    const n = state.seeds.length;
-    let a = Math.atan2(event.clientY - (r.top + r.height / 2), event.clientX - (r.left + r.width / 2)) - (rot * 0.3 * Math.PI) / 180;
-    const start = n === 2 ? -Math.PI / 4 : -Math.PI / 2;
-    a = ((((a - start) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2));
-    const seed = state.seeds[Math.min(n - 1, Math.floor(a / (Math.PI * 2 / n)))];
-    event.preventDefault();
-    drag = {payload: {kind: 'seed', track: seed.track}, visual: disc, el: disc, x0: event.clientX, y0: event.clientY, ghost: null};
-  });
-  slotCover.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || state.seeds.length !== 1) return;
-    event.preventDefault();
-    drag = {payload: {kind: 'seed', track: state.seeds[0].track}, visual: slotCover, el: slotCover, x0: event.clientX, y0: event.clientY, ghost: null};
-  });
 
   // ---- Le creuset : deux pochettes en diagonale (Demo6), au-delà des parts de tarte ----
   function slice(a0, a1) {
@@ -650,24 +663,19 @@ export function mount(root, dz) {
     while (size > minSize && recipe.offsetHeight > size * 1.6) { size = Math.max(minSize, size - 2); recipe.style.setProperty('font-size', `${size}px`); }
     const rh = recipe.offsetHeight || RH;
     if (Math.abs(rh - RH) > 1) { RH = rh; layout(HC); }
-    // La case « moins »
-    const last = state.minus[state.minus.length - 1];
-    minusBox.classList.toggle('has-item', Boolean(last));
-    arrow.style.setProperty('display', last ? '' : 'none');
-    minusItem.hidden = !last;
-    if (last) {
-      minusItem.replaceChildren(
-        h('img', {class: 'al-minus-item__img', src: img(last.track.album?.cover), alt: ''}),
-        h('button', {type: 'button', class: 'al-minus-item__badge', title: 'Ne plus éviter ce son', 'aria-label': `Ne plus éviter ${last.track.artist.name}`, onclick: () => { state.minus = state.minus.filter((x) => x !== last); save(); renderAll(); mix(); }}, '−'),
-        h('div', {class: 'al-minus-item__name'}, state.minus.length > 1 ? `${last.track.artist.name} +${state.minus.length - 1}` : last.track.artist.name));
-    }
     // Les mots : des étiquettes acides dans le creuset (t17)
     wordTags.replaceChildren(...state.words.map((w, i) => place(h('button', {
       type: 'button', class: ['al-wordtag', w.pending && 'is-pending', wordPos(i)[2] && 'is-left'].filter(Boolean).join(' '),
       title: w.pending ? 'Mot en cours de lecture' : 'Retirer ce mot', 'aria-busy': w.pending ? 'true' : null,
       onclick: () => { if (w.pending) return; state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
     }, `+ ${w.label.toLocaleLowerCase('fr')}`), wordPos(i)[0], wordPos(i)[1])));
-    wordInput.placeholder = state.words.length ? 'un autre mot' : 'un mot : cuivres, voix, piano…';
+    wordInput.placeholder = state.words.length ? 'Un autre mot' : 'Ajoute un mot (cuivres, voix…)';
+    updateHint();
+  }
+  /** Tant que le creuset n'a pas ses deux sons, les pochettes de l'étagère et les cases vides pulsent doucement :
+   *  la soirée montre quoi faire sans phrase d'aide (revue à froid, point 11 ; retour de Titouan sur les mots). */
+  function updateHint() {
+    stage.classList.toggle('is-hint', state.seeds.length < 2);
   }
   /** Place du i-ième mot : en haut du creuset, à droite puis à gauche, en remontant par paires (pas sur l'étagère). */
   function wordPos(i) {
@@ -816,6 +824,7 @@ export function mount(root, dz) {
     const kept = replaceWord(entry, read.word);
     if (kept && read.word.refined === false) refineLater(kept, q);
   }
+  for (const type of ['input', 'focus', 'blur']) wordInput.addEventListener(type, () => updateHint());
   wordInput.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
@@ -892,8 +901,13 @@ export function mount(root, dz) {
         badge.style.setProperty('--friend', friend.color);
         badge.title = `Apporté par ${friend.name}`;
       }
-      if (!shownIds.has(it.track.id)) { row.classList.add('al-enter'); row.style.animationDelay = `${k++ * 140}ms`; }
+      if (!shownIds.has(it.track.id)) { row.classList.add('al-enter'); row.style.animationDelay = `${k * 260}ms, ${k++ * 260}ms`; }
     });
+    // Les titres ajoutés entrent en bas de la liste : elle descend jusqu'à eux, pour qu'on les voie arriver.
+    const first = rowsBox.querySelector('.track.al-enter');
+    const wrap = rowsBox.parentElement;
+    if (first && PHONE) requestAnimationFrame(() => first.scrollIntoView({block: 'center', behavior: 'smooth'}));
+    else if (first && wrap && shownIds.size) requestAnimationFrame(() => wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - 8), behavior: 'smooth'}));
     shownIds = new Set(items.map((it) => it.track.id));
   }
   function renderBasePanel(items) {
@@ -904,7 +918,10 @@ export function mount(root, dz) {
     const n = (now.tracks || []).length;
     baseHead.hidden = false;
     baseHead.querySelector('.al-basehead__title').textContent = now.title || basePl.title; // tel que créé
-    baseCount.textContent = `${n} titre${n > 1 ? 's' : ''}`;
+    // « 31 titres  +4 » : ce que la soirée va ajouter se voit dans l'en-tête, sans phrase.
+    const inPl = new Set((now.tracks || []).map((t) => String(t.id)));
+    const pending = items.filter((it) => !inPl.has(String(it.track.id))).length;
+    baseCount.replaceChildren(`${n} titre${n > 1 ? 's' : ''}`, pending ? h('b', {class: 'al-basehead__plus'}, ` +${pending}`) : '');
     const cover = now.cover || img(baseTracks[0]?.album?.cover);
     const coverImg = baseHead.querySelector('.al-basehead__img');
     if (cover && coverImg.getAttribute('src') !== cover) coverImg.src = cover;
@@ -920,7 +937,7 @@ export function mount(root, dz) {
       h('span', {class: 'al-row__dur'}, fmtDur(it.track.duration)))));
     renderSave(items);
     const done = saved && saved.key === mixKeyOf(items);
-    summary.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''} ${done ? (items.length > 1 ? 'ajoutés' : 'ajouté') : 'à ajouter'} pour tout le monde` : '';
+    summary.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''} ${done ? (items.length > 1 ? 'ajoutés' : 'ajouté') : 'à ajouter'}` : '';
     summary.dataset.kind = '';
   }
 
@@ -930,7 +947,9 @@ export function mount(root, dz) {
     // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
     panelSub.textContent = 'Playlist collaborative';
     renderSave(items);
-    panelTitle.textContent = items.length ? 'Ton mélange' : '';
+    // Le titre garde sa place (invisible) avant le premier mélange : la liste ne descend pas quand il arrive.
+    panelTitle.textContent = 'Ton mélange';
+    panelTitle.classList.toggle('is-idle', !items.length);
     // Vide ou en préparation : un squelette de playlist (pochette grise, trois lignes grises), sans phrase d'attente.
     panel.classList.toggle('is-empty', !items.length);
     if (!items.length) { listKey = ''; rowsBox.replaceChildren(skeleton()); }
@@ -959,7 +978,9 @@ export function mount(root, dz) {
   let saving = false;
   const mixKeyOf = (items) => items.map((it) => it.track.id).join(',');
   function renderSave(items) {
-    saveBtn.hidden = !items.length;
+    // Le bouton garde sa place avant le premier mélange : rien ne saute quand il apparaît.
+    saveBtn.classList.toggle('is-idle', !items.length);
+    saveBtn.tabIndex = items.length ? 0 : -1;
     const done = saved && saved.key === mixKeyOf(items);
     saveBtn.textContent = saving ? 'Enregistrement…' : done ? (saved.id != null && dz.playlists?.open ? 'Ouvrir la playlist' : 'Playlist enregistrée') : 'Enregistrer la playlist';
     saveBtn.disabled = saving || Boolean(done && (saved.id == null || !dz.playlists?.open));
@@ -1120,8 +1141,10 @@ export function mount(root, dz) {
       const cover = pl.cover || (pl.md5 && dz.data.playlistPicture ? dz.data.playlistPicture(pl, 500) : '');
       basePl = {id: String(id), title: pl.title, cover, tracks, remote: true};
       baseTracks = tracks.map(fromSocle).filter(Boolean);
+      if (preselect()) renderFriends();
       renderAll();
     } catch { /* quota, hors ligne : la soirée continue sans en-tête */ }
+    finally { if (!destroyed) loadSuggestions(); } // l'étagère attend les titres de la playlist Deezer
   }
   if (remoteId) void loadRemoteBase(remoteId);
   /** La playlist invitée telle qu'elle est MAINTENANT (relue : un enregistrement précédent y est déjà), plus les titres
@@ -1206,22 +1229,18 @@ export function mount(root, dz) {
       const data = await response.json().catch(() => ({}));
       if (version !== mixVersion || destroyed) return;
       if (response.ok && Array.isArray(data.items)) result = data;
-      else {
-        panel.classList.remove('is-mixing');
-        renderPanel(false);
-        summary.textContent = `${typeof data.error === 'string' ? data.error : 'Le mélange n’a pas abouti.'} Le mélange d’avant reste.`;
-        summary.dataset.kind = 'error';
-        return;
-      }
     } catch {
-      if (version !== mixVersion || destroyed) return;
-      panel.classList.remove('is-mixing');
-      renderPanel(false);
-      summary.textContent = 'Le mélange n’a pas répondu. Refais un geste pour relancer.';
-      summary.dataset.kind = 'error';
-      return;
+      result = null;
     }
     clearTimeout(timer);
+    if (version !== mixVersion || destroyed) return;
+    // Jamais de message d'erreur (Nicolas, 29 nov.) : le serveur rend un mélange en moins de 10 s, repli compris ; si
+    // même ce repli manque (réseau, serveur arrêté) ou arrive vide, la dernière liste affichée reste telle quelle.
+    if (!result?.items?.length) {
+      panel.classList.remove('is-mixing');
+      renderPanel(false);
+      return;
+    }
     panel.classList.remove('is-mixing');
     state.result = result;
     if (basePl) collect(result.items);
@@ -1245,7 +1264,8 @@ export function mount(root, dz) {
       state = emptyState();
       state.shelf = suggestions;
       naming = false;
-      save(); renderFriends(); renderAll(); loadSuggestions();
+      preselect();
+      save(); renderFriends(); renderAll(); loadSuggestions(); void demoShelf();
       return;
     }
     reset.textContent = 'Tout effacer ?';
@@ -1255,30 +1275,80 @@ export function mount(root, dz) {
   cleanups.push(() => { clearTimeout(resetArmed); clearTimeout(searchTimer); searchController?.abort(); });
 
   // ---- Suggestions de l'étagère : les trois sons de la démo, puis des titres de l'accueil du socle ----
+  /** « Récemment écoutés » : ce que la page a fait écouter, rien d'une autre séance. Le titre en cours, puis les
+   *  titres de la playlist invitée ; à défaut, les titres phares des artistes favoris du profil. */
   async function loadSuggestions() {
     if (state.shelf.length >= 5) return;
     const found = [];
-    for (const id of DEMO_TRACKS) {
-      try { const t = fromApi(await dz.data.api(`track/${id}`)); if (t) found.push(t); } catch { /* titre indisponible */ }
+    const now = fromSocle(dz.current?.());
+    if (now) found.push(now);
+    found.push(...baseTracks.slice(0, 8));
+    if (found.length < 5) {
+      try {
+        const home = await dz.data.getHome();
+        for (const a of home?.favoriteArtists || []) { const t = fromApi(a.top?.[0]); if (t) found.push(t); if (found.length >= 8) break; }
+      } catch { /* accueil indisponible */ }
     }
-    try {
-      const home = await dz.data.getHome();
-      for (const a of home?.favoriteArtists || []) { const t = fromApi(a.top?.[0]); if (t) found.push(t); if (found.length >= 5) break; }
-    } catch { /* accueil indisponible */ }
     if (destroyed) return;
+    const artists = new Set(state.shelf.map((x) => x.track.artist?.name));
     for (const t of found) {
       if (state.shelf.length >= 5) break;
-      if (!state.shelf.some((x) => x.track.id === t.id)) { state.shelf.push({track: t, memberId: null, taken: false}); warm(t.id); }
+      if (state.shelf.some((x) => x.track.id === t.id) || artists.has(t.artist?.name)) continue; // un son par artiste
+      state.shelf.push({track: t, memberId: null, taken: false}); artists.add(t.artist?.name); warm(t.id);
     }
     save();
     renderShelf();
   }
 
+  /** Ouverte depuis une playlist, la soirée part déjà du son de la séance (demande de Nicolas, 29 nov.) : le titre trouvé
+   *  en fredonnant s'il est dans la playlist (la carte le garde sous « carte:etoile »), sinon le titre d'arrivée d'un
+   *  voyage. Il compte comme le premier geste : Moi le pose et le tour passe, comme si on l'avait touché. Le mélange
+   *  figé du pitch (src/room/figes.ts) se déclenche donc sur les mêmes gestes. Rien d'affiché en plus. */
+  function preselect() {
+    if (!basePl || state.seeds.length || state.minus.length || !baseTracks.length) return false;
+    let star = null;
+    try { star = JSON.parse(sessionStorage.getItem('carte:etoile') || 'null'); } catch { /* stockage refusé */ }
+    const hummed = star?.id != null ? baseTracks.find((t) => String(t.id) === String(star.id)) : null;
+    const track = hummed || (basePl.kind === 'voyage' ? baseTracks[baseTracks.length - 1] : null);
+    if (!track) return false;
+    const memberId = turnFriend().id;
+    const there = state.shelf.find((x) => x.track.id === track.id);
+    if (there) { there.taken = true; there.memberId = there.memberId || memberId; }
+    else state.shelf.unshift({track, memberId, taken: true});
+    state.seeds.push({track, memberId});
+    warm(track.id);
+    passTurn();
+    save();
+    return true;
+  }
+
+  /** Version de démo du pitch (dz.demo, adresse /socIe/) : Get Lucky attend dans les premières tuiles de l'étagère, pour
+   *  être glissé dans le creuset (décision de Nicolas, 29 nov., 10 h 34). Fiche écrite ici, pochette comprise : elle ne
+   *  dépend ni du quota Deezer ni du cache du poste du pitch ; l'extrait est demandé frais par le lecteur. /socle/ : rien. */
+  const DEMO_LUCKY = {id: 67238735, title: 'Get Lucky (feat. Pharrell Williams and Nile Rodgers)', artist: {id: 27, name: 'Daft Punk'},
+    album: {id: 6575789, title: 'Random Access Memories', cover: 'https://cdn-images.dzcdn.net/images/cover/311bba0fc112d15f72c8b5a65f0456c1/250x250-000000-80-0-0.jpg'},
+    preview: '', duration: 367};
+  function placeDemoLucky() {
+    if (destroyed || inPot(DEMO_LUCKY.id)) return;
+    const i = state.shelf.findIndex((x) => x.track.id === DEMO_LUCKY.id);
+    const slot = i >= 0 ? state.shelf.splice(i, 1)[0] : {track: DEMO_LUCKY, memberId: null, taken: false};
+    slot.taken = false;
+    const first = state.shelf[0];
+    state.shelf.splice(first && (first.taken || inPot(first.track.id)) ? 1 : 0, 0, slot); // juste après le son déjà posé
+    state.shelf.length = Math.min(state.shelf.length, SHELF_SLOTS);
+    warm(DEMO_LUCKY.id);
+    save();
+    renderShelf();
+  }
+  const demoShelf = () => Promise.resolve(dz.demoReady).then((d) => { if (d === true && dz.demo === true) placeDemoLucky(); }, () => {});
+
+  preselect();
   renderFriends();
   renderAll();
+  void demoShelf();
   ready = true;
   fit();
-  loadSuggestions();
+  if (!remoteId) loadSuggestions();
   if (state.seeds.length >= 2) mix(); // les extraits signés expirent : on recalcule au retour
 
   return () => {

@@ -148,7 +148,7 @@ test('status, pages et fiche par la route', async t => {
   const fiche: Fiche = {artistId: '27', name: 'Daft Punk', country: 'France', bio20s: 'Daft Punk est un groupe français.', human: true, sources: ['https://www.wikidata.org/wiki/Q185828']};
   const asked: string[] = [];
   const {call} = await serve(createVoice({fiches: {async fiche(id) {asked.push(id); return id === '27' ? fiche : null;}}}), t);
-  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: false, brain: false, voice: 'clemence', voices: Object.keys(VOICES)});
+  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: false, brain: false, voice: 'clemence', voices: Object.keys(VOICES), themes: 0});
   assert.deepEqual(JSON.parse((await call('GET', '/api/fiche/27')).body.toString()), fiche);
   const unknown = await call('GET', '/api/fiche/999');
   assert.deepEqual([unknown.status, JSON.parse(unknown.body.toString())], [404, {error: 'not_verified'}]);
@@ -277,7 +277,7 @@ test('le chargeur de lots de l\'application monte la voix (src/voice/routes.ts)'
   });
   const status = await get('/api/voice/status');
   assert.equal(status.status, 200);
-  assert.deepEqual(Object.keys(JSON.parse(status.body.toString())), ['configured', 'brain', 'voice', 'voices']);
+  assert.deepEqual(Object.keys(JSON.parse(status.body.toString())), ['configured', 'brain', 'voice', 'voices', 'themes']);
   assert.equal((await get('/voice/')).headers['permissions-policy'], 'microphone=(self)');
   assert.equal((await get('/api/voice/say', 'POST', {'content-type': 'application/json'})).status, 403, 'sans origine : refusé');
   assert.equal((await get('/api/session')).status, 200, 'les routes de base restent à l\'application');
@@ -305,7 +305,15 @@ test('le profil de démo des goûts est servi en JSON, avec des artistes et des 
 
 test('les noms propres écorchés par la transcription sont remis d\'aplomb', () => {
   assert.equal(fixHeard('je rejoins mes potes à San Paolo.'), 'je rejoins mes potes à São Paulo.');
+  // L'artiste du son du pitch, entendu « MCMénor » sur le poste du pitch : la carte ne connaît que « MC Menor JP ».
+  for (const heard of ['MCMénor', 'MC Ménor', 'mc menor', 'M.C. Menor', 'MC Menor JP', 'MC Ménor J.P.', 'MC Menor Jipé']) assert.equal(fixHeard(`qui finisse par ce son de ${heard}, deux heures`), 'qui finisse par ce son de MC Menor JP, deux heures', heard);
+  for (const heard of ['McMinorve', 'MC Minorve', 'mcmenorve']) assert.equal(fixHeard(`qui finit par ce son de ${heard} qu'elle dure une heure`), "qui finit par ce son de MC Menor JP qu'elle dure une heure", heard);
+  assert.equal(fixHeard('un son de MC Menor da VG'), 'un son de MC Menor da VG', 'un autre artiste garde son nom');
+  assert.equal(fixHeard('un son de MC Menor MR'), 'un son de MC Menor MR');
   assert.equal(fixHeard('direction sao paulo ou São Paulo'), 'direction São Paulo ou São Paulo');
+  // La phrase du pitch, écorchée de toutes les façons plausibles ; et ce qui ne doit pas bouger.
+  for (const heard of ['Sao Polo', 'Saint-Paulo', 'Saint Paulo', 'Saopaulo', 'Santo Paulo', 'San Paolo']) assert.equal(fixHeard(`Fais-moi une playlist pour mon voyage à ${heard}.`), 'Fais-moi une playlist pour mon voyage à São Paulo.', heard);
+  for (const kept of ['un sandwich au poulet', 'Saint-Paul de Vence', 'sans pollution']) assert.equal(fixHeard(kept), kept);
   assert.equal(fixHeard('je pars de Paris'), 'je pars de Paris');
   assert.equal(parseTranscript('{"type":"text","text":"San","start_s":0}\n{"type":"end_text","stop_s":0.2}\n{"type":"text","text":"Paolo.","start_s":0.2}\n{"type":"end_text","stop_s":0.5}').text, 'São Paulo.');
 });
@@ -313,7 +321,7 @@ test('les noms propres écorchés par la transcription sont remis d\'aplomb', ()
 test('une voix personnalisée du compte devient la voix par défaut, sous le nom « maison »', async t => {
   const {gradium, calls} = fakeGradium();
   const {call, json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
-  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: true, brain: false, voice: 'maison', voices: ['maison', ...Object.keys(VOICES)]});
+  assert.deepEqual(JSON.parse((await call('GET', '/api/voice/status')).body.toString()), {configured: true, brain: false, voice: 'maison', voices: ['maison', ...Object.keys(VOICES)], themes: 0});
   await json('/api/voice/say', {text: 'Bonjour.'});
   await json('/api/voice/say', {text: 'Bonjour.', voice: 'clemence'});
   assert.deepEqual(calls.tts.map(c => c[1]), ['n6qqLsKXtw4XbktZ', VOICES.clemence]);
@@ -442,6 +450,7 @@ test('route /api/fiche/:id/facts : fiche « catalogue » depuis les chiffres lus
 test('forSpeech : noms à chiffres, sigles et symboles réécrits pour la voix (formes validées par la boucle voix → transcription)', async () => {
   const {forSpeech} = await import('../src/voice/gradium.ts');
   // Entendus après réécriture : « Ma2X », « PNL et SCH », « R'n'B », « rap et hip-hop ».
+  assert.equal(forSpeech('50 Cent et Maroon 5 sont américains.'), 'Fifty Cent et Maroon Five sont américains.');
   assert.equal(forSpeech('MA2X est classé en rap sur Deezer.'), 'Ma deux X est classé en rap sur Deezer.');
   assert.equal(forSpeech('PNL et SCH, avec 13 Block.'), 'pé-ène-èl et èss-cé-ache, avec 13 Block.');
   assert.equal(forSpeech('Du R&B : Damso feat. Hamza.'), 'Du ère-ène-bi : Damso avec Hamza.');
@@ -813,4 +822,56 @@ test('ttsStream : une lecture arrêtée en route rend la connexion à Gradium', 
   for await (const chunk of stream) { assert.equal(chunk.length, 1000); break; }
   assert.equal(signal?.aborted, true);
   await assert.rejects(createGradium('k', (async () => new Response('', {status: 500})) as typeof fetch).ttsStream!('a', 'v'), /tts_failed/);
+});
+
+test('transcription : « mac menor » redevient MC Menor JP', async () => {
+  const {fixHeard} = await import('../src/voice/gradium.ts');
+  assert.equal(fixHeard('une playlist qui part de mac menor'), 'une playlist qui part de MC Menor JP');
+  assert.equal(fixHeard('mais que menor jp, tu connais'), 'MC Menor JP, tu connais');
+  assert.equal(fixHeard('Mac Miller, tu connais'), 'Mac Miller, tu connais');
+});
+
+test('voix « maison » inconnue de la clé Gradium du poste : la voix d’origine la remplace, et on n’y revient pas', async t => {
+  // Le pitch se joue sur un autre Mac : GRADIUM_VOICE_ID désigne une voix clonée qui n'existe que dans le compte d'Ethan.
+  const tried: string[] = [];
+  const gradium: Gradium = {
+    async tts(_text, voiceId) { tried.push(voiceId); if (voiceId === 'n6qqLsKXtw4XbktZ') throw new Error('tts_failed'); return WAV; },
+    async asr() { return {text: '', words: []}; },
+  };
+  const {json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
+  const first = await json('/api/voice/say', {text: 'Gina García est une chanteuse brésilienne.'});
+  assert.equal(first.status, 200); assert.equal(first.headers['content-type'], 'audio/wav');
+  assert.deepEqual(tried, ['n6qqLsKXtw4XbktZ', VOICES.clemence]);
+  // La phrase suivante part droit à la voix d'origine.
+  assert.equal((await json('/api/voice/say', {text: 'Deuxième phrase.'})).status, 200);
+  assert.deepEqual(tried.slice(2), [VOICES.clemence]);
+});
+
+test('voix « maison » : si la voix d’origine échoue aussi (Gradium en panne), l’erreur remonte et rien n’est retenu', async t => {
+  let down = true; const tried: string[] = [];
+  const gradium: Gradium = {
+    async tts(_text, voiceId) { tried.push(voiceId); if (down) throw new Error('tts_failed'); return WAV; },
+    async asr() { return {text: '', words: []}; },
+  };
+  const {json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
+  assert.ok((await json('/api/voice/say', {text: 'Bonjour.'})).status >= 500);
+  down = false;
+  assert.equal((await json('/api/voice/say', {text: 'Bonjour.'})).status, 200);
+  assert.equal(tried.at(-1), 'n6qqLsKXtw4XbktZ', 'la voix « maison » est réessayée, elle n’était pas en cause');
+});
+
+test('port du serveur : la voix n’accepte que l’adresse de son propre serveur (3001 pour la vraie appli à côté de la démo)', async t => {
+  const {gradium} = fakeGradium();
+  const {call} = await serve(createVoice({gradium, port: 3001}), t);
+  const say = (host: string, origin: string) => call('POST', '/api/voice/say', {body: JSON.stringify({text: 'Bonjour.'}), headers: {host, origin, 'content-type': 'application/json'}});
+  assert.equal((await say('localhost:3001', 'http://localhost:3001')).status, 200);
+  assert.equal((await call('GET', '/api/voice/status', {headers: {host: 'localhost:3001'}})).status, 200);
+  // L'adresse de l'autre serveur, ou une page d'ailleurs, est refusée.
+  assert.equal((await say('localhost:3000', 'http://localhost:3000')).status, 403);
+  assert.equal((await say('localhost:3001', 'http://localhost:3000')).status, 403);
+  assert.equal((await say('localhost:3001', 'http://exemple.test')).status, 403);
+  // Sans port donné : 3000, comme avant.
+  const usual = await serve(createVoice({gradium}), t);
+  assert.equal((await usual.call('GET', '/api/voice/status')).status, 200);
+  assert.equal((await usual.call('GET', '/api/voice/status', {headers: {host: 'localhost:3001'}})).status, 403);
 });

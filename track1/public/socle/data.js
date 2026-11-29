@@ -7,7 +7,7 @@
 // ---------- Interrupteur unique ----------
 // 'kit'      : servi par le kit sous /socle/ (CSP stricte) ; images par /socle/img?u=, API par /socle/api/.
 // 'statique' : servi tel quel (k8:8095) ; images directes depuis le CDN, JSON préparés, API en JSONP.
-export const MODE = location.pathname.startsWith('/socle/') ? 'kit' : 'statique';
+export const MODE = /^\/soc(le|Ie)\//.test(location.pathname) ? 'kit' : 'statique';
 
 const DATA_BASE = new URL('./data/', import.meta.url); // chemins relatifs : le dossier marche sous /socle/
 
@@ -16,7 +16,8 @@ export function img(url) {
   if (!url) return '';
   if (/^(data:|blob:)/.test(url)) return url;
   if (!/^https?:/i.test(url)) return url; // fichier local (relatif)
-  if (MODE === 'kit') return `/socle/img?u=${encodeURIComponent(url)}`;
+  // v=2 : nouvelle adresse pour que les navigateurs lâchent les images gardées avant un remplacement de pochette (COVER_SWAPS).
+  if (MODE === 'kit') return `/socle/img?u=${encodeURIComponent(url)}&v=2`;
   return url;
 }
 const CDN = 'https://cdn-images.dzcdn.net/images';
@@ -300,6 +301,14 @@ export async function freshPreview(track, force = false) {
     if (t && t.preview) { previewCache.set(track.id, t.preview); return t.preview; }
   } catch (e) {
     console.warn('[data] extrait non renouvelé', track.id, e.message);
+  }
+  // API refusée (quota partagé au pitch) : l'extrait gardé sur le disque par le lot carte, s'il existe.
+  if (MODE === 'kit' && /^\d+$/.test(String(track.id))) {
+    try {
+      const r = await fetch(`/map/api/preview/${track.id}`, { signal: AbortSignal.timeout(3000) });
+      const p = r.ok ? (await r.json()).preview : '';
+      if (p && previewExpiry(p) - Date.now() > 60_000) { previewCache.set(track.id, p); return p; }
+    } catch { /* pas d'extrait gardé */ }
   }
   return url;
 }

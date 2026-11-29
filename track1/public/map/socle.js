@@ -10,18 +10,19 @@
 // attend noire et ce flyTo devient la naissance de l'étoile (map.reveal) ; sans flyTo dans les 3 s, elle naît quand même.
 // « Vient de trouver » ne lit pas dz.audio (avec le SDK Deezer, il reste en pause) : un dz:agent-found de moins de 8 s,
 // la révélation du socle (.fx-reveal) encore à l'écran, ou, en mode extrait seulement, un extrait démarré il y a moins de 8 s.
-// Le clic sur une étoile joue dans le vrai lecteur du bas (dz.play) ; l'extrait de survol baisse sa musique.
+// Le clic sur une étoile joue dans le vrai lecteur du bas (dz.play) ; tant qu'il joue, le survol se tait.
 // Un son dont l'artiste n'est pas sur la carte y entre comme invité (map.addGuest) avant la naissance : près du premier de
 // ses artistes similaires présent sur la carte, sinon parmi les artistes de son genre. La carte ne reste jamais noire :
 // sans étoile (erreur, artiste introuvable), elle s'affiche telle quelle, et au plus tard WATCHDOG_MS après s'être cachée.
 import { createMap } from './map.js';
 import { arrive, fakeHandoff } from './arrivee.js';
 
-const DUCK = 0.15;
 /** Apparition par défaut tant que Nicolas n'a pas choisi sur la page d'essai : A, l'onde qui part de l'étoile. */
 export const DEFAULT_VARIANT = 'A';
 /** « Ma galaxie » (#/galaxie?moi=1) : la galaxie personnelle montrée, en attendant le choix de Nicolas (A, B, C ou D). */
 export const MOI_KIND = 'A';
+/** « Ma galaxie » : délai maximal avant d'afficher la carte, même si la constellation n'est pas prête (ms). */
+export const HOLD_MS = 2500;
 const ARRIVAL_WINDOW_S = 8; // un son trouvé il y a moins de 8 s à l'ouverture : c'est l'agent qui arrive
 const FALLBACK_MS = 3000;
 const GUEST_MS = 3000; // délai maximal de la recherche d'une place pour un artiste absent de la carte
@@ -45,7 +46,7 @@ function keepPlaying(dz, track) {
   try {
     if (Number(dz.current?.()?.id) === Number(track.id)) { if (!dz.isPlaying?.()) dz.resume?.(); }
     else dz.play?.(track);
-  } catch (e) { console.warn('Carte : lecture du son trouvé impossible.', e); }
+  } catch (e) { console.warn('carte : le son trouvé ne se lance pas', e); }
 }
 
 /** Pochette d'un titre, chargée par le relais /socle/img (qui applique les échanges de pochettes du socle), ou ''. */
@@ -99,6 +100,15 @@ if (typeof window !== 'undefined') {
   window.addEventListener('dz:playlist-on-map', (e) => { pendingPlaylist = e.detail || null; if (playlistSink && pendingPlaylist) playlistSink(pendingPlaylist); });
 }
 
+// l'étoile du dernier son trouvé, gardée pour la session (sessionStorage peut manquer : navigation privée, refus)
+const STAR_KEY = 'carte:etoile';
+function saveStar(track) {
+  try { sessionStorage.setItem(STAR_KEY, JSON.stringify(track)); } catch {}
+}
+function loadStar() {
+  try { const t = JSON.parse(sessionStorage.getItem(STAR_KEY) || 'null'); return Number(t?.artist?.id) ? t : null; } catch { return null; }
+}
+
 export async function mount(root, dz) {
   if (!document.querySelector('link[href="/map/socle.css"]')) {
     const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/map/socle.css'; document.head.append(link);
@@ -118,7 +128,9 @@ export async function mount(root, dz) {
   const revealId = Number(params.get('reveal')) || null;
   const variant = (params.get('variant') || DEFAULT_VARIANT).toUpperCase();
   const essai = params.get('essai') === '1';
-  const moi = params.get('moi') === '1' && !params.get('perso');
+  // #/galaxie?recap : « Ma galaxie », et le récap de 30 s s'ouvre tout de suite (adresse courte pour la démo)
+  const recap = params.has('recap') && !params.get('perso');
+  const moi = (params.get('moi') === '1' || recap) && !params.get('perso');
   const replay = params.get('arrivee') === '1';
   const trajet = (params.get('trajet') || 'A').toUpperCase();
   // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
@@ -131,43 +143,34 @@ export async function mount(root, dz) {
   root.classList.add('map-socle');
   const box = document.createElement('div');
   box.className = 'map-socle__box';
+  // « Ma galaxie » : la carte reste cachée jusqu'à ce que la constellation soit posée et cadrée, puis entre d'un seul
+  // fondu (sans cela, la galaxie entière s'affichait 300 ms avant de basculer et de se recadrer). Filet : HOLD_MS au plus.
+  if (moi) box.classList.add('is-holding');
+  const release = () => { box.classList.remove('is-holding'); map?.loaded?.(); };
+  if (moi) setTimeout(release, HOLD_MS);
   root.append(box);
 
-  // Baisse la musique du lecteur du bas pendant l'extrait de survol, puis la remet au volume d'avant la baisse.
-  // dz.duck (socle avec le SDK) vaut pour les deux moteurs, morceau complet ou extrait ; sans lui, fondu sur dz.audio.
-  let fade = 0, ducked = false, before = 1;
-  const duck = (on) => {
-    if (ducked === on) return;
-    if (typeof dz?.duck === 'function') { ducked = on; dz.duck(on, DUCK); return; }
-    const el = dz?.audio;
-    if (!el) return;
-    ducked = on;
-    cancelAnimationFrame(fade);
-    if (on) before = el.volume;
-    const from = el.volume, to = on ? Math.min(DUCK, before) : before, t0 = performance.now(), ms = on ? 250 : 400;
-    const step = () => {
-      const k = Math.min(1, (performance.now() - t0) / ms);
-      el.volume = from + (to - from) * k;
-      if (k < 1) fade = requestAnimationFrame(step);
-    };
-    step();
-  };
-
   const map = createMap(box, {
+    keepLoading: moi, // « Ma galaxie » : le message de chargement reste jusqu'au fondu (release)
     hidden: Boolean(revealId) || essai || replay || Boolean(pendingId),
-    duck,
-    onPlay: async (trackId) => dz.play(await dz.data.api(`track/${trackId}`)),
+    dz,
+    getTrack: (trackId) => dz.data.api(`track/${trackId}`),
   });
   window.map = map;
+  // sur téléphone, les onglets et les boutons couvrent le haut de la carte, le bouton de l'agent le bas : la vue
+  // d'ensemble se cadre dans la zone libre
+  if (window.matchMedia?.('(max-width: 760px)').matches) map.setInsets({ top: 100, bottom: 70 });
 
   // ---------- naissance de l'étoile : un seul reveal par artiste, qu'il vienne de ?reveal, de l'agent ou du délai ----------
   let born = null; // { id, promise, until } : un flyTo du même id pendant la naissance (ou juste après) ne la casse pas
   let fallback = 0, guard = 0, gone = false;
   // artiste → promesse « il est sur la carte » (invité ajouté au besoin), bornée à GUEST_MS
   const placing = new Map();
+  const found = new Map(); // artiste → titre trouvé, pour garder l'étoile d'une page à l'autre
   const place = (track) => {
     const id = Number(track?.artist?.id);
     if (!id) return Promise.resolve(false);
+    found.set(id, track);
     // l'étoile d'un son trouvé porte la pochette du TITRE (celle que la fiche vient de montrer), même pour un artiste déjà sur la carte
     const onMap = (ok) => { const src = ok ? trackCoverSrc(track) : ''; if (src) map.setTrackCover(id, src, track); return ok; };
     if (!placing.has(id)) placing.set(id, Promise.race([placeGuest(map, dz, track).catch(() => false), new Promise((r) => setTimeout(r, GUEST_MS, false))]).then(onMap));
@@ -176,7 +179,7 @@ export async function mount(root, dz) {
   // garde-fou : une carte cachée pour une naissance se montre au plus tard WATCHDOG_MS après
   const watch = () => {
     clearTimeout(guard);
-    guard = setTimeout(() => { if (!gone && map.hidden && !map.revealing) { console.warn('Carte : naissance trop longue, la galaxie s’affiche.'); map.show(); box.classList.remove('is-arriving'); } }, WATCHDOG_MS);
+    guard = setTimeout(() => { if (!gone && map.hidden && !map.revealing) { console.warn('carte : l’étoile tarde, la galaxie s’affiche sans elle'); map.show(); box.classList.remove('is-arriving'); } }, WATCHDOG_MS);
   };
   // before : promesse des options de reveal ({ at, lead }) résolue à l'impact de l'astéroïde (null : abandon)
   const birth = (id, before = null) => {
@@ -186,11 +189,11 @@ export async function mount(root, dz) {
     born = b;
     b.promise = Promise.all([before, placing.get(id)])
       .then(([o]) => (gone || born !== b || (before && !o) ? false : map.reveal(id, { variant, ...o })))
-      .catch((e) => { console.warn('Carte : naissance impossible.', e); return false; })
+      .catch((e) => { console.warn('carte : l’étoile du son trouvé ne naît pas', e); return false; })
       .then((ok) => {
         b.until = performance.now() + 4000;
         // repère pour le parcours de démo (tools/capture.mjs) : l'étoile du son est née, la galaxie est là
-        if (ok && born === b) box.dataset.etoile = String(id);
+        if (ok && born === b) { box.dataset.etoile = String(id); if (found.has(id)) saveStar(found.get(id)); }
         // la carte ne reste jamais noire : sans étoile (artiste introuvable, erreur), elle s'affiche telle quelle
         if (!ok && !gone && born === b && map.hidden) map.show();
         if (born === b) setTimeout(() => { if (born === b) box.classList.remove('is-arriving'); }, ok ? 1200 : 0);
@@ -253,35 +256,57 @@ export async function mount(root, dz) {
   if (params.get('perso')) {
     import('./essai-perso.js')
       .then(async ({ mountEssaiPerso }) => { await map.ready; if (gone) return; persoOff = (await mountEssaiPerso(map, { parent: box, kind: params.get('perso') })).unmount; })
-      .catch((e) => console.warn('carte : essai de la galaxie personnelle indisponible', e));
+      .catch((e) => console.warn('carte : l’essai de la galaxie personnelle ne se charge pas', e));
   }
   // filtres (Pépites, Mes artistes) : sur la carte ordinaire et dans « Ma galaxie » (?moi=1), voir filtres.js.
   // Dans « Ma galaxie », un filtre montre toute la galaxie (le relief personnel couvrirait les pochettes retenues).
-  let filtresOff = null;
+  let filtresOff = null, filtres = null;
+  // « Ma galaxie » : un filtre montre toute la galaxie ; « Tout » ramène la constellation si le filtre l'avait retirée
+  let moiBeforeFilter = false;
   if (!params.get('perso') && !essai && !replay) {
-    const onPick = (key) => { if (moi && key !== 'tous' && map.perso) return setMoi(false); };
+    const onPick = (key) => {
+      if (!moi) return;
+      if (key !== 'tous' && map.perso) { moiBeforeFilter = true; return setMoi(false); }
+      if (key === 'tous' && moiBeforeFilter && !map.perso) { moiBeforeFilter = false; return setMoi(true); }
+    };
     map.ready.then((ok) => (ok && !gone ? import('./filtres.js') : null))
-      .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick })).unmount; })
-      .catch((e) => console.warn('carte : filtres indisponibles', e));
+      .then(async (m) => { if (m && !gone) { filtres = await m.mountFiltres(map, { parent: box, onPick }); filtresOff = filtres.unmount; } })
+      .catch((e) => console.warn('carte : les filtres ne se chargent pas', e));
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
   // « Ma galaxie » : la variante MOI_KIND sans barre d'essai, un seul bouton pour passer à toute la galaxie et revenir
   let moiBtn = null;
-  const setMoi = async (on) => {
+  const setMoi = async (on, opts) => {
     if (!moiBtn) return;
     moiBtn.textContent = on ? 'Toute la galaxie' : 'Ma galaxie';
-    moiBtn.title = on ? 'Revenir à la galaxie de pochettes' : 'Voir ma galaxie personnelle';
-    await map.setPerso(on ? MOI_KIND : null);
+    moiBtn.title = on ? 'Revenir à toutes les pochettes' : 'Montrer mes artistes et leurs liens';
+    await map.setPerso(on ? MOI_KIND : null, opts);
   };
   if (moi) {
     map.ready.then((ok) => {
-      if (!ok || gone) return;
+      if (!ok || gone) return release();
       moiBtn = document.createElement('button');
       moiBtn.type = 'button'; moiBtn.className = 'pill-btn map-moi';
-      moiBtn.addEventListener('click', () => setMoi(!map.perso));
+      moiBtn.addEventListener('click', async () => {
+        moiBeforeFilter = false;
+        // la constellation revient sous l'onglet « Tout » (un filtre et la constellation ensemble se brouillent)
+        if (!map.perso && filtres && filtres.current !== 'tous') await filtres.select('tous');
+        return setMoi(!map.perso);
+      });
       const actions = box.querySelector('.map-actions');
       if (actions) actions.prepend(moiBtn); else (box.querySelector('.map-root') || box).append(moiBtn);
-      setMoi(true);
+      map.pinRecap?.(true); // « Mon récap 2026 » reste visible même sous un filtre ou sur toute la galaxie
+      setMoi(true, { instant: true }).catch(() => {}).then(async () => {
+        // la planche des pochettes chargée (sinon des points de couleur s'affichent puis basculent), puis deux images :
+        // la constellation est dessinée avant que le fondu commence. HOLD_MS borne l'attente.
+        const t0 = performance.now();
+        while (!gone && !map.coversReady?.() && performance.now() - t0 < HOLD_MS) await new Promise((r) => setTimeout(r, 40));
+        requestAnimationFrame(() => requestAnimationFrame(release));
+        // l'étoile du son trouvé plus tôt dans la session reste sur « Ma galaxie »
+        const t = loadStar();
+        if (t && !gone && (await place(t)) && !gone) map.setStar(t.artist.id);
+        if (recap && !gone) map.openRecap?.();
+      });
     });
   }
   const showPlaylist = async (p) => {
@@ -302,7 +327,7 @@ export async function mount(root, dz) {
   if (essai) {
     import('./essai.js')
       .then(async ({ mountEssai }) => { await map.ready; if (gone) return; essaiOff = (await mountEssai(map, { parent: box })).unmount; })
-      .catch((e) => console.warn('carte : page d’essai indisponible', e));
+      .catch((e) => console.warn('carte : la page d’essai ne se charge pas', e));
   }
 
   return () => {
@@ -311,8 +336,6 @@ export async function mount(root, dz) {
     window.removeEventListener('dz:agent-found', onAgentFound);
     for (const off of offs) { try { off?.(); } catch {} }
     essaiOff?.(); persoOff?.(); filtresOff?.(); playlistSink = null; moiBtn?.remove();
-    cancelAnimationFrame(fade);
-    if (ducked) { if (typeof dz?.duck === 'function') dz.duck(false); else if (dz?.audio) dz.audio.volume = before; }
     map.destroy();
     if (window.map === map) delete window.map;
     root.classList.remove('map-socle');

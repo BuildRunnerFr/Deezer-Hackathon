@@ -46,6 +46,7 @@ Icône de rechange, le **mémo vocal** (une onde d'ovales qui respire) : `http:/
 ```js
 dz.agent.on('open', () => { /* l'utilisateur a appuyé : écoute le micro */ });
 dz.agent.state('parle', 'Deezer, c’est quoi cette musique déjà ?');   // ecoute, parle, fredonne, cherche, candidats, trouve
+dz.agent.state('repond', 'Je ne trouve pas cet artiste.');             // la réponse de l'agent : libellé « Je réponds », pas « À l'écoute »
 dz.agent.level(0.6);                 // niveau du micro à chaque image (sinon l'onde est simulée)
 dz.agent.found([t1, t2, t3]);        // la fiche « son trouvé » : t1 joue, t2 et t3 en « Ou peut-être »
 dz.agent.found(track);               // un seul titre (track.confidence, 0 à 1, donne « 93 % de ressemblance »)
@@ -54,6 +55,7 @@ dz.agent.on('choose', (track) => {});            // titre joué dans la fiche (l
 dz.agent.on('refine', async (track, cands) => {  // micro « Préciser » : écoute, puis rappelle dz.agent.found(nouvelle liste)
 });
 dz.agent.on('reject', (track) => {});            // « Pas ça »
+dz.agent.lastFound();                // le dernier son joué dans une fiche (même fermée, même par dz.fx.found), ou null
 dz.agent.close();
 ```
 
@@ -94,6 +96,24 @@ Rappeler `dz.agent.found()` pendant que la fiche est ouverte la met à jour sur 
 
 Tant qu'aucun lot n'écoute `open`, l'appui joue une démo figée (phrase, fredonnement, recherche, trois titres du chart).
 
+## Sur téléphone (moins de 760 px de large)
+
+Secours de la démo : la réplique s'ouvre dans le navigateur d'un téléphone. Tout est dans `mobile.css`, sous
+`@media (max-width: 760px)` ; l'affichage ordinateur n'en lit rien.
+
+- La barre latérale devient une barre d'onglets en bas (Accueil, Explorer, Ma galaxie, Favoris, Playlists), le lecteur
+  un mini-lecteur de 56 px posé dessus (toucher le titre ouvre le lecteur en grand), les pages passent en une colonne.
+- Variables : `--sidebar-w: 0px`, `--topbar-h: 60px`, `--page-x: 16px`, et `--player-h` vaut « mini-lecteur + onglets »
+  (112 px + zone sûre iOS). Un lot qui se cale sur `var(--player-h)` reste juste ; un `81px` écrit en dur est faux.
+- `.view` : marges `0 16px 96px`. `#/galaxie` garde les marges ordinateur (la carte les annule elle-même), `#/voyage`
+  a `0 8px`.
+- Le menu « … » et « Créer une playlist » s'ouvrent en feuille basse, la fiche du son trouvé en feuille pleine largeur.
+- **Sans micro** (`http://<machine>:3200` n'est pas un contexte sécurisé, `navigator.mediaDevices` n'existe pas) : le
+  bouton de l'agent ouvre la carte en mode saisie. La phrase écrite part au voyage (`window.agentVoyage.send`, ou
+  `#/voyage?q=` depuis une autre page), « Fredonner un air (démo) » ouvre `#/lot/hum?demo`. Les lots ne reçoivent pas
+  `open`. Ce mode n'existe que sous 760 px.
+- Un lot règle sa propre page dans ses fichiers, sous le même `@media (max-width: 760px)`.
+
 ## `window.dz` : l'API de l'appli
 
 ```js
@@ -123,6 +143,8 @@ Un titre a la forme `{ id, title, artist: { id, name }, preview, album: { id, ti
 
 ### Morceaux complets (SDK Deezer) ou extraits
 
+**Par défaut, la réplique joue les extraits de 30 s, même connecté** (décision du 29 nov. : la lecture complète n'est pas fiable pour la démo). Ouvrir une fois `…/socle/?complet=1` active les morceaux complets pour ce navigateur, `?complet=0` les retire. Ce qui suit vaut quand l'option est active.
+
 Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et que le SDK est installé (`npm run sdk:install`), **tout titre lancé** par `dz.play`, `dz.queue({ play: true })`, la file, suivant/précédent, pause/reprise et la barre de progression est joué **en entier** par le lecteur du SDK (`js/sdk.js`, même branchement que `public/app.js`). Sinon, ou si le SDK refuse un titre, c'est l'extrait de 30 s dans `dz.audio`, comme avant. Les signatures et les événements ne changent pas : `time` donne la position et la durée du morceau complet.
 
 - Le lecteur du bas affiche « Morceau complet » ou « Extrait » (survol : la raison), et « Se connecter à Deezer » quand on n'est pas connecté. Après la connexion, le kit revient sur `http://localhost:3000/` : rouvrir `/socle/`.
@@ -132,6 +154,8 @@ Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et qu
 - Le SDK se prépare au premier clic sur la page ; un titre sans identifiant Deezer numérique joue en extrait.
 
 Événements de fenêtre : `dz:ready` (appli démarrée), `dz:route` (`detail.route`, `detail.path`).
+
+Version de démo du pitch, **par adresse** : lancer le serveur avec `DEMO_PITCH=1`, puis ouvrir `/socIe/` (un i majuscule à la place du l). `/socle/` reste la vraie appli, toujours. C'est la même page : `app.ts` sert `/socIe/` depuis `public/socle/`, charge ses fichiers depuis `/socle/` et marque ses requêtes `x-pitch: 1`. L'adresse dit le mode, rien n'est gardé dans l'onglet ; les raccourcis `/socle/?pitch` et `/socIe/?pitch=0` mènent de l'une à l'autre. `dz.demo` vaut `true` seulement à `/socIe/` et si le serveur a la variable. Il est connu avant le montage des pages de lots et des `setup(dz)` ; un module qui démarre plus tôt attend `await dz.demoReady` (résolue avec le booléen final, `false` en cas d'échec). Rien ne s'affiche : c'est à chaque lot de figer ses étapes. En démo, les `fetch` de l'onglet vers le serveur portent l'en-tête `X-Pitch: 1` ; une requête hors `fetch` (audio, `EventSource`, WebSocket) ajoute `pitch=1` à son adresse si `dz.demo` est vrai. Côté serveur : `isDemoRequest(process.env, req)` de `track1/src/socle/demo.ts` (variable ET en-tête ou paramètre ; marche avec l'`IncomingMessage` de Node comme avec une `Request`).
 
 Exemples :
 
@@ -257,6 +281,11 @@ Le visuel de « Son trouvé » vit en entier dans le bloc « Son trouvé » de `
 - `GET /socle/api/<chemin>` : relais en lecture de l'API publique `https://api.deezer.com` (catalogue seulement : search, artist, album, track, playlist, chart, genre, radio). Par exemple `/socle/api/search?q=aya`.
 - `GET /socle/img?u=<url>` : relais d'image du CDN Deezer, car la CSP du kit n'accepte que les images de localhost.
 - `GET /socle/data/<nom>.json` : les données préparées, lues dans `data/socle/`.
+- `GET /socle/preview/<id>.mp3` : l'extrait de 30 s gardé sur le disque dans `data/map/previews/` (le magasin du lot carte), téléchargé une fois s'il manque.
+
+**Avant le pitch (quota de l'API partagé dans la salle)** : serveur lancé, `node track1/scripts/socle/chauffe.mjs` une fois, en ligne, avant d’entrer en salle.
+Le relais garde alors sur le disque (`data/socle/cache/` et `data/map/previews/`, hors git) chaque réponse et chaque MP3 du fil (liste : `data/socle/fil-requetes.json`) ; il les ressert si l'API refuse, rend l'erreur de quota ou tarde plus de 1,5 s.
+Un lien d'extrait expiré n'est jamais resservi : il est remplacé par le MP3 gardé, ou vidé ; « 0 en échec » à la fin de la commande, sinon la relancer.
 
 ## Limites connues
 

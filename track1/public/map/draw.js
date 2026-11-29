@@ -380,7 +380,7 @@ export function createRenderer(o) {
   const STILL_MAX_SIDE = 4096, STILL_MAX_AREA = 3.2;
   // Le surlignage (flyTo) n'y entre pas : dans ce calque il ne pose qu'un point blanc sous la pochette de l'artiste,
   // alors que l'en tenir compte jetait le calque pendant tout le vol. Le cadre blanc de sa pochette reste dessiné à part.
-  const stillKey = (scene) => `${scene.dim || 0}|${scene.filterA || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
+  const stillKey = (scene) => `${scene.perso?.kind || ''}|${scene.dim || 0}|${scene.filterA || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
   function stillRect(view) {
     if (!terrain) return null;
     const T = terrain, z = view.cam.z, d = view.dpr;
@@ -625,7 +625,10 @@ export function createRenderer(o) {
     mark('vignettage');
     // étiquettes de continents, puis de quartiers quand on zoome
     const ls = scene.labelScale ?? 1;
-    const ca = (1 - clamp01((z - 1.25) / 1.0)) * (1 - dim * 0.8) * (1 - mineA * 0.6) * ls;
+    // « Ma galaxie » (constellation A) : pas de noms de genre ni de quartier, ils passaient gris et à moitié cachés sous
+    // la constellation ; la galaxie complète garde les siens
+    const noNames = scene.perso?.kind === 'A';
+    const ca = noNames ? 0 : (1 - clamp01((z - 1.25) / 1.0)) * (1 - dim * 0.8) * (1 - mineA * 0.6) * ls;
     // du plus gros au plus petit ; une étiquette qui en chevaucherait une déjà posée (continent ou quartier) est sautée
     const taken = [...(scene.reserved || [])]; // places réservées (bouton « Partager en story ») : aucune étiquette dessous
     if (ca > 0.01) {
@@ -633,14 +636,15 @@ export function createRenderer(o) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
         // étiquette : capitales espacées, ombre courte et nette (far.pill)
         const pl = far.pill(t.name, dpr);
-        if (x + pl.w < 0 || x - pl.w > W || y + pl.h < 0 || y - pl.h > H) continue;
+        // une étiquette coupée par le bord (« IQUE ») ne se pose pas : entière ou rien
+        if (x - pl.w / 2 < 4 || x + pl.w / 2 > W - 4 || y - pl.h / 2 < 4 || y + pl.h / 2 > H - 4) continue;
         const bx = [x - pl.w / 2 - 6, y - pl.h / 2 - 6, x + pl.w / 2 + 6, y + pl.h / 2 + 6]; // 6 px d'air autour de chaque étiquette
         if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
         taken.push(bx);
         c.globalAlpha = ca * 0.95; c.drawImage(pl.cv, x - pl.w / 2, y - pl.h / 2, pl.w, pl.h);
       }
     }
-    const da = clamp01((z - 1.2) / 0.7) * (1 - clamp01((z - 5.5) / 2.5)) * (1 - dim * 0.8) * ls;
+    const da = noNames ? 0 : clamp01((z - 1.2) / 0.7) * (1 - clamp01((z - 5.5) / 2.5)) * (1 - dim * 0.8) * ls;
     if (da > 0.01) {
       // quartiers : nets (ombre courte), sans chevauchement entre eux ni avec un continent encore affiché
       const fs = Math.round(20 + Math.min(12, z * 2));
@@ -650,6 +654,7 @@ export function createRenderer(o) {
         // ombre courte et nette (pas de plaque floue) ; 6 px d'air autour de chaque étiquette
         const s = textSprite(t.name.toUpperCase(), `800 ${fs}px ${TITLE}`, '#FFFFFF', 2, dpr, 'rgba(0,0,0,0.6)');
         const bx = [x - s.textW / 2 - 8, y - s.cy + s.pad - 6, x + s.textW / 2 + 8, y - s.cy + s.h - s.pad + 6];
+        if (bx[0] + 8 < 4 || bx[2] - 8 > W - 4 || bx[1] + 6 < 4 || bx[3] - 6 > H - 4) continue; // entière ou rien
         if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
         taken.push(bx);
         c.globalAlpha = da * 0.95; c.drawImage(s.cv, x - s.cx, y - s.cy, s.w, s.h);
@@ -1036,6 +1041,8 @@ export function createRenderer(o) {
     /** Des sprites manquent alors que leur image est chargée : une image de plus les préparera. */
     missingBuildable: () => missingSprites > 0,
     persoActive: () => persoActive,
+    /** La planche des vignettes est chargée : les pochettes remplacent les points de couleur. */
+    coversReady: () => far.ready,
     hasImage: (albumId) => images.has(albumId) || failed.has(albumId),
     clearText() { texts.clear(); fits.clear(); far.clearText(); },
     /** Prépare tout de suite le calque du plan large pour la vue donnée (banc) ; false si le zoom est trop fort. */

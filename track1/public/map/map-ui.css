@@ -4,7 +4,9 @@
 .map-root canvas[data-map]:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: -3px; }
 
 .map-root .map-actions {
-  position: absolute; top: 8px; right: 24px; z-index: 2; /* centrés sur la rangée des filtres (48 px) */
+  /* centrés sur la rangée des filtres (48 px) ; une page qui pose ses panneaux sur la carte (voyage) peut les déplacer
+     avec --map-actions-top et --map-actions-right, les étiquettes de genre suivent (scene.reserved) */
+  position: absolute; top: var(--map-actions-top, 8px); right: var(--map-actions-right, 24px); z-index: 2;
   display: flex; align-items: center; gap: 8px;
 }
 /* boutons de la carte : le .pill-btn de l'appli (32 px, rayon 12, Inter 13 px 550, bordure --n140), sur fond sombre
@@ -14,12 +16,35 @@
   border-radius: 12px; border: 1px solid var(--n140, #4e4c51); background: rgba(20, 18, 22, 0.88);
   font: 550 13px/1 var(--font, Inter, Arial, sans-serif); color: var(--white, #fff); cursor: pointer;
   backdrop-filter: blur(8px);
-  transition: background-color .15s ease, border-color .15s ease;
+  transition: background-color .15s ease, border-color .15s ease, opacity .18s ease;
 }
+/* un bouton qui apparaît (Vue d'ensemble, Mon récap, Ma galaxie) entre en fondu au lieu de surgir */
+@starting-style { .map-root .map-actions .pill-btn { opacity: 0; } }
 .map-root .map-actions .pill-btn:hover { background: var(--n180, #242326); border-color: var(--n110, #77757a); }
 .map-root .map-actions .pill-btn:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 2px; }
 .map-root .map-actions .pill-btn svg { width: 18px; height: 18px; margin-left: -4px; }
+/* « Mon récap 2026 » : l'action principale de la carte, pleine, à la couleur d'accent de l'appli */
+.map-root .map-actions .map-story { background: var(--accent, #ad47ff); border-color: transparent; padding: 0 16px 0 14px; }
+.map-root .map-actions .map-story:hover { background: #b960ff; border-color: transparent; }
+.map-root .map-actions .map-story svg { margin-left: -2px; }
 .map-root .map-actions .map-home:not(.is-shown), .map-root .map-actions .map-story:not(.is-shown) { display: none; }
+
+/* pause ou reprise du son lancé par le clic, près de son étoile : le bouton lecture rond de l'appli */
+.map-root .map-sound {
+  position: absolute; left: 0; top: 0; z-index: 2; width: 36px; height: 36px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 50%; background: var(--accent, #a238ff); color: var(--white, #fff); cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); transition: opacity .16s ease;
+}
+@starting-style { .map-root .map-sound { opacity: 0; } }
+/* la galaxie entre en fondu une fois chargée (classe posée par map.js) */
+.map-root > canvas { opacity: 0; transition: opacity .2s ease; }
+.map-root.is-loaded > canvas { opacity: 1; }
+@starting-style { .map-root.is-loaded > canvas { opacity: 0; } } /* carte montrée après son chargement (socle) */
+.map-root .map-sound[hidden] { display: none; }
+.map-root .map-sound:hover { filter: brightness(1.12); }
+.map-root .map-sound:focus-visible { outline: 2px solid var(--white, #fff); outline-offset: 2px; }
+.map-root .map-sound svg { width: 18px; height: 18px; }
 
 .map-root .map-status {
   position: absolute; inset: 0; z-index: 3;
@@ -50,7 +75,7 @@
 @keyframes map-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .map-root .map-actions .pill-btn { transition: none; }
+  .map-root .map-actions .pill-btn, .map-root .map-sound, .map-root > canvas { transition: none; }
   .map-root .map-status[data-kind="loading"] .map-status__text { animation: none; }
 }
 
@@ -79,14 +104,43 @@
 /* Feuille de partage du récap (recap-sheet.js) : cadre de téléphone au centre, rangée de cibles dessous, croix en haut
    à droite. Inter et jetons --n de l'appli pour les commandes ; jamais « Deezer Normal » sur une commande HTML. */
 .map-root .map-recap {
-  position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
-  padding: 20px 16px; box-sizing: border-box; background: rgba(10, 9, 13, 0.74); backdrop-filter: blur(14px);
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  padding: 16px 16px 14px; box-sizing: border-box; background: rgba(10, 9, 13, 0.86); backdrop-filter: blur(14px);
   font-family: var(--font, Inter), Arial, sans-serif; animation: map-recap-in 220ms ease both;
 }
 .map-root .map-recap.is-leaving { animation: map-recap-out 180ms ease both; }
 @keyframes map-recap-in { from { opacity: 0; } }
+/* Ordinateur : le récap se joue en pleine page. La scène 3D (.map-recap__stage) couvre l'écran, le cadre 9:16 du milieu
+   n'a plus ni bord ni fond et ne porte que les textes. Le cadre de téléphone revient avec « Partager en story »
+   (.is-page retiré). .is-intro : la carte 2D de l'appli devient la planète avant l'arrivée des commandes. */
+.map-root .map-recap.has-page { transition: background-color 400ms ease; }
+.map-root .map-recap.is-intro { background: transparent; backdrop-filter: none; }
+.map-root .map-recap__stage { position: absolute; z-index: 0; display: block; pointer-events: none; opacity: 0; transition: opacity 350ms ease; }
+.map-root .map-recap.is-page .map-recap__stage { opacity: 1; }
+.map-root .map-recap.has-page :is(.map-recap__col, .map-recap__close) { z-index: 1; transition: opacity 350ms ease; }
+.map-root .map-recap.has-page .map-recap__col { position: relative; }
+.map-root .map-recap.has-page .map-recap__phone { transition: border-color 300ms ease, background-color 300ms ease, box-shadow 300ms ease; }
+.map-root .map-recap.is-page .map-recap__phone { border-color: transparent; background: transparent; box-shadow: none; animation: none; }
+.map-root .map-recap.is-page .map-recap__screen { background: transparent; }
+.map-root .map-recap.has-page .map-recap__screen { transition: box-shadow 500ms ease; }
+.map-root .map-recap.is-page.is-final .map-recap__screen { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 26px 90px rgba(0, 0, 0, 0.6); }
+.map-root .map-recap.is-page .map-recap__target { text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
+.map-root .map-recap.is-intro :is(.map-recap__col, .map-recap__close) { opacity: 0; pointer-events: none; }
+.map-root .map-recap__prep {
+  position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); margin: 0; padding: 9px 16px; border-radius: 999px; display: none;
+  color: #fff; background: rgba(20, 18, 22, 0.86); font: 500 14px/1.3 var(--font, Inter), Arial, sans-serif;
+}
+.map-root .map-recap.is-prep.is-intro .map-recap__prep { display: block; }
+/* récap ouvert par l'adresse seule : le navigateur bloque le son tant qu'on n'a pas cliqué, donc un seul bouton pour tout lancer */
+.map-root .map-recap__start {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; display: flex; align-items: center; gap: 10px;
+  padding: 16px 28px 16px 22px; border: 0; border-radius: 999px; cursor: pointer; color: #fff; background: var(--accent, #ad47ff);
+  font: 700 18px/1 var(--font, Inter), Arial, sans-serif; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55); animation: map-recap-in 250ms ease both;
+}
+.map-root .map-recap__start:hover { background: #b960ff; }
+.map-root .map-recap__start svg { width: 22px; height: 22px; }
 @keyframes map-recap-out { to { opacity: 0; } }
-.map-root .map-recap__col { display: flex; flex-direction: column; align-items: center; gap: 18px; height: 100%; max-height: 900px; min-height: 0; }
+.map-root .map-recap__col { display: flex; flex-direction: column; align-items: center; gap: 14px; height: 100%; max-height: 1000px; min-height: 0; }
 .map-root .map-recap__phone {
   position: relative; flex: 1 1 auto; min-height: 0; aspect-ratio: 9 / 16; max-width: 100%;
   border-radius: 34px; padding: 8px; background: #000; box-sizing: border-box;
@@ -125,7 +179,6 @@
 .map-root .map-recap__target:hover { color: #fff; }
 .map-root .map-recap__target:hover .map-recap__ico { background: var(--n170, #2e2c30); transform: translateY(-1px); }
 .map-root .map-recap__target:hover .map-recap__ico--main { background: #b960ff; }
-.map-root .map-recap__note { flex: none; min-height: 16px; max-width: 360px; margin: -6px 0 0; text-align: center; color: #706e73; font: 450 12px/1.35 var(--font, Inter), Arial, sans-serif; }
 .map-root .map-recap__close {
   position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border: 0; border-radius: 50%;
   display: grid; place-items: center; color: #fff; background: var(--n180, #242326); cursor: pointer;
@@ -160,5 +213,66 @@
 .map-root .map-recap-ed__send svg { width: 18px; height: 18px; }
 .map-root .map-recap-ed__done { flex: 1; height: 38px; margin: 0; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 999px; color: #fff; background: rgba(20, 18, 22, 0.8); font: 550 13px/1 var(--font, Inter), Arial, sans-serif; }
 .map-root .map-recap-ed__done svg { width: 18px; height: 18px; color: #FCFF60; }
-@media (max-width: 600px) { .map-root .map-recap__targets { gap: 16px; } }
+/* fin du récap : les quatre actions passent en clair et « Revoir » devient l'action mise en avant */
+.map-root .map-recap.is-ended .map-recap__target { color: #fff; }
+.map-root .map-recap.is-ended [data-cible="revoir"] .map-recap__ico { background: #fff; color: #141216; box-shadow: none; }
+.map-root .map-recap__targets { gap: 20px; }
+.map-root .map-recap__target { min-width: 84px; }
+@media (max-width: 600px) { .map-root .map-recap__targets { gap: 8px; } .map-root .map-recap__target { min-width: 72px; } }
 @media (prefers-reduced-motion: reduce) { .map-root .map-recap, .map-root .map-recap__phone, .map-root .map-recap-ed { animation: none; } }
+
+/* ---------- téléphone (sous 760 px) : rien ne change au-dessus ---------- */
+@media (max-width: 760px) {
+  /* les boutons de la carte : une rangée qui défile si elle ne tient pas, zones tactiles de 44 px */
+  .map-root .map-actions {
+    max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+    padding: 2px 0;
+  }
+  .map-root .map-actions::-webkit-scrollbar { display: none; }
+  .map-root .map-actions .pill-btn { flex: 0 0 auto; height: 44px; white-space: nowrap; }
+  /* « Mon récap 2026 » en premier : l'action principale reste visible sans faire défiler la rangée */
+  .map-root .map-actions .map-story { order: -1; }
+  /* la fiche de l'artiste touché : une feuille basse pleine largeur, au-dessus du bouton de l'agent (56 px + 14 px) */
+  .map-root .map-tip {
+    left: 8px !important; right: 8px !important; top: auto !important; bottom: 82px !important; transform: none !important;
+    max-width: none !important; padding: 14px 72px 14px 16px !important; border-radius: 12px !important; z-index: 2;
+  }
+  .map-root .map-tip > div:first-child { font-size: 16px !important; }
+  .map-root .map-tip > div:last-child { font-size: 14px !important; }
+  /* le bouton lecture ou pause du son, dans la feuille, à droite */
+  .map-root .map-sound {
+    transform: none !important; left: auto; top: auto; right: 22px; bottom: 93px; width: 44px; height: 44px; z-index: 3;
+  }
+}
+
+/* ---------- récap sur téléphone (sous 760 px) : le cadre 9:16 prend tout l'écran, plus de téléphone dessiné.
+   Le canevas va d'un bord à l'autre, le fond du récap remplit la hauteur qui reste ; les trois cibles et la croix se
+   posent par-dessus. Rien ne change au-dessus de 760 px. ---------- */
+@media (max-width: 760px) {
+  .map-root .map-recap { padding: 0; background: #0f0d13; backdrop-filter: none; }
+  .map-root .map-recap__col { position: relative; width: 100%; height: 100vh; height: 100dvh; max-height: none; gap: 0; justify-content: center; }
+  .map-root .map-recap__phone {
+    flex: none; width: min(100vw, calc(100vh * 9 / 16)); width: min(100vw, calc(100dvh * 9 / 16)); max-width: none;
+    border-radius: 0; padding: 0; background: #0f0d13; box-shadow: none; animation: none;
+  }
+  .map-root .map-recap__screen { border-radius: 0; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  /* les cibles, en bas, sur un dégradé noir ; zones tactiles de 44 px au moins */
+  .map-root .map-recap__targets {
+    position: absolute; left: 0; right: 0; bottom: 0; gap: 8px; padding: 26px 8px calc(12px + env(safe-area-inset-bottom));
+    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.82) 48%); pointer-events: none;
+  }
+  .map-root .map-recap__target { min-width: 96px; min-height: 44px; gap: 6px; color: #fff; font-size: 12px; pointer-events: auto; }
+  .map-root .map-recap__ico { width: 44px; height: 44px; background: rgba(36, 35, 38, 0.86); }
+  .map-root .map-recap__ico--main { background: var(--accent, #ad47ff); }
+  .map-root .map-recap__close {
+    top: calc(8px + env(safe-area-inset-top)); right: 8px; width: 44px; height: 44px; background: rgba(20, 18, 22, 0.72); z-index: 2;
+  }
+  /* « Activer le son » : en haut de l'image, là où les cartes n'écrivent rien (les cibles occupent le bas) */
+  .map-root .map-recap__replay { top: calc(8px + env(safe-area-inset-top)); bottom: auto; height: 44px; padding: 0 16px 0 13px; }
+  /* éditeur de story ouvert : il prend l'image entière et a sa flèche de retour ; les cibles et la croix se retirent */
+  .map-root .map-recap-ed { inset: 0; border-radius: 0; padding: calc(10px + env(safe-area-inset-top)) 10px calc(14px + env(safe-area-inset-bottom)); }
+  .map-root .map-recap-ed__btn { width: 44px; height: 44px; }
+  .map-root .map-recap-ed__pill, .map-root .map-recap-ed__send, .map-root .map-recap-ed__done { min-height: 44px; }
+  .map-root .map-recap-ed__send { width: 44px; }
+  .map-root .map-recap:has(.map-recap-ed) :is(.map-recap__targets, .map-recap__close) { display: none; }
+}

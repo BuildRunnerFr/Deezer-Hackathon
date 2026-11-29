@@ -11,14 +11,15 @@
 // resserre en un carré lumineux, le rideau s'efface, et le carré devient la pochette de la fiche (found.js).
 
 import { img } from '../data.js';
-import { showFound, currentFound } from './found.js';
+import { showFound, currentFound, lastFoundTrack } from './found.js';
 import { wire } from './meter.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 // Le cœur Deezer en 9 ovales, relevé sur brand/logo-coeur-blanc.png (écart 1,5 % des pixels).
 const HEART = [[8.5, 96, 9.5, 37], [38.5, 104, 15.9, 83], [72, 117.5, 26.2, 117.5], [113, 148, 23.4, 128], [158.5, 191, 32.2, 127], [204, 148, 23.4, 128], [245, 117.5, 26.2, 117.5], [278.5, 104, 15.9, 83], [309.5, 96, 9.5, 37]];
 const MEMO = [[4.5, 2.6], [8.7, 6], [12.9, 10.5], [17.1, 7.5], [21.3, 11.5], [25.5, 5.5], [29.5, 2.4]];
-const STATES = { repos: '', ecoute: 'À l’écoute', parle: 'À l’écoute', fredonne: 'Fredonne…', cherche: 'Je cherche', candidats: 'C’est lequel ?', trouve: 'Trouvé' };
+// `parle` : la phrase de l'utilisateur, en direct. `repond` : la réponse de l'agent (dite par la voix, écrite ici).
+const STATES = { repos: '', saisie: 'Écris à Deezer', ecoute: 'À l’écoute', parle: 'À l’écoute', repond: 'Je réponds', fredonne: 'Fredonne…', cherche: 'Je cherche', candidats: 'C’est lequel ?', trouve: 'Trouvé' };
 // États où la phrase est une transcription en direct : le dernier mot arrivé reste gris le temps d'être confirmé.
 const LIVE = new Set(['ecoute', 'parle', 'fredonne']);
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -38,7 +39,7 @@ const ENTER = [{ opacity: 0, transform: 'translateY(.6em) scaleY(1.25)' }, { opa
 
 // Niveau simulé quand aucun micro ne nourrit l'agent : voix hachée, fredonnement souple, presque rien sinon.
 function simLevel(state, t) {
-  if (state === 'parle') return 0.25 + 0.65 * smooth(t / 70, 1) * (0.6 + 0.4 * Math.abs(Math.sin(t / 140)));
+  if (state === 'parle' || state === 'repond') return 0.25 + 0.65 * smooth(t / 70, 1) * (0.6 + 0.4 * Math.abs(Math.sin(t / 140)));
   if (state === 'fredonne') return 0.45 + 0.35 * Math.sin(t / 260) * Math.sin(t / 610) + 0.15 * smooth(t / 200, 2);
   if (state === 'cherche') return 0.35;
   if (state === 'candidats' || state === 'trouve') return 0.4;
@@ -169,17 +170,68 @@ function open() {
   ui.panel.classList.remove('is-closing');
   ui.panel.hidden = false; document.body.classList.add('agent-open'); ui.button.setAttribute('aria-expanded', 'true');
   wire(); // le geste de l'appui autorise l'analyse du son : le beat de la révélation suivra l'extrait
-  duck(true);
+  const typing = noMic(); // téléphone sans micro : la carte s'ouvre en saisie au clavier (plus bas)
+  ui.panel.classList.toggle('is-typing', typing);
+  if (!typing) duck(true);
   openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0; ui.condenseAt = 0; wave.squeeze = 0;
   sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
-  setState('ecoute', ''); // pas de phrase d'attente : l'état « je t'écoute » et la vague suffisent, la transcription arrive ici
+  placeCard();
+  setState(typing ? 'saisie' : 'ecoute', ''); // pas de phrase d'attente : l'état « je t'écoute » et la vague suffisent, la transcription arrive ici
   // Le rideau se découvre de bas en haut (clip-path) en montant un peu : il ne passe jamais sur le lecteur.
   if (!reduced()) ui.panel.animate([{ opacity: 0, transform: 'scale(.35)' }, { opacity: 1, transform: 'scale(1.02)', offset: 0.75 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1)' }); // la carte s'ouvre depuis le cœur (transform-origin : coin bas droit)
+  if (typing) { showTyping(); return; }
   if (listeners.open.size) listeners.open.forEach((fn) => fn());
   else demo();
 }
+
+// ---------------------------------------------------------------- sans micro (téléphone)
+// Sur un téléphone, la vitrine arrive en http : navigator.mediaDevices n'existe pas, aucun lot ne peut écouter. L'appui
+// ouvre alors la même carte en mode « saisie », sans message d'erreur : un champ pour écrire sa demande (elle part au
+// voyage par la porte que prend déjà la voix, window.agentVoyage.send, ou #/voyage?q= depuis une autre page) et le
+// fredonnement de démonstration du lot fredonnement (#/lot/hum?demo). Les lots ne reçoivent pas 'open'.
+// Sur ordinateur (plus de 760 px de large), rien ne change, micro ou pas. Styles : mobile.css.
+const noMic = () => !navigator.mediaDevices?.getUserMedia && !!window.matchMedia?.('(max-width: 760px)').matches;
+function showTyping() {
+  if (!ui.typing) {
+    const form = el('form', 'ag-type'); form.setAttribute('aria-label', 'Écrire à Deezer');
+    const input = el('input', 'ag-type__input'); input.type = 'text'; input.maxLength = 300; input.autocomplete = 'off';
+    input.setAttribute('enterkeyhint', 'send'); input.setAttribute('aria-label', 'Ta demande'); input.placeholder = 'De Paris à la samba…';
+    const send = el('button', 'ag-type__send'); send.type = 'submit'; send.setAttribute('aria-label', 'Envoyer');
+    send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    form.append(input, send);
+    const hum = el('button', 'ag-type__hum'); hum.type = 'button';
+    hum.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="16.5" cy="16" r="2.5" fill="currentColor"/></svg>';
+    hum.append('Fredonner un air (démo)');
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) { input.focus(); return; }
+      input.value = ''; input.blur(); close();
+      if (/^#\/voyage/.test(location.hash) && window.agentVoyage?.send) window.agentVoyage.send(text);
+      else dzRef.navigate(`#/voyage?q=${encodeURIComponent(text)}`);
+    });
+    hum.addEventListener('click', () => { close(); dzRef.navigate('#/lot/hum?demo'); });
+    ui.panel.querySelector('.ag-stage').append(form, hum);
+    ui.typing = { form, input, hum };
+    // Le clavier du téléphone ne redimensionne pas la page : la carte remonte juste au-dessus de lui (--ag-kb).
+    const vv = window.visualViewport;
+    const lift = () => {
+      const kb = vv && ui.panel.classList.contains('is-typing') && !ui.panel.hidden ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      ui.panel.style.setProperty('--ag-kb', `${Math.round(kb)}px`); // CSSOM : autorisé sous CSP
+    };
+    vv?.addEventListener('resize', lift); vv?.addEventListener('scroll', lift);
+    input.addEventListener('blur', () => setTimeout(lift, 60));
+  }
+  ui.typing.input.value = '';
+}
 function close() {
-  if (!ui || ui.panel.hidden || ui.panel.classList.contains('is-closing')) return;
+  if (!ui || ui.panel.hidden) return;
+  // Une fermeture déjà en cours ne bloque jamais la suivante : si son animation a été annulée (la carte resterait à
+  // l'écran, croix et Échap sans effet), on la termine tout de suite.
+  if (ui.panel.classList.contains('is-closing')) {
+    if (!ui.panel.getAnimations().some((a) => a.playState === 'running')) { ui.panel.hidden = true; ui.panel.classList.remove('is-closing'); ui.panel.getAnimations().forEach((a) => a.cancel()); }
+    return;
+  }
   clearTimers();
   document.body.classList.remove('agent-open'); ui.button.setAttribute('aria-expanded', 'false');
   duck(false);
@@ -189,9 +241,34 @@ function close() {
     ui.panel.classList.add('is-closing');
     ui.panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.35)' }], { duration: 240, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' })
       .finished.then(() => { if (ui.panel.classList.contains('is-closing')) { done(); ui.panel.getAnimations().forEach((a) => a.cancel()); } }, () => {});
+    // Filet : l'animation annulée en route (rejet de .finished) ne laisse pas la carte affichée.
+    setTimeout(() => { if (ui.panel.classList.contains('is-closing') && !ui.panel.getAnimations().some((a) => a.playState === 'running')) { done(); ui.panel.getAnimations().forEach((a) => a.cancel()); } }, 400);
   }
   setState('repos', ''); listeners.close.forEach((fn) => fn());
 }
+
+// Petit écran (1024×768, 1280×720) : la carte ne recouvre jamais la rangée d'actions de la page (« Inviter des amis »,
+// lecture, recherche). Si elle la toucherait à sa place normale, elle remonte juste au-dessus ; sinon elle ne bouge pas.
+// Recalculée à l'ouverture, quand la carte change de taille (phrase sur plusieurs lignes), au défilement et au
+// redimensionnement. Le calcul se fait sur la mise en page (sans les transformations de l'animation d'ouverture).
+function placeCard() {
+  if (!ui || ui.panel.hidden) return;
+  const p = ui.panel;
+  p.style.removeProperty('bottom');
+  const row = document.querySelector('.actions');
+  if (!row) return;
+  const r = row.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const cs = getComputedStyle(p);
+  const bottom = innerHeight - parseFloat(cs.bottom), top = bottom - p.offsetHeight;
+  const right = innerWidth - parseFloat(cs.right), left = right - p.offsetWidth;
+  const hits = !(right <= r.left || left >= r.right || bottom <= r.top || top >= r.bottom);
+  if (!hits) return;
+  const topMin = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 80) + 12;
+  if (r.top - 12 - p.offsetHeight >= topMin) p.style.bottom = `${Math.round(innerHeight - r.top + 12)}px`; // CSSOM : autorisé sous CSP
+}
+let placeTimer = 0;
+const placeSoon = () => { cancelAnimationFrame(placeTimer); placeTimer = requestAnimationFrame(placeCard); };
 
 // La musique baisse pendant que l'agent écoute (dz.duck : morceau complet du SDK ou extrait).
 function duck(on) { if (ui.ducked !== on) { ui.ducked = on; dzRef.duck(on, 0.2, 'agent'); } }
@@ -285,6 +362,10 @@ function build() {
   panel.append(canvas, head, stage);
   document.body.append(button, panel);
   ui = { button, panel, state: stateEl, say: sayEl, canvas, waveBox, ducked: false, condenseAt: 0 };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(placeSoon).observe(panel);
+  addEventListener('resize', placeSoon);
+  addEventListener('hashchange', () => { placeSoon(); setTimeout(placeCard, 700); }); // la nouvelle page arrive après ses données
+  document.addEventListener('scroll', placeSoon, { capture: true, passive: true });
   setIcon(new URLSearchParams(location.search).get('agent-icon') || 'coeur');
 
   button.addEventListener('click', () => (panel.hidden || panel.classList.contains('is-closing') ? open() : close()));
@@ -327,7 +408,8 @@ function setIcon(name) {
 /** API publique, exposée en dz.agent. */
 export const agentApi = Object.freeze({
   open, close,
-  /** 'ecoute' | 'parle' | 'fredonne' | 'cherche' | 'candidats' | 'trouve' | 'repos', avec une phrase facultative. */
+  /** 'ecoute' | 'parle' | 'repond' | 'fredonne' | 'cherche' | 'candidats' | 'trouve' | 'repos', avec une phrase facultative.
+   *  'parle' montre ce que dit l'utilisateur (« À l'écoute »), 'repond' ce que répond l'agent (« Je réponds »). */
   state: (name, text) => setState(name, text),
   say,
   /** Niveau du micro, 0 à 1, à chaque image ; sans lui, l'onde est simulée selon l'état. */
@@ -337,6 +419,7 @@ export const agentApi = Object.freeze({
   found: (tracks) => found(tracks), // promesse de la fiche ({ update, choose, close, done })
   /** Joue un autre candidat de la fiche (index ou titre). */
   choose: (trackOrIndex) => choose(trackOrIndex),
+  lastFound: () => lastFoundTrack(),
   /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre joué dans la fiche),
    *  'refine' (micro « Préciser » : fn(track, candidates), peut renvoyer une promesse ; rappelle found() avec la
    *  nouvelle liste), 'reject' (« Pas ça » : fn(track, { left }), left = candidats restants ; à 0 l'agent rouvre),

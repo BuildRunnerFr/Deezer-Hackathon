@@ -17,6 +17,8 @@ export const isRelief = (kind) => kind === 'C' || kind === 'D';
  * l'heure de son début ; h donne N, data, colors, fonts, makeCanvas, hexA, glow, cover(i) et drawLegend.
  */
 export const EXTRA_KINDS = ['E', 'F', 'G', 'H', 'R'];
+/** Celles dont le fichier existe : le sélecteur ne charge que celles-là (perso-h.js n'existe pas, sa demande répondait 404). */
+export const EXTRA_FILES = ['E', 'F', 'G', 'R'];
 export const persoKind = (v) => {
   const k = v ? String(v).toUpperCase() : '';
   return PERSO_KINDS.includes(k) || EXTRA_KINDS.includes(k) ? k : null;
@@ -137,6 +139,25 @@ export function drawLegend(c, P, view, h, kicker, text) {
  * Dessin de la proposition, dans la passe animée. h : { N, data, colors, fonts, sc, glow, drawDeep, hexA }.
  * Renvoie true tant qu'elle s'anime (B qui se dissipe, C qui tourne).
  */
+const PHONE = () => globalThis.matchMedia?.('(max-width: 760px)').matches ?? false;
+/** Police des noms de la constellation (A). */
+export const persoLabelFont = (fonts) => `700 13px ${fonts.ui}, system-ui, sans-serif`;
+/**
+ * Noms de la constellation (A) : mes 14 artistes les plus aimés, sans chevauchement, chacun avec sa boîte écran.
+ * c.font doit être persoLabelFont.
+ */
+export function persoLabels(c, M, N, sc, W) {
+  const out = [];
+  for (const i of M.idxs.slice(0, 14)) {
+    const [x, y] = sc(i), w = c.measureText(N[i].n).width;
+    // sur téléphone, un nom qui sortirait à droite se pose à gauche de son étoile
+    const left = PHONE() && x + 12 + w > W - 4 && x - 12 - w >= 4;
+    const bx = left ? [x - 12 - w, y - 9, x - 8, y + 9] : [x + 8, y - 9, x + 12 + w, y + 9];
+    if (out.some((q) => bx[0] < q.bx[2] && bx[2] > q.bx[0] && bx[1] < q.bx[3] && bx[3] > q.bx[1])) continue;
+    out.push({ i, x: left ? x - 10 - w : x + 10, y, bx });
+  }
+  return out;
+}
 export function drawPerso(c, P, view, now, h) {
   const { W, H, dpr, cam } = view, z = cam.z, N = h.N, M = P.model;
   if (!M || !M.idxs.length) return false;
@@ -145,8 +166,10 @@ export function drawPerso(c, P, view, now, h) {
   if (P.mod) return P.mod.draw(c, P, view, now, { ...h, drawLegend: (k, t) => drawLegend(c, P, view, h, k, t) });
   const sc = h.sc;
   if (P.kind === 'A') {
+    // la constellation entre en fondu de 180 ms (pas d'apparition d'un coup en arrivant sur « Ma galaxie »)
+    const fa = P.t0 ? Math.max(0, Math.min(1, (now - P.t0) / 180)) : 1;
     // arêtes : trait fin blanc sur un liseré violet
-    c.lineCap = 'round';
+    c.lineCap = 'round'; c.globalAlpha = fa;
     for (const [lw, col] of [[6, h.hexA(h.colors.purple, 0.22)], [1.4, 'rgba(255,255,255,0.7)']]) {
       c.strokeStyle = col; c.lineWidth = lw; c.beginPath();
       for (const [a, b] of M.tree) { const [ax, ay] = sc(a), [bx, by] = sc(b); c.moveTo(ax, ay); c.lineTo(bx, by); }
@@ -156,18 +179,13 @@ export function drawPerso(c, P, view, now, h) {
     for (const i of M.idxs) {
       const [x, y] = sc(i); if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
       const k = M.w.get(i) / M.wmax, r = 3 + 5 * k;
-      c.globalAlpha = 0.55 * tw; c.drawImage(h.glow, x - r * 5, y - r * 5, r * 10, r * 10);
-      c.globalAlpha = 1; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+      c.globalAlpha = 0.55 * tw * fa; c.drawImage(h.glow, x - r * 5, y - r * 5, r * 10, r * 10);
+      c.globalAlpha = fa; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
     }
-    c.font = `700 13px ${UI}`; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#FFFFFF';
+    c.font = persoLabelFont(h.fonts); c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#FFFFFF';
     c.shadowColor = 'rgba(0,0,0,0.9)'; c.shadowBlur = 6;
     // noms de mes artistes les plus aimés, sans chevauchement
-    const boxes = [];
-    for (const i of M.idxs.slice(0, 14)) {
-      const [x, y] = sc(i), w = c.measureText(N[i].n).width, bx = [x + 8, y - 9, x + 12 + w, y + 9];
-      if (boxes.some((q) => bx[0] < q[2] && bx[2] > q[0] && bx[1] < q[3] && bx[3] > q[1])) continue;
-      boxes.push(bx); c.fillText(N[i].n, x + 10, y);
-    }
+    for (const l of persoLabels(c, M, N, sc, W)) c.fillText(N[l.i].n, l.x, l.y);
     c.shadowBlur = 0; c.globalAlpha = 1;
     // pas d'encart « TA GALAXIE » : la navigation dit déjà « Ma galaxie » (revue d'interface du 28 nov.)
     return true; // scintillement

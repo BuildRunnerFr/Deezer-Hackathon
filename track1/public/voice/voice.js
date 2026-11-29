@@ -3,7 +3,8 @@
 //   await voice.say(texte, { voice?, onWord? })   la voix lit le texte ; la musique baisse pendant la phrase (player.duck)
 //   await voice.listen({ maxMs?, onLevel?, autoStop? })  écoute le micro jusqu'à voice.stop(), ou jusqu'au silence si autoStop
 //                                                  → { text, words: [{text, start, stop}], wav (Blob), speechEnd (s) }
-//                                                  onWav(wav) est appelé dès que l'enregistrement est prêt, avant la transcription
+//                                                  onWav(wav, texteEnDirect) est appelé dès que l'enregistrement est prêt, avant la transcription
+//                                                  onLive(texte) est appelé à chaque réponse de la transcription en direct, pendant l'écoute
 //   voice.stop()                                   termine l'écoute en cours, coupe la phrase en cours, ou annule celle que
 //                                                  le serveur prépare encore (say rend alors { cancelled: true })
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
@@ -14,7 +15,7 @@
 //   voice.mount(zone)                              pose la barre de voix (bouton maintenu) et la transcription dans une zone
 //
 // Événements sur `document` : `voice:state` { state: 'idle' | 'listening' | 'thinking' | 'speaking' },
-// `voice:heard` { text, words }, `voice:word` { index, text, source: 'heard' | 'said' }, `fiche:open` { fiche }, `fiche:close`.
+// `voice:heard` { text, words }, `voice:say` { text } (phrase que la voix va dire), `voice:word` { index, text, source: 'heard' | 'said' }, `fiche:open` { fiche }, `fiche:close`.
 //
 // Pannes : toute attente a un délai (VOICE_LIMITS). Une voie rapide qui échoue (son au fil de l'eau, transcription en
 // direct) retombe sur la voie d'avant ; un échec définitif lève une erreur dont `message` (et `code`) dit quoi :
@@ -461,6 +462,7 @@ let sayRun = null; // la phrase en cours : { controller, cancelled }
 async function say(text, { voice: voiceName, onWord } = {}) {
   stop();
   if (!String(text ?? '').trim()) throw voiceError('voice_empty_text');
+  emit('voice:say', { text: String(text) }); // avant le son : la phrase peut s'afficher même si la voix tombe en panne
   // stop() annule cette phrase à tout moment, y compris pendant que le serveur la prépare : la requête est interrompue.
   const run = { controller: new AbortController(), cancelled: false };
   sayRun = run;
@@ -607,7 +609,15 @@ window.addEventListener?.('pagehide', () => { stop(); dropMicrophone(); });
 // Retour de Titouan (essai réel) : « fais-moi une playlist qui part de…, et qui aille… » a été coupé à la pause, et la
 // destination manquait. Quand les derniers mots reconnus annoncent une suite, l'écoute attend 2,4 s de silence au lieu de 1 s.
 const UNFINISHED_SILENCE_MS = 2400, LIVE_LAG_MS = 300;
-const DANGLING = new Set(['et', 'ou', 'mais', 'puis', 'donc', 'qui', 'que', 'de', 'du', 'des', 'd', 'a', 'au', 'aux', 'vers', 'jusqu', 'jusqua', 'pour', 'par', 'avec', 'en', 'dans', 'sur', 'chez', 'sans', 'depuis', 'comme', 'le', 'la', 'les', 'l', 'un', 'une', 'mon', 'ma', 'mes', 'ton', 'ta', 'ce', 'cette', 'aille', 'va', 'vais', 'pars', 'part', 'finis', 'finit', 'arrive', 'passant', 'passe', 'genre', 'style']);
+// « playlist » en dernier mot appelle presque toujours une suite (« … pour mon voyage à São Paulo », « … Ghibli ») : au
+// pitch, une respiration à cet endroit ne doit pas envoyer « fais-moi une playlist » toute seule.
+const DANGLING = new Set(['playlist', 'et', 'ou', 'mais', 'puis', 'donc', 'qui', 'que', 'de', 'du', 'des', 'd', 'a', 'au', 'aux', 'vers', 'jusqu', 'jusqua', 'pour', 'par', 'avec', 'en', 'dans', 'sur', 'chez', 'sans', 'depuis', 'comme', 'le', 'la', 'les', 'l', 'un', 'une', 'mon', 'ma', 'mes', 'ton', 'ta', 'ce', 'cette', 'aille', 'va', 'vais', 'pars', 'part', 'finis', 'finit', 'arrive', 'passant', 'passe', 'genre', 'style']);
+/** Vrai si la phrase annonce un air à fredonner (« c'est quoi cette musique déjà ? », « j'ai un air dans la tête »). */
+export function expectsHum(text) {
+  const t = shortcutText(text);
+  return Boolean(t) && HUM.test(t);
+}
+
 /** Vrai si la phrase s'arrête sur un mot qui en appelle un autre, ou sur une virgule. Une phrase vide n'est pas « inachevée ». */
 export function looksUnfinished(text) {
   const raw = String(text || '').trim();
@@ -615,6 +625,9 @@ export function looksUnfinished(text) {
   if (/[,;:]$/.test(raw)) return true;
   const words = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/'/g, ' ').trim().split(/\s+/);
   const last = words.at(-1) || '';
+  // « Qui » ne laisse la phrase en suspens qu'après un nom (« l'artiste qui », « une playlist qui ») : « c'est qui ? »,
+  // la question la plus courante, est finie et ne doit pas attendre 2,4 s de silence. (« C'est que… » reste inachevé.)
+  if (last === 'qui' && words.at(-2) === 'est') return false;
   return DANGLING.has(last) || (last === 'a' && words.at(-2) === 'jusqu');
 }
 
@@ -685,7 +698,7 @@ function createCapture(context, source, onBlock) {
  * envoi. `finish()` rend { text, words } ou null si la voie directe a échoué ou n'a reçu aucun son (l'appelant transcrit
  * alors l'enregistrement entier). Aucune erreur ne remonte : cette voie est un gain de temps, pas une dépendance.
  */
-function startLive() {
+function startLive(onText) {
   let id = null, failed = false, waiting = [], sending = Promise.resolve(), latest = { text: '', quiet: null, seq: 0 }, sent = 0;
   const turn = createTurnDetector();
   const call = async (path, body, type, ms) => {
@@ -705,7 +718,11 @@ function startLive() {
     waiting = []; sent += total;
     sending = sending
       .then(() => call(`/api/voice/live/${encodeURIComponent(id)}`, body, 'application/octet-stream', VOICE_LIMITS.liveSendMs))
-      .then((now) => { latest = { text: now?.text || '', quiet: now?.quiet, seq: latest.seq + 1 }; })
+      .then((now) => {
+        latest = { text: now?.text || '', quiet: now?.quiet, seq: latest.seq + 1 };
+        // L'appelant suit le texte au fil de l'eau (la pastille s'en sert pour repérer un air sans paroles).
+        try { onText?.(latest.text); } catch { /* rappel de l'appelant */ }
+      })
       .catch(() => { failed = true; });
     return sending;
   };
@@ -763,7 +780,7 @@ function micLevel(analyser, floats, bytes) {
   return Math.sqrt(sum / bytes.length);
 }
 
-async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
+async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, onLive, transcribe = true } = {}) {
   stop();
   const level = (v) => { try { onLevel?.(v); } catch { /* rappel de l'appelant */ } };
   // stop() pendant que le micro s'ouvre (fenêtre d'autorisation comprise) : l'écoute s'arrête avant d'avoir commencé.
@@ -788,7 +805,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
 
   // Niveau du micro, pour animer le beat pendant qu'on parle ; copie PCM de secours ; transcription en direct.
   // Si la voie directe échoue à n'importe quel moment, l'enregistrement entier est transcrit d'un bloc, comme avant.
-  const pcm = [], live = transcribe ? startLive() : null;
+  const pcm = [], live = transcribe ? startLive(onLive) : null;
   let micSource = null, analyser = null, capture = null;
   if (context) {
     try { micSource = context.createMediaStreamSource(stream); analyser = context.createAnalyser(); analyser.fftSize = 256; micSource.connect(analyser); } catch { analyser = null; }
@@ -820,6 +837,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   const floats = analyser ? new Float32Array(analyser.fftSize) : null, bytes = analyser ? new Uint8Array(analyser.fftSize) : null;
   // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
   const endpointer = createEndpointer({ silenceMs, latch: false });
+  let lastSoFar = '', textChangedAt = 0;
   const meter = () => {
     if (ended) return;
     // Niveau = énergie du signal (RMS). Une moyenne du spectre sous-estime un son tenu : un air fredonné paraissait
@@ -838,8 +856,17 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
       // rattraper les derniers mots, puis on regarde si la phrase a l'air finie. Inachevée (« … et qui aille »,
       // « jusqu'à ») : on attend 2,4 s de silence, le temps de la reprendre. Sans texte en direct : le silence court seul.
       const following = Boolean(live?.active?.());
-      const unfinished = following && looksUnfinished(live.heardSoFar());
-      if (quiet > Math.max(silenceMs, UNFINISHED_SILENCE_MS) || (!unfinished && (quiet > silenceMs + (following ? LIVE_LAG_MS : 0) || live?.turnEnded(now)))) return end();
+      const soFar = following ? live.heardSoFar() : '';
+      // « C'est quoi ce son ? » annonce un air : on laisse le temps de le commencer (2,4 s), et on n'écoute plus l'avis de
+      // Gradium sur la fin de phrase, qui prend un fredonnement pour du silence. Retour d'Ethan : l'air fredonné dans
+      // la foulée était coupé, et l'agent le redemandait.
+      if (soFar !== lastSoFar) { lastSoFar = soFar; textChangedAt = now; }
+      // … mais seulement jusqu'à ce que l'air ait commencé : dès que du son continue plus d'une seconde et demie après
+      // les derniers mots reconnus, c'est l'air, et son silence de fin se compte comme celui d'une phrase.
+      const humStarted = now - quiet - textChangedAt > 1500;
+      const humNext = following && expectsHum(soFar);
+      const unfinished = following && ((humNext && !humStarted) || looksUnfinished(soFar));
+      if (quiet > Math.max(silenceMs, UNFINISHED_SILENCE_MS) || (!unfinished && (quiet > silenceMs + (following ? LIVE_LAG_MS : 0) || (!humNext && live?.turnEnded(now))))) return end();
     }
     frame = frameLater(meter);
   };
@@ -861,7 +888,8 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     if (!wav && pcm.length) wav = wavFromPcm(pcm);
     if (!wav) { finishing?.catch(() => {}); throw voiceError('voice_nothing_recorded'); }
     // L'enregistrement est prêt avant sa transcription : l'appelant peut lancer autre chose en parallèle (reconnaissance d'un air).
-    try { onWav?.(wav); } catch { /* l'appelant gère ses erreurs */ }
+    // Second argument : le texte reconnu en direct jusque-là ('' pour un air sans paroles, ou sans voie directe).
+    try { onWav?.(wav, live?.heardSoFar?.() || ''); } catch { /* l'appelant gère ses erreurs */ }
     // Une prise faite pour un air n'a rien à transcrire : on rend le son seul, deux à trois secondes plus tôt.
     if (!transcribe) return { text: '', words: [], wav, speechEnd: 0 };
     const heard = (await finishing) || await (await post('/api/voice/listen', wav, { 'Content-Type': 'audio/wav' }, { timeoutMs: VOICE_LIMITS.transcribeMs })).json();
@@ -894,7 +922,9 @@ function stop() {
   try { speaking?.cancel(); } catch { /* déjà coupée */ }
 }
 
-const fromDeezer = (f) => (f?.sources || []).some((url) => url.includes('deezer.com/artist'));
+// Une vraie biographie Deezer cite la page de l'artiste (www.deezer.com/…/artist/…) ; une fiche préparée qui cite l'API
+// (api.deezer.com/artist/…) pour un fait de catalogue n'en est pas une.
+const fromDeezer = (f) => !f?.prepared && (f?.sources || []).some((url) => /\/\/(?:www\.)?deezer\.com\/(?:\w\w\/)?artist\//.test(url));
 
 /**
  * La fiche d'un artiste. Ordre des sources : la biographie écrite par Deezer d'abord (compte connecté), puis Wikidata et
@@ -927,7 +957,7 @@ async function prepare(artistIds, onStep) {
   for (let i = 0; i < artistIds.length; i++) {
     const found = await fiche(artistIds[i]).catch(() => null);
     // Une phrase neuve arrive au fil de l'eau : on ferme la réponse, le serveur finit la synthèse et la garde en cache.
-    if (found) await post('/api/voice/say', JSON.stringify({ text: shortBio(found.bio20s) }), { 'Content-Type': 'application/json' }).then((r) => { try { r.body?.cancel?.()?.catch?.(() => {}); } catch { /* déjà lue */ } }).catch(() => null);
+    if (found) await post('/api/voice/say', JSON.stringify({ text: ficheSpeech(found).text }), { 'Content-Type': 'application/json' }).then((r) => { try { r.body?.cancel?.()?.catch?.(() => {}); } catch { /* déjà lue */ } }).catch(() => null);
     done.push({ artistId: String(artistIds[i]), name: found?.name || null, source: found ? (found.catalog ? 'Catalogue' : fromDeezer(found) ? 'Deezer' : 'Wikipédia') : null });
     onStep?.(i + 1, artistIds.length, found?.name || null);
     await new Promise((r) => setTimeout(r, 400));
@@ -996,12 +1026,26 @@ export function shortBio(text, max = 130) {
   return out;
 }
 
+/**
+ * Ce que la voix dit d'une fiche, la fiche à afficher et la raison à afficher dessous.
+ * Le voyage figé du pitch a sa fiche écrite pour lui (`fiche.voyage`) : elle n'est prise que si la fiche est ouverte avec
+ * la raison de ce voyage-là, donc depuis lui. Son texte dit déjà pourquoi l'artiste est là : la raison n'est ni dite ni
+ * affichée une seconde fois. Partout ailleurs : les premières phrases, puis la raison. Une fiche sans texte lisible dit
+ * au moins le nom : la voix ne reste pas muette.
+ */
+export function ficheSpeech(found, why) {
+  const voyage = found?.voyage;
+  const same = (a, b) => String(a || '').replace(/\s+/g, ' ').trim() === String(b || '').replace(/\s+/g, ' ').trim();
+  if (why && voyage?.spoken && voyage.bio20s && same(voyage.why, why)) return { text: voyage.spoken, why: null, fiche: { ...found, bio20s: voyage.bio20s } };
+  return { text: [shortBio(found?.bio20s) || found?.name, why].filter(Boolean).join(' '), why: why || null, fiche: found };
+}
+
 async function openFiche(artistId, { why } = {}) {
   const found = await fiche(artistId);
   if (!found) return null;
-  emit('fiche:open', { fiche: found, why: why || null });
-  // Une fiche sans texte lisible dit au moins le nom : la voix ne reste pas muette.
-  try { await say([shortBio(found.bio20s) || found.name, why].filter(Boolean).join(' ')); }
+  const speech = ficheSpeech(found, why);
+  emit('fiche:open', { fiche: speech.fiche, why: speech.why });
+  try { await say(speech.text); }
   finally { emit('fiche:close', { artistId: String(artistId) }); }
   return found;
 }
@@ -1226,10 +1270,15 @@ export function speaksOfMood(text) {
 // fin (« déjà », « stp », et le « la la la » d'un air qui commence), puis comparée à des phrases ENTIÈRES : un seul mot
 // en plus (un nom, un lieu, un style, « il vient d'où ») et la phrase va au modèle.
 const LEAD = /^(?:(?:deezer|dis moi|dis|et|euh|eh|hey|ok|bon|alors|attends|ecoute|tiens|du coup|mais|oui|ah) )+/;
-const TAIL = / (?:deezer|deja|la|stp|s il te plait|s il vous plait|en fait|du coup|euh|hum+|hm+|m+|na|da|lalala|nanana)$/;
+// Un air transcrit en syllabes (« mmh », « ouh ouh », « dou dou dou », « tu tu tu », « ça fait na na na ») est retiré
+// syllabe après syllabe, autant qu'il y en a : sinon « c'est quoi ce son ? Mmh » n'était pas reconnu comme l'annonce
+// d'un air, et l'avis de fin de phrase de la transcription pouvait couper l'air en plein milieu.
+const TAIL = / (?:deezer|deja|stp|s il te plait|s il vous plait|en fait|du coup|euh|ca fait|hum+|h*m+h*m*|(?:ouh+)+|(?:la|na|da|dou|tu|pa|ta)+)$/;
 // « Qui » au sens de l'artiste qui joue. « Cet article » : la transcription entend souvent « cet artiste » ainsi.
 const WHO = '(?:lui|elle|ca|cet artiste|cet article|ce chanteur|cette chanteuse|ce rappeur|cette rappeuse|ce mec|ce gars|ce type|ce groupe|l artiste|le chanteur|la chanteuse|le rappeur|le groupe)';
 const SONG = '(?:ca|ce titre|cette chanson|ce morceau|ce son|cette musique)';
+// Celui dont on parle sans le nommer : l'artiste du titre en cours. Un nom propre fait sortir du raccourci (le modèle répond).
+const ABOUT = `(?:${WHO.slice(3, -1)}|celui qui chante|celle qui chante|celui qui a fait ${SONG}|celle qui a fait ${SONG}|ce qui passe|celui la|celle la)`;
 const FICHE = new RegExp(`^(?:${[
   `c est qui(?: ${WHO})?`, // c'est qui ? c'est qui lui ? c'est qui cet artiste ?
   'c est qui ca qui chante|(?:lui|elle) c est qui', // et elle, c'est qui ?
@@ -1240,6 +1289,10 @@ const FICHE = new RegExp(`^(?:${[
   'c est quoi (?:cet artiste|cet article|ce groupe|ce chanteur|cette chanteuse|ce rappeur)',
   `c est de qui(?: ${SONG})?|de qui c est(?: ${SONG})?`,
   `tu sais qui c est(?: ${WHO})?`,
+  // Retour de Titouan : « donne-moi plus d'infos sur celui qui chante » partait en voyage quand le modèle tardait.
+  `(?:donne moi|file moi|j aimerais|je veux|je voudrais|tu as|t as)(?: plus| un peu plus)?(?: d | des | de l )?(?:infos?|informations?)(?: sur ${ABOUT})?`,
+  `(?:parle moi|dis m en plus|dis moi en plus|m en plus|moi en plus|raconte moi)(?: un peu| juste)?(?: de| sur| d)? ?${ABOUT}`, // « dis » de tête est déjà retiré avec les mots d'appel
+  `(?:plus d infos?|des infos?|en savoir plus)(?: sur ${ABOUT})?`,
 ].join('|')})$`);
 const TUNE = '(?:cette musique|ce son|cette chanson|ce titre|ce morceau|cet air)';
 const HUM_PART = [
@@ -1248,6 +1301,12 @@ const HUM_PART = [
   'je (?:vais )?(?:te )?(?:la |le )?fredonn(?:e|er)(?: un truc| un air| un peu)?', // je te la fredonne, je vais te la fredonner
 ].join('|');
 const HUM = new RegExp(`^(?:${HUM_PART})(?: (?:attends |ecoute |tiens |alors |euh )?(?:${HUM_PART}))*$`);
+
+/** Vrai si la phrase commence par l'annonce d'un air (deux mots parasites tolérés devant : « Dizeur, c'est quoi cette musique… »), quoi qui suive. */
+export function startsWithHum(text) {
+  const t = shortcutText(text);
+  return new RegExp(`^(?:\\S+ ){0,2}(?:${HUM_PART})(?: |$)`).test(t) || /^(?:(?:hum+|h*m+h*m*|(?:ouh+)+|(?:la|na|da|dou|tu|pa|ta)+)(?: |$)){3,}$/.test(String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+}
 
 /** Une phrase réduite pour les raccourcis : minuscules, sans accents ni ponctuation, sans mots d'appel ni mots vides. */
 function shortcutText(text) {

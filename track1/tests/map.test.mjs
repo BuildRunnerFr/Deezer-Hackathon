@@ -10,7 +10,7 @@ import { createApp } from '../src/app.ts';
 import {
   interpolateZoom, flight, zoomAt, toWorld, toScreen, clampCamera, fitCamera, zoomLimits, districtZoom, wheelFactor,
   buildGrid, gridQuery, hitTest, placeCovers, pointRadius, smoothPath, pathLengths, slicePath, buildRoute,
-  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP,
+  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP, routeEase, routeProgressAt, insetBox, centerIn,
 } from '../public/map/core.js';
 
 // ---------- outils ----------
@@ -39,9 +39,9 @@ async function listen(t, handler) {
 }
 
 // Requête brute : le chemin part tel quel, sans normalisation par une URL.
-function raw(port, path, { method = 'GET', host = 'localhost:3000' } = {}) {
+function raw(port, path, { method = 'GET', host = 'localhost:3000', headers = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const q = request({ host: '127.0.0.1', port, path, method, headers: { Host: host } }, (res) => {
+    const q = request({ host: '127.0.0.1', port, path, method, headers: { Host: host, ...headers } }, (res) => {
       const chunks = []; res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
     });
@@ -161,6 +161,64 @@ test('la route /map/api/preview répond par le relais avec un transport injecté
   assert.equal(JSON.parse(r.body.toString()).title, 'Espresso');
   assert.equal((await raw(port, '/map/api/preview/42/x')).status, 404);
   assert.equal((await raw(port, '/map/api/preview/..%2f1')).status, 400);
+});
+
+// ---------- quota de l'API au pitch : extraits sur le disque, réponse gardée, jamais d'URL périmée ----------
+
+const signed = (expSec) => `https://cdnt-preview.dzcdn.net/api/1/1/a.mp3?hdnea=exp=${expSec}~acl=/api/1/1/a.mp3*~hmac=x`;
+const quota = { status: 200, data: { error: { type: 'Exception', message: 'Quota limit exceeded', code: 4 } } };
+
+test('quota dépassé (code 4 en HTTP 200) : la dernière bonne réponse sert, jamais une erreur gardée', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'carte-apercus-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'cache', 'apercus.json');
+  let now = 1_800_000_000_000, mode = 'quota', calls = 0;
+  const transport = async () => { calls++; return mode === 'ok' ? track({ preview: signed(now / 1000 + 900) }) : quota; };
+  const relay = () => createPreviewRelay({ now: () => now, transport, storeFile: file, patienceMs: 50 });
+  // rien de gardé : le quota est une panne (502), pas un titre inconnu (404), et rien n'est écrit
+  await assert.rejects(relay()('11'), (e) => e.status === 502);
+  mode = 'ok'; const r = relay(); assert.match((await r('11')).preview, /hdnea=exp=/);
+  await new Promise((ok) => setTimeout(ok, 700)); // écriture différée du fichier
+  // un serveur relancé pendant le quota relit le fichier et ressert la réponse gardée
+  mode = 'quota'; now += 60_000;
+  const back = await relay()('11');
+  assert.equal(back.title, 'Espresso'); assert.match(back.preview, /hdnea=exp=/);
+  // l'URL a expiré : titre et artiste, mais pas d'extrait, et l'API est redemandée à l'appel suivant
+  now += 20 * 60_000; const r2 = relay();
+  const stale = await r2('11');
+  assert.equal(stale.preview, ''); assert.equal(stale.artist, 'Sabrina Carpenter');
+  const before = calls; await r2('11'); assert.equal(calls, before + 1, 'une réponse de secours ne reste pas en cache');
+});
+
+test('API lente (plus de 1,5 s) : la réponse gardée part sans attendre', async () => {
+  let now = 1_800_000_000_000, slow = false;
+  const transport = async () => { if (slow) await new Promise((ok) => setTimeout(ok, 2000)); return track({ preview: signed(now / 1000 + 900) }); };
+  const r = createPreviewRelay({ now: () => now, transport, ttlMs: 1, patienceMs: 100 });
+  await r('12'); now += 5; slow = true;
+  const t0 = Date.now(); const v = await r('12');
+  assert.ok(Date.now() - t0 < 1000, `servi en ${Date.now() - t0} ms`); assert.match(v.preview, /hdnea=exp=/);
+});
+
+test('extrait déjà téléchargé : servi depuis le disque sans appeler l\'API, avec les requêtes partielles', async (t) => {
+  const dir = dataFixture(t);
+  mkdirSync(join(dir, 'previews'), { recursive: true });
+  const mp3 = Buffer.alloc(4096, 7); mp3[0] = 0x49; mp3[4095] = 0x42;
+  writeFileSync(join(dir, 'previews', '77.mp3'), mp3);
+  writeFileSync(join(dir, 'map.json'), JSON.stringify({ nodes: [{ tid: 77, t: 'Espresso', n: 'Sabrina Carpenter' }] }));
+  let calls = 0;
+  const port = await routesServer(t, { dataDir: dir, storeFile: null, transport: async () => { calls++; return quota; } });
+  const r = JSON.parse((await raw(port, '/map/api/preview/77')).body.toString());
+  assert.deepEqual(r, { preview: '/map/data/previews/77.mp3', title: 'Espresso', artist: 'Sabrina Carpenter', cover: '' });
+  assert.equal(calls, 0);
+  const full = await raw(port, '/map/data/previews/77.mp3');
+  assert.equal(full.status, 200); assert.equal(full.headers['content-type'], 'audio/mpeg'); assert.equal(full.body.length, 4096);
+  const part = await raw(port, '/map/data/previews/77.mp3', { headers: { Range: 'bytes=0-1' } });
+  assert.equal(part.status, 206); assert.equal(part.headers['content-range'], 'bytes 0-1/4096'); assert.deepEqual([...part.body], [0x49, 7]);
+  const tail = await raw(port, '/map/data/previews/77.mp3', { headers: { Range: 'bytes=-1' } });
+  assert.equal(tail.status, 206); assert.deepEqual([...tail.body], [0x42]);
+  assert.equal((await raw(port, '/map/data/previews/77.mp3', { headers: { Range: 'bytes=9000-' } })).status, 416);
+  assert.equal((await raw(port, '/map/data/previews/..%2f77.mp3')).status, 404);
+  // sans fichier : l'API, ici en quota, et rien de gardé
+  assert.equal((await raw(port, '/map/api/preview/78')).status, 502);
 });
 
 // ---------- logique pure du navigateur ----------
@@ -555,4 +613,196 @@ test('galaxie personnelle : D (constellation en relief) et format de la boucle v
   assert.deepEqual(loopFormat((t) => t === 'video/webm'), { mime: 'video/webm', ext: 'webm' });
   assert.deepEqual(loopFormat((t) => t.startsWith('video/mp4')), { mime: 'video/mp4;codecs=avc1', ext: 'mp4' });
   assert.equal(loopFormat(() => false), null);
+});
+
+function fauxSurvol({ joue = false, extrait = () => Promise.resolve({ preview: 'extrait.mp3' }) } = {}) {
+  const el = { paused: true, src: '', volume: 1, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
+  const ecoute = new Map();
+  const dz = { joue, isPlaying() { return this.joue; }, on(e, fn) { ecoute.set(e, fn); return () => ecoute.delete(e); } };
+  return { el, dz, ecoute, deps: { voice: { el, fadeTo: (v) => { el.volume = v; } }, getPreview: extrait, dz } };
+}
+
+test('survol : aucun aperçu pendant une lecture (lecteur du socle ou extrait de la carte)', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const a = fauxSurvol({ joue: true });
+  await createHoverPreview(a.deps).play(1);
+  assert.deepEqual([a.el.paused, a.el.src], [true, '']);
+  const b = fauxSurvol();
+  await createHoverPreview({ ...b.deps, busy: () => true }).play(1);
+  assert.deepEqual([b.el.paused, b.el.src], [true, '']);
+});
+
+test('survol : l’aperçu s’arrête net quand la souris quitte l’étoile et quand une lecture démarre', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const f = fauxSurvol(), survol = createHoverPreview(f.deps);
+  await survol.play(1);
+  assert.equal(f.el.paused, false);
+  survol.stop();
+  assert.equal(f.el.paused, true);
+  for (const evenement of ['track', 'play']) {
+    await survol.play(1);
+    assert.equal(f.el.paused, false);
+    f.ecoute.get(evenement)();
+    assert.equal(f.el.paused, true, evenement);
+  }
+  survol.destroy();
+  assert.equal(f.ecoute.size, 0);
+});
+
+test('survol : un extrait arrivé après le départ de la souris ou le début d’une lecture reste muet', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  for (const apres of [(s) => s.stop(), (s, f) => { f.dz.joue = true; }]) {
+    let livre;
+    const f = fauxSurvol({ extrait: () => new Promise((r) => { livre = r; }) }), survol = createHoverPreview(f.deps);
+    const enCours = survol.play(1);
+    apres(survol, f);
+    livre({ preview: 'extrait.mp3' });
+    await enCours;
+    assert.deepEqual([f.el.paused, f.el.src], [true, '']);
+  }
+});
+
+// Faux lecteur du socle : comme le vrai, dz.play et dz.resume annoncent « track » pendant l'appel.
+function fauxClic({ socle = true } = {}) {
+  const el = { paused: true, src: '', volume: 1, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
+  const ecoute = new Map();
+  const dire = (e) => ecoute.get(e)?.();
+  const dz = {
+    titre: null, joue: false, journal: [],
+    current() { return this.titre && { id: this.titre }; },
+    isPlaying() { return this.joue; },
+    play(t) { this.journal.push(`play ${t.id}`); this.titre = t.id; dire('track'); this.joue = true; dire('play'); },
+    pause() { this.journal.push('pause'); this.joue = false; dire('pause'); },
+    resume() { this.journal.push('resume'); dire('track'); this.joue = true; dire('play'); },
+    on(e, fn) { ecoute.set(e, fn); return () => ecoute.delete(e); },
+  };
+  const vu = [];
+  const deps = {
+    voice: { el, fadeTo: (v) => { el.volume = v; } }, getPreview: async () => ({ preview: 'extrait.mp3' }), dz,
+    getTrack: socle ? async (tid) => ({ id: tid }) : undefined, onChange: (s) => vu.push(s),
+  };
+  return { el, dz, deps, vu, ecoute };
+}
+
+test('clic : le même clic met en pause puis relance par dz, et couper ne laisse rien', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  assert.equal(clic.sound.paused, false);
+  clic.click(0, 7);
+  assert.deepEqual([clic.sound.paused, f.dz.joue], [true, false]);
+  clic.click(0, 7);
+  assert.deepEqual([clic.sound.paused, f.dz.joue], [false, true]);
+  clic.stop();
+  assert.equal(clic.sound, null);
+  assert.deepEqual(f.dz.journal, ['play 7', 'pause', 'resume', 'pause']);
+  assert.equal(f.el.src, '', 'aucun élément audio à part');
+  clic.destroy();
+  assert.equal(f.ecoute.size, 0);
+});
+
+test('clic : un titre qui tarde plus de 1,5 s (quota au pitch) laisse jouer l’extrait, et sa réponse tardive est ignorée', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic();
+  f.deps.getTrack = (tid) => new Promise((ok) => setTimeout(() => ok({ id: tid }), 2500));
+  const clic = createClickSound(f.deps);
+  const t0 = Date.now(); await clic.click(0, 7);
+  assert.ok(Date.now() - t0 < 2200, `extrait après ${Date.now() - t0} ms`);
+  assert.equal(clic.sound.mode, 'extrait'); assert.equal(f.el.src, 'extrait.mp3');
+  await new Promise((ok) => setTimeout(ok, 1100));
+  assert.deepEqual(f.dz.journal, [], 'le lecteur du socle ne part pas par-dessus');
+  clic.destroy();
+});
+
+test('clic : une playlist lancée ailleurs n’est jamais coupée', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  f.dz.play({ id: 99 }); // le voyage prend la main
+  assert.equal(clic.sound, null);
+  clic.stop(); clic.destroy();
+  assert.deepEqual([f.dz.joue, f.dz.journal.includes('pause')], [true, false]);
+  // clic sur l'étoile du titre que la playlist est en train de jouer : il reste à la playlist
+  const g = fauxClic(), autre = createClickSound(g.deps);
+  g.dz.play({ id: 7 });
+  await autre.click(0, 7);
+  autre.destroy();
+  assert.deepEqual(g.dz.journal, ['play 7']);
+});
+
+test('clic : couper pendant le chargement annule la lecture ; changer de page coupe le son', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  const enCours = clic.click(0, 7);
+  clic.stop();
+  await enCours;
+  assert.deepEqual(f.dz.journal, []);
+  await clic.click(0, 7);
+  clic.destroy();
+  assert.equal(f.dz.joue, false);
+});
+
+test('clic sans lecteur du socle pour la carte (voyage) : extrait coupable, jamais par-dessus la playlist', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic({ socle: false }), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  assert.equal(f.el.paused, false);
+  clic.click(0, 7);
+  assert.equal(f.el.paused, true);
+  clic.click(0, 7);
+  assert.equal(f.el.paused, false);
+  f.dz.play({ id: 99 });
+  assert.deepEqual([f.el.paused, clic.sound], [true, null]);
+  await clic.click(1, 8);
+  assert.deepEqual([f.el.paused, clic.sound, f.dz.joue], [true, null, true]);
+  assert.deepEqual(f.dz.journal, ['play 99']);
+});
+
+// ---------- tracé du voyage : avance à l'horloge ----------
+
+test('tracé du voyage : avance adoucie, monotone, de 0 à 1', () => {
+  assert.equal(routeEase(0), 0);
+  assert.equal(routeEase(1), 1);
+  assert.ok(Math.abs(routeEase(0.5) - 0.5) < 1e-9);
+  let prev = 0;
+  for (let i = 1; i <= 1000; i++) { const y = routeEase(i / 1000); assert.ok(y >= prev); prev = y; }
+  // départ et arrivée plus lents que le milieu
+  assert.ok(routeEase(0.03) < 0.03 && 1 - routeEase(0.97) < 0.03);
+});
+
+test('tracé du voyage : routeProgress se lit à l\'horloge, sans aucune image rendue', () => {
+  // route.progress reste à 0 : la boucle d'images n'a jamais tourné (onglet en arrière-plan, navigateur sans écran)
+  const route = { start: 1000, dur: 11000, progress: 0 };
+  assert.equal(routeProgressAt(route, 1000), 0);
+  assert.ok(Math.abs(routeProgressAt(route, 6500) - 0.5) < 1e-9);
+  assert.equal(routeProgressAt(route, 12000), null); // fini à l'heure prévue
+  assert.equal(routeProgressAt(route, 99999), null);
+  assert.equal(routeProgressAt(null, 5000), null);
+  assert.equal(routeProgressAt({ start: 0, dur: 500, progress: 1 }, 100), null); // trait posé sans animation
+});
+
+test('marges de la carte : la zone libre, son centre, et la caméra bornée sur elle', () => {
+  const ins = { top: 0, right: 374, bottom: 0, left: 0 };
+  assert.deepEqual(insetBox(1000, 600, ins), { dx: -187, dy: 0, w: 626, h: 600 });
+  assert.deepEqual(insetBox(1000, 600, null), { dx: 0, dy: 0, w: 1000, h: 600 });
+  // le point (100, 50) au centre de la zone libre : écran x = 313 = 1000 / 2 - 187
+  const c = centerIn(100, 50, 2, 1000, 600, ins);
+  assert.deepEqual(toScreen(c, 1000, 600, 100, 50).map(Math.round), [313, 300]);
+  // sans marges, clampCamera ne change pas ; avec des marges, il borne le centre de la zone libre
+  const b = { minX: -100, minY: -100, maxX: 100, maxY: 100 }, lim = { min: 0.1, max: 10 };
+  assert.deepEqual(clampCamera({ x: 0, y: 0, z: 1 }, b, lim, 1000, 600), clampCamera({ x: 0, y: 0, z: 1 }, b, lim, 1000, 600, null));
+  const far = clampCamera({ x: 5000, y: 0, z: 1 }, b, lim, 1000, 600, ins), v = far.x + insetBox(1000, 600, ins).dx / far.z;
+  assert.ok(Math.abs(v - (100 + 626 / 6)) < 1e-9);
+});
+
+test('Ma galaxie : les noms de la constellation ne se chevauchent pas', async () => {
+  const { persoLabels } = await import('../public/map/perso.js');
+  const N = [{ n: 'Miles Davis', x: 0, y: 0 }, { n: 'Coltrane', x: 2, y: 3 }, { n: 'Booba', x: 0, y: 100 }];
+  const M = { idxs: [0, 1, 2] };
+  const c = { measureText: (s) => ({ width: s.length * 7 }) };
+  const L = persoLabels(c, M, N, (i) => [N[i].x, N[i].y], 1000);
+  // Coltrane, collé à Miles Davis, est sauté ; Booba, loin, garde son nom
+  assert.deepEqual(L.map((l) => l.i), [0, 2]);
+  assert.deepEqual(L[0].bx, [8, -9, 12 + 11 * 7, 9]);
+  assert.equal(L[0].x, 10);
 });

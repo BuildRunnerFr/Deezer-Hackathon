@@ -118,3 +118,56 @@ test('createFiches : une fiche MusicBrainz d\'avant est refaite, une fiche Wikip
     assert.equal(f!.prepared, true);
   }
 });
+
+test('createFiches : les genres fixés d\'une fiche préparée remplacent ceux des albums Deezer, le reste des faits est gardé', async () => {
+  const reply = (data: unknown) => new Response(JSON.stringify(data), {status: 200, headers: {'Content-Type': 'application/json'}});
+  // Faux catalogue Deezer : un compositeur de samba dont l'album le plus suivi est rangé en « Pop » (cas d'Eduardo Gudin).
+  const fetcher = (async (input: any) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/artist/21') return reply({id: 21, name: 'Compositeur', nb_fan: 500});
+    if (path === '/artist/21/albums') return reply({data: [{id: 7, record_type: 'album', fans: 10, release_date: '1975-01-01'}]});
+    if (path === '/album/7') return reply({genres: {data: [{name: 'Pop'}]}});
+    if (path === '/artist/22') return reply({id: 22, name: 'Autre', nb_fan: 1});
+    if (path === '/artist/22/albums') return reply({data: [{id: 7, record_type: 'album', fans: 10, release_date: '1975-01-01'}]});
+    return reply({data: []});
+  }) as typeof fetch;
+  const base = {country: 'Brésil', human: true as const, sources: ['https://example.org']};
+  const prepared = {
+    '21': {...base, artistId: '21', name: 'Compositeur', bio20s: 'Compositeur est un compositeur de samba.', genres: ['Musique brésilienne']},
+    '22': {...base, artistId: '22', name: 'Autre', bio20s: 'Autre est une fiche sans genres fixés.'},
+  };
+  const {fiche} = createFiches({fetcher, prepared, retryMs: 0});
+  const fixed = (await fiche('21'))!;
+  assert.deepEqual(fixed.facts!.genres, ['Musique brésilienne']);
+  assert.equal(fixed.facts!.fans, 500);
+  assert.equal(fixed.facts!.firstRelease, '1975');
+  // Sans genres fixés, ceux des albums restent.
+  assert.deepEqual((await fiche('22'))!.facts!.genres, ['Pop']);
+});
+
+test('createFiches : une fiche préparée n\'attend pas les chiffres Deezer ; ils la rejoignent après coup', async () => {
+  const reply = (data: unknown) => new Response(JSON.stringify(data), {status: 200, headers: {'Content-Type': 'application/json'}});
+  // Un catalogue Deezer lent : il répond après 150 ms (au pitch : quota dépassé ou réseau qui avale les requêtes).
+  let calls = 0;
+  const fetcher = (async (input: any) => {
+    calls++;
+    await new Promise(done => setTimeout(done, 150));
+    const path = new URL(String(input)).pathname;
+    if (path === '/artist/31') return reply({id: 31, name: 'Gina', nb_fan: 107});
+    if (path === '/artist/31/albums') return reply({data: [{id: 8, record_type: 'album', fans: 1, release_date: '2024-05-30'}]});
+    if (path === '/album/8') return reply({genres: {data: [{name: 'Latino'}]}});
+    return reply({data: []});
+  }) as typeof fetch;
+  const prepared = {'31': {artistId: '31', name: 'Gina', country: 'Brésil', human: true as const, sources: ['https://example.org'], bio20s: 'Gina est une chanteuse brésilienne.', genres: ['Musique brésilienne']}};
+  const {fiche} = createFiches({fetcher, prepared, retryMs: 0, factsWaitMs: 20});
+  const started = Date.now();
+  const first = (await fiche('31', {cachedOnly: true}))!; // comme la page : ?cached=1
+  assert.ok(Date.now() - started < 120, `rendue en ${Date.now() - started} ms, sans attendre le catalogue`);
+  assert.equal(first.bio20s, 'Gina est une chanteuse brésilienne.'); assert.equal(first.prepared, true); assert.equal(first.facts, undefined);
+  // Les chiffres arrivent ensuite, avec les genres fixés de la fiche ; la demande suivante les a, sans nouvel appel.
+  await new Promise(done => setTimeout(done, 700));
+  const seen = calls;
+  const second = (await fiche('31', {cachedOnly: true}))!;
+  assert.equal(second.facts?.fans, 107); assert.deepEqual(second.facts?.genres, ['Musique brésilienne']);
+  assert.equal(calls, seen);
+});

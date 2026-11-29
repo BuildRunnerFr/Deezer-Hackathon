@@ -7,6 +7,7 @@ import {dirname} from 'node:path';
 export type JsonStore = {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
+  keys?(): string[]; // toutes les clés (l'écoute en tire la proximité ordinaire d'un mot)
 };
 
 /** Un magasin clé → valeur JSON dans un fichier. Lecture au premier accès, écriture groupée 500 ms après un changement. */
@@ -35,6 +36,7 @@ export function createJsonStore(file: string, log: (message: string, error?: unk
   };
   return {
     get: (key) => load()[key],
+    keys: () => Object.keys(load()),
     set(key, value) {
       load()[key] = value;
       clearTimeout(timer);
@@ -47,5 +49,5 @@ export function createJsonStore(file: string, log: (message: string, error?: unk
 /** Un magasin en mémoire, pour les tests. */
 export function memoryStore(): JsonStore & {data: Record<string, unknown>} {
   const data: Record<string, unknown> = {};
-  return {data, get: (k) => data[k], set: (k, v) => {data[k] = v;}};
+  return {data, get: (k) => data[k], keys: () => Object.keys(data), set: (k, v) => {data[k] = v;}};
 }

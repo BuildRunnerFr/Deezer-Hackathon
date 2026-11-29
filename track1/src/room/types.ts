@@ -12,6 +12,7 @@ export type Track = {
   album: {id: number; title: string; cover: string}; // cover : URL de pochette (taille moyenne)
   preview: string; // extrait de 30 s (URL signée, expire au bout de 15 min environ)
   duration: number; // secondes
+  stale?: true; // l'extrait gardé avait expiré : `preview` est vide, le lecteur du socle en redemande un par l'identifiant
 };
 
 /** Une personne autour de la machine. */
@@ -126,6 +127,12 @@ export interface AudioSpace {
   tracks(tracks: Track[], opts?: {waitMs?: number}): Promise<Map<number, number[]>>; // waitMs : attente maximale de cet appel
   /** Le vecteur d'un mot compris (sa description anglaise `prompt`), ou null si l'écoute n'est pas disponible. */
   word(word: {id: string; prompt: string}): Promise<number[] | null>;
+  /**
+   * La proximité ordinaire d'un mot avec la musique : moyenne et écart type de son cosinus sur tous les titres déjà
+   * écoutés (des genres très variés). Sert à dire qu'un titre est « vraiment » proche du mot, pas seulement le plus
+   * proche du vivier. null tant que l'écoute connaît trop peu de titres.
+   */
+  wordPrior?(vector: number[]): {mean: number; sd: number} | null;
 }
 
 // ---- L'alchimie (maquette 6, décision de Nicolas du 28 nov. au soir) : le fond de #/soiree ----

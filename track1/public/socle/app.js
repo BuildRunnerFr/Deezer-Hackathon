@@ -1,4 +1,5 @@
 // Réplique de la web app Deezer : coque, routage par hash, lecteur, API window.dz.
+import { isDemo, demoReady } from './js/demo.js'; // en premier : adresse lue (/socIe/ = démo), fetch enveloppé
 import * as D from './data.js';
 import * as P from './js/player.js';
 import * as V from './js/views.js';
@@ -106,6 +107,11 @@ async function render({ keepScroll = false } = {}) {
   if (parts[0] !== 'recherche' && document.activeElement !== searchInput) setSearchValue('');
   if (parts[0] === 'recherche' && document.activeElement !== searchInput) setSearchValue(params.get('q') || '');
   if (!keepScroll && path !== lastPath) main.scrollTop = 0;
+  // Changement de page : la nouvelle vue entre en fondu court (160 ms) au lieu d'apparaître d'un coup. Pas au premier
+  // affichage, pas quand seuls les paramètres changent (#/galaxie?recap), pas si l'utilisateur réduit les animations.
+  if (lastPath && path !== lastPath && !keepScroll && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    view.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+  }
   lastPath = path;
   document.title = titleFor(parts);
   window.dispatchEvent(new CustomEvent('dz:route', { detail: { route: parts[0], path, params: Object.fromEntries(params) } }));
@@ -119,10 +125,12 @@ function titleFor(parts) {
   return name ? `${name} - Deezer` : 'Deezer';
 }
 
+// Le voyage, la soirée et les pages de lot (#/lot/hum) s'ouvrent depuis « Créer une playlist » ou l'agent, pas depuis
+// Explorer : aucune entrée n'y est allumée. Blind Test et « Pourquoi ce son ? » sont des tuiles d'Explorer.
 function updateNav(path, parts) {
   document.querySelectorAll('[data-nav]').forEach((a) => {
     const n = a.dataset.nav;
-    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'jeu', 'voyage', 'soiree', 'lot'].includes(parts[0])));
+    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'jeu'].includes(parts[0])));
   });
   document.querySelectorAll('.side-pl__item[data-pl]').forEach((a) => {
     const id = a.dataset.pl;
@@ -283,6 +291,11 @@ plEls.bar.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') P.seekBy(-5);
 });
 
+// Téléphone (mobile.css, moins de 760 px) : toucher le titre du mini-lecteur ouvre le lecteur en grand. Sur ordinateur,
+// rien ne change : le lien mène à l'artiste.
+const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+$('.player__text')?.addEventListener('click', (e) => { if (isPhone()) { e.preventDefault(); toggleQueue(); } });
+
 // ---------------- Délégation des clics ----------------
 const trackFrom = (el) => {
   const list = V.lists.get(el.dataset.list);
@@ -356,7 +369,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'like-current': { const t = P.current(); if (t) P.like(t); break; }
-    case 'add-current': toast('Ajout à une playlist : pas disponible dans la réplique'); break;
+    case 'add-current': toast('Ajout à une playlist : pas disponible pour l’instant'); break;
     case 'open-queue': toggleQueue(); break;
     case 'close-queue': closeQueue(); break;
     case 'queue-play': {
@@ -375,6 +388,13 @@ document.addEventListener('click', async (e) => {
     }
     case 'create-playlist': e.preventDefault(); PL.openCreateMenu(el); break;
     case 'playlist-on-map': showOnMap(el.dataset.id); break;
+    case 'delete-playlist': {
+      // Supprime une playlist créée ici (voyage, soirée) : elle quitte la barre latérale et la bibliothèque.
+      const gone = PL.playlistsApi.remove(el.dataset.id);
+      location.hash = '#/bibliotheque/playlists';
+      if (gone) toast('Playlist supprimée');
+      break;
+    }
     default: break;
   }
 });
@@ -421,6 +441,11 @@ document.addEventListener('keydown', (e) => {
 function uiNode(html) { const d = document.createElement('div'); d.innerHTML = html; const n = d.firstElementChild; requestAnimationFrame(markCurrentRows); return n; }
 const withFx = (tracks, fx, result) => { if (fx && tracks) fxQueued(tracks, fx === true ? null : fx); return result; };
 window.dz = Object.freeze({
+  /** Version de démo du pitch (js/demo.js) : true seulement si le serveur a DEMO_PITCH=1 ET la page est ouverte
+   *  à l'adresse /socIe/. Connu avant le montage des pages de lots. Rien ne s'affiche. */
+  get demo() { return isDemo(); },
+  /** Promesse résolue avec dz.demo final (false en cas d'échec, 2 s au plus). */
+  demoReady,
   /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file.
    *  opts.startMs : démarre à cette position (morceau complet du SDK ; un extrait part du début). */
   play: (track, list, index, opts) => P.play(track, list, index, opts),
@@ -482,6 +507,7 @@ initFullPlayer();
     paintTrack(P.current());
   } catch (e) { console.error('[replique] démarrage', e); }
   await renderSidebar();
+  await demoReady; // dz.demo connu avant que les pages des lots (render) et les setup ne démarrent
   await render();
   initAgent(window.dz);
   window.dispatchEvent(new CustomEvent('dz:ready'));

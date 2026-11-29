@@ -46,6 +46,37 @@ Les mêmes commandes avec `h2s_dataset_top.py 60000` puis `grande-liste --cible 
 conservé, `gros` ne calcule que les nouveaux. Recalibrer (`h2s-essais.ts`, `banc.ts --set synth --dry --second`) à
 chaque palier. À 1 596 titres, la synthèse est à 24/39 en tête (27 à 398, 25 à 945) ; les vrais essais tiennent.
 
+### Palier de 2 966 titres (29 nov.) : le catalogue servi s'arrête là jusqu'à mesure
+| catalogue | vrais essais, app (19) 1er / top 3 | synthèse (39) 1er / top 3 |
+|---|---|---|
+| 398 | — | 27 / 31 |
+| 945 | — | 25 / 29 |
+| 1 596 | 13 / 13 | 24 / 29 |
+| 2 966 | 12 / 13 | 23 / 26 |
+
+Au-delà, les titres se calculent à part (`gros --prefixe palier`, fichiers `palier-titouan-NNN.npz`, non chargés). Pour
+les servir : copier ces fichiers sous le nom `index-titouan-NNN.npz` (le serveur les prend seul) ; pour revenir en
+arrière, les retirer. Au même palier : `H2S_MARGIN` passe à 0,13 (0 faux « trouvé » de hum2song seul sur 60 prises) et
+le bonus de Menina à 0,06 (6 prises sur 6, marge la plus faible 0,054).
+
+### Qualité à taille fixe (29 nov., 2 966 titres) : mesuré, gardé, écarté
+**Gardé** (un seul réglage) : une fenêtre d'index toutes les 1 s au lieu de 2. Choisi sur la synthèse et des requêtes
+déformées, puis jugé sur 600 requêtes déformées neuves (débuts hors grille) : 1er 91,3 → 94,5 % (21 gagnées, 2
+perdues). Chaîne de l'application, synthèse (39) : 1er 23 → 23, top 3 26 → 27, « trouvé » justes 14 → 17, faux 2 → 2.
+Vrais essais : inchangés (réglage 16 : 10 ; contrôle 5 : 3 en 1er, 4 en top 3). L'index servi double (≈ 170 000
+fenêtres). Après une mise à jour, une fois : `h2s.py index` puis `h2s.py redecouper`.
+
+**Écartés**, sans gain sur les vrais essais ou avec une perte quelque part : autres découpes de la requête, étirements
+de tempo, repli d'octave, silences resserrés, lissage ; agrégations par moyenne des meilleures fenêtres ou soft-max,
+correction des titres « aimants » ; fenêtres d'index de 4 à 14 s et refrain densifié (synthèse en hausse, vrais essais
+de 10 à 7-8 sur 21, Menina perdue) ; embeddings de co-écoute du dataset (goût du compte de démo, cohérence entre
+candidats, départage par goût ou popularité) ; fusion apprise à deux poids (en laissant un titre de côté : 9/16 contre
+10/16 avec les règles actuelles).
+
+Les 11 vrais essais non trouvés ont le bon titre au-delà du 10e rang : aucun reclassement ne les rattrape.
+`data/hum/banc/controle.json` liste 5 prises de contrôle (elles avaient servi aux réglages antérieurs) ; le seul
+contrôle neuf sera les prochains essais.
+
 ### Sur un second PC (au-delà des 3 000 premiers titres)
 Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
 poids déjà installés et le dataset du hack dans `data/tracks/` :
@@ -70,12 +101,12 @@ par git) : le serveur les prend sans redémarrer.
 Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s (`query_windows` dans `h2s.py`).
 
 ## Calibrage (28 nov., index de 266 titres sur 320)
-Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
+Seuil 0,55 avec 0,12 d'avance (0,13 depuis le palier de 2 966 titres, voir plus bas). Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
 viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
 
 ## Titres de la démo
 `h2s.py demo` fabrique `index-demo.npz` : pour « Menina de Vermelho », des références plus serrées tirées du seul aperçu
-Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,05. Le bonus ne sert qu'à classer : « trouvé »
+Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,06. Le bonus ne sert qu'à classer : « trouvé »
 reste décidé sur le score mesuré, et un titre sûr (0,12 d'avance) n'est jamais délogé. C'est une règle de démo, à dire
 comme telle : elle ne mesure pas la qualité générale du moteur.
 
@@ -87,6 +118,34 @@ leurs paroles), puis Gemini devine si l'index n'est pas sûr ; chaque titre est 
 ```sh
 uv run --project track2 python -I track1/scripts/hum/paroles_index.py
 ```
+
+**Jamais de paroles complètes** (décision de l'équipe) : l'index ne garde que l'extrait court du dataset, 500 caractères
+au plus par titre, hors git ; rien d'autre n'est enregistré, aucun extrait n'est affiché.
+
+Quand l'index n'est pas sûr (24 % des lignes du dataset ont un extrait, et seulement le début des paroles), trois
+repliements tournent en parallèle (`lyrics-search.ts`) : la recherche Deezer sur des morceaux de 4 mots (elle tient
+compte des paroles de certains titres), les titres cités dans le chant même déformés, et jusqu'à 3 hypothèses de Gemini,
+chacune vérifiée chez Deezer. Les demandes dites autour du chant sont retirées. « Trouvé » seulement si Gemini et une
+autre source s'accordent ; un indice faible ne passe pas devant la mélodie. Mesure sur 28 extraits de chansons
+françaises déformés : 1er 19/28 (16 avant), sans l'index 8/28 et 11 dans les 3 premiers (0 avant), aucun « trouvé » faux.
+
+## Quota Gemini
+Offre gratuite : 15 requêtes par minute et 500 par jour en flash-lite. `src/hum/gemini-guard.ts` limite le fredonnement
+à 12 par minute (au-delà, ou après un refus 429, repli local sans attendre) et garde chaque réponse par texte normalisé
+dans `data/hum/gemini-cache.jsonl`. Les lots voix et ambiance appellent Gemini de leur côté, sans ce compte. Tests et
+bancs : Gemini toujours simulé.
+
+## Sans réseau
+ACRCloud injoignable : hum2song, qui tourne sur la machine, passe avant l'ancien moteur de mélodies (`melody.ts`) ;
+celui-ci ne sert que si hum2song ne répond pas, et n'annonce plus jamais « trouvé ». Sur la page, un serveur
+injoignable affiche « Réessayer » (l'air est gardé) ; la réponse enregistrée est réservée au mode `?demo`.
+
+## Temps de réponse de `/api/hum` (29 nov., vraies prises, sans Gemini)
+Avant : 5,9 à 9,3 s, dont 4,8 à 7,3 s de transcription Gradium. Au bouton agent : **1,5 à 2,2 s**. La voix a déjà
+transcrit la prise et envoie son texte (champ `transcript`). Les appels Deezer partent en parallèle (40 au plus par
+5 s). Page `/hum/` (le serveur transcrit) : 5,6 à 7,7 s ; la réponse n'attend que 3 s quand ACRCloud est à 0,9 ou plus
+et que hum2song met le même titre en tête. Avec des paroles et Gemini, ajouter 2,5 s au plus.
+Moins de 7 s d'air : au bouton agent, un titre trouvé par la mélodie est présenté comme incertain.
 
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
