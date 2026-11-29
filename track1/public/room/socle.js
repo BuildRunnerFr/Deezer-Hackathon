@@ -20,7 +20,6 @@ const MAX_FRIENDS = 12;
 const SIZE = 6;
 const BASE_SIZE = 4; // sur une playlist existante, le mélange ajoute quelques titres sans noyer le voyage
 const RED = '#FF3D3D';
-const DEMO_TRACKS = [3045191821, 70734536, 1824910267]; // MC Menor JP, Stan Getz, Central Cee
 const FRIEND_COLORS = [
   colors.orange, colors.teal, genreColors.Pop, genreColors.Dance, genreColors.Afro, genreColors.Rock,
   colors.acid, genreColors.Latino, genreColors.Jazz, genreColors.Reggae, genreColors.Alternative, colors.purple300,
@@ -62,7 +61,7 @@ const emptyState = () => ({
 });
 function loadState(key = STORE_KEY) {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) || 'null');
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
       const st = {...emptyState(), ...saved};
       for (const k of ['shelf', 'minus', 'words', 'collected']) if (!Array.isArray(st[k])) st[k] = [];
@@ -155,9 +154,12 @@ export function mount(root, dz) {
   let baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
   // « Coups de cœur » arrive en `favorites` ; tout autre identifiant inconnu donne une soirée simple.
   const remoteId = !basePl && (/^\d+$/.test(baseId || '') || baseId === 'favorites') ? baseId : null;
-  const storeKey = basePl || remoteId ? `${STORE_KEY}:${baseId}` : STORE_KEY;
+  // Une playlist locale porte sa date de création dans la clé : un « local-1 » recréé ne reprend pas l'ancienne soirée.
+  const storeKey = basePl || remoteId ? `${STORE_KEY}:${baseId}${basePl?.created ? `:${basePl.created}` : ''}` : STORE_KEY;
   let state = loadState(storeKey);
-  const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
+  // L'état vit le temps de la page (sessionStorage) : on peut quitter la soirée et y revenir, mais un nouvel onglet
+  // repart de zéro (contre-visite du 29 nov. : une soirée neuve montrait des sons d'une autre séance).
+  const save = () => { try { sessionStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
   const cleanups = [];
   let destroyed = false;
 
@@ -1155,6 +1157,7 @@ export function mount(root, dz) {
       baseTracks = tracks.map(fromSocle).filter(Boolean);
       renderAll();
     } catch { /* quota, hors ligne : la soirée continue sans en-tête */ }
+    finally { if (!destroyed) loadSuggestions(); } // l'étagère attend les titres de la playlist Deezer
   }
   if (remoteId) void loadRemoteBase(remoteId);
   /** La playlist invitée telle qu'elle est MAINTENANT (relue : un enregistrement précédent y est déjà), plus les titres
@@ -1288,20 +1291,26 @@ export function mount(root, dz) {
   cleanups.push(() => { clearTimeout(resetArmed); clearTimeout(searchTimer); searchController?.abort(); });
 
   // ---- Suggestions de l'étagère : les trois sons de la démo, puis des titres de l'accueil du socle ----
+  /** « Récemment écoutés » : ce que la page a fait écouter, rien d'une autre séance. Le titre en cours, puis les
+   *  titres de la playlist invitée ; à défaut, les titres phares des artistes favoris du profil. */
   async function loadSuggestions() {
     if (state.shelf.length >= 5) return;
     const found = [];
-    for (const id of DEMO_TRACKS) {
-      try { const t = fromApi(await dz.data.api(`track/${id}`)); if (t) found.push(t); } catch { /* titre indisponible */ }
+    const now = fromSocle(dz.current?.());
+    if (now) found.push(now);
+    found.push(...baseTracks.slice(0, 8));
+    if (found.length < 5) {
+      try {
+        const home = await dz.data.getHome();
+        for (const a of home?.favoriteArtists || []) { const t = fromApi(a.top?.[0]); if (t) found.push(t); if (found.length >= 8) break; }
+      } catch { /* accueil indisponible */ }
     }
-    try {
-      const home = await dz.data.getHome();
-      for (const a of home?.favoriteArtists || []) { const t = fromApi(a.top?.[0]); if (t) found.push(t); if (found.length >= 5) break; }
-    } catch { /* accueil indisponible */ }
     if (destroyed) return;
+    const artists = new Set(state.shelf.map((x) => x.track.artist?.name));
     for (const t of found) {
       if (state.shelf.length >= 5) break;
-      if (!state.shelf.some((x) => x.track.id === t.id)) { state.shelf.push({track: t, memberId: null, taken: false}); warm(t.id); }
+      if (state.shelf.some((x) => x.track.id === t.id) || artists.has(t.artist?.name)) continue; // un son par artiste
+      state.shelf.push({track: t, memberId: null, taken: false}); artists.add(t.artist?.name); warm(t.id);
     }
     save();
     renderShelf();
@@ -1311,7 +1320,7 @@ export function mount(root, dz) {
   renderAll();
   ready = true;
   fit();
-  loadSuggestions();
+  if (!remoteId) loadSuggestions();
   if (state.seeds.length >= 2) mix(); // les extraits signés expirent : on recalcule au retour
 
   return () => {
