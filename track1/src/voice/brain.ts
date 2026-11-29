@@ -299,6 +299,14 @@ const PITCH_FOREIGN = new RegExp(`\\b(?:${[
   'triste[a-z]*', 'joyeu[a-z]*', 'calme', 'zen', 'dormir', 'sommeil', 'concentr[a-z]*', 'moral', 'deprim[a-z]*', 'badant?', 'nostalgi[a-z]*',
   'amoureu[a-z]*', 'colere', 'sport', 'motiv[a-z]*', 'reveill?[a-z]*', 'detend[a-z]*', 'relax[a-z]*',
 ].join('|')})\\b`);
+// La demande de fiche du pitch, dite librement : l'artiste est désigné sans être nommé (« cet artiste », « c'est qui »),
+// on demande à le présenter, et aucune question précise n'est posée (âge, album, date : celles-là vont au modèle).
+const PITCH_WHO_REF = /\b(?:(?:cet|cette|ce|l) (?:artiste|chanteur|chanteuse|rappeur|rappeuse)|c est qui|qui c est|qui est ce)\b/;
+const PITCH_WHO_ASK = /\b(?:qui|plus|parl[a-z]*|present[a-z]*|racont[a-z]*|dis|details?|infos?|decris|description|connais)\b/;
+const PITCH_WHO_PRECISE = /\b(?:combien|quand|ou|quel|quelle|quels|quelles|age|albums?|titres?|sons?|concerts?|pays|ville|nee?|origine|playlist|ressemble|comme)\b/;
+export function pitchWho(folded: string): boolean {
+  return folded.split(' ').length <= 16 && PITCH_WHO_REF.test(folded) && PITCH_WHO_ASK.test(folded) && !PITCH_WHO_PRECISE.test(folded);
+}
 export function pitchJourney(folded: string): boolean {
   if (!PITCH_ASK.test(folded) || !PITCH_MOVE.test(`${folded} `) || !PITCH_END.test(folded) || PITCH_FOREIGN.test(folded)) return false;
   return PITCH_FAMILY.test(folded) || /\b(?:voyage|trajet)\b/.test(folded);
@@ -519,6 +527,10 @@ Réponds par UN SEUL objet JSON, sans texte autour ni balises de code :
     // Paulo, avant le modèle et avant toute réponse gardée (demande de la session de Nicolas, 29 nov. à 11 h 10 : sa phrase
     // de scène était rendue en « conseil »). Le voyage figé suit côté trajet.
     if (input.pitch && pitchJourney(fold(clean(input.text, LIMITS.textLength)))) return {intent: {intent: 'plan', from: null, via: [], to: 'São Paulo', avoid: []}, say: '', model: 'local'};
+    // Même onglet : « dis-m'en plus sur cet artiste », dit librement, ouvre la fiche préparée tout de suite, comme
+    // « C'est qui ? » (Nicolas, 29 nov. à 11 h 27 : sa phrase partait au modèle, 8 s, et rendait une réponse rédigée au
+    // lieu de la fiche du voyage).
+    if (input.pitch && pitchWho(fold(clean(input.text, LIMITS.textLength)))) return {intent: {intent: 'fiche'}, say: '', model: 'local'};
     // La longueur de la consigne entre dans la clé : une consigne retouchée ne ressert pas les réponses de l'ancienne.
     const key = options.cache ? JSON.stringify([
       system.length,
