@@ -16,6 +16,8 @@ let wired = false;
 export function setup(dz = window.dz) {
   if (wired || !dz?.agent?.on) return;
   wired = true;
+  // Paroles complètes des titres de la démo, lues une fois en tâche de fond quand la personne est connectée.
+  setTimeout(() => import('./paroles-pipe.js').then((m) => m.enrichLyrics()).catch(() => {}), 8000);
   let run = 0;
   dz.agent.on('close', () => { run++; });
   window.addEventListener('agent:hum', (event) => {
@@ -35,7 +37,8 @@ async function recognise(heard, dz, mine, current) {
     const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
     const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { candidates, found } = normalizeResponse(await response.json());
+    const { checkFullLyrics } = await import('./paroles-pipe.js');
+    const { candidates, found } = normalizeResponse(await checkFullLyrics(await response.json()));
     // `_hum` garde le candidat d'origine : le micro « Préciser » de la fiche (lot voix) le renvoie à /api/hum/refine.
     const tracks = await Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
     if (mine !== current()) return;

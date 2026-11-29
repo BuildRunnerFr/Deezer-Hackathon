@@ -20,6 +20,7 @@ import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
 import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition, takeProgress, ASK_CHOICE } from './audio.js';
+import { checkFullLyrics } from './paroles-pipe.js';
 import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull, socleTrack } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
@@ -95,7 +96,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       if (csrf) headers['X-CSRF-Token'] = csrf;
       const r = await fetch(url, { method: 'POST', body: fd, headers, credentials: 'same-origin' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return normalizeResponse(await r.json());
+      return normalizeResponse(await checkFullLyrics(await r.json()));
     } catch {
       usedDemo = true;
       const res = normalizeResponse(await fetch(demoUrl).then((r) => r.json()));
