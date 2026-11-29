@@ -38,9 +38,15 @@ function routeStops(core, tracks) {
 // dessine sans zoomer ; le dessin commence quand le zoom se fige. Sans vol visible, 1,2 s après l'appel.
 function traceProgress(map) {
   const t0 = performance.now();
-  let start = null, lastZ = null, flying = false;
+  let start = null, lastZ = null, flying = false, seen = false;
   return (durationMs) => {
-    if (typeof map.routeProgress === 'function') return map.routeProgress();
+    // map.routeProgress() (lot carte) : l'avance adoucie pendant le dessin, null avant et après ; null après une
+    // avance déjà vue veut dire trait fini (sinon les derniers titres attendraient pour rien).
+    if (typeof map.routeProgress === 'function') {
+      const p = map.routeProgress();
+      if (p != null) { seen = true; return p; }
+      return seen ? 1 : null;
+    }
     const now = performance.now();
     if (start == null) {
       const z = map.camera().z;
@@ -54,6 +60,7 @@ function traceProgress(map) {
   };
 }
 
+const routeLine = (plan) => (plan?.stops ?? []).map((s) => s.label).filter(Boolean).join(' → ');
 const voyageTitle = (plan) => {
   if (plan?.title) return plan.title; // un voyage d'humeur porte son arc (« triste → motivé »)
   const stops = plan?.stops ?? [];
@@ -301,10 +308,10 @@ export async function mount(root, dz) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        // La playlist garde le trajet en pochette (la route sur la galaxie) ; sa description est la phrase de
-        // l'auditeur seule (« Voyage à São Paulo »), le titre disant déjà les escales.
+        // La playlist garde le trajet en pochette (la route sur la galaxie) ; sa description est une ligne propre,
+        // départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
         const [list, cover] = await Promise.all([tracks.all(plan.tracks ?? []), routeCover()]);
-        const sub = phrase ? phrase[0].toUpperCase() + phrase.slice(1) : '';
+        const sub = routeLine(plan);
         created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', ...(cover ? { cover } : {}) });
         api.open(created.id);
       } catch (err) {
