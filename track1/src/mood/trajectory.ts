@@ -4,14 +4,18 @@
 // Gemini lit la phrase (sortie structurée) mais ne choisit jamais de titre. Sans clé, sans réseau ou après 5 s, des règles
 // à base de mots prennent le relais.
 
+import {readStyle, readLang, findStyles, styleOf, STYLES, LANGS, type Style, type Lang} from './styles.ts';
+export type {Style, Lang};
+
 export const MOODS = ['triste', 'nostalgie', 'calme', 'sommeil', 'concentration', 'amour', 'joie', 'fete', 'sport', 'motivation', 'colere'] as const;
 export type Mood = (typeof MOODS)[number];
 
-export type Point = {v: number; a: number; mood?: Mood};
+export type Point = {v: number; a: number; mood?: Mood; style?: Style};
 /** Allure du passage d'un point au suivant. */
 export const SHAPES = ['progressive', 'lineaire', 'tardive', 'rapide', 'stable'] as const;
 export type Shape = (typeof SHAPES)[number];
-export type Constraints = {langue?: 'fr' | 'en' | 'es' | 'pt' | 'de'; artistes: string[]; sans_artistes: string[]};
+// langue : une préférence pour les moments sans style qui en impose une ; jamais un filtre.
+export type Constraints = {langue?: Lang; artistes: string[]; sans_artistes: string[]};
 export type Trajectory = {start: Point; via: Point[]; end: Point; duration_min: number; shape: Shape; contraintes: Constraints};
 
 // Où se trouve chaque humeur sur la carte : médiane des titres qui la portent le plus dans le dataset (28 nov.).
@@ -44,7 +48,8 @@ function readPoint(raw: any): Point | null {
   const hasNumbers = Number.isFinite(raw.v) && Number.isFinite(raw.a);
   if (!hasNumbers && !mood) return null;
   const base = mood ? ANCHORS[mood] : {v: 0.5, a: 0.5};
-  return {v: clamp01(raw.v, base.v), a: clamp01(raw.a, base.a), ...(mood ? {mood} : {})};
+  const style = readStyle(raw.style);
+  return {v: clamp01(raw.v, base.v), a: clamp01(raw.a, base.a), ...(mood ? {mood} : {}), ...(style ? {style} : {})};
 }
 
 const names = (raw: unknown) => (Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map(x => x.trim().slice(0, 80)).slice(0, 8);
@@ -55,7 +60,9 @@ export function readTrajectory(raw: any): Trajectory | null {
   if (!start || !end) return null;
   const minutes = Number(raw.duration_min);
   const c = raw.contraintes && typeof raw.contraintes === 'object' ? raw.contraintes : {};
-  const langue = ['fr', 'en', 'es', 'pt', 'de'].includes(c.langue) ? c.langue as Constraints['langue'] : undefined;
+  // Quand le style change en route, une langue « pour tout » contredirait l'un des deux bouts : les styles la portent.
+  const changes = (start.style || end.style) && start.style?.label !== end.style?.label;
+  const langue = changes ? undefined : readLang(c.langue);
   return {
     start, end,
     via: (Array.isArray(raw.via) ? raw.via : []).map(readPoint).filter((p: Point | null): p is Point => Boolean(p)).slice(0, 3),
@@ -74,7 +81,7 @@ const EASE: Record<Shape, (x: number) => number> = {
   stable: x => x,
 };
 
-export type Target = {v: number; a: number; moods: Partial<Record<Mood, number>>};
+export type Target = {v: number; a: number; moods: Partial<Record<Mood, number>>; styles?: {style: Style; weight: number}[]};
 
 /** Le point visé à l'avancement p (0 = début, 1 = fin), et le poids de chaque humeur nommée à cet endroit. */
 export function targetAt(t: Trajectory, p: number): Target {
@@ -86,7 +93,9 @@ export function targetAt(t: Trajectory, p: number): Target {
   const moods: Partial<Record<Mood, number>> = {};
   if (from.mood) moods[from.mood] = 1 - k;
   if (to.mood) moods[to.mood] = (moods[to.mood] ?? 0) + k;
-  return {v: from.v + (to.v - from.v) * k, a: from.a + (to.a - from.a) * k, moods};
+  // Les styles glissent avec la même allure que l'humeur ; un point sans style laisse sa part libre.
+  const styles = [{style: from.style, weight: 1 - k}, {style: to.style, weight: k}].filter((x): x is {style: Style; weight: number} => Boolean(x.style) && x.weight > 0);
+  return {v: from.v + (to.v - from.v) * k, a: from.a + (to.a - from.a) * k, moods, ...(styles.length ? {styles} : {})};
 }
 
 /** La courbe échantillonnée, pour le dessin : t en minutes. */
@@ -100,10 +109,13 @@ export function curve(t: Trajectory, samples = 48): {t: number; v: number; a: nu
 
 export function describe(t: Trajectory): string {
   const name = (p: Point) => p.mood ? ANCHORS[p.mood].label.toLowerCase() : `${p.v >= 0.5 ? 'lumineux' : 'sombre'} et ${p.a >= 0.5 ? 'énergique' : 'posé'}`;
-  const steps = [t.start, ...t.via, t.end].map(name);
+  const points = [t.start, ...t.via, t.end];
+  // Un seul style pour toute la playlist se dit une fois ; sinon chaque étape porte le sien.
+  const single = points.every(p => p.style?.label === points[0].style?.label);
+  const steps = points.map(p => name(p) + (!single && p.style ? ` (${p.style.label})` : ''));
   const unique = steps.filter((s, i) => s !== steps[i - 1]);
   const path = unique.length > 1 ? `De ${unique.join(' à ')}` : unique[0][0].toUpperCase() + unique[0].slice(1);
-  return `${path}, en ${t.duration_min} min`;
+  return `${path}${single && points[0].style ? `, ${points[0].style.label}` : ''}, en ${t.duration_min} min`;
 }
 
 // --- Sans modèle : des règles ---
@@ -142,13 +154,24 @@ export function parseWithRules(text: string): Trajectory {
   const moods = found.map(f => f.mood).filter((m, i, all) => m !== all[i - 1]);
   // Rien de reconnu : une montée douce, du calme vers la bonne humeur.
   const first = moods[0] ?? 'calme', last = moods.length ? moods[moods.length - 1] : 'joie';
-  const shape: Shape = first === last ? 'stable'
+  const styles = findStyles(t);
+  const changes = styles.length > 1 && styles[0].genre !== styles[styles.length - 1].genre;
+  const shape: Shape = first === last && !changes ? 'stable'
     : /\b(a la fin|au dernier moment|sur la fin)\b/.test(t) ? 'tardive'
     : /\b(vite|rapidement|tout de suite|d un coup)\b/.test(t) ? 'rapide' : 'progressive';
-  const langue = /\b(en francais|francaise?s?|rap fr)\b/.test(t) ? 'fr' : /\b(en anglais|anglaise?s?)\b/.test(t) ? 'en' : undefined;
+  const start = moodPoint(first), end = moodPoint(last);
+  if (styles.length) {
+    const from = styleOf(styles[0].genre), to = styleOf(styles[styles.length - 1].genre);
+    // Un seul style, annoncé comme une arrivée (« … et finir en samba ») : il ne vaut que pour la fin.
+    const onlyEnd = !changes && /\b(finir|finit|finis|termine\w*|a la fin|jusqu\w*|puis vers|pour arriver)\b/.test(t.slice(0, styles[0].at));
+    if (!onlyEnd) start.style = from;
+    end.style = to;
+  }
+  const french = /\b(en francais|francaise?s?)\b/.test(t), english = /\b(en anglais|anglaise?s?)\b/.test(t);
+  const langue = styles.length ? undefined : french ? 'fr' : english ? 'en' : undefined;
   const minutes = parseMinutes(text) ?? DEFAULT_MINUTES;
   return {
-    start: moodPoint(first), end: moodPoint(last), via: moods.slice(1, -1).slice(0, 3).map(moodPoint),
+    start, end, via: moods.slice(1, -1).slice(0, 3).map(moodPoint),
     duration_min: Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, minutes)), shape,
     contraintes: {...(langue ? {langue} : {}), artistes: [], sans_artistes: []},
   };
@@ -167,9 +190,11 @@ Repères (reste près d'eux, nuance selon l'intensité dite) : ${MOODS.map(m => 
 - Distingue : « me motiver » = motivation ; faire du sport = sport ; « me remonter le moral » = joie ; faire la fête = fete.
 - "duration_min" : la durée dite (« dans une heure » = 60) ; ${DEFAULT_MINUTES} si rien n'est dit.
 - "shape" : "progressive" (par défaut), "lineaire", "tardive" (le changement arrive à la fin), "rapide" (il arrive vite), "stable".
-- "contraintes" : "langue" (fr, en, es, pt ou de) seulement si elle est demandée ; "artistes" : ceux que la personne dit aimer ou vouloir ; "sans_artistes" : ceux qu'elle refuse. N'invente aucun artiste.`;
+- "style" (sur start, end et les étapes) : le genre musical demandé À CE MOMENT de la playlist. "genre" parmi : ${Object.entries(STYLES).map(([key, s]) => `${key} (${s.label})`).join(', ')}, ou "autre" ; avec "autre", donne "nom" et 3 à 6 "artistes" connus de ce style. "langue" (fr, en, es, pt, de) : seulement si elle est dite ou propre au style. « commencer en rap français et finir en samba » : start.style rap_fr, end.style samba. Un seul style pour toute la playlist : le même sur start et end. Un style demandé seulement pour la fin : sur end seulement. Aucun style demandé : pas de "style".
+- "contraintes" : "langue" seulement si elle est demandée pour TOUTE la playlist ; une langue liée à un moment va dans le style de ce moment. "artistes" : ceux que la personne dit aimer ou vouloir pour toute la playlist ; "sans_artistes" : ceux qu'elle refuse. N'invente aucun artiste hors d'un style "autre".`;
 
-const POINT = {type: 'OBJECT', properties: {v: {type: 'NUMBER'}, a: {type: 'NUMBER'}, humeur: {type: 'STRING', enum: [...MOODS]}}, required: ['v', 'a', 'humeur']};
+const STYLE = {type: 'OBJECT', properties: {genre: {type: 'STRING', enum: [...Object.keys(STYLES), 'autre']}, nom: {type: 'STRING'}, artistes: {type: 'ARRAY', items: {type: 'STRING'}}, langue: {type: 'STRING', enum: [...LANGS]}}, required: ['genre']};
+const POINT = {type: 'OBJECT', properties: {v: {type: 'NUMBER'}, a: {type: 'NUMBER'}, humeur: {type: 'STRING', enum: [...MOODS]}, style: STYLE}, required: ['v', 'a', 'humeur']};
 export const SCHEMA = {
   type: 'OBJECT',
   properties: {
