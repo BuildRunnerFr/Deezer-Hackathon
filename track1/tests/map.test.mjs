@@ -39,9 +39,9 @@ async function listen(t, handler) {
 }
 
 // Requête brute : le chemin part tel quel, sans normalisation par une URL.
-function raw(port, path, { method = 'GET', host = 'localhost:3000' } = {}) {
+function raw(port, path, { method = 'GET', host = 'localhost:3000', headers = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const q = request({ host: '127.0.0.1', port, path, method, headers: { Host: host } }, (res) => {
+    const q = request({ host: '127.0.0.1', port, path, method, headers: { Host: host, ...headers } }, (res) => {
       const chunks = []; res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
     });
@@ -161,6 +161,64 @@ test('la route /map/api/preview répond par le relais avec un transport injecté
   assert.equal(JSON.parse(r.body.toString()).title, 'Espresso');
   assert.equal((await raw(port, '/map/api/preview/42/x')).status, 404);
   assert.equal((await raw(port, '/map/api/preview/..%2f1')).status, 400);
+});
+
+// ---------- quota de l'API au pitch : extraits sur le disque, réponse gardée, jamais d'URL périmée ----------
+
+const signed = (expSec) => `https://cdnt-preview.dzcdn.net/api/1/1/a.mp3?hdnea=exp=${expSec}~acl=/api/1/1/a.mp3*~hmac=x`;
+const quota = { status: 200, data: { error: { type: 'Exception', message: 'Quota limit exceeded', code: 4 } } };
+
+test('quota dépassé (code 4 en HTTP 200) : la dernière bonne réponse sert, jamais une erreur gardée', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'carte-apercus-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'cache', 'apercus.json');
+  let now = 1_800_000_000_000, mode = 'quota', calls = 0;
+  const transport = async () => { calls++; return mode === 'ok' ? track({ preview: signed(now / 1000 + 900) }) : quota; };
+  const relay = () => createPreviewRelay({ now: () => now, transport, storeFile: file, patienceMs: 50 });
+  // rien de gardé : le quota est une panne (502), pas un titre inconnu (404), et rien n'est écrit
+  await assert.rejects(relay()('11'), (e) => e.status === 502);
+  mode = 'ok'; const r = relay(); assert.match((await r('11')).preview, /hdnea=exp=/);
+  await new Promise((ok) => setTimeout(ok, 700)); // écriture différée du fichier
+  // un serveur relancé pendant le quota relit le fichier et ressert la réponse gardée
+  mode = 'quota'; now += 60_000;
+  const back = await relay()('11');
+  assert.equal(back.title, 'Espresso'); assert.match(back.preview, /hdnea=exp=/);
+  // l'URL a expiré : titre et artiste, mais pas d'extrait, et l'API est redemandée à l'appel suivant
+  now += 20 * 60_000; const r2 = relay();
+  const stale = await r2('11');
+  assert.equal(stale.preview, ''); assert.equal(stale.artist, 'Sabrina Carpenter');
+  const before = calls; await r2('11'); assert.equal(calls, before + 1, 'une réponse de secours ne reste pas en cache');
+});
+
+test('API lente (plus de 1,5 s) : la réponse gardée part sans attendre', async () => {
+  let now = 1_800_000_000_000, slow = false;
+  const transport = async () => { if (slow) await new Promise((ok) => setTimeout(ok, 2000)); return track({ preview: signed(now / 1000 + 900) }); };
+  const r = createPreviewRelay({ now: () => now, transport, ttlMs: 1, patienceMs: 100 });
+  await r('12'); now += 5; slow = true;
+  const t0 = Date.now(); const v = await r('12');
+  assert.ok(Date.now() - t0 < 1000, `servi en ${Date.now() - t0} ms`); assert.match(v.preview, /hdnea=exp=/);
+});
+
+test('extrait déjà téléchargé : servi depuis le disque sans appeler l\'API, avec les requêtes partielles', async (t) => {
+  const dir = dataFixture(t);
+  mkdirSync(join(dir, 'previews'), { recursive: true });
+  const mp3 = Buffer.alloc(4096, 7); mp3[0] = 0x49; mp3[4095] = 0x42;
+  writeFileSync(join(dir, 'previews', '77.mp3'), mp3);
+  writeFileSync(join(dir, 'map.json'), JSON.stringify({ nodes: [{ tid: 77, t: 'Espresso', n: 'Sabrina Carpenter' }] }));
+  let calls = 0;
+  const port = await routesServer(t, { dataDir: dir, storeFile: null, transport: async () => { calls++; return quota; } });
+  const r = JSON.parse((await raw(port, '/map/api/preview/77')).body.toString());
+  assert.deepEqual(r, { preview: '/map/data/previews/77.mp3', title: 'Espresso', artist: 'Sabrina Carpenter', cover: '' });
+  assert.equal(calls, 0);
+  const full = await raw(port, '/map/data/previews/77.mp3');
+  assert.equal(full.status, 200); assert.equal(full.headers['content-type'], 'audio/mpeg'); assert.equal(full.body.length, 4096);
+  const part = await raw(port, '/map/data/previews/77.mp3', { headers: { Range: 'bytes=0-1' } });
+  assert.equal(part.status, 206); assert.equal(part.headers['content-range'], 'bytes 0-1/4096'); assert.deepEqual([...part.body], [0x49, 7]);
+  const tail = await raw(port, '/map/data/previews/77.mp3', { headers: { Range: 'bytes=-1' } });
+  assert.equal(tail.status, 206); assert.deepEqual([...tail.body], [0x42]);
+  assert.equal((await raw(port, '/map/data/previews/77.mp3', { headers: { Range: 'bytes=9000-' } })).status, 416);
+  assert.equal((await raw(port, '/map/data/previews/..%2f77.mp3')).status, 404);
+  // sans fichier : l'API, ici en quota, et rien de gardé
+  assert.equal((await raw(port, '/map/api/preview/78')).status, 502);
 });
 
 // ---------- logique pure du navigateur ----------
@@ -641,6 +699,19 @@ test('clic : le même clic met en pause puis relance par dz, et couper ne laisse
   assert.equal(f.el.src, '', 'aucun élément audio à part');
   clic.destroy();
   assert.equal(f.ecoute.size, 0);
+});
+
+test('clic : un titre qui tarde plus de 1,5 s (quota au pitch) laisse jouer l’extrait, et sa réponse tardive est ignorée', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic();
+  f.deps.getTrack = (tid) => new Promise((ok) => setTimeout(() => ok({ id: tid }), 2500));
+  const clic = createClickSound(f.deps);
+  const t0 = Date.now(); await clic.click(0, 7);
+  assert.ok(Date.now() - t0 < 2200, `extrait après ${Date.now() - t0} ms`);
+  assert.equal(clic.sound.mode, 'extrait'); assert.equal(f.el.src, 'extrait.mp3');
+  await new Promise((ok) => setTimeout(ok, 1100));
+  assert.deepEqual(f.dz.journal, [], 'le lecteur du socle ne part pas par-dessus');
+  clic.destroy();
 });
 
 test('clic : une playlist lancée ailleurs n’est jamais coupée', async () => {

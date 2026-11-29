@@ -115,6 +115,8 @@ const VOWEL = /[AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜ]/;
 /** Le texte tel que la voix doit le lire. Fonction pure ; un texte sans nom à chiffres, sigle ni symbole est rendu tel quel. */
 export function forSpeech(text: string): string {
   return text
+    // Deux noms d'artistes dont le chiffre se dit en anglais (fiches préparées) : « cinquante cent » et « Maroon cinq » sonnaient faux.
+    .replace(/\b50 Cent\b/g, 'Fifty Cent').replace(/\bMaroon 5\b/g, 'Maroon Five')
     // R&B, RnB, R'n'B, R’n’B : « R'n'B » est entendu « Rennes B » ; « ère-ène-bi » est transcrit « R'n'B ».
     .replace(/\bR\s*(?:&|n|'n'|’n’)\s*B\b/g, 'ère-ène-bi')
     // « feat. », « ft. », « featuring » → « avec ».
