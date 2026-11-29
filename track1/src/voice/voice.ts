@@ -9,7 +9,7 @@
 //         conclusion incomplète : la page transcrit alors l'enregistrement entier)
 //   POST /api/voice/suggest {text?, envie?, tastes, count?} → {title, why, tracks} : des titres selon les goûts, chacun avec sa raison (conseil.ts)
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
-//   GET  /api/voice/status                   → {configured, brain, voice, voices}
+//   GET  /api/voice/status                   → {configured, brain, voice, voices, themes} (themes : nombre de thèmes de l'index, 0 s'il n'est pas installé sur ce poste)
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
 //        (cached=1 : seulement une fiche déjà gardée, sans interroger Wikidata ; sert à donner la priorité à la bio Deezer)
 //        (catalog=1 : sans fiche vérifiée, rend une fiche bâtie sur le catalogue Deezer, marquée catalog: true, human: false)
@@ -62,6 +62,8 @@ export type VoiceOptions = {
   advisor?: {suggest(input: {tastes: AdvisorTastes; envie?: string | null; count?: number}): Promise<Suggestion>};
   /** Playlists par thème, tirées des titres de playlists du dataset (themes.ts). Absent : la recherche Deezer seule. */
   themes?: Pick<Themes, 'suggest'>;
+  /** Nombre de thèmes de l'index chargé, pour que l'équipe voie d'un coup d'œil s'il est installé sur le poste du pitch. */
+  themesCount?: number;
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -226,7 +228,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           res.setHeader('Permissions-Policy', 'microphone=(self)');
           return res.end(await readFile(join(root, page[0])));
         }
-        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: defaultVoice, voices: Object.keys(voices)});
+        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: defaultVoice, voices: Object.keys(voices), themes: options.themesCount ?? 0});
         const match = /^\/api\/fiche\/(\d{1,12})$/.exec(path);
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
@@ -473,7 +475,9 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     for (const node of Array.isArray(map?.nodes) ? map.nodes : []) if (typeof node?.n === 'string' && typeof node?.s === 'string') artistZones.set(foldName(node.n), node.s);
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
   const themes = createThemes({file: join(data, 'voix', 'themes.json'), idsFile: join(data, 'voix', 'themes-ids.json'), log});
-  await themes.ready();
+  const themesIndex: {keys?: object} | null = await themes.ready();
+  const themesCount = themesIndex?.keys ? Object.keys(themesIndex.keys).length : 0;
+  if (!themesCount) log('thèmes : index absent (data/voix/themes.json) ; les thèmes passeront par la recherche Deezer. Pour le construire : uv run --project track2 python -I track1/src/voice/themes.py');
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
     customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
@@ -482,6 +486,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     fiches,
     advisor: createAdvisor({}),
     themes,
+    themesCount,
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Carte absente ou illisible : on ne conclut rien (tout terme est supposé connu, comme avant).
