@@ -536,3 +536,30 @@ test('univers dans une phrase d’humeur : « une playlist Ghibli calme » est u
   assert.equal((await run('un son tranquille genre un truc doux')).calls, 1);
   assert.equal((await run('des sons comme le studio Ghibli')).calls, 1);
 });
+
+test('modèle muet : tous essais confondus, le secours local arrive avant que la page n’abandonne', async () => {
+  // Un modèle qui ne répond jamais : la requête ne finit qu'à son délai.
+  const seen: string[] = [];
+  const fetcher = ((url: string, init: any) => new Promise((_, reject) => {
+    seen.push(String(url));
+    init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('délai'), {name: 'TimeoutError'})));
+  })) as unknown as typeof fetch;
+  // Les délais d'AbortSignal.timeout ne retiennent pas le processus : un minuteur tient la boucle le temps du test.
+  const alive = setInterval(() => {}, 50), started = Date.now();
+  try {
+    const out = await createBrain({apiKey: 'k', fetcher, models: ['a1b', 'b2c'], timeoutMs: 400, budgetMs: 700}).understand({text: 'j’ai le moral à zéro, fais-moi une playlist qui remonte'});
+    assert.equal(out.model, 'table'); assert.equal(out.intent.intent, 'plan');
+    assert.ok(Date.now() - started < 1100, `secours rendu en ${Date.now() - started} ms`);
+    assert.ok(seen.length <= 2, `${seen.length} essais`);
+  } finally { clearInterval(alive); }
+});
+
+test('une réponse lue sur place n’est pas gardée : une règle corrigée ne reste pas masquée', async () => {
+  const store = new Map<string, any>();
+  const cache = {get: (k: string) => store.get(k), set: (k: string, v: any) => { store.set(k, v); }};
+  const none = gemini(() => 429);
+  const brain = createBrain({apiKey: 'k', fetcher: none.fetcher, cache, onMap: t => t === 'sao paulo'});
+  assert.equal((await brain.understand({text: 'Fais-moi une playlist pour mon voyage à São Paulo.'})).model, 'local');
+  assert.equal((await brain.understand({text: 'Qui est l’artiste underground de ce trajet ?'})).model, 'local');
+  assert.equal(store.size, 0);
+});

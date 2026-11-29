@@ -1288,6 +1288,12 @@ const HUM_PART = [
 ].join('|');
 const HUM = new RegExp(`^(?:${HUM_PART})(?: (?:attends |ecoute |tiens |alors |euh )?(?:${HUM_PART}))*$`);
 
+/** Vrai si la phrase commence par l'annonce d'un air (deux mots parasites tolérés devant : « Dizeur, c'est quoi cette musique… »), quoi qui suive. */
+export function startsWithHum(text) {
+  const t = shortcutText(text);
+  return new RegExp(`^(?:\\S+ ){0,2}(?:${HUM_PART})(?: |$)`).test(t) || /^(?:(?:hum+|h*m+h*m*|(?:ouh+)+|(?:la|na|da|dou|tu|pa|ta)+)(?: |$)){3,}$/.test(String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+}
+
 /** Une phrase réduite pour les raccourcis : minuscules, sans accents ni ponctuation, sans mots d'appel ni mots vides. */
 function shortcutText(text) {
   let t = String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()

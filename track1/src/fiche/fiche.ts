@@ -34,6 +34,7 @@ export type Fiche = {
 
 export type FicheOptions = {
   cacheDir?: string; // data/fiches/ ; sans dossier, pas de cache disque
+  factsWaitMs?: number; // temps laissé aux chiffres Deezer avant de rendre une fiche préparée sans eux (1 500 ms)
   fetcher?: typeof fetch;
   prepared?: Record<string, Fiche>;
   retryMs?: number; // attente maximale avant de réessayer une source saturée (0 : ne pas réessayer)
@@ -365,7 +366,7 @@ export function createFiches(options: FicheOptions = {}) {
       // Fiche trouvée pendant un quota Deezer : gardée sans chiffres. On les redemande en arrière-plan, pour la fois suivante.
       if (kept && !kept.facts && !refreshing.has(artistId)) {
         refreshing.add(artistId);
-        void deezerFacts(artistId).then(facts => { if (facts) kept.facts = facts; }).catch(() => {}).finally(() => refreshing.delete(artistId));
+        void deezerFacts(artistId).then(facts => { if (facts) kept.facts = kept.prepared && kept.genres?.length ? {...facts, genres: kept.genres} : facts; }).catch(() => {}).finally(() => refreshing.delete(artistId));
       }
       return kept;
     }
@@ -383,15 +384,24 @@ export function createFiches(options: FicheOptions = {}) {
     }
     // `cachedOnly` : seulement ce qu'on a déjà (préparée, mémoire, disque), sans interroger Wikidata ni MusicBrainz.
     if (cachedOnly && !prepared[artistId]) return null;
-    // Une fiche préparée ne demande aucune vérification en ligne ; les faits Deezer s'y ajoutent si le réseau répond.
-    let found: Fiche | null = prepared[artistId] ? {...prepared[artistId], prepared: true} : await fromWikidata(artistId);
+    // Une fiche préparée ne demande aucune vérification en ligne, et elle est lue tout de suite : ses chiffres Deezer (fans,
+    // genres) ont 1,5 s pour arriver, sinon ils la rejoignent après coup. Avant, elle les attendait : 5,6 s sous quota,
+    // 10 s sur un réseau qui avale les requêtes, et la page abandonnait à 8 s (revue du 29, étape 3 du pitch).
+    if (prepared[artistId]) {
+      const ready: Fiche = {...prepared[artistId], prepared: true};
+      const own = (facts: Facts) => (ready.genres?.length ? {...facts, genres: ready.genres} : facts);
+      const pending = deezerFacts(artistId).catch(() => null);
+      const facts = await Promise.race([pending, new Promise<null>(done => { const timer = setTimeout(() => done(null), options.factsWaitMs ?? 1500); void pending.finally(() => clearTimeout(timer)); })]);
+      if (facts) ready.facts = own(facts);
+      else void pending.then(late => { if (late) ready.facts = own(late); });
+      memory.set(artistId, ready);
+      return ready;
+    }
+    let found: Fiche | null = await fromWikidata(artistId);
     const mb = found ? null : await fromMusicBrainz(artistId);
     const facts = found || mb ? await deezerFacts(artistId).catch(() => null) : null;
     if (mb) found = musicBrainzFiche(artistId, mb, facts);
-    // Genres d'une fiche préparée : ils priment sur ceux des albums (Eduardo Gudin, compositeur de samba rangé en « Pop »).
-    if (found && facts) found.facts = found.prepared && found.genres?.length ? {...facts, genres: found.genres} : facts;
-    // Fiche préparée sans faits (hors ligne) : on la rend, sans la figer, pour réessayer les faits plus tard.
-    if (prepared[artistId] && !found!.facts) return found;
+    if (found && facts) found.facts = facts;
     memory.set(artistId, found);
     if (file) {
       try { await mkdir(options.cacheDir!, {recursive: true}); await writeFile(file, JSON.stringify(found, null, 1)); } catch { /* cache facultatif */ }

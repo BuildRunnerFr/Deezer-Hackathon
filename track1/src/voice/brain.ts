@@ -49,6 +49,8 @@ export type BrainOptions = {
   /** La zone de la carte où se trouve un artiste (son quartier), ou null : sert à déduire les styles aimés des artistes favoris. */
   zoneOfArtist?: (name: string) => string | null;
   now?: () => Date;
+  /** Temps laissé au modèle pour une même compréhension, tous essais confondus (8 000 ms ; les tests le raccourcissent). */
+  budgetMs?: number;
   /** La carte connaît-elle ce terme (style, quartier, lieu, artiste) ? Sinon c'est un thème ou un univers (« Ghibli », « Disney ») : une playlist par la recherche Deezer, pas un voyage. */
   onMap?: (term: string) => boolean;
   /** Ce terme est-il un thème que des auditeurs ont donné comme titre à leurs playlists (index du dataset) ? */
@@ -251,6 +253,8 @@ function asSaid(term: string, text: string): string {
   return term;
 }
 
+// Temps laissé au modèle, tous essais confondus, pour une même compréhension.
+const MODEL_BUDGET_MS = 8000;
 // Mots trop banals pour être un univers à eux seuls, même si des playlists portent ce titre.
 const UNIVERSE_NOT = new Set('habitude avant apres toujours hier demain moi toi nous vous autres reste faire dire voir fois temps chose truc trucs personne tout tous toute rien bien sons musique musiques playlist titres morceaux chanson chansons ceux celle celui'.split(' '));
 // Mots qui annoncent un déplacement : sans l'un d'eux, une phrase n'est pas lue comme un voyage sans le modèle.
@@ -259,6 +263,13 @@ const TRIP_WORDS = /\b(?:voyage|voyager|trajet|pars|part|partir|partant|rejoins|
 const WHO_NOUN = /\b(?:artiste|chanteur|chanteuse|rappeur|rappeuse)\b/;
 const WHO_NOT = /\b(?:fais|fait|faire|mets|met|joue|lance|pars|partir|emmene|amene|jusqu|vers|propose|conseille|ajoute|enleve|sans|evite|pourquoi|comme|style|genre)\b/;
 const WHO_TRIP = /\b(?:underground|trajet|voyage)\b/;
+const WHO_DESTINATION = / (?:a|au|en|vers|pour|jusqu a|jusqu au|jusqu en) (?:sao paulo|bresil|rio)\b/g;
+const WHO_REQUEST = /\b(?:un|une|des) (?:autres? )?(?:artistes?|chanteu\w+|rappeu\w+)\b|\b(?:combien|meilleure?s?|ecoutee?s?|populaires?|preferee?s?)\b/;
+// Lieux que le planificateur du voyage traduit lui-même (zones.ts) : seuls lieux « sûrs » sans le modèle.
+const TRIP_PLACES = new Set(['sao paulo', 'bresil', 'rio', 'paris', 'londres', 'lagos', 'kingston', 'jamaique']);
+// La phrase d'ouverture du fredonnement (étape 1 du pitch), ou un air transcrit en syllabes.
+const HUM_CUE = /\bc est quoi (?:deja )?(?:cette musique|ce son|cette chanson|ce morceau|cet air)\b|\b(?:un air|une musique|une chanson|un son) (?:dans la|en) tete\b/;
+const HUM_SYLLABLES = /^(?:(?:la+|na+|da+|pa+|ta+|dou+|tu+|dam|doum?|hum+|h*m+h*|ouh+|oh+|ah+)(?: |$)){3,}$/;
 const WHO_FILLER = new Set(('qui est c ce cet cette ces l le la les un une de du des d artiste chanteur chanteuse rappeur rappeuse underground trajet voyage playlist '
   + 'inconnu inconnue peu pas connu connue independant independante petit petite actuellement maintenant en cours chante passe joue on entend qu ca quoi '
   + 'parle moi dis infos info sur plus donne presente tu deezer euh alors et s il te plait stp merci dans a au son titre morceau musique chanson derriere y').split(' '));
@@ -328,7 +339,10 @@ export function createBrain(options: BrainOptions) {
     }
     if (!to) return null;
     // Un départ annoncé mais non reconnu (« je pars de chez moi », nom d'artiste déformé) : au modèle de trancher.
-    const sure = to.known && (saidFrom ? Boolean(from?.known) : true);
+    const exact = (t: {term: string; known: boolean} | null) => Boolean(t?.known) && (zones.some(z => fold(z) === t!.term) || TRIP_PLACES.has(t!.term) || t!.term.includes(' '));
+    const more = /\b(?:en passant|via|sans|evite|pas de|minutes?|heures?)\b/.test(sentence)
+      || (!saidFrom && /\b(?:de|du|des|d|depuis) (?!(?:mon |ma |mes |ce |cette |le |la |les |l |un |une )?(?:voyages?|trajets?|musiques?|playlists?|sons?|titres?)\b)\S+(?: \S+){0,2} (?:a|au|aux|en|vers|jusqu)\b/.test(sentence));
+    const sure = exact(to) && (saidFrom ? exact(from) : true) && !more;
     return {from: from?.term ?? null, to: to.term, sure};
   }
   /**
@@ -336,7 +350,9 @@ export function createBrain(options: BrainOptions) {
    * là ? ») : au plus deux mots hors de ce petit vocabulaire, pour tolérer une transcription abîmée, et aucun de ces
    * mots n'est un artiste de la carte (« qui est l'artiste Damso ? » est une vraie question, pour le modèle).
    */
-  function asksWho(sentence: string): boolean {
+  function asksWho(raw: string): boolean {
+    const sentence = raw.replace(WHO_DESTINATION, '').trim();
+    if (WHO_REQUEST.test(sentence)) return false;
     if (!WHO_NOUN.test(sentence) || WHO_NOT.test(sentence) || !(/\bqui\b/.test(sentence) || WHO_TRIP.test(sentence)) || namesPlace(sentence)) return false;
     const unknown = sentence.split(' ').filter(w => w && !WHO_FILLER.has(w));
     if (unknown.length > 2) return false;
@@ -345,7 +361,7 @@ export function createBrain(options: BrainOptions) {
   }
 
   /** Un tour de conversation avec le premier modèle qui répond. */
-  async function generate(contents: unknown[], from = 0): Promise<{content: any; model: string; index: number}> {
+  async function generate(contents: unknown[], from = 0, deadline = Date.now() + (options.budgetMs ?? MODEL_BUDGET_MS)): Promise<{content: any; model: string; index: number}> {
     let last: unknown = new Error('no_model');
     // Un passage sur chaque modèle, puis une seconde chance au premier : un délai dépassé est souvent passager.
 // Le premier modèle répond d'ordinaire en moins d'une seconde ; ses lenteurs sont passagères (vu en essai : deux
@@ -358,9 +374,13 @@ export function createBrain(options: BrainOptions) {
       const model = models[i];
       if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
       if (turn === 1 && !slow) continue; // saturé ou refusé : réessayer tout de suite ne sert à rien, on passe au suivant
+      // Tous essais confondus, pas plus de 8 s : la page abandonne à 9 s, et le secours local doit lui arriver avant
+      // (mesuré par la revue du 29 : modèle muet, secours rendu à 14 s, donc jamais vu).
+      const left = deadline - Date.now();
+      if (left < 600) { last = new Error('model_timeout'); break; }
       try {
         const response = await fetcher(`${API}${model}:generateContent`, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? (turn === 0 ? 4000 : 5000)), // premier essai court ; le second un peu plus long, pour un poste chargé
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(Math.min(options.timeoutMs ?? (turn === 0 ? 4000 : 5000), left)), // premier essai court ; le second un peu plus long, pour un poste chargé
           headers: {'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json'},
           body: JSON.stringify({
             systemInstruction: {parts: [{text: system}]}, contents, tools: TOOLS,
@@ -402,7 +422,9 @@ export function createBrain(options: BrainOptions) {
     // Une question restée sans fiche (sources saturées à ce moment-là) n'est pas gardée : elle serait resservie 18 h,
     // même une fois les sources revenues.
     const unanswered = out.intent.intent === 'question' && (!out.intent.answer || !out.intent.artistId || out.intent.verified === false);
-    if (key && out.model && out.model !== 'table' && out.intent.intent !== 'inconnu' && !unanswered) options.cache!.set(key, out);
+    // Une réponse lue sur place ne coûte rien à refaire : ne pas la garder évite qu'une règle corrigée reste masquée par
+    // l'ancienne réponse jusqu'au lendemain.
+    if (key && out.model && out.model !== 'table' && out.model !== 'local' && out.intent.intent !== 'inconnu' && !unanswered) options.cache!.set(key, out);
     return out;
   }
 
@@ -439,10 +461,11 @@ export function createBrain(options: BrainOptions) {
     if (asksWho(fold(text))) return {intent: {intent: 'fiche'}, say: '', model: 'local'};
     // 2. « Fais-moi une playlist pour mon voyage à São Paulo » : un voyage dont la carte connaît déjà la destination n'a
     //    rien à demander au modèle. Une humeur, une destination à traduire (« Londres » → drill UK) lui restent.
-    const trip = spokeOfMood ? null : localTrip(fold(text));
+    const asking = /\b(?:c est qui|qui est|c est quoi|pourquoi|combien)\b/.test(fold(text));
+    const trip = spokeOfMood || asking ? null : localTrip(fold(text));
     if (trip?.to && trip.sure) return {intent: {intent: 'plan', from: trip.from && asSaid(trip.from, text), via: [], to: asSaid(trip.to, text), avoid: []}, say: '', model: 'local'};
     const theme = spokeOfMood ? '' : themeRequest(text);
-    if (theme && options.isTheme?.(theme)) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
+    if (theme && (options.isTheme?.(theme) || zones.some(z => fold(z) === fold(theme)))) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
     // Un univers cité au milieu d'une phrase d'humeur (« des sons posés, un peu comme le studio Ghibli ») : le modèle n'en
     // gardait que l'humeur. S'il est un thème de playlists connu, absent de la carte, et que la phrase ne nomme aucun
     // lieu, c'est lui la demande.
@@ -467,6 +490,7 @@ export function createBrain(options: BrainOptions) {
       catch (error) {
         // Aucun modèle ne répond : une phrase d'humeur se traduit quand même, avec la table seule.
         // Pas de secours pour une demande qui n'est visiblement pas une playlist (« ouvre la soirée », « c'est qui… »).
+        if (round === 0 && (HUM_CUE.test(fold(text)) || HUM_SYLLABLES.test(fold(text)))) return {intent: {intent: 'hum'}, say: '', model: 'local'};
         const other = /\b(?:ouvre|ouvrir|montre|affiche|c est qui|qui est|c est quoi|pourquoi)\b/.test(fold(text));
         const plan = round === 0 && !other ? moodPlan(text, liked, zones) : null;
         // Ni humeur ni modèle, mais un thème dit en clair (« une playlist années 80 ») : des propositions sur ce thème.

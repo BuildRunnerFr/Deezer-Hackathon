@@ -90,11 +90,13 @@ export function createThemes(options: {file: string; idsFile?: string; fetcher?:
     if (!words.length) return null;
     // « mes titres préférés », « musique », « s'il te plaît » : rien qui fasse un thème (l'index a pourtant ces clés).
     if (/^(?:mon|ma|mes|ton|ta|tes|notre|nos)$/.test(words[0]) || !words.some(w => !STOP.has(w) && !VAGUE.has(w) && w.length >= 2)) return null;
+    const joined = words.join(' ');
+    const artist = artistsOf(idx).has(joined) || artistsOf(idx).has(`the ${joined}`);
+    if (artist && !idx.keys[joined]) return null;
     const whole = lookup(idx, words);
     if (whole) return whole;
     if (exact) return null;
-    const joined = words.join(' ');
-    if (artistsOf(idx).has(joined) || artistsOf(idx).has(`the ${joined}`)) return null;
+    if (artist) return null;
     // Les suites à essayer : la demande, puis sans ses mots outils (« rap des annees 90 » → « rap annees 90 »), puis sans
     // « annees » devant un nombre (« rap 90 »).
     const content = words.filter(w => !STOP.has(w));
@@ -122,11 +124,14 @@ export function createThemes(options: {file: string; idsFile?: string; fetcher?:
     return best.key;
   }
 
-  async function known(): Promise<Map<string, Found | null>> {
-    if (ids) return ids;
-    ids = new Map();
-    if (options.idsFile) try { ids = new Map(Object.entries(JSON.parse(await readFile(options.idsFile, 'utf8')))); } catch { /* pas encore de cache */ }
-    return ids;
+  let loadingIds: Promise<Map<string, Found | null>> | undefined;
+  function known(): Promise<Map<string, Found | null>> {
+    return loadingIds ??= (async () => {
+      let read = new Map<string, Found | null>();
+      if (options.idsFile) try { read = new Map(Object.entries(JSON.parse(await readFile(options.idsFile, 'utf8')))); } catch { /* pas encore de cache */ }
+      ids = read;
+      return read;
+    })();
   }
   // Écriture du cache : une à la fois, regroupées (cent titres retrouvés d'affilée ne réécrivent pas cent fois le fichier).
   // Fichier temporaire puis renommage : un serveur tué en pleine écriture ne laisse pas un JSON tronqué. Ce que le
