@@ -155,6 +155,8 @@ Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et qu
 
 Événements de fenêtre : `dz:ready` (appli démarrée), `dz:route` (`detail.route`, `detail.path`).
 
+Version de démo du pitch : `dz.demo` vaut `true` seulement si le serveur tourne avec `DEMO_PITCH=1` (lu sur `GET /socle/demo.json`). Il est connu avant le montage des pages de lots et des `setup(dz)` ; un module qui démarre plus tôt attend `await dz.demoReady` (résolue avec le booléen, `false` si la réponse échoue). Rien ne s'affiche : c'est à chaque lot de figer ses étapes. Côté serveur : `isDemo(process.env)` de `track1/src/socle/demo.ts`.
+
 Exemples :
 
 ```js
