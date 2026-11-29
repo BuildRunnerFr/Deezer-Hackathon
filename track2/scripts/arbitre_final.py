@@ -50,6 +50,9 @@ def main() -> None:
     p.add_argument("--test", required=True)
     p.add_argument("--tours", type=int, default=300)
     p.add_argument("--troncature", type=int, default=300)
+    p.add_argument("--feuilles", type=int, default=0, help="0 : réglage de base (127)")
+    p.add_argument("--min-feuille", type=int, default=100)
+    p.add_argument("--taux", type=float, default=0.0, help="0 : réglage de base (0,08)")
     p.add_argument("--moyenne-avec", default=None)
     p.add_argument("--memoire", type=float, default=3.0)
     a = p.parse_args()
@@ -57,6 +60,10 @@ def main() -> None:
     infos = json.loads((d / "modeles" / f"{a.modele}.json").read_text(encoding="utf-8"))
     colonnes = infos["colonnes"]
     params = dict(reclasseur.PARAMETRES) | {"lambdarank_truncation_level": a.troncature}
+    if a.feuilles:  # réglages de capacité choisis sur V (scripts/arbitre_capacite.py)
+        params |= {"num_leaves": a.feuilles, "min_data_in_leaf": a.min_feuille}
+    if a.taux:
+        params["learning_rate"] = a.taux
     tmp = d / "table" / "_final_v"
     suivi.attendu(
         f"reclasseur_{a.nom}",
