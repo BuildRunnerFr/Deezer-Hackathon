@@ -1,6 +1,18 @@
 # Hackathon Deezer × Unaite (28-29 novembre 2026)
 
-Dépôt de l'équipe d'Adem, Titouan, Ethan et Nicolas. On travaille sur les deux tracks du hackathon, dans un seul dépôt.
+Dépôt de l'équipe Double track : Titouan Destors (ESSEC), Nicolas Grimaldi (HEC Paris · ENSAE), Ethan Blombou (IMT Atlantique), Adem Banni (ESSEC).
+
+## Track 1 : « Parle à Deezer »
+Tu as un air en tête, sans les paroles : tu appuies sur le bouton de l'agent, tu le fredonnes, et il le retrouve. Puis tu lui demandes une playlist pour ton voyage : il trace un chemin d'un genre à l'autre sur une galaxie d'artistes, passe par un artiste peu connu qu'il te présente à voix haute, et la playlist peut se partager en soirée. Tout se passe dans une réplique de l'application web de Deezer.
+
+- **Fredonner** : trois moteurs en parallèle (hum2song sur un index de 2 966 titres, ACRCloud, un index des paroles), puis fusion et seuil. Sur un banc de 39 airs : 59 % en 1re place, 69 % dans les 3 premiers, 5 % de faux positifs.
+- **Voyager et suivre son humeur** : Gemini comprend la phrase, un sélecteur déterministe choisit les titres sur la galaxie ou sur une courbe d'humeur et d'énergie (238 000 titres notés à partir de 95 929 playlists).
+- **Découvrir** : chaque artiste peu connu est vérifié comme existant (Wikidata, MusicBrainz), et la voix Gradium lit sa fiche.
+
+**➡️ Installer et lancer la vraie application : [`INSTALLATION.md`](INSTALLATION.md).** Le déroulé de la démo est dans [`demo/SCRIPT.md`](demo/SCRIPT.md). Le track 2 a son propre dépôt pour le jury : [`adembnn/Deezer-T2`](https://github.com/adembnn/Deezer-T2).
+
+## Le dépôt
+On a travaillé sur les deux tracks du hackathon, dans un seul dépôt.
 
 | | Track 1 : Hyper-personnalisation | Track 2 : Data catalogue |
 |---|---|---|
