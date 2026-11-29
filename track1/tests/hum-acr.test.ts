@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {identifyWithAcr, signAcr, parseAcrResponse, mergeWindows} from '../src/hum/acr.ts';
+import {identifyWithAcr, signAcr, parseAcrResponse, mergeWindows, resample, audioSample} from '../src/hum/acr.ts';
+import {decodeWav, encodeWav} from '../src/hum/wav.ts';
 
 const env = {ACRCLOUD_HOST: 'identify-eu-west-1.acrcloud.com', ACRCLOUD_ACCESS_KEY: 'cle-test', ACRCLOUD_ACCESS_SECRET: 'secret-test'};
 const wav = Buffer.from('RIFF....WAVEfmt fausse-donnee-audio');
@@ -165,4 +166,76 @@ test('plusieurs fenêtres : une requête chacune, 2 à la fois, une fenêtre en 
 test('toutes les fenêtres en échec : erreur', async () => {
   const transport = (async () => json({status: {code: 3003, msg: 'limit exceeded'}})) as typeof fetch;
   await assert.rejects(identifyWithAcr(wav, {transport, env, qpsDelayMs: 0, fingerprint: async () => [{sampleHum: Buffer.from('a')}, {sampleHum: Buffer.from('b')}]}), /3003/);
+});
+
+// Une vraie prise de test : 0,4 s de silence, 2 s de note tenue à 220 Hz, 0,4 s de silence, à 16 kHz.
+function take(rate = 16000): Buffer {
+  const x = new Float32Array(Math.round(2.8 * rate));
+  for (let i = Math.round(0.4 * rate); i < Math.round(2.4 * rate); i++) x[i] = 0.3 * Math.sin((2 * Math.PI * 220 * i) / rate);
+  return encodeWav(x, rate);
+}
+const fieldsOf = (init?: RequestInit) => init!.body as FormData;
+
+test('resample : durée conservée, niveau conservé, identité à fréquence égale', () => {
+  const pcm = decodeWav(take());
+  const down = resample(pcm.samples, 16000, 8000);
+  assert.ok(Math.abs(down.length - pcm.samples.length / 2) <= 1);
+  const peak = (a: Float32Array) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  assert.ok(Math.abs(peak(down) - 0.3) < 0.03, String(peak(down)));
+  assert.equal(resample(pcm.samples, 16000, 16000), pcm.samples);
+  assert.equal(resample(new Float32Array(0), 16000, 8000).length, 0);
+});
+
+test('audioSample : WAV mono à la fréquence demandée, silences coupés ; un fichier illisible part tel quel', () => {
+  const out = decodeWav(audioSample(take(), 8000));
+  assert.equal(out.sampleRate, 8000);
+  const seconds = out.samples.length / out.sampleRate;
+  assert.ok(seconds > 1.8 && seconds < 2.3, `${seconds} s`);
+  assert.equal(decodeWav(audioSample(take(), 16000)).sampleRate, 16000);
+  assert.equal(audioSample(wav, 8000), wav);
+});
+
+test('voie audio : la prise nettoyée part en data_type=audio, sans calcul d’empreinte', async () => {
+  const log: {url: string; init?: RequestInit}[] = [];
+  let printed = 0;
+  const out = await identifyWithAcr(take(), {env, route: 'audio', transport: fakeTransport(log), fingerprint: async () => {printed++; return {sampleHum: Buffer.from('fp')};}});
+  assert.equal(printed, 0);
+  const calls = log.filter(l => l.url.endsWith('/v1/identify'));
+  assert.equal(calls.length, 1);
+  const form = fieldsOf(calls[0].init);
+  assert.equal(form.get('data_type'), 'audio');
+  assert.equal(form.get('sample_hum'), null);
+  const sent = Buffer.from(await (form.get('sample') as Blob).arrayBuffer());
+  assert.equal(decodeWav(sent).sampleRate, 8000);
+  assert.equal(form.get('sample_bytes'), String(sent.length));
+  assert.equal(out[0].trackId, 3045191821);
+  // ACR_AUDIO_RATE=16000 et ACR_ROUTE dans l'environnement font la même chose sans option.
+  const log16: {url: string; init?: RequestInit}[] = [];
+  await identifyWithAcr(take(), {env: {...env, ACR_ROUTE: 'audio', ACR_AUDIO_RATE: '16000'}, transport: fakeTransport(log16), fingerprint: noPrint});
+  const sent16 = Buffer.from(await (fieldsOf(log16.find(l => l.url.endsWith('/v1/identify'))!.init).get('sample') as Blob).arrayBuffer());
+  assert.equal(decodeWav(sent16).sampleRate, 16000);
+});
+
+test('voie both : empreinte et audio partent tous les deux ; un refus de l’audio (code 2004) garde le résultat de l’empreinte', async () => {
+  const types: string[] = [];
+  const transport = (async (input: any, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/v1/identify')) {
+      const type = String(fieldsOf(init).get('data_type'));
+      types.push(type);
+      return type === 'audio' ? json({status: {code: 2004, msg: "Can't generate fingerprint"}}) : json(humming);
+    }
+    return fakeTransport([])(input, init);
+  }) as typeof fetch;
+  const out = await identifyWithAcr(take(), {env, route: 'both', transport, fingerprint: async () => ({sampleHum: Buffer.from('fp')}), qpsDelayMs: 0});
+  assert.deepEqual(types.sort(), ['audio', 'fingerprint']);
+  assert.equal(out[0].trackId, 3045191821);
+});
+
+test('voie par défaut inchangée : une valeur inconnue de ACR_ROUTE retombe sur l’empreinte', async () => {
+  const log: {url: string; init?: RequestInit}[] = [];
+  await identifyWithAcr(take(), {env: {...env, ACR_ROUTE: 'nimporte'}, transport: fakeTransport(log), fingerprint: async () => ({sampleHum: Buffer.from('fp')})});
+  const calls = log.filter(l => l.url.endsWith('/v1/identify'));
+  assert.equal(calls.length, 1);
+  assert.equal(fieldsOf(calls[0].init).get('data_type'), 'fingerprint');
 });
