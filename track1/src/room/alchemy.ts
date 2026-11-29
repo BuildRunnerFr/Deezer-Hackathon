@@ -190,7 +190,8 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     }
     // Un geste exact du pitch déjà joué avec écoute : le même mélange, tel quel (figes.ts).
     const frozenKey = deps.frozen ? frozenMixKey({seeds: input.seeds, minus: input.minus, words: input.words, size, base: input.base}) : null;
-    const frozen = frozenKey ? deps.frozen!.get(frozenKey) : null;
+    const who = {seeds: input.seeds, words: input.words, members: input.members};
+    const frozen = frozenKey ? deps.frozen!.get(frozenKey, who) : null;
     if (frozen) return frozen;
     for (const s of [...input.seeds, ...input.minus]) warm(s.track); // le prochain geste profitera de ce vivier
     // Le vivier lui-même a son délai (Deezer lent ou refusé sur un artiste jamais vu) : au-delà, une réponse vide, et la
@@ -260,7 +261,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     // Le geste suivant est souvent « retirer un de ces titres » : on préchauffe leurs voisinages en arrière-plan.
     for (const it of items) warm(it.track);
     const response: AlchemyResponse = {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, moved), source: applied ? 'clap' : 'deezer-order', tuning};
-    if (frozenKey) deps.frozen!.put(frozenKey, response);
+    if (frozenKey) deps.frozen!.put(frozenKey, response, who);
     return response;
   }
 
