@@ -5,7 +5,7 @@ présent dans au moins 30 titres, on garde les 40 titres de musique qui revienne
 écartant ceux qui sont partout (les tubes du moment ne disent rien d'un thème).
 
 Lancement, depuis la racine du dépôt (une à deux minutes, 6 Go de mémoire au plus) :
-    uv run --project track2 python -I track1/scripts/voice/themes.py
+    uv run --project track2 python -I track1/src/voice/themes.py
 
 Sortie : data/voix/themes.json (hors git : données Deezer, réservées au hackathon).
     { "playlists": 1000000, "keys": { "ghibli": [128, [[indice du titre, nombre de playlists], …]] }, "tracks": [[titre, artiste], …] }

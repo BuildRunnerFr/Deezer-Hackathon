@@ -1,6 +1,6 @@
 // Lot voix (ticket #15). Les thèmes et les univers (« Ghibli », « Disney », « années 80 », « Naruto ») :
 //   une playlist sur un thème vient des playlists que les auditeurs Deezer ont eux-mêmes nommées ainsi.
-// L'index (data/voix/themes.json, hors git) est construit par track1/scripts/voice/themes.py à partir du dataset du
+// L'index (data/voix/themes.json, hors git) est construit par track1/src/voice/themes.py à partir du dataset du
 // hackathon : pour chaque mot ou paire de mots présent dans au moins 30 titres de playlists (7 000 thèmes), les 40
 // titres qui y reviennent le plus. Le dataset n'a pas les identifiants Deezer : chaque titre retenu est retrouvé par la
 // recherche Deezer (un à deux appels), et la réponse est gardée dans data/voix/themes-ids.json.
