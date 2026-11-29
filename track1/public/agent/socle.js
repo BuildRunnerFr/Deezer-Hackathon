@@ -460,15 +460,21 @@ export async function mount(root, dz) {
     if (isVoyagePhrase(clean)) delete column.dataset.voyage;
     root.dataset.agentBusy = 'true';
     const ui = { error: (msg) => { speak(msg); } };
-    const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
+    // Une réponse sans action (phrase mal entendue, « jusqu'où ? ») : la voix a déjà fermé son rideau, la phrase
+    // s'écrit donc sur la page dès que la réponse est connue, pendant qu'on l'entend (revue à froid, point 5).
+    const silent = (result) => {
+      const say = String(result?.say ?? '').trim();
+      return say && !result.calls?.length && lastPhrase === clean ? say : '';
+    };
+    const onResult = (result) => { const say = silent(result); if (say) answer(say); };
+    const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onResult, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
     // Une phrase qui parle d'humeur (détecteur du lot voix) part d'abord au lot humeur ; sans réponse, voyage normal.
     const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean) && !staysOnVoyage(clean);
     const pending = mood ? moodVoyage(clean).then((done) => done || normal()) : normal();
-    // Une réponse sans action (phrase mal entendue, « jusqu'où ? ») : la voix a déjà fermé son rideau, la phrase
-    // s'écrit donc sur la page, le temps de la lire (revue à froid, point 5).
+    // La voix a fini (ask se résout après elle) : la phrase reste encore 5 s, puis s'efface.
     pending.then((result) => {
-      const say = typeof result === 'object' ? String(result?.say ?? '').trim() : '';
-      if (say && !result.calls?.length && lastPhrase === clean) answer(say, Math.max(5000, say.length * 70));
+      const say = typeof result === 'object' ? silent(result) : '';
+      if (say && $('.voyage-page__reply')?.textContent === say) answer(say, 5000);
     }, () => {});
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;

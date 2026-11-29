@@ -810,6 +810,8 @@ export function ask(text, env = {}) {
     const result = { ...handle({ text, intent, say }, state), source };
     if (stale()) return { ...result, outputs: [] };
     if (result.intent.intent === 'plan') state.pending = result.pending ? { intent: result.pending, at: Date.now() } : null;
+    // La page apprend la réponse avant que la voix la dise (une réponse sans action s'écrit pendant qu'on l'entend).
+    try { env.onResult?.(result); } catch { /* l'affichage ne bloque jamais la réponse */ }
     return run(result, { state, stale, ...env }).then((outputs) => ({ ...result, outputs }));
   });
 }

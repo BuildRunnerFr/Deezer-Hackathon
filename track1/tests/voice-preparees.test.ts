@@ -30,8 +30,16 @@ test('chaque fiche préparée se dit en une ou deux phrases, la première se suf
     const head = sentences[0] ?? '';
     assert.ok(head.length <= 180, `${fiche.name} : première phrase de ${head.length} caractères`);
     assert.match(head, / (est|était) /, `${fiche.name} : la première phrase ne dit pas qui c'est`);
-    assert.ok(fiche.country, `${fiche.name} : pays manquant`);
-    assert.ok(fiche.sources.some((s) => /^https:\/\/(www\.wikidata\.org|[a-z]{2}\.wikipedia\.org)\//.test(s)), `${fiche.name} : ni Wikidata ni Wikipédia en source`);
+    // Sources d'identité : Wikidata, Wikipédia ou MusicBrainz (lié à la page Deezer). Sans elles, fiche « catalogue » :
+    // seulement l'API Deezer, et alors ni pays ni accord de genre (« une voix de la samba »), qu'aucune source n'atteste.
+    const identity = fiche.sources.some((s) => /^https:\/\/(www\.wikidata\.org|[a-z]{2}\.wikipedia\.org|musicbrainz\.org)\//.test(s));
+    if (identity) assert.ok(fiche.country, `${fiche.name} : pays manquant`);
+    else {
+      assert.ok(fiche.sources.every((s) => s.startsWith(`https://api.deezer.com/artist/${fiche.artistId}`)), `${fiche.name} : ni Wikidata, ni Wikipédia, ni MusicBrainz, ni API Deezer de l'artiste en source`);
+      assert.equal(fiche.country, null, `${fiche.name} : pays sans source d'identité`);
+      assert.doesNotMatch(fiche.bio20s, / (née?|morte?|chanteuse|chanteur|rappeuse|rappeur) /, `${fiche.name} : fiche catalogue qui raconte la personne`);
+    }
+    if (fiche.genres) assert.ok(fiche.genres.length > 0 && fiche.genres.every((g) => typeof g === 'string' && g.length > 0), `${fiche.name} : genres vides`);
     assert.equal(fiche.prepared, undefined, `${fiche.name} : la marque prepared est posée par createFiches, pas à la main`);
   }
 });
@@ -41,4 +49,13 @@ test('CHATON garde le nom affiché par Deezer et Siméo reste un pseudonyme', ()
   assert.equal(chaton.name, 'CHATON');
   assert.match(chaton.bio20s, /Simon Cohen/);
   assert.doesNotMatch(chaton.bio20s, /vrai nom Siméo/);
+});
+
+test('les artistes du voyage du pitch ont une fiche préparée, Eduardo Gudin garde un genre de samba', () => {
+  // Gina García est à l'écran au pitch : sa fiche ne doit plus retomber sur « classée en musique brésilienne sur Deezer ».
+  for (const id of ['13191619', '286253401', '9743952', '13306287', '4904544', '4601927', '144952352', '162338597', '118844612']) {
+    assert.ok(PREPARED[id], `${id} : pas de fiche préparée`);
+    assert.doesNotMatch(PREPARED[id].bio20s, /classée? en musique brésilienne sur Deezer/);
+  }
+  assert.deepEqual(PREPARED['121890'].genres, ['Musique brésilienne']);
 });
