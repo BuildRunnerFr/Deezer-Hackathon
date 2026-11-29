@@ -3,7 +3,7 @@
 Mesurer un modèle en local, comme le fera le classement, avant de dépenser une soumission horaire.
 
 **Installer** (depuis `track2/`, Python 3.12 et [uv](https://docs.astral.sh/uv/) requis) :
-`uv sync`
+`uv sync` (sur Mac, LightGBM demande aussi `brew install libomp` ; sans lui, ses tests sont sautés)
 
 **Évaluer** : cache une partie des playlists d'entraînement selon les six scénarios du test,
 puis affiche le score global (moyenne harmonique NDCG@50 / Recall@50) et le détail par scénario.

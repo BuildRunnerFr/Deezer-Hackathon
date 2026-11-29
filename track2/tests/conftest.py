@@ -1,5 +1,7 @@
 """Données de synthèse : des groupes de titres qui vont ensemble, plus quelques tubes partout."""
 
+import os
+
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -13,7 +15,6 @@ from banc.donnees import Playlist
 # Les tests qui ne chargent LightGBM qu'à l'exécution (depot_final, signaux, titres) sont
 # marqués « sautés » par le crochet plus bas, avec la même raison.
 # BANC_SIMULER_SANS_LIGHTGBM=1 simule ce cas sur une machine où LightGBM marche (contrôle).
-import os  # noqa: E402
 
 RAISON_LIGHTGBM = "LightGBM indisponible (libomp absent ; sur Mac : brew install libomp)"
 collect_ignore = []
@@ -26,12 +27,12 @@ try:
 except (ImportError, OSError) as erreur:
     LIGHTGBM_OK = False
     collect_ignore = ["test_arbitre.py", "test_plis.py"]
-    print(f"\n[conftest] {RAISON_LIGHTGBM} ({type(erreur).__name__}) : test_arbitre.py et test_plis.py écartés.")
+    print(f"\n[conftest] {RAISON_LIGHTGBM} ({type(erreur).__name__}) : 2 fichiers écartés.")
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
-    """Sans LightGBM, un test qui échoue sur son chargement (OSError lightgbm/libomp) est « sauté »."""
+    """Sans LightGBM, un échec à son chargement (OSError lightgbm ou libomp) devient « sauté »."""
     resultat = yield
     rapport = resultat.get_result()
     if LIGHTGBM_OK or call.excinfo is None or not call.excinfo.errisinstance(OSError):
@@ -40,6 +41,7 @@ def pytest_runtest_makereport(item, call):
     if "lightgbm" in message or "libomp" in message:
         rapport.outcome = "skipped"
         rapport.longrepr = (str(item.path), item.location[1] or 0, f"Skipped: {RAISON_LIGHTGBM}")
+
 
 NB_GROUPES = 10
 TITRES_PAR_GROUPE = 60
