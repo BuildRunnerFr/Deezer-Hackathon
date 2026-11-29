@@ -126,6 +126,7 @@ test('traduction : rôles de l’échange, texte libre gardé tel quel', () => {
   assert.equal(input, 'Utilisateur :\nÉtape 1\n\nTa réponse précédente :\n{"top":[]}\n\nUtilisateur :\nÉtape 2');
   assert.equal(wantsJson, false);
   assert.equal((geminiReply('  Un texte.  ', false) as never as {candidates: {content: {parts: {text: string}[]}}[]}).candidates[0].content.parts[0].text, 'Un texte.');
+  assert.equal((geminiReply('**Cartola**, chanteur de `samba`.', false) as never as {candidates: {content: {parts: {text: string}[]}}[]}).candidates[0].content.parts[0].text, 'Cartola, chanteur de samba.');
 });
 
 test('coupe par les variables : GEMINI_SECOURS=0 et AGENT_CLAUDE=0 ne posent pas l’enveloppe', () => {
