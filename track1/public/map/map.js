@@ -402,7 +402,8 @@ export function createMap(container, options = {}) {
     if (hit && performance.now() - hit.at < PREVIEW_TTL) return hit.value;
     const value = fetch(previewUrl(tid)).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`extrait ${r.status}`))));
     previews.set(tid, { at: performance.now(), value });
-    value.catch(() => previews.delete(tid));
+    // ni un échec ni une réponse sans extrait (quota, URL périmée) ne restent : on redemandera au prochain survol
+    value.then((j) => { if (!j?.preview && previews.get(tid)?.value === value) previews.delete(tid); }, () => previews.delete(tid));
     return value;
   }
   function makeVoice() {
@@ -564,6 +565,7 @@ export function createMap(container, options = {}) {
     lastSelect = { idx, at: t };
     // le clic remplace l'extrait de survol : le minuteur du survol ne doit plus lancer d'extrait par-dessus la lecture
     clearTimeout(hoverTimer);
+    hover.stop(); // et l'extrait de survol déjà lancé se tait (sans lecteur du socle, le clic joue lui aussi un extrait)
     if (scene.hover?.idx === idx) { hoverFocus = idx; updateFocus(); }
     const detail = { artistId: n.id, trackId: n.tid || null };
     window.dispatchEvent(new CustomEvent('map:select', { detail }));
