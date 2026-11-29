@@ -306,6 +306,9 @@ test('le profil de démo des goûts est servi en JSON, avec des artistes et des 
 test('les noms propres écorchés par la transcription sont remis d\'aplomb', () => {
   assert.equal(fixHeard('je rejoins mes potes à San Paolo.'), 'je rejoins mes potes à São Paulo.');
   assert.equal(fixHeard('direction sao paulo ou São Paulo'), 'direction São Paulo ou São Paulo');
+  // La phrase du pitch, écorchée de toutes les façons plausibles ; et ce qui ne doit pas bouger.
+  for (const heard of ['Sao Polo', 'Saint-Paulo', 'Saint Paulo', 'Saopaulo', 'Santo Paulo', 'San Paolo']) assert.equal(fixHeard(`Fais-moi une playlist pour mon voyage à ${heard}.`), 'Fais-moi une playlist pour mon voyage à São Paulo.', heard);
+  for (const kept of ['un sandwich au poulet', 'Saint-Paul de Vence', 'sans pollution']) assert.equal(fixHeard(kept), kept);
   assert.equal(fixHeard('je pars de Paris'), 'je pars de Paris');
   assert.equal(parseTranscript('{"type":"text","text":"San","start_s":0}\n{"type":"end_text","stop_s":0.2}\n{"type":"text","text":"Paolo.","start_s":0.2}\n{"type":"end_text","stop_s":0.5}').text, 'São Paulo.');
 });
