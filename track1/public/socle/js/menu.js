@@ -101,7 +101,7 @@ export function initMenu() {
     const it = builtins[Number(b.dataset.menuBuiltin)];
     const from = openState.row?.querySelector('img') || openState.row || openState.button; // d'où partent les animations
     close();
-    if (it.run) it.run(t, from); else toast(`${typeof it.label === 'function' ? it.label(t) : it.label.replace('...', '')} : pas disponible dans la réplique`);
+    if (it.run) it.run(t, from); else toast(`${typeof it.label === 'function' ? it.label(t) : it.label.replace('...', '')} : pas disponible pour l’instant`);
   });
   document.addEventListener('pointerdown', (e) => {
     if (!openState) return;
