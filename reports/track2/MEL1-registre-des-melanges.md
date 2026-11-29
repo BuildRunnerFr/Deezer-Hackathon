@@ -26,6 +26,7 @@ Pour les vérifications de surapprentissage (OV1 à OV3). Un mélange est une mo
 | (non écrit) | h12ct(-final) 1 / **moy789_f1023** (Mac mini) 0,5 / xgb12t 0,25 | poids repris de 0644 | 0,20617 (+0,00009) | 0,20875 (+0,00008) | non : sous le seuil de +0,0003 |
 | (non écrit) | **final 0,5 + final-n2 0,5** (second vrai tirage des négatifs de B) / moy789 0,5 / xgb12t 0,25 | poids repris de 0644 | (appris sur V) | 0,20876 (+0,00009) ; n2 seul à la place de final : 0,20861 | non : sous le seuil |
 | (non écrit) | 0644 (h12ct) + **xgb240n** (Mac de Titouan) 0,1 ou 0,25 | V pair : 0,21151 (0,1) et 0,21144 (0,25) contre 0,21161 sans | perd | non regardé | non : perd dès V pair |
+| (non écrit) | 0644 (h12ct) + **xgb240** (Mac d'Ethan) 0,1 ou 0,25 | V pair : 0,21159 (0,1) et 0,2113 (0,25) contre 0,21161 sans | perd | non regardé | non : perd dès V pair |
 
 Sources des chiffres : sorties `scratchpad/melange1.txt` à `melange8.txt` et `data/_scratch/p1/note_v2.py` (session « Nouvelles bases »), rejouables par les commandes ci-dessus.
 
