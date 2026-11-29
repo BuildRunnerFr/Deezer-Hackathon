@@ -6,6 +6,9 @@
 // modes. Tout autre geste reste en direct. Le serveur n'écrit ce fichier que lancé avec ROOM_FIGER_MIX=1 (décision du
 // 29 nov. : le choix du mélange figé revient à Nicolas) : il y garde alors le premier mélange calculé AVEC écoute de
 // chaque geste, sans jamais remplacer une entrée existante. Sans la variable, le fichier n'est que lu.
+// Titre de tête (ROOM_FIGER_TETE=<id>, avec ROOM_FIGER_MIX=1) : le premier mélange de la soirée (deux sons, sans mot)
+// est figé avec ce titre en tête, s'il est bien dans le vivier et écouté. Sa raison (les parts de chacun) est calculée
+// sur ses vrais vecteurs, comme pour tout autre titre : rien n'est écrit à la main dans la réponse.
 import {createHash} from 'node:crypto';
 import type {AlchemyResponse, Seed} from './types.ts';
 import type {TunedWord} from './pairs.ts';
@@ -39,9 +42,15 @@ export function frozenMixKey(input: FrozenInput): string | null {
 }
 
 /** Le magasin des mélanges figés. Seul un mélange classé à l'écoute est gardé, jamais un repli. */
-export function createFrozenMixes(store: JsonStore, opts: {record?: boolean; now?: () => number} = {}) {
+export function createFrozenMixes(store: JsonStore, opts: {record?: boolean; lead?: number; now?: () => number} = {}) {
   const now = opts.now ?? Date.now;
   return {
+    /** Le titre à mettre en tête du geste à figer, ou undefined : seulement en écriture, pour le premier mélange. */
+    lead(key: string): number | undefined {
+      if (!opts.record || !opts.lead || store.get(key)) return undefined;
+      const [, steps, words] = JSON.parse(key) as [string, unknown[], unknown[]];
+      return steps.length === 2 && !words.length ? opts.lead : undefined;
+    },
     get(key: string): AlchemyResponse | null {
       const hit = store.get(key) as AlchemyResponse | undefined;
       if (!hit || !Array.isArray(hit.items) || !hit.items.length) return null;
