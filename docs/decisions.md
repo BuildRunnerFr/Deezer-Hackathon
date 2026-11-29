@@ -78,3 +78,13 @@ Nicolas trouvait la vue dézoomée « slopesque » (halos flous, points de coule
 - 21h, décision d'Adem : pas de dépôt de `2054-moyenne-g12-f12.csv` (0,2028 sur V, 0,2023 sur V2, environ 0,207 attendu au public) ; « on continue de chercher ». La barre de 0,25 reste la règle.
 - 21h35, décision d'Adem (confirmée) : aucun dépôt tant que le local n'atteint pas 0,25. Le candidat `2128-arbitre-final+f12.csv` (0,2026 sur V2) reste en réserve.
 - 21h50, décision d'Adem : la barre des 0,25 est levée (« enlève cette règle »). Dépôt de `2128-arbitre-final+f12.csv` à 21h53 : 0,206 au public (NDCG 0,249, Recall 0,176), à égalité avec l'équipe « 12 » en tête.
+
+## 29 nov., vers 0h30 : la nuit du track 2 (Adem)
+- La session « Nouvelles bases de travail » pilote l'Arbitre (le tri) ; « Deezer Hackathon setup » garde les ordres aux Mac. Mac mini d'Ethan ajouté (ticket #29).
+- Dépôts de nuit : la session les fait seule, sans réveiller Adem, au plus un par heure, si le fichier bat le dépôt de 21h53 d'au moins +0,001 sur V et sur V2 et passe le contrôle `depot_final`.
+- Adem : c'est la meilleure soumission qui est retenue au classement final (pas la dernière).
+- Pas de réveil d'Adem : la session tranche tout et lui fait un point complet à 5h50.
+- Titouan et Ethan lancent `caffeinate -dims` sur leurs Mac avant de dormir.
+- La page du track 2 pour le jury (README et slide) se fait à la fin, une fois le modèle figé.
+- Adem : on n'a pas fini, les embeddings restent un axe de travail de la nuit.
+- 29 nov., 0h20 (constaté sur la page « Mon équipe ») : la soumission qui compte se CHOISIT (étoile « Retenue ») ; aujourd'hui `2128-arbitre-final+f12.csv`. On retient le fichier final d'après V et V2, pas d'après le public. Les dépôts se font par Claude in Chrome (session d'Adem connectée). Classement à 0h15 : theodoraTEAM 0,207, nous et « 12 » 0,206.
