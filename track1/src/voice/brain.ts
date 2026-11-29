@@ -279,6 +279,9 @@ const WHO_REQUEST = /\b(?:un|une|des) (?:autres? )?(?:artistes?|chanteu\w+|rappe
 const TRIP_PLACES = new Set(['sao paulo', 'bresil', 'rio', 'paris', 'londres', 'lagos', 'kingston', 'jamaique']);
 // La phrase d'ouverture du fredonnement (étape 1 du pitch), ou un air transcrit en syllabes.
 const HUM_CUE = /\bc est quoi (?:deja )?(?:cette musique|ce son|cette chanson|ce morceau|cet air)\b|\b(?:un air|une musique|une chanson|un son) (?:dans la|en) tete\b/;
+// Un son qu'on cherche à retrouver : « je me souviens plus de ce son », « c'est quoi déjà ce son ». Pas une question sur l'artiste.
+const HUM_RECALL = /\b(?:me (?:souviens|rappelle) (?:plus|pas|un peu)|arrive pas a me (?:souvenir|rappeler)|(?:c est|c etait) quoi (?:deja )?(?:ce|le|cette|cet|la) (?:son|musique|chanson|morceau|air|titre))\b/;
+const HUM_NOT = /\b(?:c est qui|c etait qui|qui est|qui c est|qui chante|artiste|chanteur|chanteuse|rappeur|rappeuse|groupe|playlist|trajet|voyage)\b/;
 const HUM_SYLLABLES = /^(?:(?:la+|na+|da+|pa+|ta+|dou+|tu+|dam|doum?|hum+|h*m+h*|ouh+|oh+|ah+)(?: |$)){3,}$/;
 const WHO_FILLER = new Set(('qui est c ce cet cette ces l le la les un une de du des d artiste chanteur chanteuse rappeur rappeuse underground trajet voyage playlist '
   + 'inconnu inconnue peu pas connu connue independant independante petit petite actuellement maintenant en cours chante passe joue on entend qu ca quoi '
@@ -500,7 +503,12 @@ Réponds par UN SEUL objet JSON, sans texte autour ni balises de code :
     ]) : '';
     const kept = key ? options.cache!.get(key) : undefined;
     if (kept) return {...kept, model: 'gardé'};
-    const out = await think(input);
+    let out = await think(input);
+    // L'annonce d'un air (« c'est quoi ce son, et c'est ça… », « je me souviens plus trop de ce son »), entendue en
+    // répétition sur le poste du pitch : un modèle l'a prise une fois pour une question sur l'artiste. Sans mot qui parle
+    // de l'artiste, c'est un air à fredonner. On ne corrige que cette réponse-là, le reste de la compréhension ne change pas.
+    const heard = fold(clean(input.text, LIMITS.textLength));
+    if (out.intent.intent === 'fiche' && HUM_RECALL.test(heard) && !HUM_NOT.test(heard)) out = {intent: {intent: 'hum'}, say: '', model: 'local'};
     // Une question restée sans fiche (sources saturées à ce moment-là) n'est pas gardée : elle serait resservie 18 h,
     // même une fois les sources revenues.
     const unanswered = out.intent.intent === 'question' && (!out.intent.answer || !out.intent.artistId || out.intent.verified === false);
