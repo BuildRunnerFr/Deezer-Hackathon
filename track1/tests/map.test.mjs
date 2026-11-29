@@ -557,6 +557,53 @@ test('galaxie personnelle : D (constellation en relief) et format de la boucle v
   assert.equal(loopFormat(() => false), null);
 });
 
+function fauxSurvol({ joue = false, extrait = () => Promise.resolve({ preview: 'extrait.mp3' }) } = {}) {
+  const el = { paused: true, src: '', volume: 1, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
+  const ecoute = new Map();
+  const dz = { joue, isPlaying() { return this.joue; }, on(e, fn) { ecoute.set(e, fn); return () => ecoute.delete(e); } };
+  return { el, dz, ecoute, deps: { voice: { el, fadeTo: (v) => { el.volume = v; } }, getPreview: extrait, dz } };
+}
+
+test('survol : aucun aperçu pendant une lecture (lecteur du socle ou extrait de la carte)', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const a = fauxSurvol({ joue: true });
+  await createHoverPreview(a.deps).play(1);
+  assert.deepEqual([a.el.paused, a.el.src], [true, '']);
+  const b = fauxSurvol();
+  await createHoverPreview({ ...b.deps, busy: () => true }).play(1);
+  assert.deepEqual([b.el.paused, b.el.src], [true, '']);
+});
+
+test('survol : l’aperçu s’arrête net quand la souris quitte l’étoile et quand une lecture démarre', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const f = fauxSurvol(), survol = createHoverPreview(f.deps);
+  await survol.play(1);
+  assert.equal(f.el.paused, false);
+  survol.stop();
+  assert.equal(f.el.paused, true);
+  for (const evenement of ['track', 'play']) {
+    await survol.play(1);
+    assert.equal(f.el.paused, false);
+    f.ecoute.get(evenement)();
+    assert.equal(f.el.paused, true, evenement);
+  }
+  survol.destroy();
+  assert.equal(f.ecoute.size, 0);
+});
+
+test('survol : un extrait arrivé après le départ de la souris ou le début d’une lecture reste muet', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  for (const apres of [(s) => s.stop(), (s, f) => { f.dz.joue = true; }]) {
+    let livre;
+    const f = fauxSurvol({ extrait: () => new Promise((r) => { livre = r; }) }), survol = createHoverPreview(f.deps);
+    const enCours = survol.play(1);
+    apres(survol, f);
+    livre({ preview: 'extrait.mp3' });
+    await enCours;
+    assert.deepEqual([f.el.paused, f.el.src], [true, '']);
+  }
+});
+
 // ---------- tracé du voyage : avance à l'horloge ----------
 
 test('tracé du voyage : avance adoucie, monotone, de 0 à 1', () => {

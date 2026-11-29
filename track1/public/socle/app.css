@@ -548,6 +548,11 @@ h1, h2, h3, p { margin: 0; }
 .player__login { margin: 0 6px 0 0; }
 .player__login button { font: inherit; font-size: 12px; color: var(--n20); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; white-space: nowrap; }
 .player__login button:hover { color: var(--white); }
+/* Petit écran (1024, 1280 de large) : la colonne de droite (source, connexion, icônes) ne doit pas écraser le titre en
+   cours ; la colonne du titre garde 200 px au moins et c'est la zone centrale qui cède. Rien ne change au-delà de 1200 px. */
+@media (max-width: 1200px) {
+  .player { grid-template-columns: minmax(200px, 1fr) minmax(0, 450px) auto; column-gap: 16px; padding-right: 20px; }
+}
 
 /* ============ Lecteur en grand + file d'attente ============ */
 .fullplayer {
