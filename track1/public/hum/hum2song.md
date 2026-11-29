@@ -59,6 +59,24 @@ les servir : copier ces fichiers sous le nom `index-titouan-NNN.npz` (le serveur
 arrière, les retirer. Au même palier : `H2S_MARGIN` passe à 0,13 (0 faux « trouvé » de hum2song seul sur 60 prises) et
 le bonus de Menina à 0,06 (6 prises sur 6, marge la plus faible 0,054).
 
+### Qualité à taille fixe (29 nov., 2 966 titres) : mesuré, gardé, écarté
+**Gardé** (un seul réglage) : une fenêtre d'index toutes les 1 s au lieu de 2. Choisi sur la synthèse et des requêtes
+déformées, puis jugé sur 600 requêtes déformées neuves (débuts hors grille) : 1er 91,3 → 94,5 % (21 gagnées, 2
+perdues). Chaîne de l'application, synthèse (39) : 1er 23 → 23, top 3 26 → 27, « trouvé » justes 14 → 17, faux 2 → 2.
+Vrais essais : inchangés (réglage 16 : 10 ; contrôle 5 : 3 en 1er, 4 en top 3). L'index servi double (≈ 170 000
+fenêtres). Après une mise à jour, une fois : `h2s.py index` puis `h2s.py redecouper`.
+
+**Écartés**, sans gain sur les vrais essais ou avec une perte quelque part : autres découpes de la requête, étirements
+de tempo, repli d'octave, silences resserrés, lissage ; agrégations par moyenne des meilleures fenêtres ou soft-max,
+correction des titres « aimants » ; fenêtres d'index de 4 à 14 s et refrain densifié (synthèse en hausse, vrais essais
+de 10 à 7-8 sur 21, Menina perdue) ; embeddings de co-écoute du dataset (goût du compte de démo, cohérence entre
+candidats, départage par goût ou popularité) ; fusion apprise à deux poids (en laissant un titre de côté : 9/16 contre
+10/16 avec les règles actuelles).
+
+Les 11 vrais essais non trouvés ont le bon titre au-delà du 10e rang : aucun reclassement ne les rattrape.
+`data/hum/banc/controle.json` liste 5 prises de contrôle (elles avaient servi aux réglages antérieurs) ; le seul
+contrôle neuf sera les prochains essais.
+
 ### Sur un second PC (au-delà des 3 000 premiers titres)
 Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
 poids déjà installés et le dataset du hack dans `data/tracks/` :
@@ -121,6 +139,13 @@ bancs : Gemini toujours simulé.
 ACRCloud injoignable : hum2song, qui tourne sur la machine, passe avant l'ancien moteur de mélodies (`melody.ts`) ;
 celui-ci ne sert que si hum2song ne répond pas, et n'annonce plus jamais « trouvé ». Sur la page, un serveur
 injoignable affiche « Réessayer » (l'air est gardé) ; la réponse enregistrée est réservée au mode `?demo`.
+
+## Temps de réponse de `/api/hum` (29 nov., vraies prises, sans Gemini)
+Avant : 5,9 à 9,3 s, dont 4,8 à 7,3 s de transcription Gradium. Au bouton agent : **1,5 à 2,2 s**. La voix a déjà
+transcrit la prise et envoie son texte (champ `transcript`). Les appels Deezer partent en parallèle (40 au plus par
+5 s). Page `/hum/` (le serveur transcrit) : 5,6 à 7,7 s ; la réponse n'attend que 3 s quand ACRCloud est à 0,9 ou plus
+et que hum2song met le même titre en tête. Avec des paroles et Gemini, ajouter 2,5 s au plus.
+Moins de 7 s d'air : au bouton agent, un titre trouvé par la mélodie est présenté comme incertain.
 
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et

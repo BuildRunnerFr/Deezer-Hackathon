@@ -64,7 +64,9 @@ TITLES = H2S / "titres.json"
 RATE = 16000            # RMVPE
 DEMUCS_RATE = 44100     # htdemucs
 WINDOWS_S = (8.0, 10.0, 12.0)
-HOP_S = 2.0
+# Une fenêtre toutes les secondes (2 s auparavant). Sur 600 requêtes déformées neuves, débuts hors grille, à 2 966
+# titres : bon titre 1er 94,5 % contre 91,3 % (21 gagnées, 2 perdues) ; synthèse top 3 +1 ; vrais essais inchangés.
+HOP_S = 1.0
 MIN_VOICED = 0.25
 QUERY_MIN_VOICED_S = 1.0
 QUERY_WINDOWS_S = (5.0, 7.0)  # sous-fenêtres de la requête (pas de 1,5 s, au moins 40 % voisées)
@@ -490,7 +492,7 @@ def _vector_work(task: tuple[int, bool]) -> dict:
         vecs = embed([c for _, c in wins]) if wins else np.zeros((0, 256), dtype=np.float32)
         part = VECTORS / f"{tid}.part.npz"
         np.savez(part, starts=np.array([s for s, _ in wins], dtype=np.float32), vectors=vecs.astype(np.float32),
-                 f0=track.astype(np.float32), method="voix" if voice else "melange")
+                 f0=track.astype(np.float32), method="voix" if voice else "melange", hop=HOP_S)
         part.replace(VECTORS / f"{tid}.npz")
         mp3.unlink(missing_ok=True)  # le cache de reprise est le vecteur : l'extrait ne reste pas sur le disque
         return {"trackId": tid, "ok": True, "s": time.time() - t0}
@@ -596,6 +598,40 @@ def cmd_gros(args) -> None:
                 last_flush = time.time()
     flush(changed)
     print(f"fini : {done - failed} titres calculés, {failed} échecs, {(time.time() - started) / 60:.1f} min", flush=True)
+
+
+def cmd_redecouper(args) -> None:
+    """Recalcule les fenêtres des index par tranches (index-<nom>-NNN.npz) avec le découpage actuel, depuis les courbes
+    en cache (vecteurs/<id>.npz), sans rien télécharger. Chaque tranche garde ses titres. Pour index.npz : `index`."""
+    shards = sorted(f for f in H2S.glob(f"index-{args.nom}-*.npz") if not f.name.endswith(".part.npz"))
+    groups = []
+    for path in shards:
+        with np.load(path) as z:
+            groups.append((path, json.loads(str(z["meta"]))))
+    todo = [m["trackId"] for _, meta in groups for m in meta]
+    print(f"{len(shards)} tranches, {len(todo)} titres", flush=True)
+    for start in range(0, len(todo), 200):  # par paquets : peu de mémoire, et une relance reprend sans tout refaire
+        batch = []
+        for tid in todo[start:start + 200]:
+            f = VECTORS / f"{tid}.npz"
+            with np.load(f) as z:
+                if float(z["hop"] if "hop" in z.files else 2.0) == HOP_S:
+                    continue
+                batch.append((tid, z["f0"], str(z["method"]), windows(contour_of(z["f0"]))))
+        flat = [c for *_, wins in batch for _, c in wins]
+        vecs = embed(flat) if flat else np.zeros((0, 256), dtype=np.float32)
+        at = 0
+        for tid, f0, method, wins in batch:
+            own = vecs[at:at + len(wins)]
+            at += len(wins)
+            part = VECTORS / f"{tid}.part.npz"
+            np.savez(part, starts=np.array([s for s, _ in wins], dtype=np.float32), vectors=own.astype(np.float32),
+                     f0=f0, method=method, hop=HOP_S)
+            part.replace(VECTORS / f"{tid}.npz")
+        print(f"{min(start + 200, len(todo))}/{len(todo)}", flush=True)
+    for path, meta in groups:
+        write_shard(path, [{k: v for k, v in m.items() if k != "method"} for m in meta])
+    print("fini", flush=True)
 
 
 # ---------- titres de la démo ----------
@@ -886,6 +922,8 @@ def main() -> None:
     b.add_argument("--deforme", action="store_true")
     sub.add_parser("contours-locaux")
     sub.add_parser("demo")
+    r = sub.add_parser("redecouper")
+    r.add_argument("--nom", default="titouan")
     g = sub.add_parser("grande-liste")
     g.add_argument("--cible", type=int, default=3000)
     g = sub.add_parser("gros")
@@ -902,7 +940,7 @@ def main() -> None:
     s.add_argument("--port", type=int, default=3317)
     a = p.parse_args()
     {"liste": cmd_liste, "catalogue": cmd_catalogue, "index": lambda _a: build_index(), "chercher": cmd_chercher,
-     "contours-locaux": cmd_contours_locaux, "grande-liste": cmd_grande_liste, "gros": cmd_gros, "demo": cmd_demo,
+     "contours-locaux": cmd_contours_locaux, "grande-liste": cmd_grande_liste, "gros": cmd_gros, "demo": cmd_demo, "redecouper": cmd_redecouper,
      "banc": cmd_banc, "serveur": cmd_serveur}[a.cmd](a)
 
 
