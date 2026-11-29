@@ -28,7 +28,7 @@ try {
     for (let k = 0; k < 300; k++) { try { await m.ready(); return { total: m.TOTAL_MS, fps: m.FPS }; } catch { await new Promise((r) => setTimeout(r, 100)); } }
     throw new Error('récap pas prêt');
   }, variant);
-  info.total = Math.min(info.total - from, ms || info.total);
+  info.total = ms ? Math.min(info.total - from, ms) : info.total - from; // avec l'intro (--from négatif), la vidéo dure l'intro plus les 30 s
   const n = Math.round((info.total / 1000) * info.fps), t0 = Date.now();
   for (let i = 0; i < n; i++) {
     const d = await p.evaluate(async (t) => (await import('/map/perso-r.js')).exportFrame(t), from + (i * 1000) / info.fps);
