@@ -794,3 +794,15 @@ test('marges de la carte : la zone libre, son centre, et la caméra bornée sur 
   const far = clampCamera({ x: 5000, y: 0, z: 1 }, b, lim, 1000, 600, ins), v = far.x + insetBox(1000, 600, ins).dx / far.z;
   assert.ok(Math.abs(v - (100 + 626 / 6)) < 1e-9);
 });
+
+test('Ma galaxie : les noms de la constellation ne se chevauchent pas, et leurs boîtes servent aux noms de genre', async () => {
+  const { persoLabels } = await import('../public/map/perso.js');
+  const N = [{ n: 'Miles Davis', x: 0, y: 0 }, { n: 'Coltrane', x: 2, y: 3 }, { n: 'Booba', x: 0, y: 100 }];
+  const M = { idxs: [0, 1, 2] };
+  const c = { measureText: (s) => ({ width: s.length * 7 }) };
+  const L = persoLabels(c, M, N, (i) => [N[i].x, N[i].y], 1000);
+  // Coltrane, collé à Miles Davis, est sauté ; Booba, loin, garde son nom
+  assert.deepEqual(L.map((l) => l.i), [0, 2]);
+  assert.deepEqual(L[0].bx, [8, -9, 12 + 11 * 7, 9]);
+  assert.equal(L[0].x, 10);
+});
