@@ -13,15 +13,13 @@
 // Chaque réponse réussie est enregistrée dans <dépôt>/data/hum/cache/ ; HUM_DEMO=1 répond depuis ce cache d'abord.
 // Chaque WAV reçu est aussi gardé avec sa réponse dans <dépôt>/data/hum/essais/ (calibrage du moteur de mélodies) ; HUM_SAVE=0 le coupe.
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {decodeWav} from './wav.ts';
 import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
 import {refine, parseHints, modelsFromEnv, guessByLyrics, verifyGuesses, FOUND_THRESHOLD, type RefineDeps, type RefineResult} from './refine.ts';
-import {searchLyrics, lyricWords, rankLyrics, readLyricsCache, saveLyricsCache, type LyricHit, type FullLyrics} from './lyrics.ts';
+import {searchLyrics, lyricWords, type LyricHit} from './lyrics.ts';
 import {searchDeezerText, stripRequests, type TextHit} from './lyrics-search.ts';
 import {sharedLimiter, geminiCache} from './gemini-guard.ts';
-import {SURE_RUN} from './lyrics.ts';
 import {identifyWithHum2song, type Hum2songMatch} from './hum2song.ts';
 import * as contracts from './contracts.ts';
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
@@ -354,6 +352,10 @@ export async function atLeastThree(top: Candidate[], matches: Hum2songMatch[], d
   return [...top, ...await complete(fresh.slice(0, SHOWN - top.length), deezer)];
 }
 
+// De ce qui a été chanté, on ne garde et on ne renvoie jamais plus qu'un court extrait (l'équivalent de 30 s).
+export const EXCERPT_MAX = 500;
+export const excerpt = (text: string) => text.slice(0, EXCERPT_MAX);
+
 // Les paroles chantées priment sur la mélodie : un « trouvé » d'ACRCloud ne les fait plus ignorer. Il faut de vraies
 // paroles (au moins LYRICS_MIN_WORDS mots hors « la la ») : trois mots saisis dans un fredonnement ne comptent pas.
 export const LYRICS_MIN_WORDS = 5;
@@ -366,9 +368,7 @@ export const LYRICS_MAYBE = 0.72;  // meilleur titre quand seuls des indices fai
 export const LYRICS_WEAK = 0.5;    // un indice faible
 // (Un indice faible ne passe pas devant un titre de la mélodie à 0,50 ou plus : une phrase parlée en donne souvent un.)
 
-export const CHECK_MAX = 40;        // titres dont le navigateur lira les paroles complètes
-// pool : tous les titres plausibles rencontrés, à vérifier sur leurs paroles complètes quand rien n'est sûr.
-export type LyricsFound = {list: Candidate[]; why: string; pool?: number[]};
+export type LyricsFound = {list: Candidate[]; why: string};
 export async function findByLyrics(lyrics: string, repoRoot: string, deps: Pick<HumDeps, 'searchLyrics' | 'guessByLyrics' | 'deezer'>, refineDeps: RefineDeps): Promise<LyricsFound> {
   const sung = stripRequests(lyrics);
   const hits = await deps.searchLyrics(sung, repoRoot).catch(() => [] as LyricHit[]);
@@ -381,13 +381,11 @@ export async function findByLyrics(lyrics: string, repoRoot: string, deps: Pick<
   }
   // L'index local n'est pas sûr : Gemini (chaque proposition vérifiée chez Deezer), la recherche Deezer sur des morceaux
   // du chant et les titres cités, en parallèle. Les indices s'additionnent.
-  const seen = new Set<number>();
   const [guesses, local, texts] = await Promise.all([
     deps.guessByLyrics(sung, refineDeps).catch(() => [] as TrackInfo[]),
     Promise.all(hits.slice(0, 3).map(verified)),
-    searchDeezerText(sung, deps.deezer, seen).catch(() => [] as TextHit[]),
+    searchDeezerText(sung, deps.deezer).catch(() => [] as TextHit[]),
   ]);
-  const pool = [...new Set([...guesses.map(g => g.trackId), ...texts.map(x => x.track.trackId), ...local.flatMap(w => (w ? [w.trackId] : [])), ...seen])];
   type Clue = {track: TrackInfo; score: number; votes: number; guess: boolean; local: boolean; sung: boolean};
   const clues: Clue[] = [];
   const clue = (track: TrackInfo) => {
@@ -406,45 +404,7 @@ export async function findByLyrics(lyrics: string, repoRoot: string, deps: Pick<
     const value = agreed ? LYRICS_BOTH : i === 0 ? (c.guess || c.score >= 4 ? LYRICS_MAYBE : LYRICS_WEAK) : LYRICS_WEAK - i * 0.05;
     return candidate(c.track, Math.round(value * 100) / 100);
   });
-  return {list, why: list[0] ? `D'après les paroles, peut-être ${list[0].title}, de ${list[0].artist}.` : '', pool};
-}
-
-// Titres à vérifier : ceux des paroles d'abord, puis ceux de la mélodie.
-export const lyricsCheck = (lyrics: string, words: LyricsFound, top: Candidate[]) =>
-  ({lyrics: stripRequests(lyrics), ids: [...new Set([...words.list.map(c => c.trackId), ...top.map(c => c.trackId), ...(words.pool || [])])].slice(0, CHECK_MAX)});
-
-// Paroles complètes lues par le navigateur → le titre qui les contient vraiment passe en tête. Même règle que l'index :
-// sûr seulement si un seul titre partage nettement les paroles chantées ; sinon, 3 suites communes et de l'avance
-// suffisent à le proposer en tête sans l'affirmer.
-export async function matchFullLyrics(lyrics: string, texts: {trackId: number; text: string}[], repoRoot: string, deezer: Deezer): Promise<LyricsFound> {
-  const rows = (await Promise.all(texts.map(async x => {
-    const info = await deezer.track(x.trackId).catch(() => null);
-    return info ? {trackId: x.trackId, artist: info.artist, title: info.title, lyrics: x.text, popularity: info.rank ?? 0, info} : null;
-  }))).filter((r): r is NonNullable<typeof r> => Boolean(r));
-  saveLyricsCache(repoRoot, rows.map(({trackId, artist, title, lyrics}): FullLyrics => ({trackId, artist, title, lyrics})));
-  const [first, second] = rankLyrics(stripRequests(lyrics), rows);
-  if (!first || !(first.sure || (first.matched >= SURE_RUN && first.matched > (second?.matched ?? 0)))) return {list: [], why: ''};
-  const row = rows.find(r => r.artist === first.artist && r.title === first.title)!;
-  const t = row.info;
-  return {list: [{trackId: t.trackId, title: t.title, artist: t.artist, artistId: t.artistId, cover: t.cover, confidence: first.sure ? LYRICS_SURE : LYRICS_MAYBE, source: 'paroles'}],
-    why: first.sure ? `Reconnu dans les paroles complètes : ${t.title}, de ${t.artist}.` : `D'après les paroles, peut-être ${t.title}, de ${t.artist}.`};
-}
-
-// Titres de la démo et de la réplique (les premiers du catalogue hum2song) dont les paroles complètes manquent encore :
-// le navigateur connecté les lit en tâche de fond, par petits paquets.
-export function wantedLyrics(repoRoot: string, max = 100): number[] {
-  try {
-    const list = JSON.parse(readFileSync(join(repoRoot, 'data', 'hum', 'h2s', 'titres.json'), 'utf8')) as {trackId: number}[];
-    const have = new Set(readLyricsCache(repoRoot).map(r => r.trackId));
-    return list.map(t => t.trackId).filter(id => Number.isSafeInteger(id) && !have.has(id)).slice(0, max);
-  } catch {return [];}
-}
-
-// Paroles envoyées par le navigateur : bornées, et seulement du texte.
-function parseTexts(raw: unknown): {trackId: number; text: string}[] {
-  return (Array.isArray(raw) ? raw : []).slice(0, CHECK_MAX)
-    .map((x: any) => ({trackId: Number(x?.trackId), text: typeof x?.text === 'string' ? x.text.slice(0, 12_000) : ''}))
-    .filter(x => Number.isSafeInteger(x.trackId) && x.trackId > 0 && x.text.length > 20);
+  return {list, why: list[0] ? `D'après les paroles, peut-être ${list[0].title}, de ${list[0].artist}.` : ''};
 }
 
 // Met les titres des paroles devant ceux de la mélodie. Sans titre par les paroles, la liste de la mélodie ne change pas.
@@ -518,7 +478,7 @@ async function referenced(result: RefineResult, deezer: Deezer): Promise<RefineR
 export function createHumServe(overrides: Partial<HumDeps> = {}) {
   const deps: HumDeps = {...defaults, ...overrides};
   return async function serve({path, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
-    if (!['/api/hum', '/api/hum/refine', '/api/hum/lyrics', '/api/hum/lyrics/wanted'].includes(path)) return false;
+    if (path !== '/api/hum' && path !== '/api/hum/refine') return false;
     const send = (status: number, data: unknown) => {res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data));};
     const repoRoot = join(root, '..');
     const dir = cacheDir(repoRoot);
@@ -527,8 +487,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       if (audio?.length && deps.env.HUM_SAVE !== '0') saveTrial(essaisDir(repoRoot), audio, reply, deps.now?.() || new Date());
     };
     try {
-      if (path === '/api/hum/lyrics/wanted' && req.method === 'GET') return send(200, {ids: wantedLyrics(repoRoot)}), true;
-      if (path === '/api/hum/lyrics/wanted' || req.method !== 'POST') throw new BadRequest('method_not_allowed', 405);
+      if (req.method !== 'POST') throw new BadRequest('method_not_allowed', 405);
       const body = await readBody(req);
       const demoTranscript = header(req, 'x-demo-transcript');
 
@@ -553,16 +512,14 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const ranked = await secondOpinion(await rankHum(acr, local, demo, deps.deezer), hummed, deps.deezer);
         const {engine, found} = ranked;
         const top = found ? ranked.top : await atLeastThree(ranked.top, hummed, deps.deezer);
-        const lyrics = isSpeech(transcript) ? transcript : '';
+        const lyrics = isSpeech(transcript) ? excerpt(transcript) : '';
         const words = isSung(lyrics) ? await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps, repoRoot)) : {list: [], why: ''};
         let reply: Record<string, unknown>;
         // Une consigne (« plutôt un funk récent ») cite aussi des mots : seul un résultat sûr des paroles passe devant elle.
         if (words.list.length && (words.list[0].confidence >= FOUND_THRESHOLD || !isInstruction(lyrics))) {
           const first = lyricsFirst(top, found, words);
           const led = first.top[0]?.source === 'paroles'; // sinon la raison tirée des paroles ne parle pas du 1er titre
-          const sure = led && first.top[0].confidence >= LYRICS_SURE; // reconnu par l'index : rien à vérifier de plus
-          reply = {kind: 'hum', engine: led ? 'paroles' : engine, candidates: await complete(first.top, deps.deezer), found: first.found, ...(led ? {why: words.why} : {}), lyrics,
-            ...(sure ? {} : {check: lyricsCheck(lyrics, words, first.top)})};
+          reply = {kind: 'hum', engine: led ? 'paroles' : engine, candidates: await complete(first.top, deps.deezer), found: first.found, ...(led ? {why: words.why} : {}), lyrics};
         }
         else if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
         else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: top, found: false};
@@ -575,27 +532,6 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         writeCache(dir, key, withoutPreviews(reply as Reply));
         const out = await withPreviews(reply as Reply, deps.deezer);
         return keep(audio, out), send(200, out), true;
-      }
-
-      if (path === '/api/hum/lyrics') { // {lyrics, candidates?, texts?} : sans texts, dit quels titres vérifier
-        let json: any;
-        try {json = JSON.parse(body.toString('utf8'));} catch {throw new BadRequest('invalid_json');}
-        const lyrics = typeof json?.lyrics === 'string' ? json.lyrics.trim().slice(0, 500) : '';
-        const texts = parseTexts(json?.texts), before = parseCandidates(json?.candidates);
-        if (!lyrics && !texts.length) throw new BadRequest('empty_transcript');
-        if (!Array.isArray(json?.texts)) {
-          const words = await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps, repoRoot));
-          const first = lyricsFirst(before, false, words);
-          return send(200, await withPreviews({kind: 'hum', candidates: first.top, found: first.found, why: words.why, lyrics, check: lyricsCheck(lyrics, words, first.top)}, deps.deezer)), true;
-        }
-        if (!lyrics) { // enrichissement en tâche de fond : on garde les paroles, rien à comparer
-          await matchFullLyrics('', texts, repoRoot, deps.deezer);
-          return send(200, {saved: texts.length}), true;
-        }
-        const exact = await matchFullLyrics(lyrics, texts, repoRoot, deps.deezer);
-        if (!exact.list.length) return send(200, {matched: false}), true;
-        const first = lyricsFirst(before, false, exact);
-        return send(200, await withPreviews({matched: true, kind: 'hum', engine: 'paroles', candidates: await complete(first.top, deps.deezer), found: first.found, why: exact.why, lyrics}, deps.deezer)), true;
       }
 
       // /api/hum/refine

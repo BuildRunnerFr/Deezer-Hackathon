@@ -1,5 +1,5 @@
 // Quand l'index local des paroles n'est pas sûr : la recherche Deezer, qui tient aussi compte des paroles de certains
-// titres (« abandonne à ces lueurs » rend Le chant des sirènes), et les titres cités dans le chant, même déformés.
+// titres (quelques mots d’un chant suffisent alors à le retrouver), et les titres cités dans le chant, même déformés.
 // Rien ici n'est sûr à lui seul : on compte les indices qui s'accordent.
 import type {Deezer, TrackInfo} from './contracts.ts';
 import {lyricWords} from './lyrics.ts';
@@ -60,14 +60,12 @@ export function titleQueries(words: string[]): string[] {
 }
 
 export type TextHit = {track: TrackInfo; votes: number; sung: boolean};
-// `seen` (facultatif) reçoit tous les titres rencontrés, retenus ou non : ce sont ceux dont on ira lire les paroles complètes.
-export async function searchDeezerText(lyrics: string, deezer: Deezer, seen?: Set<number>): Promise<TextHit[]> {
+export async function searchDeezerText(lyrics: string, deezer: Deezer): Promise<TextHit[]> {
   const words = lyricWords(lyrics).slice(0, 40);
   if (words.length < 4) return [];
   const byWork = new Map<string, TextHit & {asked: Set<string>}>();
   const add = (t: TrackInfo, fragment?: string) => {
     if (!Number.isInteger(t.trackId) || t.trackId <= 0) return;
-    seen?.add(t.trackId);
     const key = `${titleCore(t.title)}|${lyricWords(t.artist).join(' ')}`;
     const hit = byWork.get(key) || {track: t, votes: 0, sung: titleSung(t.title, words), asked: new Set<string>()};
     if ((t.rank ?? 0) > (hit.track.rank ?? 0)) hit.track = t;

@@ -88,20 +88,15 @@ leurs paroles), puis Gemini devine si l'index n'est pas sûr ; chaque titre est 
 uv run --project track2 python -I track1/scripts/hum/paroles_index.py
 ```
 
+**Jamais de paroles complètes** (décision de l'équipe) : l'index ne garde que l'extrait court du dataset, 500 caractères
+au plus par titre, hors git ; rien d'autre n'est enregistré, aucun extrait n'est affiché.
+
 Quand l'index n'est pas sûr (24 % des lignes du dataset ont un extrait, et seulement le début des paroles), trois
 repliements tournent en parallèle (`lyrics-search.ts`) : la recherche Deezer sur des morceaux de 4 mots (elle tient
 compte des paroles de certains titres), les titres cités dans le chant même déformés, et jusqu'à 3 hypothèses de Gemini,
 chacune vérifiée chez Deezer. Les demandes dites autour du chant sont retirées. « Trouvé » seulement si Gemini et une
 autre source s'accordent ; un indice faible ne passe pas devant la mélodie. Mesure sur 28 extraits de chansons
 françaises déformés : 1er 19/28 (16 avant), sans l'index 8/28 et 11 dans les 3 premiers (0 avant), aucun « trouvé » faux.
-
-### Paroles complètes par l'API GraphQL
-Le dataset ne donne qu'un début de paroles, pour une partie des titres. Quand le chant n'est pas reconnu avec certitude,
-la réponse de `/api/hum` porte `check` (jusqu'à 40 titres plausibles) ; le navigateur connecté lit leurs paroles
-complètes par `/api/pipe` (`Track.lyrics.text`, `public/hum/paroles-pipe.js`) et les renvoie à `/api/hum/lyrics`, qui les
-compare. Elles sont gardées dans `data/hum/paroles-deezer.jsonl` (jamais dans git) et cherchées ensuite avec l'index.
-Après connexion, les paroles des titres de la démo sont lues une fois en tâche de fond (100 au plus par chargement).
-Sans connexion, rien ne change. Contrôle en vrai : `http://localhost:3000/hum/essai-paroles.html`.
 
 ## Quota Gemini
 Offre gratuite : 15 requêtes par minute et 500 par jour en flash-lite. `src/hum/gemini-guard.ts` limite le fredonnement
