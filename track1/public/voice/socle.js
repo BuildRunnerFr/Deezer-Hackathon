@@ -129,6 +129,32 @@ const JOURNEY_HINT = /\b(?:pars de|partir de|je finis|finir en|finis en|en passa
 const VOYAGE_WORDS = /\b(?:voyage|trajet|pars de|partir de|jusqu|vers|emm[èe]ne|rejoin)|\bde\s+[\p{L}'’-]+(?:\s+[\p{L}'’-]+)?\s+[àa]\s+\p{L}/iu;
 const ARTIST_WORD = /\b(?:artiste|chanteu(?:r|se)|rappeu(?:r|se))s?\b/i;
 const ARTIST_QUESTION = (text) => ARTIST_WORD.test(text) && /\b(?:qui|underground|trajet|voyage)\b/i.test(text) || /\bqui\b.*\bunderground\b|\bunderground\b.*\bqui\b/i.test(text);
+// --- Onglet du pitch : le voyage figé pour toute demande de CE voyage, dite avec ses propres mots ---
+// Entendu sur le poste du pitch (29 nov.) : « une playlist qui parle de la variété française en passant par la drill UK
+// et qui finisse par ce son de MCMénor, deux heures environ ». La phrase dépendait du modèle et d'une transcription
+// parfaite : elle a rendu « Je n'ai pas compris ». Dans l'onglet du pitch (dz.demo), une demande de voyage vers l'arrivée
+// du pitch (São Paulo, le Brésil, Menina de Vermelho, MC Menor JP, « ce son »), faite uniquement avec les mots de ce
+// voyage (Paris, rap français, variété française, drill UK, samba, funk…), part comme la phrase du script et rend donc le
+// voyage figé. Un seul mot étranger à ce voyage (jazz, Tokyo, triste…) et la phrase suit le chemin habituel.
+export const PITCH_PHRASE = 'Fais-moi une playlist pour mon voyage à São Paulo.';
+const PITCH_ASK = /\b(?:playlist|trajet|voyage|emmene|route|chemin)\b/;
+const PITCH_END = /\b(?:sao paulo|bresil|menina|mc ?menor|ce son|ce titre|ce morceau|cette chanson|cette musique)\b/;
+const PITCH_MOVE = /\b(?:voyage|trajet|part|parte|parle|partant|partir|pars|passant|passe|passer|jusqu|jusque|finit|finisse|finir|fini|finis|termine|vers|aller|emmene|rejoins|rejoindre|arrive|arriver)\b|\bde [a-z ]+ (?:a|au|en) /;
+const PITCH_WORDS = new Set(`ok okay d accord trop bien super genial top la maintenant du coup alors donc euh hein bon voila s il te plait stp merci
+  je j tu on il elle me moi m te toi nous veux voudrais aimerais souhaite peux pourrais fais fasses faire fait fera ferais as
+  que qu qui et ou puis ensuite apres avant un une le l les des de d a au aux en par pour sur vers jusqu jusque depuis
+  playlist trajet voyage route chemin son titre morceau chanson musique ce cet cette mon ma mes
+  part parte parle partant partir pars passe passant passer finit finisse finir fini finis termine terminer arrive arriver aller va vais emmene rejoins rejoindre
+  dure durer soit fasse environ peu pres heure heures minute minutes demi demie deux trois quatre cinq six potes amis copains
+  paris parisien france francais francaise rap variete drill uk londres anglais anglaise angleterre samba funk bresil bresilien bresilienne
+  sao paulo menina vermelho mc menor mcmenor jp`.split(/\s+/).filter(Boolean));
+const foldPitch = (text) => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export function pitchJourney(text) {
+  const f = foldPitch(text);
+  if (!PITCH_ASK.test(f) || !PITCH_END.test(f) || !PITCH_MOVE.test(`${f} `)) return false;
+  return f.split(' ').every((word) => PITCH_WORDS.has(word) || /^\d+$/.test(word));
+}
+
 const ADVICE_HINT = /\b(?:propose|conseill|d[ée]couvr|mon style|recommand|sugg[èe]r)/i;
 /**
  * Les goûts avec les titres aimés et les playlists. Tant que personne n'est connecté à Deezer, ce sont ceux du profil
@@ -662,6 +688,12 @@ export function wireAgent(dz) {
       // Sur la page du voyage, une phrase sans humeur va droit à son agent : c'est rapide, et c'est le parcours de la démo.
       // Une phrase d'humeur (« j'ai le moral à zéro ») passe d'abord par le modèle : la carte ne connaît que des styles.
       const onVoyage = location.hash.startsWith('#/voyage') && Boolean(window.agentVoyage?.send);
+      // Onglet du pitch : une demande du voyage du pitch dite avec ses propres mots part comme la phrase du script (pitchJourney).
+      if (dz.demo === true && pitchJourney(heard.text)) {
+        if (onVoyage) return await toVoyageAgent(PITCH_PHRASE, heard.text);
+        dz.agent.close();
+        return await toVoyage(PITCH_PHRASE, dz);
+      }
       const current = dz.current?.();
       // Les demandes sans ambiguïté (« c'est qui ? », « donne-moi plus d'infos sur celui qui chante ») sont reconnues sur
       // place, sans modèle. Sur la page du voyage, on remet alors à son agent la question toute simple : c'est lui qui
