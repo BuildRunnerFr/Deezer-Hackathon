@@ -64,3 +64,68 @@ export function createOwnTrack(options: {cachePath?: string; fetchImpl?: typeof 
     }
   };
 }
+
+// Un titre dit par l'auditeur (« Bolide allemand de SDM », « Mas que nada ») → un vrai titre Deezer.
+// Recherche /search?q=track:"…", puis vérification : le titre rendu doit être celui qui est dit, et, quand un artiste
+// est nommé, son artiste aussi. Sans artiste nommé, il faut au moins deux mots et un titre très écouté (sauf si
+// l'auditeur a dit « le titre … ») ; à titre égal, un artiste présent sur la carte passe devant.
+export type TrackSearch = (query: string, options?: {explicit?: boolean}) => Promise<TrackInfo | null>;
+export const MIN_BARE_RANK = 200_000;
+type Hit = {id: number; title: string; title_short?: string; rank?: number; artist?: {id: number; name: string}};
+
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const bare = (s: string) => plain(s.replace(/\s*[([].*$/, '').replace(/\s+-\s+.*$/, '')).replace(/^(?:le|la|les|l|un|une) /, '');
+const sameArtist = (found: string, said: string) => ` ${plain(found)} `.includes(` ${plain(said)} `);
+
+// Les découpes « titre de artiste », de la plus à droite à la plus à gauche (« La vie en rose d'Édith Piaf »).
+export function splitTitle(query: string): {title: string; artist: string}[] {
+  return [...query.matchAll(/\s+(?:de\s+|d['’]\s*|par\s+)/giu)].reverse()
+    .map((m) => ({title: query.slice(0, m.index).trim(), artist: query.slice(m.index + m[0].length).trim()}))
+    .filter((x) => x.title && x.artist);
+}
+
+export function createTrackSearch(options: {fetchImpl?: typeof fetch; onMap?: (artistId: number) => boolean} = {}): TrackSearch {
+  const fetchImpl = options.fetchImpl || fetch;
+  const onMap = options.onMap || (() => false);
+  const search = async (q: string): Promise<Hit[]> => {
+    const res = await fetchImpl(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=25`, {signal: AbortSignal.timeout(4000)});
+    const body = await res.json() as {data?: Hit[]};
+    return res.ok ? body.data || [] : [];
+  };
+  const best = (hits: Hit[], title: string) => hits
+    .filter((h) => h.artist && (bare(h.title_short || h.title) === bare(title) || bare(h.title) === bare(title)))
+    .sort((a, b) => Number(onMap(b.artist!.id)) - Number(onMap(a.artist!.id)) || (b.rank || 0) - (a.rank || 0))[0];
+  const info = (h: Hit): TrackInfo => ({id: h.id, title: h.title_short || h.title, artist: h.artist!.name, artistId: h.artist!.id});
+  const quoted = (s: string) => `"${s.replace(/"/g, ' ')}"`;
+  return async (raw, {explicit = false} = {}) => {
+    const query = raw.trim().slice(0, 120);
+    if (!query) return null;
+    try {
+      for (const {title, artist} of splitTitle(query).slice(0, 2)) {
+        const hit = best((await search(`track:${quoted(title)} artist:${quoted(artist)}`)).filter((h) => h.artist && sameArtist(h.artist.name, artist)), title);
+        if (hit) return info(hit);
+      }
+      if (!explicit && plain(query).split(' ').length < 2) return null;
+      const hit = best((await search(`track:${quoted(query)}`)).filter((h) => explicit || (h.rank || 0) >= MIN_BARE_RANK), query);
+      return hit ? info(hit) : null;
+    } catch (error) {
+      console.warn('API Deezer injoignable pour la recherche de', query, error instanceof Error ? error.message : error);
+      return null;
+    }
+  };
+}
+
+// Les artistes que Deezer rapproche d'un artiste absent de la carte : le trajet entre dans la galaxie par l'un d'eux.
+export type Related = (artistId: number) => Promise<number[]>;
+export function createRelated(options: {fetchImpl?: typeof fetch} = {}): Related {
+  const fetchImpl = options.fetchImpl || fetch;
+  return async (artistId) => {
+    try {
+      const res = await fetchImpl(`https://api.deezer.com/artist/${artistId}/related?limit=25`, {signal: AbortSignal.timeout(4000)});
+      const body = await res.json() as {data?: {id: number}[]};
+      return (body.data || []).map((a) => a.id);
+    } catch {
+      return [];
+    }
+  };
+}
