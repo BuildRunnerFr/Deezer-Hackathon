@@ -39,7 +39,7 @@ test('un thème de l’index donne les titres qui reviennent dans les playlists 
   assert.ok(ghibli);
   // Le compte annoncé est celui de la clé « ghibli » : le libellé reprend ses mots, pas la demande entière.
   assert.equal(ghibli.title, 'Playlist Ghibli');
-  assert.match(ghibli.why, /^Sur un million de playlists Deezer, 128 parlent de Ghibli/);
+  assert.match(ghibli.why, /^Sur un million de playlists Deezer, 128 ont Ghibli dans leur titre/);
   // Joe Hisaishi fait plus de la moitié du thème : pas de plafond par artiste. Le titre introuvable est sauté.
   assert.deepEqual(ghibli.tracks.map(t => t.title), ['One Summer Day', 'A Town with an Ocean View', 'Merry-Go-Round of Life (From "Howl")', 'The Legend of Ashitaka', 'Always with Me']);
   assert.equal(ghibli.tracks[0].why, 'dans 48 des 128 playlists « Ghibli »');
@@ -59,7 +59,7 @@ test('thèmes : ses artistes d’abord, deux titres au plus par artiste, et la r
   assert.equal(disney.tracks[0].artist.name, 'Patrick Fiori');
   assert.match(disney.tracks[0].why, /tu as déjà aimé 1 titre de Patrick Fiori/);
   assert.equal(disney.tracks.filter(t => t.artist.name === 'Anaïs Delva').length, 2);
-  assert.match(disney.why, /3 922 parlent de Disney.*1 vient d'artistes que tu écoutes déjà/);
+  assert.match(disney.why, /3 922 ont Disney dans leur titre.*1 vient d'artistes que tu écoutes déjà/);
 });
 
 test('thèmes : hors index, sans index ou trop peu de titres retrouvés → null (la recherche Deezer prend le relais)', async () => {
@@ -70,7 +70,7 @@ test('thèmes : hors index, sans index ou trop peu de titres retrouvés → null
   assert.equal(none.has('ghibli'), false);
   assert.equal(await none.suggest('Ghibli', {artists: [], likes: []}), null);
   const down = createThemes({file: join(dir, 'themes.json'), retryMs: 1, fetcher: (async () => new Response('{"error":{"code":4}}', {status: 200})) as typeof fetch});
-  assert.match((await themes.suggest('années 80', {artists: [], likes: []}))!.why, /1 561 parlent d'années 80/);
+  assert.match((await themes.suggest('années 80', {artists: [], likes: []}))!.why, /1 561 ont années 80 dans leur titre/);
   assert.equal(await down.suggest('Ghibli', {artists: [], likes: []}), null);
 });
 
