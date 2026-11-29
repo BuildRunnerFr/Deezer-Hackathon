@@ -1,5 +1,5 @@
 # État de la session « Arbitre » (track 2 : mélange et reclassement)
-Mis à jour : 29 nov. 04:05
+Mis à jour : 29 nov. 06:17
 - PRÉCÉDENT (20:02) : `arbitre-f12`, 0,2012 sur V, adverse 0,543 — fichier **`C:\Users\Adem\deezer-cache\soumissions\2002-arbitre-f12.csv`** (validé ; contrôle contre `1641-arbitre-b8.csv` : aucune alerte). Le même que `d12`, mais tables reconstruites avec les fichiers `album` / `artiste` définitifs (sans fuite à la source), la récence commune, et la famille L « contexte de liste » de Y2. V2 non regardé pour ce modèle (son jumeau `d12` : 0,1998). PAS une demande de dépôt.
   - Par scénario sur V : titre + 10 : 0,2037 ; 25 au hasard 0,3219 ; 5 morceaux 0,1974 ; 10 morceaux 0,1987 ; titre + 1 : 0,1741 ; titre seul 0,1034.
   - Famille L, mesurée sur les mêmes tables avec et sans elle : **+0,0006 [+0,0002 ; +0,0009]**, moitiés +0,0006 / +0,0005 : réelle mais petite (sa variable la plus utilisée, le rang par `rrf`, redit `rrf`). Reconstruire avec les fichiers `album` / `artiste` définitifs : −0,0003 (ces deux sources ont un peu perdu en étant nettoyées). Bilan contre `d12` : +0,0003 [−0,0001 ; +0,0007].
@@ -16,14 +16,18 @@ Mis à jour : 29 nov. 04:05
   - `voisins_oeuvre` : +0,0001 [−0,0002 ; +0,0004] : rien.
   - `vecteurs_propages` : +0,0001 [−0,0002 ; +0,0004] : rien (le Mac mesurait +0,0004).
   - **Lecture pour orienter les Mac** : une source de plus ne paie que si elle trouve des cachés que les autres ne voient pas ET que le reclasseur sait les remonter ; seule `deuxtours` passe. Avec 12 sources, le rappel n'est plus le goulot : le tri l'est (rapport Y2 : il manque de l'information par couple, pas des candidats). Je les garde toutes (aucune ne coûte en score).
-- **MEILLEUR MODÈLE SEUL (04:00) : `arbitre-h12cs`, 0,2065 sur V** — h12 + capacité (255 feuilles, min 300, taux 0,05, 1 000 arbres) + `seq4` (encodeur séquentiel GPU3, 4 colonnes greffées). Classements `classement_{V,V2,test}_arbitre-h12cs.parquet`, V2 non noté.
+- **MODÈLE FINAL (06:12) : `arbitre-h12ct-final`, V2 0,2076** — h12ct (h12 + capacité + seq4 + als + ease + ctr_c2 + knn_emb, V 0,2076 à 1 400 arbres) réappris sur B + V, 1 610 arbres fixés d'avance. Fichier seul validé : **`C:\Users\Adem\deezer-cache\soumissions\0612-arbitre-h12ct-final.csv`** (contrôle contre `1838` sans alerte). Classements `classement_{V2,test}_arbitre-h12ct-final.parquet` pour le mélange de « Nouvelles bases ».
+  - V2 : +0,0006 [+0,0001 ; +0,0011] sur h12ct appris sur B seul (0,2070), donc pas de recul ; **+0,0050 [+0,0042 ; +0,0058] sur 2128** (0,2026).
+  - Chemin de la nuit sur V : h12 0,2032 → capacité 0,2051 → + seq4 0,2065 → + als, ease, ctr_c2, knn_emb **0,2076**.
+  - Gel à 08:00 : rien de neuf après. Le choix du fichier déposé revient à « Nouvelles bases » et à la session principale (mélange, règle du +0,001 sur V2).
+- ÉTAPE (04:00) : `arbitre-h12cs`, 0,2065 sur V** — h12 + capacité (255 feuilles, min 300, taux 0,05, 1 000 arbres) + `seq4` (encodeur séquentiel GPU3, 4 colonnes greffées). Classements `classement_{V,V2,test}_arbitre-h12cs.parquet`, V2 non noté.
   | Étape (mesure attribuable sur V) | V | écart [95 %] | moitiés |
   |---|---|---|---|
   | h12 (127 feuilles, taux 0,08, 300 arbres) | 0,2032 | | |
   | h12c : 255 feuilles, min 300, taux 0,05, 800 arbres | 0,2051 | +0,0019 [+0,0015 ; +0,0022] sur h12 | +0,0018 / +0,0019 |
   | h12c5 : 511 feuilles, min 500 (arrêté à 600 arbres) | 0,2048 | ≈ h12c, sans gain | |
   | **h12cs : h12c + seq4, 1 000 arbres** | **0,2065** | +0,0014 [+0,0009 ; +0,0018] sur h12c | +0,0013 / +0,0014 |
-  - EN COURS (04:00) : `arbitre-h12ct` = h12cs + als + ease + ctr_c2 + knn_emb (13 colonnes greffées en tout), jusqu'à 1 400 arbres, contre h12cs. Fin vers 05:00.
+  - `arbitre-h12ct` = h12cs + als + ease + ctr_c2 + knn_emb (13 colonnes greffées) : V 0,2076 à 1 400 arbres, +0,0012 [+0,0008 ; +0,0016] sur h12cs, moitiés +0,0014 / +0,0010.
   - Modèle final prévu : la meilleure de ces configurations, réapprise sur B + V (`scripts/arbitre_final.py --feuilles 255 --min-feuille 300 --taux 0,05 --tours N × 1,15`), V2 en contrôle.
 - MODÈLE h12 (base de la nuit) : `arbitre-h12`, V 0,2032, V2 0,2028 (14 sources, 153 variables, B entier à 10 % des négatifs) ; fichier `soumissions\0007-arbitre-h12.csv`. Contre `g12b` sur V : +0,0007 [+0,0003 ; +0,0011]. Contre 2128 sur V2 : +0,0002 [−0,0004 ; +0,0008].
   - Moyennes (V | V2) : `h12` + `f12` 0,2037 | 0,2034 ; `h12` + `f12` + `g12b` 0,2039 | 0,2031. Le mélange pondéré de la session « Nouvelles bases » (h12 1,5 / f12 0,5 / g12b, g12, d12 0,25) donne V2 0,2034. Pas de dépôt : la barre (+0,001 sur 2128 en V2) n'est pas franchie.

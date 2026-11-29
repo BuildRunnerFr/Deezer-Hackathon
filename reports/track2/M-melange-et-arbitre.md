@@ -187,6 +187,8 @@ Toutes les mesures : sur V entier, modèle appris sur B entier (60 000 playlists
 | **Capacité `h12c`** : 255 feuilles, min 300, taux 0,05, 800 arbres | **0,2051** | **+0,0019 [+0,0015 ; +0,0022]** | +0,0018 / +0,0019 | gardé |
 | 511 feuilles, min 500 (arrêté à 600 arbres) | 0,2048 | ≈ h12c | | fermé |
 | **`h12cs` : h12c + `seq4`** (encodeur séquentiel GPU3, 4 colonnes), 1 000 arbres | **0,2065** | **+0,0014 [+0,0009 ; +0,0018]** | +0,0013 / +0,0014 | gardé |
+| **`h12ct` : h12cs + als, ease (Mac de Titouan), ctr_c2, knn_emb (agents du PC)**, 1 400 arbres | **0,2076** | **+0,0012 [+0,0008 ; +0,0016]** | +0,0014 / +0,0010 | gardé |
+| **`h12ct-final` : h12ct réappris sur B + V**, 1 610 arbres fixés d'avance (fichier `0612-arbitre-h12ct-final.csv`) | V2 **0,2076** | V2 : +0,0006 [+0,0001 ; +0,0011] sur h12ct (B seul) ; +0,0050 [+0,0042 ; +0,0058] sur 2128 | +0,0007 / +0,0005 | modèle final |
 
 Ce que la nuit apprend :
 - Les variables par couple venues d'ailleurs ne paient que si elles portent une information que les sources n'ont pas déjà. `dot_deuxtours_b2` (AUC 0,552 dans les rangs 1 à 50) ne rapporte rien ; `seq4` (AUC 0,587, appris sur l'ordre des playlists) rapporte +0,0014.
