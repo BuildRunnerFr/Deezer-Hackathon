@@ -17,6 +17,8 @@ export const isRelief = (kind) => kind === 'C' || kind === 'D';
  * l'heure de son début ; h donne N, data, colors, fonts, makeCanvas, hexA, glow, cover(i) et drawLegend.
  */
 export const EXTRA_KINDS = ['E', 'F', 'G', 'H', 'R'];
+/** Celles dont le fichier existe : le sélecteur ne charge que celles-là (perso-h.js n'existe pas, sa demande répondait 404). */
+export const EXTRA_FILES = ['E', 'F', 'G', 'R'];
 export const persoKind = (v) => {
   const k = v ? String(v).toUpperCase() : '';
   return PERSO_KINDS.includes(k) || EXTRA_KINDS.includes(k) ? k : null;

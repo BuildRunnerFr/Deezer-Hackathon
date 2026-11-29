@@ -6,7 +6,7 @@
 // ordinateur, aucun site ne peut ouvrir un brouillon de story (le partage vers une story passe par l'appli native),
 // donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment ; la musique de
 // l'appli se met en pause pendant le récap et reprend après.
-import { createRecap, TOTAL_MS } from './recap.js';
+import { createRecap, urlVariant, TOTAL_MS } from './recap.js';
 
 const VIDEO = '/map/data/recap.mp4';
 const FILE_NAME = 'mon-recap-deezer-2026.mp4';
@@ -26,7 +26,7 @@ const ICONS = {
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
 
-let recapP = null; // le récap ne se prépare qu'une fois par page (scène WebGL, sol, pochettes)
+let recapP = null, recapKey = ''; // le récap ne se prépare qu'une fois par page et par variante (scène WebGL, sol, pochettes)
 
 /** Le fichier vidéo est là ? (HEAD, sans le télécharger) */
 const videoExists = () => fetch(VIDEO, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
@@ -85,7 +85,17 @@ export function openRecapSheet(root, map, o = {}) {
   }).catch(() => {});
 
   let gone = false, playing = false, raf = 0, t0 = 0, recap = null;
-  const now = () => (hasAudio && !audio.paused && audio.readyState >= 2 ? audio.currentTime * 1000 : performance.now() - t0);
+  // l'image suit le son tant qu'il avance ; s'il prend plus de 400 ms de retard sur l'horloge (son qui tarde à partir
+  // ou qui cale), l'image continue à l'horloge et le son est recalé dessus, au plus une fois par seconde
+  let resyncAt = 0;
+  const now = () => {
+    const c = performance.now() - t0;
+    if (!hasAudio || audio.paused || audio.readyState < 2) return c;
+    const a = audio.currentTime * 1000;
+    if (Math.abs(a - c) < 400) return a;
+    if (c - resyncAt > 1000 && !audio.seeking) { resyncAt = c; try { audio.currentTime = c / 1000; } catch { /* le son reste où il est */ } }
+    return c;
+  };
   const frame = () => {
     if (gone || !recap) return;
     const t = Math.min(TOTAL_MS - 1, now());
@@ -95,12 +105,13 @@ export function openRecapSheet(root, map, o = {}) {
     raf = requestAnimationFrame(frame);
   };
   const play = () => {
-    replay.hidden = true; playing = true; t0 = performance.now();
+    replay.hidden = true; playing = true; t0 = performance.now(); resyncAt = 0;
     if (hasAudio) { audio.currentTime = 0; audio.play().catch(() => { hasAudio = false; }); }
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
   };
   replay.addEventListener('click', play);
 
+  { const key = JSON.stringify(urlVariant()); if (key !== recapKey) { recapKey = key; recapP = null; } } // variante de l'adresse (?ouverture=, ?textes=)
   recapP ||= map.persoModel().then(({ model, data }) => createRecap(model, data));
   recapP.then(async (r) => {
     if (gone) return;
