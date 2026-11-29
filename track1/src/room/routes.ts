@@ -29,6 +29,8 @@ export async function serve({path, req, res, root}: LotRequest): Promise<boolean
     room = createRoom({
       catalog: createDeezerCatalog({store: createJsonStore(join(data, 'room', 'catalogue.json'), log)}),
       pairMixes: createJsonStore(join(data, 'room', 'trackmix.json'), log),
+      frozenMixes: createJsonStore(join(data, 'room', 'mix-figes.json'), log),
+      recordFrozenMixes: process.env.ROOM_FIGER_MIX === '1',
       sources: [mapGraphSource({file: process.env.ROOM_MAP_GRAPH || join(data, 'map', 'map.json'), log})],
       lexicon: createLexicon({store: createJsonStore(join(data, 'room', 'words.json'), log), translate, log}),
       team: createTeam({file: join(data, 'room', 'token.json'), log}),

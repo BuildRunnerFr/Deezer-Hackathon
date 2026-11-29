@@ -14,6 +14,7 @@ import {ROOM_WORDS, resolveWord, wordChips, type WordDef} from './words.ts';
 import {NOT_UNDERSTOOD, cleanInput, createLexicon, type Lexicon} from './lexicon.ts';
 import {createTeam, type Team} from './team.ts';
 import {createAlchemy, type Alchemy, type AlchemyInput, type NeighborIndex} from './alchemy.ts';
+import {createFrozenMixes} from './figes.ts';
 
 export type RoomOptions = {
   catalog: Catalog;
@@ -24,6 +25,8 @@ export type RoomOptions = {
   team?: Team; // le jeton du compte de l'équipe, pour appeler trackMix côté serveur (team.ts) ; par défaut en mémoire
   neighbors?: NeighborIndex; // les voisins du dataset (lot #14), pour élargir le vivier du creuset ; absent aujourd'hui
   alchemyBudgetMs?: number; // délai maximal du creuset avant de rendre l'ordre du vivier (25 s)
+  frozenMixes?: JsonStore; // mélanges figés des gestes du pitch (figes.ts), data/room/mix-figes.json
+  recordFrozenMixes?: boolean; // ROOM_FIGER_MIX=1 : écrit les mélanges des gestes du pitch encore absents du fichier
   root?: string; // racine de track1/ (par défaut, déduite de ce fichier)
   log?: (message: string, error?: unknown) => void;
 };
@@ -230,7 +233,8 @@ export function createRoom(options: RoomOptions): Room {
   const team = options.team ?? createTeam({log});
   // Voie lente du catalogue pour tout ce qui est préchauffage : les gestes de la salle passent toujours devant.
   const lowCatalog: Catalog = catalog.background?.() ?? catalog;
-  const alchemy: Alchemy = createAlchemy({catalog, background: lowCatalog, mixes: pairMixes, space, team, neighbors: options.neighbors, log, budgetMs: options.alchemyBudgetMs});
+  const alchemy: Alchemy = createAlchemy({catalog, background: lowCatalog, mixes: pairMixes, space, team, neighbors: options.neighbors, log, budgetMs: options.alchemyBudgetMs,
+    frozen: options.frozenMixes ? createFrozenMixes(options.frozenMixes, {record: options.recordFrozenMixes}) : undefined});
 
   /** Les mots de la requête, avec leur définition (déjà validés par parseMixRequest). */
   const tunedWords = (words: WordRef[]): TunedWord[] => words.flatMap((w) => {
