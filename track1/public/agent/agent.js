@@ -106,6 +106,8 @@ const DURATIONS = [
 
 const FICHE_RE = /\b(?:c'?\s*est\s+qui|c\s+qui|cest\s+qui|ses\s+qui|qui\s+c'?\s*est|qui\s+est\s+ce|qui\s+est\s+cet?\s+(?:artiste|mec|gars|chanteur|chanteuse|rappeur|rappeuse|groupe)|qui\s+chante|c'?\s*est\s+quoi\s+cet?\s+artiste)\b/;
 const WHY_RE = /\bpourquoi\b/;
+// « Deezer, c'est quoi cette musique déjà ? » (étape 1 du script) : on fredonne, sans attendre aucun modèle.
+const HUM_RE = /\bc'?\s*est\s+quoi\s+(?:deja\s+)?(?:cette\s+musique|ce\s+son|cette\s+chanson|ce\s+morceau|cet\s+air)\b/;
 // Mots qui disent un déplacement d'un univers à un autre, pour le repli « de X à Y ».
 const TRAVEL_RE = /\b(?:voyage|trajet|route|chemin|parcours|emmene|emmener|amene|amener|transporte|aller|va|vais|passe|passer|glisse|glisser|transition|playlist|musique|traverse|traverser|balade)\b/;
 
@@ -168,6 +170,7 @@ export function parse(text) {
   const { norm, map, src } = normalize(text);
   if (FICHE_RE.test(norm)) return { intent: 'fiche' };
   if (WHY_RE.test(norm)) return { intent: 'why' };
+  if (HUM_RE.test(norm)) return { intent: 'hum' };
 
   const hits = [];
   let minutes;
@@ -504,14 +507,15 @@ function arrivalOnly(out, articles, norm, map, src) {
 
 // Le cerveau, du plus rapide au plus lent :
 //   1. la grammaire locale, si elle comprend la phrase en entier (le trajet du pitch reste instantané et déterministe) ;
-//   2. le modèle de langage du lot voix (voice.understand, Gemini, #15), 2,5 s au plus ;
-//   3. Claude Code en local sur la machine de l'appli (POST /plan/api/understand, claude -p), 25 s au plus ;
-//   4. à défaut, la grammaire locale telle quelle. En mode démo (?demo=1), jamais de modèle.
+//   2. sinon, en même temps : le modèle de langage du lot voix (voice.understand, Gemini, #15) et Claude Code en local
+//      (POST /plan/api/understand, claude -p). La voix est gardée si elle répond en 2,5 s par un vrai modèle (pas sa
+//      table d'humeur, model « table ») ; sinon Claude, 25 s au plus. Une table ne passe jamais devant Claude ;
+//   3. à défaut, la grammaire locale telle quelle. En mode démo (?demo=1), jamais de modèle.
 const UNDERSTAND_TIMEOUT_MS = 2500;
 const CLAUDE_TIMEOUT_MS = 25000;
 const KNOWN_TIMEOUT_MS = 800;
 const TRACK_TIMEOUT_MS = 6000;
-const complete = (i) => (i.intent === 'plan' && i.from && i.to) || i.intent === 'fiche' || i.intent === 'why';
+const complete = (i) => (i.intent === 'plan' && i.from && i.to) || i.intent === 'fiche' || i.intent === 'why' || i.intent === 'hum';
 // Un trajet compris par la grammaire n'est sûr que si la carte reconnaît chaque étape (« chez moi », « sao polo »,
 // « un truc triste » passent la grammaire mais pas la carte) : sinon le modèle reprend la phrase. Si la carte ne
 // répond pas en 800 ms, on garde la grammaire.
@@ -533,6 +537,26 @@ function within(p, ms) {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
+// Les intentions que seule la voix sait rendre : Claude local ne connaît que plan, fiche, why et inconnu.
+const VOICE_ONLY = new Set(['question', 'conseil', 'ouvrir', 'hum']);
+// Réponse de la voix déjà arrivée, lue sans attendre (promesse → réponse).
+const settled = new WeakMap();
+function askVoice(voice, text, context) {
+  const c = context.current;
+  const options = c ? { context: { current: { title: c.title, artist: c.artist, artistId: c.artistId } } } : {};
+  const p = Promise.resolve()
+    .then(() => voice.understand(text, options))
+    .then((r) => (r?.intent?.intent ? r : null))
+    .catch((err) => { console.warn('[agent] modèle du lot voix indisponible', err); return null; });
+  p.then((r) => { if (r) settled.set(p, r); });
+  return p;
+}
+function fromModel(understood, text, local) {
+  const intent = grounded({ via: [], avoid: [], ...understood.intent }, text, local);
+  // Départ écarté : la phrase du modèle annoncerait le départ inventé.
+  return { intent, say: intent.from === understood.intent.from ? understood.say : undefined, source: 'model' };
+}
+
 async function askClaude(text, env) {
   const fetchFn = env.fetch ?? globalThis.fetch?.bind(globalThis);
   if (!fetchFn) return null;
@@ -551,26 +575,26 @@ export async function understand(text, context = {}, env = {}) {
   if (local.intent === 'plan' && (hasTitle(local) || local.asksTo || local.asksFrom || local.confirm || answer)) return { intent: local, source: 'local' };
   const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
   if (demo || (complete(local) && (await onMap(local, env)))) return { intent: local, source: 'local' };
+  // La voix (Gemini) et Claude local partent ensemble : une voix en panne ne coûte plus 2,5 s d'attente avant Claude.
   const voice = env.voice ?? win()?.voice;
-  if (typeof voice?.understand === 'function') {
-    try {
-      const c = context.current;
-      const options = c ? { context: { current: { title: c.title, artist: c.artist, artistId: c.artistId } } } : {};
-      const understood = await within(voice.understand(text, options), env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS);
-      if (understood?.intent?.intent) {
-        const intent = grounded({ via: [], avoid: [], ...understood.intent }, text, local);
-        // Départ écarté : la phrase du modèle annoncerait le départ inventé.
-        return { intent, say: intent.from === understood.intent.from ? understood.say : undefined, source: 'model' };
-      }
-    } catch (err) {
-      console.warn('[agent] modèle du lot voix indisponible', err);
-    }
-  }
-  if (env.claude !== false) {
-    env.onThinking?.();
-    const intent = await within(askClaude(text, env), env.claudeTimeoutMs ?? CLAUDE_TIMEOUT_MS);
+  const fromVoice = typeof voice?.understand === 'function' ? askVoice(voice, text, context) : null;
+  const fromClaude = env.claude !== false ? askClaude(text, env) : null;
+  const voiced = fromVoice && (await within(fromVoice, env.understandTimeoutMs ?? UNDERSTAND_TIMEOUT_MS));
+  // 1. La voix répond à temps, avec un vrai modèle : elle garde la main.
+  if (voiced && voiced.model !== 'table') return fromModel(voiced, text, local);
+  if (fromClaude) {
+    env.onThinking?.(); // « Je réfléchis… » seulement quand on attend Claude
+    const intent = await within(fromClaude, env.claudeTimeoutMs ?? CLAUDE_TIMEOUT_MS);
+    // 2. Une intention Claude valide passe toujours devant la table d'humeur de la voix.
+    if (intent?.intent && intent.intent !== 'inconnu') return { intent: grounded({ via: [], avoid: [], ...intent }, text, local), source: 'claude' };
+    // 3. Claude ne comprend pas : une intention que lui ne connaît pas (question, conseil, ouvrir, fredonner), si la voix l'a déjà rendue.
+    const late = voiced ?? settled.get(fromVoice);
+    if (late && VOICE_ONLY.has(late.intent.intent)) return fromModel(late, text, local);
     if (intent?.intent) return { intent: grounded({ via: [], avoid: [], ...intent }, text, local), source: 'claude' };
   }
+  // 4. Sans Claude : la voix, même par sa table, plutôt que rien.
+  const kept = voiced ?? settled.get(fromVoice);
+  if (kept) return fromModel(kept, text, local);
   // Aucun modèle : un départ que rien ne reconnaît n'est pas envoyé au planificateur.
   return { intent: local.unknownFrom && !PLACES.has(fold(local.from)) ? { ...local, from: null } : local, source: 'local' };
 }
