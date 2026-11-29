@@ -18,7 +18,7 @@
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {createHash, randomBytes} from 'node:crypto';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {forSpeech, fixHeard, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
@@ -424,7 +424,8 @@ export async function answersCache(file: string, log: (message: string, error?: 
   let writing: Promise<void> = Promise.resolve();
   const save = () => {
     writing = writing.then(async () => {
-      try { await mkdir(join(file, '..'), {recursive: true}); await writeFile(file, JSON.stringify(Object.fromEntries(entries))); } catch (error) { log('cache du modèle non écrit', error); }
+      // Fichier temporaire puis renommage : un serveur arrêté en pleine écriture ne laisse pas un JSON tronqué.
+      try { await mkdir(join(file, '..'), {recursive: true}); await writeFile(`${file}.tmp`, JSON.stringify(Object.fromEntries(entries))); await rename(`${file}.tmp`, file); } catch (error) { log('cache du modèle non écrit', error); }
     });
   };
   return {
