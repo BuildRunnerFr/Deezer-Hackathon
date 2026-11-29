@@ -2,8 +2,6 @@
 // Le SDK (DeezerPlayer, fichier /sdk-player.js servi par le kit) joue les titres en entier ; player.js garde
 // la file d'attente et ne lui confie qu'un titre à la fois. Sans connexion, sans SDK ou sans Premium : extraits de 30 s.
 
-import { isStreamMedia } from './stream-host.js';
-
 const originalFetch = window.fetch.bind(window);
 let session = null;
 
@@ -43,7 +41,7 @@ function relayFetch() {
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf },
         body: JSON.stringify({ query: parsed.query, variables: parsed.variables || {} }) });
     }
-    if (session && isStreamMedia(url)) { // cdnt-stream.dzcdn.net et ses variantes (f-cdnt-stream…), voir stream-host.js
+    if (session && url.startsWith('https://cdnt-stream.dzcdn.net/media/')) {
       const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : {}));
       return originalFetch('/api/media', { method: 'POST', credentials: 'same-origin',
         signal: init?.signal || (input instanceof Request ? input.signal : undefined),
@@ -59,7 +57,7 @@ let status = { full: false, connected: false, canLogin: false, reason: REASONS.o
 export const getStatus = () => status;
 export const csrf = () => session?.csrf || '';
 
-let booting = null, booted = null; // booted : l'état calculé au démarrage, avant tout refus
+let booting = null;
 export function boot() {
   booting ||= (async () => {
     try {
@@ -69,7 +67,7 @@ export function boot() {
     } catch { session = null; }
     const s = session;
     const reason = !s ? REASONS.offline : !s.authenticated ? REASONS.login : !s.sdkAvailable ? REASONS.noSdk : !s.appId ? REASONS.noApp : '';
-    status = booted = { full: !reason, connected: !!s?.authenticated, canLogin: !!s?.configured && !s?.authenticated, reason };
+    status = { full: !reason, connected: !!s?.authenticated, canLogin: !!s?.configured && !s?.authenticated, reason };
     if (status.full) relayFetch();
     return status;
   })();
@@ -79,12 +77,6 @@ export function boot() {
 /** Plus de lecture complète pour cette page (titre refusé, Premium absent) : on reste sur les extraits. */
 export function disable(reason = REASONS.premium) {
   status = { ...status, full: false, reason };
-  return status;
-}
-
-/** Un titre rejoue en entier après un refus : l'état du démarrage revient, et avec lui disparaît le motif du refus. */
-export function restore() {
-  if (!status.full && booted?.full) status = booted;
   return status;
 }
 
