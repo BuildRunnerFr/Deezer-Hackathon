@@ -874,6 +874,12 @@ test('une phrase inachevée se reconnaît à ses derniers mots', async () => {
   for (const text of ['', 'c’est qui lui', 'Je pars de Paris et je rejoins mes potes à São Paulo.', 'je finis en samba', 'propose-moi des sons', 'c’est quoi cette musique déjà']) assert.ok(!looksUnfinished(text), text);
 });
 
+test('« c’est qui ? » est une question finie ; « qui » après un nom laisse la phrase en suspens', async () => {
+  const { looksUnfinished } = await import('../public/voice/voice.js');
+  for (const text of ["C'est qui ?", 'c’est qui', 'qui c’est', "c'est quoi", "c'est qui lui", "c'est qui ça", 'Deezer, c’est qui ?']) assert.ok(!looksUnfinished(text), text);
+  for (const text of ['fais-moi une playlist qui', 'je cherche un son qui', 'je pars de', "c'est l'artiste qui", 'un son que', 'le truc c’est que']) assert.ok(looksUnfinished(text), text);
+});
+
 test('le décompte de silence repart quand la personne reprend la parole', async () => {
   const { createEndpointer } = await import('../public/voice/voice.js');
   const e = createEndpointer({ silenceMs: 1000, latch: false });
@@ -900,4 +906,16 @@ test('une phrase qui annonce un air se reconnaît, pour laisser le temps de le f
   const { expectsHum } = await import('../public/voice/voice.js');
   for (const text of ["c'est quoi ce son", 'Deezer, c’est quoi cette musique déjà ?', "j'ai un air dans la tête", 'attends, je te la fredonne']) assert.ok(expectsHum(text), text);
   for (const text of ['', "c'est qui lui", 'je pars de Paris', "c'est quoi ce style", 'propose-moi des sons']) assert.ok(!expectsHum(text), text);
+});
+
+test('un air transcrit en syllabes après « c’est quoi ce son ? » reste l’annonce d’un air', async () => {
+  const { expectsHum } = await import('../public/voice/voice.js');
+  const phrases = ["C'est quoi ce son ? Mmh.", "C'est quoi ce son ? Ouh ouh", "C'est quoi ce son ? Dou dou dou", "C'est quoi ce son ? Tu tu tu", "c'est quoi ce son, ça fait na na na", "C'est quoi cette musique ? Hmm hmm", "c'est quoi ce son pa pa pa ta ta", "C'est quoi ce son ? Lalala la la"];
+  for (const text of phrases) {
+    assert.ok(expectsHum(text), text);
+    for (const playing of [true, false]) assert.equal(shortcut(text, playing)?.intent.intent, 'hum', `${text} (${playing})`);
+  }
+  // Des syllabes seules, ou après autre chose qu'une annonce d'air, ne font rien.
+  for (const text of ['na na na', 'dou dou', "c'est quoi ce style ? Dou dou", 'je pars de Paris tu tu']) { assert.ok(!expectsHum(text), text); assert.equal(shortcut(text, false), null, text); }
+  assert.equal(shortcut("C'est qui ? Mmh", true)?.intent.intent, 'fiche');
 });
