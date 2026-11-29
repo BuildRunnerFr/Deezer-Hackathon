@@ -149,6 +149,9 @@ export async function mount(root, dz) {
     getTrack: (trackId) => dz.data.api(`track/${trackId}`),
   });
   window.map = map;
+  // sur téléphone, les onglets et les boutons couvrent le haut de la carte, le bouton de l'agent le bas : la vue
+  // d'ensemble se cadre dans la zone libre
+  if (window.matchMedia?.('(max-width: 760px)').matches) map.setInsets({ top: 100, bottom: 70 });
 
   // ---------- naissance de l'étoile : un seul reveal par artiste, qu'il vienne de ?reveal, de l'agent ou du délai ----------
   let born = null; // { id, promise, until } : un flyTo du même id pendant la naissance (ou juste après) ne la casse pas

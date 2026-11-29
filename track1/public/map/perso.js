@@ -139,6 +139,7 @@ export function drawLegend(c, P, view, h, kicker, text) {
  * Dessin de la proposition, dans la passe animée. h : { N, data, colors, fonts, sc, glow, drawDeep, hexA }.
  * Renvoie true tant qu'elle s'anime (B qui se dissipe, C qui tourne).
  */
+const PHONE = () => globalThis.matchMedia?.('(max-width: 760px)').matches ?? false;
 export function drawPerso(c, P, view, now, h) {
   const { W, H, dpr, cam } = view, z = cam.z, N = h.N, M = P.model;
   if (!M || !M.idxs.length) return false;
@@ -168,9 +169,12 @@ export function drawPerso(c, P, view, now, h) {
     // noms de mes artistes les plus aimés, sans chevauchement
     const boxes = [];
     for (const i of M.idxs.slice(0, 14)) {
-      const [x, y] = sc(i), w = c.measureText(N[i].n).width, bx = [x + 8, y - 9, x + 12 + w, y + 9];
+      const [x, y] = sc(i), w = c.measureText(N[i].n).width;
+      // sur téléphone, un nom qui sortirait à droite se pose à gauche de son étoile
+      const left = PHONE() && x + 12 + w > W - 4 && x - 12 - w >= 4;
+      const bx = left ? [x - 12 - w, y - 9, x - 8, y + 9] : [x + 8, y - 9, x + 12 + w, y + 9];
       if (boxes.some((q) => bx[0] < q[2] && bx[2] > q[0] && bx[1] < q[3] && bx[3] > q[1])) continue;
-      boxes.push(bx); c.fillText(N[i].n, x + 10, y);
+      boxes.push(bx); c.fillText(N[i].n, left ? x - 10 - w : x + 10, y);
     }
     c.shadowBlur = 0; c.globalAlpha = 1;
     // pas d'encart « TA GALAXIE » : la navigation dit déjà « Ma galaxie » (revue d'interface du 28 nov.)

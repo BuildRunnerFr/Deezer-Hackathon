@@ -32,3 +32,24 @@
 .map-socle__box.is-arriving .map-filtres { opacity: 0 !important; pointer-events: none; }
 /* récap (?perso=R) : le sélecteur des essais n'apparaît qu'en mode essai (&essai-perso=1) */
 .map-socle__box.is-recap [data-essai-perso] { display: none !important; }
+
+/* ---------- téléphone (sous 760 px) : rien ne change au-dessus ---------- */
+@media (max-width: 760px) {
+  /* toute la largeur de l'écran, et la hauteur visible réelle (barre d'adresse de Safari comprise) */
+  #lot-root.map-socle {
+    width: 100vw; margin-right: 0;
+    height: calc(100vh - var(--topbar-h, 60px) - var(--player-h, 112px));
+    height: calc(100dvh - var(--topbar-h, 60px) - var(--player-h, 112px));
+  }
+  /* onglets de filtres : une ligne de 44 px qui défile au doigt, sans barre visible */
+  .map-socle__box .map-filtres__onglets {
+    margin: 0; padding: 0 16px; height: 44px; gap: 24px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+    overscroll-behavior-x: contain; pointer-events: auto;
+  }
+  .map-socle__box .map-filtres__onglets::-webkit-scrollbar { display: none; }
+  .map-socle__box .map-filtre { flex: 0 0 auto; white-space: nowrap; }
+  .map-socle__box .map-filtre.is-on::after { bottom: 0; }
+  .map-socle__box .map-filtres__voile { height: 116px; }
+  /* les boutons de la carte : la ligne sous les onglets, calée à gauche */
+  .map-socle__box .map-root .map-actions { top: 48px; left: 16px; right: auto; max-width: calc(100% - 32px); }
+}
