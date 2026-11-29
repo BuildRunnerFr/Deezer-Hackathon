@@ -6,7 +6,7 @@
 // Pour tenir 16 ms par image : pochettes plafonnées (COVER_CAP), préparées une fois par palier de taille dans un
 // canvas déjà arrondi et ombré, étiquettes à ombre floue préparées en sprites, points dessinés par lots de couleur.
 import { createFar, farAlpha } from './far.js';
-import { drawPerso } from './perso.js';
+import { drawPerso, persoLabels, persoLabelFont } from './perso.js';
 import { clamp01, pointRadius, placeCovers, placeSmallCovers, hoverSize, arcControl, slicePath, gridQuery, LRU, COVER_CAP, SMALL_CAP, staggerAlpha, revealFloor } from './core.js';
 
 /** Canvas hors écran (OffscreenCanvas si disponible). */
@@ -380,7 +380,7 @@ export function createRenderer(o) {
   const STILL_MAX_SIDE = 4096, STILL_MAX_AREA = 3.2;
   // Le surlignage (flyTo) n'y entre pas : dans ce calque il ne pose qu'un point blanc sous la pochette de l'artiste,
   // alors que l'en tenir compte jetait le calque pendant tout le vol. Le cadre blanc de sa pochette reste dessiné à part.
-  const stillKey = (scene) => `${scene.dim || 0}|${scene.filterA || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
+  const stillKey = (scene) => `${scene.perso?.kind || ''}|${scene.dim || 0}|${scene.filterA || 0}|${(scene.layers || []).map((L) => L.color + L.alpha).join(',')}|${far.version}`;
   function stillRect(view) {
     if (!terrain) return null;
     const T = terrain, z = view.cam.z, d = view.dpr;
@@ -628,6 +628,12 @@ export function createRenderer(o) {
     const ca = (1 - clamp01((z - 1.25) / 1.0)) * (1 - dim * 0.8) * (1 - mineA * 0.6) * ls;
     // du plus gros au plus petit ; une étiquette qui en chevaucherait une déjà posée (continent ou quartier) est sautée
     const taken = [...(scene.reserved || [])]; // places réservées (bouton « Partager en story ») : aucune étiquette dessous
+    // « Ma galaxie » (constellation A) : aucun nom de genre ni de quartier sous le nom d'un de mes artistes
+    if (scene.perso?.kind === 'A' && scene.perso.model?.idxs.length) {
+      c.save(); c.font = persoLabelFont(o.fonts);
+      for (const l of persoLabels(c, scene.perso.model, N, (i) => [W / 2 + (N[i].x - cam.x) * z, H / 2 + (N[i].y - cam.y) * z], W)) taken.push([l.bx[0] - 6, l.bx[1] - 6, l.bx[2] + 6, l.bx[3] + 6]);
+      c.restore();
+    }
     if (ca > 0.01) {
       for (const t of continentsBySize) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
@@ -1038,6 +1044,8 @@ export function createRenderer(o) {
     /** Des sprites manquent alors que leur image est chargée : une image de plus les préparera. */
     missingBuildable: () => missingSprites > 0,
     persoActive: () => persoActive,
+    /** La planche des vignettes est chargée : les pochettes remplacent les points de couleur. */
+    coversReady: () => far.ready,
     hasImage: (albumId) => images.has(albumId) || failed.has(albumId),
     clearText() { texts.clear(); fits.clear(); far.clearText(); },
     /** Prépare tout de suite le calque du plan large pour la vue donnée (banc) ; false si le zoom est trop fort. */
