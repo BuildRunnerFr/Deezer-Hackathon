@@ -137,7 +137,7 @@ export async function mount(root, dz) {
   const map = createMap(box, {
     hidden: Boolean(revealId) || essai || replay || Boolean(pendingId),
     dz,
-    onPlay: async (trackId) => dz.play(await dz.data.api(`track/${trackId}`)),
+    getTrack: (trackId) => dz.data.api(`track/${trackId}`),
   });
   window.map = map;
 
