@@ -290,6 +290,11 @@ plEls.bar.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') P.seekBy(-5);
 });
 
+// Téléphone (mobile.css, moins de 760 px) : toucher le titre du mini-lecteur ouvre le lecteur en grand. Sur ordinateur,
+// rien ne change : le lien mène à l'artiste.
+const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+$('.player__text')?.addEventListener('click', (e) => { if (isPhone()) { e.preventDefault(); toggleQueue(); } });
+
 // ---------------- Délégation des clics ----------------
 const trackFrom = (el) => {
   const list = V.lists.get(el.dataset.list);
