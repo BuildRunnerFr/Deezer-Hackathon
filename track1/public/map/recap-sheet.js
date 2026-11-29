@@ -25,6 +25,7 @@ const ICONS = {
   draw: '<path d="M4 20l4-1 10-10-3-3L5 16l-1 4zM14 7l3 3"/>',
   send: '<path d="M5 12h13m0 0-5-5m5 5-5 5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
 };
 const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
 
@@ -153,7 +154,7 @@ export function openRecapSheet(root, map, o = {}) {
   /** Lance le son à l'instant de l'image (ou le laisse continuer en boucle si le récap est fini). Refusé par le
    *  navigateur (aucun geste encore, cas de #/galaxie?recap) : le récap continue à l'horloge et le son partira au premier geste. */
   function startSound() {
-    if (!hasAudio || gone) return;
+    if (!hasAudio || gone || !(playing || sheet.classList.contains('is-ended'))) return; // jamais avant la première image
     if (playing && performance.now() < t0) { soundDue = true; return; } // pendant l'intro, la musique ne repart pas encore à zéro
     if (playing) { try { audio.currentTime = Math.max(0, (performance.now() - t0) / 1000); } catch { /* pas encore de durée connue */ } }
     audio.play().then(() => { blocked = false; }, (e) => { if (e?.name === 'NotAllowedError') blocked = true; });
@@ -199,11 +200,23 @@ export function openRecapSheet(root, map, o = {}) {
     if (gone) return;
     // préchauffage : une image par temps, pour que shaders et pochettes soient prêts avant que l'horloge parte
     if (!r.warm) { for (const t of [0, 3500, 8000, 15000, 20000, 24000, 27000]) { r.frame(t); await new Promise((ok) => setTimeout(ok, 0)); if (gone) return; } r.warm = true; }
-    recap = r; wait.remove(); play();
+    recap = r; wait.remove();
+    if (blocked) askStart(); else play();
   }, (e) => {
     console.error('récap :', e); recapP = null; sheet.classList.remove('is-intro', 'is-prep', 'is-page');
     if (!gone) wait.textContent = 'Le récap ne peut pas se jouer sur cet appareil.';
   });
+
+  /** Le navigateur refuse le son tant qu'aucun geste n'a eu lieu sur la page (récap ouvert par l'adresse seule) : le
+   *  récap attend un clic sur « Lancer mon récap », et la musique part avec la première image. Ouvert par le bouton de
+   *  l'appli, ce clic a déjà eu lieu : rien ne s'affiche. */
+  function askStart() {
+    sheet.classList.remove('is-prep');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'map-recap__start';
+    b.innerHTML = `${svg('play')}<span>Lancer mon récap</span>`;
+    sheet.append(b); b.focus({ preventScroll: true });
+    b.addEventListener('click', () => { b.remove(); blocked = false; play(); });
+  }
 
   // ---------- Partager ----------
   share.addEventListener('click', async () => {
