@@ -112,7 +112,8 @@ const DEMO_ARTIST = { id: 121890, name: 'Eduardo Gudin' }; // l'artiste undergro
 let ready = null;
 
 const el = (tag, className, text) => { const n = document.createElement(tag); if (className) n.className = className; if (text != null) n.textContent = text; return n; };
-const fans = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M de fans` : n >= 1000 ? `${Math.round(n / 1000)} k fans` : `${n} fans`);
+// Sous 100 000, le nombre exact (« 1 686 fans ») : arrondi à « 2 k », il contredisait la phrase dite juste à côté (revue de Nicolas).
+const fans = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M de fans` : n >= 1e5 ? `${Math.round(n / 1000)} k fans` : `${String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ' ')} fans`);
 const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 
 let closeFiche = () => {};
@@ -144,7 +145,7 @@ export async function suggestTracks(text, envie, tastes, fetcher = fetch) {
   });
   if (!response.ok) throw new Error('suggest_failed');
   const found = await response.json();
-  return { title: String(found?.title || 'Pour toi'), why: String(found?.why || ''), tracks: Array.isArray(found?.tracks) ? found.tracks.filter((t) => t?.id && t?.title) : [] };
+  return { title: String(found?.title || 'Pour toi'), why: String(found?.why || ''), source: String(found?.source || ''), tracks: Array.isArray(found?.tracks) ? found.tracks.filter((t) => t?.id && t?.title) : [] };
 }
 // La page n'affiche que des images servies par elle-même : celles de Deezer passent par le relais du socle (dz.data.img).
 const picture = (dz, url) => (typeof dz.data?.img === 'function' ? dz.data.img(url) : url);
@@ -172,6 +173,8 @@ function conseilPanel(dz) {
   });
   document.addEventListener('conseil:open', (event) => {
     current = event.detail; closeFiche();
+    // Le surtitre dit d'où viennent les titres : ses goûts, les playlists des auditeurs Deezer, ou la recherche.
+    eyebrow.textContent = current.source === 'playlists' ? 'Thème · d’après les playlists des auditeurs Deezer' : current.source === 'recherche' ? 'Thème · les plus écoutés sur Deezer' : 'Pour toi · selon tes goûts';
     title.textContent = current.title; why.textContent = current.why;
     list.replaceChildren(...current.tracks.map((track, index) => {
       const row = el('li', 'vx-conseil__row'), button = el('button', 'vx-conseil__play'); button.type = 'button';
@@ -244,7 +247,10 @@ function fichePanel() {
     const { fiche, why: reason } = event.detail;
     const links = fiche.sources || [];
     const byDeezer = links.some((url) => url.includes('deezer.com/artist'));
-    eyebrow.textContent = [fiche.catalog ? 'Catalogue Deezer' : byDeezer ? 'Biographie Deezer' : 'Humain vérifié', fiche.country].filter(Boolean).join(' · ');
+    // Surtitre : d'où vient le texte quand c'est Deezer, puis le pays. « Humain vérifié » n'apprenait rien à l'auditeur.
+    eyebrow.textContent = [fiche.catalog ? 'Catalogue Deezer' : byDeezer ? 'Biographie Deezer' : '', fiche.country].filter(Boolean).join(' · ') || 'Artiste';
+    // Sur la page du voyage, la fiche se range à gauche, sur la carte : à droite elle recouvrait « Voir la playlist » et la liste.
+    if (location.hash.startsWith('#/voyage')) panel.dataset.side = 'left'; else delete panel.dataset.side;
     name.textContent = fiche.name; bio.textContent = fiche.bio20s;
     why.textContent = reason || ''; why.hidden = !reason;
     const facts = fiche.facts || {};

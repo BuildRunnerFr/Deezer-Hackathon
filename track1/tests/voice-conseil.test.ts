@@ -236,3 +236,16 @@ test('thème : « avec les Disney » donne une playlist par la recherche Deezer,
   assert.equal(await themed('Disney', {}, 8, (async () => Response.json({error: {code: 4}})) as unknown as typeof fetch), null);
   assert.equal(await themed('Disney', {}, 8, (async () => { throw new Error('réseau'); }) as unknown as typeof fetch), null);
 });
+
+test('le thème d’une demande dite en clair se lit sans le modèle', async () => {
+  const {themeRequest} = await import('../src/voice/conseil.ts');
+  const cases: [string, string][] = [
+    ['Fais-moi une playlist Ghibli.', 'Ghibli'], ['je veux une playlist studio Ghibli', 'studio Ghibli'], ['Fais-moi une playlist avec les Disney.', 'Disney'],
+    ['une playlist spéciale Star Wars s’il te plaît', 'Star Wars'], ['Mets-moi du Disney', 'Disney'], ['je veux les musiques de Naruto', 'Naruto'],
+    ['Une playlist dans l’univers de Harry Potter', 'Harry Potter'], ['une playlist années 80', 'années 80'],
+  ];
+  for (const [said, theme] of cases) assert.equal(themeRequest(said), theme, said);
+  // Trajet, humeur, moment, phrase longue ou sans thème : au modèle de décider.
+  for (const said of ['', 'Fais-moi une playlist', 'Je pars de Paris et je finis en samba, fais-moi une playlist', 'une playlist qui va vers le jazz', 'une playlist pour courir',
+    'une playlist calme', 'une playlist de Paris à São Paulo', 'c’est qui ?', 'Fais-moi une playlist uniquement Disney avec les Disney les plus anciens du monde entier']) assert.equal(themeRequest(said), '', said);
+});
