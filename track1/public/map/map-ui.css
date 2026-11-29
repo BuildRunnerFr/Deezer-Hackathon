@@ -19,6 +19,10 @@
 .map-root .map-actions .pill-btn:hover { background: var(--n180, #242326); border-color: var(--n110, #77757a); }
 .map-root .map-actions .pill-btn:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 2px; }
 .map-root .map-actions .pill-btn svg { width: 18px; height: 18px; margin-left: -4px; }
+/* « Mon récap 2026 » : l'action principale de la carte, pleine, à la couleur d'accent de l'appli */
+.map-root .map-actions .map-story { background: var(--accent, #ad47ff); border-color: transparent; padding: 0 16px 0 14px; }
+.map-root .map-actions .map-story:hover { background: #b960ff; border-color: transparent; }
+.map-root .map-actions .map-story svg { margin-left: -2px; }
 .map-root .map-actions .map-home:not(.is-shown), .map-root .map-actions .map-story:not(.is-shown) { display: none; }
 
 .map-root .map-status {
@@ -160,5 +164,10 @@
 .map-root .map-recap-ed__send svg { width: 18px; height: 18px; }
 .map-root .map-recap-ed__done { flex: 1; height: 38px; margin: 0; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 999px; color: #fff; background: rgba(20, 18, 22, 0.8); font: 550 13px/1 var(--font, Inter), Arial, sans-serif; }
 .map-root .map-recap-ed__done svg { width: 18px; height: 18px; color: #FCFF60; }
-@media (max-width: 600px) { .map-root .map-recap__targets { gap: 16px; } }
+/* fin du récap : les quatre actions passent en clair et « Revoir » devient l'action mise en avant */
+.map-root .map-recap.is-ended .map-recap__target { color: #fff; }
+.map-root .map-recap.is-ended [data-cible="revoir"] .map-recap__ico { background: #fff; color: #141216; box-shadow: none; }
+.map-root .map-recap__targets { gap: 20px; }
+.map-root .map-recap__target { min-width: 84px; }
+@media (max-width: 600px) { .map-root .map-recap__targets { gap: 8px; } .map-root .map-recap__target { min-width: 72px; } }
 @media (prefers-reduced-motion: reduce) { .map-root .map-recap, .map-root .map-recap__phone, .map-root .map-recap-ed { animation: none; } }

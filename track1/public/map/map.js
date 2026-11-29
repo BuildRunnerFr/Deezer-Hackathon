@@ -11,6 +11,7 @@ import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
 const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
+import { createHoverPreview } from './survol.js';
 import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, EXTRA_KINDS } from './perso.js';
 
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
@@ -44,9 +45,9 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 
 /**
  * @param {HTMLElement} container
- * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, onPlay?: (trackId: number, info: { artistId: number }) => any, duck?: (on: boolean) => void }} [options]
+ * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, onPlay?: (trackId: number, info: { artistId: number }) => any, dz?: any }} [options]
  * onPlay : le clic délègue la lecture (lecteur du bas du socle) au lieu de l'extrait de la carte ;
- * duck : baisser (true) ou remonter (false) la musique de l'hôte pendant l'extrait de survol.
+ * dz : l'API du socle (window.dz par défaut) : pas d'extrait de survol pendant qu'elle joue.
  * @returns {MapApi}
  */
 // Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
@@ -108,11 +109,13 @@ export function createMap(container, options = {}) {
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button'; homeBtn.className = 'pill-btn map-home'; homeBtn.textContent = 'Vue d’ensemble';
   homeBtn.title = 'Vue d’ensemble (Échap)';
-  // story (étape 6) : visible après un trajet dessiné ou une étoile née
+  // le récap de 30 s (étape 6) : bouton principal de la carte, visible après un trajet dessiné ou une étoile née, et
+  // en permanence dans « Ma galaxie » (pinRecap). Il ouvre la feuille où se trouve l'action « Partager en story ».
   const storyBtn = document.createElement('button');
   storyBtn.type = 'button'; storyBtn.className = 'pill-btn map-story';
-  // icône « partager » de l'appli (socle/js/icons.js)
-  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 5.5 20 12l-7 6.5v-3.8c-4.5 0-7.4 1.3-9.5 4.3.6-5 3.2-8.8 9.5-9.6z"/></svg><span>Partager en story</span>';
+  storyBtn.title = 'Mon récap 2026 : 30 secondes à partager en story';
+  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Mon récap 2026</span>';
+  let recapPinned = false;
   // les commandes de la carte, regroupées en haut à droite (socle.js y ajoute « Toute la galaxie »)
   const actions = document.createElement('div');
   actions.className = 'map-actions';
@@ -293,7 +296,7 @@ export function createMap(container, options = {}) {
     let away = false;
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
-    storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
+    storyBtn.classList.toggle('is-shown', visible && Boolean(recapPinned || (scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
     // les commandes réservent leur place : les étiquettes de genre ne passent pas dessous
     const rr = root.getBoundingClientRect(), res = [];
     for (const b of actions.children) {
@@ -390,7 +393,7 @@ export function createMap(container, options = {}) {
   load();
   retryBtn.addEventListener('click', () => { if (!data) load(); });
 
-  // ---------- son : un extrait de survol et une lecture au clic, jamais deux extraits à la fois ----------
+  // ---------- son : un extrait de survol et une lecture au clic, jamais deux sons à la fois ----------
   const previews = new Map(); // trackId → { at, value: Promise }
   function getPreview(tid) {
     const hit = previews.get(tid);
@@ -421,37 +424,12 @@ export function createMap(container, options = {}) {
     };
   }
   const hoverVoice = makeVoice(), fullVoice = makeVoice();
-  let hoverToken = 0, fullToken = 0, ducked = false;
-  const duck = (on) => {
-    if (ducked === on) return; ducked = on;
-    if (options.duck) { try { options.duck(on); } catch (e) { console.warn('carte : duck a échoué', e); } return; }
-    if (!fullVoice.el.paused) fullVoice.fadeTo(on ? 0.15 : 1, 250);
-    try { window.player?.duck?.(on); } catch (e) { console.warn('carte : player.duck a échoué', e); }
-  };
-  async function playHover(idx) {
-    const my = ++hoverToken, n = data.nodes[idx];
-    if (!n.tid) return;
-    let info;
-    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); return; }
-    if (my !== hoverToken || !info.preview) return;
-    const el = hoverVoice.el;
-    if (!el.paused) await hoverVoice.fadeTo(0, 120);
-    if (my !== hoverToken) return;
-    el.src = info.preview; el.volume = 0;
-    try { await el.play(); } catch { return; } // lecture refusée (pas encore de geste de l'utilisateur) : on se tait
-    if (my !== hoverToken) { el.pause(); return; }
-    duck(true);
-    hoverVoice.fadeTo(0.8, 400);
-  }
-  function stopHover(ms = 300) {
-    const my = ++hoverToken;
-    const el = hoverVoice.el;
-    if (!el.paused) hoverVoice.fadeTo(0, ms).then(() => { if (my === hoverToken) el.pause(); });
-    duck(false);
-  }
+  let fullToken = 0;
+  // aucun aperçu de survol tant que le lecteur du socle (dz) ou la carte elle-même joue (survol.js)
+  const hover = createHoverPreview({ voice: hoverVoice, getPreview, dz: options.dz ?? window.dz, busy: () => !fullVoice.el.paused });
   async function playFull(idx) {
     const my = ++fullToken, n = data.nodes[idx];
-    stopHover(150);
+    hover.stop();
     if (!n.tid) return;
     let info;
     try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); if (my === fullToken) setPlaying(-1); return; }
@@ -491,14 +469,14 @@ export function createMap(container, options = {}) {
     clearTimeout(hoverTimer);
     if (idx < 0) {
       scene.hover = null; tip.style.opacity = '0'; canvas.style.cursor = drag?.moved ? 'grabbing' : 'grab';
-      stopHover();
+      hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
     } else {
       showTip(idx);
       canvas.style.cursor = 'pointer';
-      if (cur >= 0) stopHover(200);
+      if (cur >= 0) hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
-      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { playHover(idx); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
+      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { hover.play(data.nodes[idx].tid); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
     }
     kick();
   }
@@ -567,11 +545,11 @@ export function createMap(container, options = {}) {
     setPlaying(idx, { title: n.t, artist: n.n });
     if (options.onPlay && n.tid) {
       // lecteur de l'hôte (socle) ; s'il échoue, l'extrait de 30 s de la carte
-      stopHover(150); fullVoice.el.pause();
+      hover.stop(); fullVoice.el.pause();
       const fallback = (e) => { console.warn('carte : onPlay a échoué, extrait de 30 s à la place', e); playFull(idx); };
       try { Promise.resolve(options.onPlay(n.tid, { artistId: n.id })).catch(fallback); } catch (e) { fallback(e); }
     } else if (typeof window.player?.play === 'function' && n.tid) {
-      stopHover(150); fullVoice.el.pause();
+      hover.stop(); fullVoice.el.pause();
       // lecteur du socle ; s'il échoue, on retombe sur l'extrait de 30 s
       const fallback = (e) => { console.warn('carte : player.play a échoué, extrait de 30 s à la place', e); playFull(idx); };
       try { Promise.resolve(window.player.play(n.tid)).catch(fallback); } catch (e) { fallback(e); }
@@ -730,10 +708,12 @@ export function createMap(container, options = {}) {
   homeBtn.addEventListener('click', () => { goOverview(); canvas.focus({ preventScroll: true }); });
   // « Partager en story » : la feuille de partage du récap de 30 s (recap-sheet.js) ; l'ancienne image fixe reste
   // derrière map.story() pour le mode essai
-  storyBtn.addEventListener('click', async () => {
-    if (!(await loading)) return;
-    (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
-  });
+  /** Ouvre la feuille du récap par-dessus la carte (bouton « Mon récap 2026 », ou adresse #/galaxie?recap). */
+  async function openRecap() {
+    if (!(await loading)) return null;
+    return (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
+  }
+  storyBtn.addEventListener('click', () => openRecap());
   // proposition en module qui tourne en boucle : un clic, un glisser ou la molette la met en pause (voir interact)
   const persoInteract = () => { const P = scene.perso; if (P?.mod?.interact) P.mod.interact(P, performance.now()); };
   canvas.addEventListener('pointerdown', persoInteract);
@@ -1187,6 +1167,7 @@ export function createMap(container, options = {}) {
     if (ownUiLink && document.querySelectorAll('canvas[data-map]').length <= 1) uiLink.remove();
     ro.disconnect(); mq?.removeEventListener('change', onDpr);
     window.removeEventListener('track:change', onTrackChange);
+    hover.destroy();
     for (const v of [hoverVoice, fullVoice]) { v.el.pause(); v.el.removeAttribute('src'); }
     if (flightState) flightState.done(false);
     if (routeState) routeState.resolve(false);
@@ -1247,6 +1228,9 @@ export function createMap(container, options = {}) {
   /** @type {MapApi & Record<string, any>} */
   const api = {
     get ready() { return loading; },
+    openRecap,
+    /** « Ma galaxie » : le bouton du récap reste visible quel que soit le filtre ou la vue. */
+    pinRecap: (on = true) => { recapPinned = Boolean(on); updateUi(); },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
     /** Avance du trait du voyage en cours (0 à 1, adoucie aux deux bouts), null quand aucun trait ne se dessine. */
     routeProgress: () => (scene.route && scene.route.progress < 1 ? scene.route.progress : null),

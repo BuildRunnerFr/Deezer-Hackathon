@@ -21,7 +21,7 @@ import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {forSpeech, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
+import {forSpeech, fixHeard, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 import type {AdvisorTastes, Suggestion} from './conseil.ts';
@@ -295,7 +295,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (!options.brain) throw new HttpError(503, 'brain_not_configured');
         let body: any;
         try { body = JSON.parse((await readBody(req, 8 * LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
-        const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
+        const text = typeof body?.text === 'string' ? fixHeard(normalizeText(body.text)) : ''; // mêmes corrections d'écoute que la transcription : la phrase peut venir d'un autre lot
         if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
         const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
         try {
