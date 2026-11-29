@@ -7,7 +7,8 @@
 // drawFinal(c, R, h, t) dessine l'image entière à l'instant t (secondes) dans un contexte 1080 × 1920 :
 //   R = { model (buildPerso), data (map.json préparé : nodes, districts, bounds) }
 //   h = { colors, fonts, cover(i) (grande pochette ou null), atlas: { img, tile, cols, index: Map(albumId → case) }, logo,
-//         segments (barre de progression, 4 par défaut ; 7 pour la vidéo), chrome (false : ni barre ni logo, peints par le montage) }
+//         segments (barre de progression, 4 par défaut ; 7 pour la vidéo), chrome (false : ni barre ni logo, peints par le montage),
+//         find ({ title, artist, img } : le dernier son trouvé, variante ?trouvaille du récap ; absent, rien n'est dessiné) }
 // t ne sert qu'à la dérive lente de la caméra et à l'entrée des éléments (t ≥ 2 : tout est en place, image fixe).
 import { constellation } from './perso-g.js';
 
@@ -215,6 +216,23 @@ export function drawFinal(c, R, h, t = 10) {
   while (c.measureText(F.s.title).width > W - 2 * M && size > 100) { size -= 6; c.font = `800 ${size}px ${TITLE}`; }
   c.fillStyle = '#FFFFFF'; c.fillText(F.s.title, M, 430 + size * 0.98 + 20 * (1 - ta));
   c.restore();
+  // variante ?trouvaille : le dernier son trouvé de la session, en haut à droite (pochette penchée, deux lignes à sa gauche)
+  if (h.find) {
+    const a = enter(t, 1.5, 0.5), S = 132, x1 = W - M, cy = by + 34 + S / 2 - 8, tx = x1 - S - 26 + 30 * (1 - a), maxW = 470;
+    const fit = (txt) => { if (c.measureText(txt).width <= maxW) return txt; let k = txt.length; while (k > 1 && c.measureText(`${txt.slice(0, k).trimEnd()}…`).width > maxW) k--; return `${txt.slice(0, k).trimEnd()}…`; };
+    c.save(); c.globalAlpha = a;
+    c.save(); c.translate(x1 - S / 2, cy); c.rotate(0.07 * a); c.scale(0.8 + 0.2 * a, 0.8 + 0.2 * a);
+    c.shadowColor = hexA(colors.purple, 0.9); c.shadowBlur = 34; c.fillStyle = '#1b1722'; c.beginPath(); c.roundRect(-S / 2, -S / 2, S, S, 14); c.fill(); c.shadowBlur = 0;
+    if (h.find.img) { c.save(); c.beginPath(); c.roundRect(-S / 2, -S / 2, S, S, 14); c.clip(); c.drawImage(h.find.img, -S / 2, -S / 2, S, S); c.restore(); }
+    c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,0.9)'; c.beginPath(); c.roundRect(-S / 2, -S / 2, S, S, 14); c.stroke();
+    c.restore();
+    c.textAlign = 'right'; c.textBaseline = 'alphabetic';
+    c.font = `700 22px ${UI}`; c.letterSpacing = '3px'; c.fillStyle = colors.purple300; c.fillText('MA DERNIÈRE TROUVAILLE', tx, cy - 30);
+    c.letterSpacing = '0px';
+    c.font = `700 38px ${UI}`; c.fillStyle = '#FFFFFF'; c.fillText(fit(h.find.title), tx, cy + 14);
+    if (h.find.artist) { c.font = `600 28px ${UI}`; c.fillStyle = 'rgba(255,255,255,0.72)'; c.fillText(fit(h.find.artist), tx, cy + 52); }
+    c.restore();
+  }
   // trois chiffres, qui comptent jusqu'à leur valeur
   const stats = [[F.s.n, '', 'artistes'], ...F.genres.map((g) => [g.pct, ' %', g.name])];
   const colW = (W - 2 * M) / 3, sy = 1405;

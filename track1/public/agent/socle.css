@@ -35,7 +35,11 @@
 @media (prefers-reduced-motion: reduce) {
   .voyage-page__playlist, .voyage-page__playlist .track { animation: none; }
 }
+/* Les boutons de la carte (« Vue d'ensemble », « Mon récap 2026 ») se posent à gauche de l'aperçu, et juste au-dessus
+   quand l'aperçu passe en bas (variables du lot carte, map/map-ui.css). */
+.voyage-page__map { --map-actions-right: 388px; }
 @media (max-width: 1100px) {
+  .voyage-page__map { --map-actions-right: 24px; --map-actions-top: calc(54% - 116px); }
   .voyage-page { height: auto; }
   .voyage-page__stage { height: 640px; }
   .voyage-page__playlist { top: auto; left: 14px; width: auto; height: 46%; }

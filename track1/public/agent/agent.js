@@ -326,8 +326,12 @@ export const ARRIVAL = { id: 3045191821, title: 'Menina de Vermelho', artist: 'M
 const BRAZIL = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro', 'samba', 'la samba', 'funk bresilien', 'baile funk']);
 const DETOURS = ['drill UK', 'samba'];
 
-// Le son d'arrivée : celui qui joue (retrouvé par le fredonnement), sinon celui du fil rouge.
+// Le son d'arrivée : le dernier son trouvé (fiche « son trouvé » du fredonnement), sinon celui qui joue, sinon celui
+// du fil rouge. Le son trouvé passe avant le titre en cours : 30 s après la fiche, l'extrait est fini et le lecteur a
+// enchaîné sur un autre titre, mais le voyage doit toujours arriver sur le son fredonné (revue à froid, point 1).
 function arrival(context) {
+  const f = context.found;
+  if (f?.id != null && /^\d+$/.test(String(f.id))) return { id: Number(f.id), title: f.title || ARRIVAL.title, artist: f.artist || '' };
   const c = context.current;
   return c?.id != null && /^\d+$/.test(String(c.id)) ? { id: Number(c.id), title: c.title || ARRIVAL.title, artist: c.artist || '' } : ARRIVAL;
 }

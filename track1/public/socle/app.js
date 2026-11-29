@@ -106,6 +106,11 @@ async function render({ keepScroll = false } = {}) {
   if (parts[0] !== 'recherche' && document.activeElement !== searchInput) setSearchValue('');
   if (parts[0] === 'recherche' && document.activeElement !== searchInput) setSearchValue(params.get('q') || '');
   if (!keepScroll && path !== lastPath) main.scrollTop = 0;
+  // Changement de page : la nouvelle vue entre en fondu court (160 ms) au lieu d'apparaître d'un coup. Pas au premier
+  // affichage, pas quand seuls les paramètres changent (#/galaxie?recap), pas si l'utilisateur réduit les animations.
+  if (lastPath && path !== lastPath && !keepScroll && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    view.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+  }
   lastPath = path;
   document.title = titleFor(parts);
   window.dispatchEvent(new CustomEvent('dz:route', { detail: { route: parts[0], path, params: Object.fromEntries(params) } }));
@@ -119,10 +124,12 @@ function titleFor(parts) {
   return name ? `${name} - Deezer` : 'Deezer';
 }
 
+// Le voyage, la soirée et les pages de lot (#/lot/hum) s'ouvrent depuis « Créer une playlist » ou l'agent, pas depuis
+// Explorer : aucune entrée n'y est allumée. Blind Test et « Pourquoi ce son ? » sont des tuiles d'Explorer.
 function updateNav(path, parts) {
   document.querySelectorAll('[data-nav]').forEach((a) => {
     const n = a.dataset.nav;
-    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'jeu', 'voyage', 'soiree', 'lot'].includes(parts[0])));
+    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'jeu'].includes(parts[0])));
   });
   document.querySelectorAll('.side-pl__item[data-pl]').forEach((a) => {
     const id = a.dataset.pl;
@@ -356,7 +363,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'like-current': { const t = P.current(); if (t) P.like(t); break; }
-    case 'add-current': toast('Ajout à une playlist : pas disponible dans la réplique'); break;
+    case 'add-current': toast('Ajout à une playlist : pas disponible pour l’instant'); break;
     case 'open-queue': toggleQueue(); break;
     case 'close-queue': closeQueue(); break;
     case 'queue-play': {

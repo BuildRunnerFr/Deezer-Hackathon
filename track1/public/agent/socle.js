@@ -61,6 +61,23 @@ function traceProgress(map, now = () => performance.now()) {
 }
 
 const routeLine = (plan) => (plan?.stops ?? []).map((s) => s.label).filter(Boolean).join(' → ');
+// Le dernier son trouvé (fiche « son trouvé » du socle) : retenu dès que ce module est chargé, page ouverte ou non.
+// dz.agent.lastFound(), s'il existe (socle #10), le sait même quand on a fredonné avant d'ouvrir le voyage.
+let lastFound = null;
+// La phrase du dernier voyage tracé : écrite dans l'adresse (#/voyage?q=…) pour qu'un rechargement retrace le voyage,
+// et gardée ici pour qu'un retour sur la page avec la même adresse retrouve le trajet sans le retracer.
+let drawnPhrase = '';
+const voyageHash = (phrase) => {
+  const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
+  params.delete('q');
+  params.delete('dire');
+  if (phrase) params.set('q', phrase);
+  const rest = params.toString();
+  return `#/voyage${rest ? `?${rest}` : ''}`;
+};
+const asFound = (t) => (t?.id != null ? { id: t.id, title: t.title, artist: t.artist?.name ?? t.artist, artistId: t.artist?.id ?? t.artistId } : null);
+window.addEventListener('dz:agent-found', (e) => { lastFound = asFound(e.detail?.track) ?? lastFound; });
+
 const voyageTitle = (plan) => {
   if (plan?.title) return plan.title; // un voyage d'humeur porte son arc (« triste → motivé »)
   const stops = plan?.stops ?? [];
@@ -289,6 +306,11 @@ export async function mount(root, dz) {
 
   const animate = (plan, env) => {
     const list = plan?.tracks ?? [];
+    // Un voyage se trace : sa phrase entre dans l'adresse (revue à froid, point 13 : recharger ne l'efface plus).
+    if (lastPhrase && location.hash.startsWith('#/voyage')) {
+      drawnPhrase = lastPhrase;
+      history.replaceState(history.state, '', voyageHash(drawnPhrase));
+    }
     tracks.all(list); // les extraits se chargent pendant le tracé
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
@@ -382,13 +404,18 @@ export async function mount(root, dz) {
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
   const asCurrent = (t) => (t ? { id: t.id, title: t.title, artist: t.artist?.name, artistId: t.artist?.id } : null);
   // loaded : le titre posé dans le lecteur, même en pause (« la musique que je viens de mettre »).
-  const syncCurrent = () => { state.loaded = asCurrent(dz.current()); state.current = dz.isPlaying() ? state.loaded : null; };
+  const syncCurrent = () => {
+    state.loaded = asCurrent(dz.current());
+    state.current = dz.isPlaying() ? state.loaded : null;
+    state.found = asFound(dz.agent?.lastFound?.()) ?? lastFound;
+  };
   const offs = [
     dz.on('track', (t) => {
       if (dz.isPlaying()) state.current = asCurrent(t);
       window.dispatchEvent(new CustomEvent('track:change', { detail: { id: t?.id } }));
     }),
     dz.on('play', syncCurrent),
+    dz.agent?.on?.('choose', (t) => { lastFound = asFound(t) ?? lastFound; }),
     dz.on('ended', (t) => window.dispatchEvent(new CustomEvent('track:end', { detail: { id: t?.id } }))),
   ];
   const onSelect = (ev) => { if (ev?.detail) state.lastSelect = { ...ev.detail, at: Date.now() }; };
@@ -457,19 +484,18 @@ export async function mount(root, dz) {
     Promise.resolve(map?.showRoute?.(ids, { ghost: false, animate: false, fit: true })).catch(() => {});
     listView.done(previous);
   }
-  if (start) {
+  // La même phrase que le voyage déjà tracé (retour arrière, adresse réécrite) : le trajet est déjà posé, rien à
+  // retracer. Une autre phrase part à l'agent ; l'adresse garde alors la phrase du dernier voyage (« C'est qui ? »
+  // ne la remplace pas), et animate y écrit la nouvelle si c'est un voyage.
+  if (start && !(start === drawnPhrase && previous?.tracks?.length)) {
     send(start);
-    // L'adresse oublie la phrase : un retour arrière sur la page retrouve le voyage sans le retracer.
-    params.delete('q');
-    params.delete('dire');
-    const rest = params.toString();
-    history.replaceState(history.state, '', `#/voyage${rest ? `?${rest}` : ''}`);
+    history.replaceState(history.state, '', voyageHash(drawnPhrase));
   }
   return () => {
     cancelVoyage();
     viewSeq++;
     clearTimeout(queueTimer);
-    for (const off of offs) off();
+    for (const off of offs) if (typeof off === "function") off();
     window.removeEventListener('map:select', onSelect);
     map?.destroy?.();
     delete window.agentVoyage;
