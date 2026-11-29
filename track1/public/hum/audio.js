@@ -152,6 +152,31 @@ export function verdict(confidence) {
   return 'Peut-être';
 }
 
+const bare = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, ' ').trim();
+const OPENING_END = /^(deja|musique|chanson|son|morceau|titre|quoi)$/;
+
+/**
+ * Fin (en secondes) de la question d'ouverture (« Deezer, c'est quoi cette musique déjà ? »), d'après les mots datés de
+ * la transcription ; 0 s'il n'y en a pas. Seule cette phrase est coupée : des paroles chantées ensuite restent, alors que
+ * couper à la fin du dernier mot transcrit les retirait avec l'air.
+ */
+export function openingEnd(words = []) {
+  const head = words.slice(0, 12).flatMap((w) => bare(w.text).split(' ').filter(Boolean).map((t) => ({ t, start: Number(w.start), stop: Number(w.stop) })));
+  const has = (re) => head.some((w) => re.test(w.t));
+  const asked = has(/^quoi$/) && has(/^(deezer|musique|chanson|son|morceau|titre)$/);
+  if (!asked) return 0;
+  const quoi = head.findIndex((w) => w.t === 'quoi');
+  let end = head[quoi].stop;
+  for (let i = quoi + 1; i < head.length && i <= quoi + 4; i++) {
+    if (head[i].start - head[i - 1].stop > 1) break; // un silence : la phrase est finie
+    if (OPENING_END.test(head[i].t)) end = head[i].stop;
+  }
+  return Number.isFinite(end) ? end : 0;
+}
+
+/** Ce que demande la voix quand rien n'est sûr : les pistes restent à l'écran. */
+export const ASK_CHOICE = 'C\'est l\'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l\'artiste.';
+
 /** Ce que dit la voix dès qu'un son est trouvé, juste avant que la musique parte. */
 export function foundPhrase(c) {
   const who = c.artist ? `, de ${c.artist}` : '';
