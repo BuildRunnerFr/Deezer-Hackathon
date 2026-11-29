@@ -136,7 +136,11 @@ export function openRecapSheet(root, map, o = {}) {
 
   // ---------- Partager ----------
   share.addEventListener('click', async () => {
-    if (file && navigator.canShare?.({ files: [file] })) {
+    // téléphone ou tablette : la feuille du système avec le fichier, où se trouve la cible « story ». Ordinateur : la
+    // feuille du système (macOS, Windows) n'a pas de cible « story » et aucun site ne peut ouvrir un brouillon de story
+    // (le partage vers une story passe par une appli native), donc toujours la maquette.
+    const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    if (touch && file && navigator.canShare?.({ files: [file] })) {
       try { await navigator.share({ files: [file], title: 'Mon récap 2026' }); return; } catch (e) { if (e?.name === 'AbortError') return; }
     }
     openEditor();
@@ -160,7 +164,7 @@ export function openRecapSheet(root, map, o = {}) {
         <button type="button" class="map-recap-ed__send" data-ed="publier" aria-label="Publier">${svg('send')}</button>
       </div>`;
     phone.append(ed);
-    note.textContent = 'Maquette : sur ordinateur, aucun site ne peut ouvrir un brouillon de story. Sur téléphone, « Partager » ouvre la feuille du système.';
+    note.textContent = 'Maquette : sur ordinateur, aucun site ne peut ouvrir un brouillon de story. Sur téléphone, « Partager en story » ouvre la feuille du système.';
     const closeEd = () => { ed.remove(); note.textContent = ''; share.focus(); };
     ed.querySelector('[data-ed="retour"]').addEventListener('click', closeEd);
     for (const b of ed.querySelectorAll('[data-ed="publier"]')) b.addEventListener('click', () => {
