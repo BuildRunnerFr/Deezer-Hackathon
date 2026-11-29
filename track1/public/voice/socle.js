@@ -499,11 +499,17 @@ export function wireAgent(dz) {
       // Sur la page du voyage, une phrase sans humeur va droit à son agent : c'est rapide, et c'est le parcours de la démo.
       // Une phrase d'humeur (« j'ai le moral à zéro ») passe d'abord par le modèle : la carte ne connaît que des styles.
       const onVoyage = location.hash.startsWith('#/voyage') && Boolean(window.agentVoyage?.send);
-      if (onVoyage && !speaksOfMood(heard.text) && !ADVICE_HINT.test(heard.text)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       const current = dz.current?.();
+      // Les demandes sans ambiguïté (« c'est qui ? », « donne-moi plus d'infos sur celui qui chante ») sont reconnues sur
+      // place, sans modèle. Sur la page du voyage, on remet alors à son agent la question toute simple : c'est lui qui
+      // sait de quel artiste du trajet on parle. Avant, une tournure qu'il ne connaissait pas attendait le modèle, et
+      // repartait en voyage quand le modèle tardait (retour de Titouan).
+      const quick = shortcut(heard.text, Boolean(current));
+      if (onVoyage && quick?.intent.intent === 'fiche') { dz.agent.close(); return window.agentVoyage.send('C’est qui ?'); }
+      if (onVoyage && !speaksOfMood(heard.text) && !ADVICE_HINT.test(heard.text)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
       // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
-      const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context, tastes: await fullTastes().catch(() => undefined) });
+      const understood = quick || await voice.understand(heard.text, { context, tastes: await fullTastes().catch(() => undefined) });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
       let intent = understood?.intent;

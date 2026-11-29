@@ -29,6 +29,64 @@ void main() {
   float f = 1.0 - exp(-pow(d * uFog, 2.0));
   o = vec4(mix(c, uBg, clamp(f, 0.0, 1.0)), 1.0);
 }`;
+// --- ouverture « globe » : la carte est collée sur le haut d'une sphère (projection équidistante autour du pôle) ---
+// a = (anneau 0..1, tour 0..1) ; uGlobe = (pôle x, pôle z, rayon, angle maximal couvert)
+const VS_GLOBE = `#version 300 es
+in vec2 a; uniform mat4 uVP; uniform vec4 uGlobe; out vec2 vP; out vec3 vW; out vec3 vN;
+void main() {
+  float th = a.x * uGlobe.w, ph = a.y * 6.2831853, s = sin(th), h = sin(th * 0.5);
+  vec2 dir = vec2(cos(ph), sin(ph));
+  vP = uGlobe.xy + dir * th * uGlobe.z;
+  vN = vec3(dir.x * s, cos(th), dir.y * s);
+  vW = vec3(uGlobe.x + dir.x * s * uGlobe.z, -2.0 * uGlobe.z * h * h, uGlobe.y + dir.y * s * uGlobe.z);
+  gl_Position = uVP * vec4(vW, 1.0);
+}`;
+const FS_GLOBE = `#version 300 es
+precision highp float;
+in vec2 vP; in vec3 vW; in vec3 vN; out vec4 o;
+uniform sampler2D uTex; uniform vec3 uEye, uBg, uLight; uniform vec4 uRect; uniform float uFog, uBase, uBlur, uOn;
+uniform vec4 uSpot[4]; uniform vec3 uSpotCol[4];
+void main() {
+  vec3 n = normalize(vN), v = normalize(uEye - vW);
+  float nv = dot(n, v);
+  if (nv < 0.0) discard; // face cachée de la sphère
+  float d = distance(vW, uEye);
+  vec2 uv = (vP - uRect.xy) / (uRect.zw - uRect.xy);
+  vec3 c = texture(uTex, uv, clamp(d * uBlur - 1.0, 0.0, 4.0)).rgb;
+  c = mix(uBg, c, step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0));
+  float lit = uBase; vec3 add = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec2 q = (vP - uSpot[i].xy) / max(uSpot[i].z, 1e-3);
+    float g = exp(-dot(q, q)) * uSpot[i].w;
+    lit += g * (1.0 - uBase); add += uSpotCol[i] * g * 0.16;
+  }
+  c = c * lit + add;
+  // volume : une lumière de côté (elle vaut 1 quand le sol est redevenu plat), et un liseré violet au bord
+  float sh = clamp(0.3 + 0.7 * dot(n, uLight) / max(uLight.y, 0.05), 0.1, 1.25);
+  c *= mix(1.0, sh, uOn);
+  c += vec3(0.64, 0.22, 1.0) * pow(1.0 - nv, 3.0) * 0.6 * uOn;
+  float f = 1.0 - exp(-pow(d * uFog, 2.0));
+  o = vec4(mix(c, uBg, clamp(f, 0.0, 1.0)), 1.0);
+}`;
+// ciel derrière le globe : halo d'atmosphère autour du disque et quelques étoiles fixes
+const VS_SKY = `#version 300 es
+in vec2 a; out vec2 vQ; void main() { vQ = a * 2.0 - 1.0; gl_Position = vec4(vQ, 0.0, 1.0); }`;
+const FS_SKY = `#version 300 es
+precision highp float; in vec2 vQ; out vec4 o;
+uniform vec3 uEye, uFwd, uRight, uUp, uC, uBg; uniform vec2 uTan; uniform float uR, uOn, uStars;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+  vec3 rd = normalize(uFwd + uRight * vQ.x * uTan.x + uUp * vQ.y * uTan.y);
+  vec3 oc = uC - uEye; float tca = dot(oc, rd);
+  float d = sqrt(max(dot(oc, oc) - tca * tca, 0.0));
+  float h = max(d - uR, 0.0) / uR;
+  float glow = step(0.0, tca) * (0.5 * exp(-h * 40.0) + 0.2 * exp(-h * 7.0));
+  vec2 sp = vec2(atan(rd.x, rd.z), asin(clamp(rd.y, -1.0, 1.0))) * 80.0;
+  vec2 cell = floor(sp), fp = fract(sp) - 0.5;
+  vec2 off = (vec2(hash(cell + 3.1), hash(cell + 7.7)) - 0.5) * 0.7;
+  float star = step(0.94, hash(cell)) * smoothstep(0.11, 0.0, length(fp - off)) * (0.3 + 0.7 * hash(cell + 1.3));
+  o = vec4(uBg + uOn * (vec3(0.64, 0.22, 1.0) * glow + vec3(0.85, 0.8, 1.0) * star * uStars), 1.0);
+}`;
 const VS_BLOB = `#version 300 es
 in vec2 a; uniform mat4 uVP; uniform vec3 uC; uniform vec2 uR; out vec2 vQ;
 void main() { vQ = a * 2.0 - 1.0; gl_Position = uVP * vec4(uC + vec3(vQ.x * uR.x, 0.05, vQ.y * uR.y), 1.0); }`;
@@ -99,7 +157,8 @@ export function orbitCamera({ x, z, dist, pitch, yaw, fov = 0.66, lookUp = 0 }, 
     for (let r = 0; r < 4; r++) o[r] = VP[r] * v[0] + VP[4 + r] * v[1] + VP[8 + r] * v[2] + VP[12 + r];
     return [(o[0] / o[3] * 0.5 + 0.5) * W, (1 - (o[1] / o[3] * 0.5 + 0.5)) * H, o[3]];
   };
-  return { VP, eye, project };
+  const fwd = norm(sub(target, eye)), right = norm(cross(fwd, [0, 1, 0])), up = cross(right, fwd), tanY = Math.tan(fov / 2);
+  return { VP, eye, project, fwd, right, up, tan: [tanY * (W / H), tanY] };
 }
 
 /** Crée la scène dans un canvas de W × H pixels (hors document). null si WebGL2 manque. */
@@ -120,7 +179,7 @@ export function createScene(W, H) {
     for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, ''); u[name] = gl.getUniformLocation(p, name); }
     return { p, u };
   };
-  const P = { ground: prog(VS_GROUND, FS_GROUND), blob: prog(VS_BLOB, FS_BLOB), card: prog(VS_CARD, FS_CARD) };
+  const P = { ground: prog(VS_GROUND, FS_GROUND), globe: prog(VS_GLOBE, FS_GLOBE), sky: prog(VS_SKY, FS_SKY), blob: prog(VS_BLOB, FS_BLOB), card: prog(VS_CARD, FS_CARD) };
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -131,6 +190,14 @@ export function createScene(W, H) {
     let k = 0; for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) { const a0 = j * (GN + 1) + i, a1 = a0 + 1, b0 = a0 + GN + 1, b1 = b0 + 1; ix.set([a0, a1, b0, a1, b1, b0], k); k += 6; }
     gl.bindBuffer(gl.ARRAY_BUFFER, grid); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad); }
+  // maillage polaire du globe : NR anneaux du pôle vers l'antipode, NS quartiers
+  const NR = 110, NS = 200, polar = gl.createBuffer(), polarIdx = gl.createBuffer();
+  { const v = new Float32Array((NR + 1) * (NS + 1) * 2), ix = new Uint32Array(NR * NS * 6);
+    for (let j = 0; j <= NR; j++) for (let i = 0; i <= NS; i++) v.set([j / NR, i / NS], (j * (NS + 1) + i) * 2);
+    let k = 0; for (let j = 0; j < NR; j++) for (let i = 0; i < NS; i++) { const a0 = j * (NS + 1) + i, a1 = a0 + 1, b0 = a0 + NS + 1, b1 = b0 + 1; ix.set([a0, a1, b0, a1, b1, b0], k); k += 6; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, polar); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, polarIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, quad); }
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
   const texture = (img) => {
@@ -150,7 +217,8 @@ export function createScene(W, H) {
   /**
    * Une image : frame = { cam (orbitCamera), bg, fog, blur, base (lumière du sol hors projecteurs),
    * spots: [{ x, z, r, a, col }], cards: [{ id, x, z, size, rise, alpha, halo, haloCol }],
-   * en option curve { x, z, k } (sol en calotte), reveal { x, z, r, on } (allumage en anneau), disk { x, z, r } (bord rond) }.
+   * en option curve { x, z, k } (sol en calotte), reveal { x, z, r, on } (allumage en anneau), disk { x, z, r } (bord rond) ,
+   * globe { x, z, R, on, stars } (la carte sur le haut d'une sphère de rayon R dont le pôle est en (x, z), ciel étoilé derrière) }.
    */
   function render(f) {
     const bg = hexRgb(f.bg);
@@ -158,7 +226,33 @@ export function createScene(W, H) {
     gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     const { VP, eye } = f.cam;
-    if (ground) {
+    const gb = f.globe; // { x, z, R, on (1 = globe, 0 = presque plat), stars }
+    if (ground && gb) {
+      gl.disable(gl.BLEND);
+      const on = gb.on ?? 1, C = [gb.x, -gb.R, gb.z];
+      const k = P.sky; gl.useProgram(k.p);
+      gl.uniform3fv(k.u.uEye, eye); gl.uniform3fv(k.u.uFwd, f.cam.fwd); gl.uniform3fv(k.u.uRight, f.cam.right); gl.uniform3fv(k.u.uUp, f.cam.up);
+      gl.uniform2fv(k.u.uTan, f.cam.tan); gl.uniform3fv(k.u.uC, C); gl.uniform3fv(k.u.uBg, bg);
+      gl.uniform1f(k.u.uR, gb.R); gl.uniform1f(k.u.uOn, on); gl.uniform1f(k.u.uStars, gb.stars ?? 0.7);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const g = P.globe; gl.useProgram(g.p);
+      gl.uniformMatrix4fv(g.u.uVP, false, VP); gl.uniform4fv(g.u.uRect, ground.rect);
+      gl.uniform4fv(g.u.uGlobe, [gb.x, gb.z, gb.R, Math.min(3.0, 5200 / gb.R)]);
+      gl.uniform3fv(g.u.uEye, eye); gl.uniform3fv(g.u.uBg, bg);
+      gl.uniform1f(g.u.uFog, f.fog); gl.uniform1f(g.u.uBase, f.base); gl.uniform1f(g.u.uBlur, f.blur); gl.uniform1f(g.u.uOn, on);
+      // lumière venue du haut à gauche de l'image, quel que soit le cap de la caméra
+      const toCam = norm([eye[0] - gb.x, 0, eye[2] - gb.z]);
+      gl.uniform3fv(g.u.uLight, norm([-0.6 * f.cam.right[0] + 0.35 * toCam[0], 0.72, -0.6 * f.cam.right[2] + 0.35 * toCam[2]]));
+      const spots = new Float32Array(16), cols = new Float32Array(12);
+      (f.spots || []).slice(0, 4).forEach((s, i) => { spots.set([s.x, s.z, s.r, s.a], i * 4); cols.set(hexRgb(s.col || '#A238FF'), i * 3); });
+      gl.uniform4fv(g.u.uSpot, spots); gl.uniform3fv(g.u.uSpotCol, cols);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ground.tex); gl.uniform1i(g.u.uTex, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, polar); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, polarIdx);
+      gl.drawElements(gl.TRIANGLES, NR * NS * 6, gl.UNSIGNED_INT, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIdx);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    } else if (ground) {
       const g = P.ground; gl.useProgram(g.p); gl.disable(gl.BLEND);
       gl.uniformMatrix4fv(g.u.uVP, false, VP); gl.uniform4fv(g.u.uRect, ground.rect);
       gl.uniform3fv(g.u.uEye, eye); gl.uniform3fv(g.u.uBg, bg);

@@ -116,6 +116,8 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
     if (engine === 'rules' && saved()?.engine === 'gemini') return replay(saved()!);
 
     let live: Plan | null = null;
+    // Quand un style est demandé, la playlist d'une autre phrase ne peut pas servir de réponse.
+    const styled = [trajectory.start, ...trajectory.via, trajectory.end].some(p => p.style);
     try {
       const songIds = new Map((answers.get(`${LAST}songs`) as [number, string][] | undefined) ?? []);
       const lib = await library();
@@ -124,7 +126,9 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
         onFound: (song, found) => songIds.set(found.id, song.songId),
       });
       const wanted = trajectory.duration_min * 60;
-      if (selection.tracks.length >= MIN_TRACKS || (selection.tracks.length && selection.duration_s >= wanted * 0.8)) {
+      // Avec un style, une playlist tronquée peut avoir perdu son arrivée : elle doit couvrir l'essentiel de la durée.
+      const enough = styled ? selection.duration_s >= wanted * 0.8 : selection.tracks.length >= MIN_TRACKS;
+      if (enough || (selection.tracks.length && selection.duration_s >= wanted * 0.8)) {
         live = {text, arc: {...trajectory, label: describe(trajectory), points: curve(trajectory)}, engine, source: 'live', ...selection};
         // Une playlist tronquée par une panne ne remplace pas une réponse complète déjà gardée.
         if (selection.duration_s >= wanted * 0.8) {
@@ -136,7 +140,7 @@ export function createMoodServe(overrides: Partial<MoodDeps> = {}) {
       }
     } catch (error) {console.error('humeur :', (error as Error).message);}
     if (live) return live;
-    const fallback = saved() ?? (answers.get(LAST) as Plan | undefined);
+    const fallback = saved() ?? (styled ? undefined : answers.get(LAST) as Plan | undefined);
     return fallback ? replay(fallback) : null;
   }
 
