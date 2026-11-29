@@ -110,13 +110,18 @@ test('voyage du pitch à 30 titres : la fiche de Luísa Sonza dit pourquoi elle 
     {id: 1, artistId: 1, artist: 'Vianney', stop: 'Paris'}, ...filler(20),
     {id: 22, artistId: 9848068, artist: 'Gloria Groove'}, {id: 23, artistId: 73396, artist: 'LUDMILLA'},
     {id: 902673682, artistId: 10286020, artist: 'Luísa Sonza', why}, ...filler(4, 9400),
-    {id: 29, artistId: 4390053, artist: 'Anitta'}, {id: 3045191821, artistId: 286253401, artist: 'MC Menor JP', stop: 'São Paulo', arrival: true},
+    {id: 28, artistId: 50258612, artist: 'MC Kevin o Chris'}, {id: 29, artistId: 4390053, artist: 'Anitta'}, {id: 3045191821, artistId: 286253401, artist: 'MC Menor JP', stop: 'São Paulo', arrival: true},
   ]};
   const fiche = tailorFiches(trip)['10286020'];
   assert.ok(fiche?.voyage, 'fiche du voyage absente');
   assert.equal(fiche.voyage!.why, why);
   assert.match(fiche.voyage!.bio20s, /^Luísa Sonza est une chanteuse brésilienne née en 1998\./);
-  assert.match(fiche.voyage!.bio20s, /Deezer la rapproche de Anitta et de Gloria Groove, que tu retrouves dans ce voyage\. Comme tu aimes ces tonalités, elle peut être une belle découverte\.$/);
+  // Raison personnelle : les artistes du voyage que l'auditeur de la démo écoute déjà (gouts-demo.json).
+  assert.match(fiche.voyage!.bio20s, /Tu écoutes déjà Anitta et MC Kevin o Chris\. Elle chante une pop brésilienne nourrie de funk, dans la même veine, et Deezer la rapproche d'Anitta\. Elle peut être une belle découverte\.$/);
+  assert.match(fiche.voyage!.spoken, /Comme tu écoutes déjà Anitta et MC Kevin o Chris, je me suis dit que sa pop nourrie de funk ferait une belle découverte\.$/);
+  // Sans Anitta dans le voyage, la phrase revient au rapprochement Deezer avec Gloria Groove.
+  const sansAnitta = tailorFiches({stops, tracks: trip.tracks!.filter(t => t.artistId !== 4390053)})['10286020'];
+  assert.match(sansAnitta.voyage!.bio20s, /Deezer la rapproche de Gloria Groove, que tu retrouves dans ce voyage\./);
   assert.ok(fiche.voyage!.bio20s.length <= BIO_MAX, String(fiche.voyage!.bio20s.length));
   assert.ok(fiche.voyage!.spoken.length <= 200, String(fiche.voyage!.spoken.length));
   assert.equal(fiche.bio20s, PREPARED['10286020'].bio20s); // la fiche habituelle ne change pas

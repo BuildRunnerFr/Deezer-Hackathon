@@ -12,6 +12,7 @@
  * `voyage.spoken` est ce que la voix dit (une dizaine de secondes) ; `voyage.bio20s`, le texte affiché, garde la
  * biographie entière. La fiche elle-même (`bio20s`) ne change pas.
  */
+import {readFileSync} from 'node:fs';
 import {PREPARED} from './preparees.ts';
 import type {Fiche} from './fiche.ts';
 
@@ -19,7 +20,12 @@ export type TripTrack = {id?: number; artistId?: number; artist?: string; title?
 export type Trip = {tracks?: TripTrack[]; stops?: {role?: string; label?: string}[]};
 
 const GINA = '13191619', ABOU = '4775444', FRENCH = '77112962', LUISA = '10286020';
-const PERICLES = 423066, GLORIA = 9848068, PNL = 1519461, JUL = 1191615, ANITTA = 4390053;
+const PERICLES = 423066, GLORIA = 9848068, PNL = 1519461, JUL = 1191615, ANITTA = 4390053, KEVIN = 50258612;
+/** Les artistes de l'auditeur de la démo (profil servi par défaut à la page) : seuls ceux-là peuvent être dits « déjà écoutés ». */
+const DEMO_LISTENS: string[] = (() => {
+  try { const g = JSON.parse(readFileSync(new URL('../../public/voice/gouts-demo.json', import.meta.url), 'utf8')); return Array.isArray(g?.artists) ? g.artists.map(String) : []; }
+  catch { return []; }
+})();
 /** « Dá Pra Ser Feliz » : crédité à Gina García et à Péricles (https://api.deezer.com/track/3265022451, lu le 29 nov.). */
 const GINA_DUET_WITH_PERICLES = 3265022451;
 
@@ -64,9 +70,19 @@ const TAILORS: Record<string, Tailor> = {
   },
   // Luísa Sonza (choix de Nicolas pour le pitch) : Deezer la rapproche de Gloria Groove et d'Anitta
   // (https://api.deezer.com/artist/10286020/related, lu le 29 nov.). La phrase ne tient que si l'une des deux est dans le voyage.
+  // Nicolas veut une raison personnelle (11 h 20) : elle nomme les artistes du voyage que l'auditeur de la démo écoute déjà
+  // (public/voice/gouts-demo.json). Sans eux, la phrase reste celle du rapprochement Deezer.
   [LUISA]: ({near}) => {
     const kin = [near(ANITTA) ? 'Anitta' : '', near(GLORIA) ? 'Gloria Groove' : ''].filter(Boolean);
     if (!kin.length) return null;
+    const heard = [near(ANITTA) ? 'Anitta' : '', near(KEVIN) ? 'MC Kevin o Chris' : ''].filter(name => name && DEMO_LISTENS.includes(name));
+    if (heard.length && near(ANITTA)) {
+      const names = heard.join(' et ');
+      return {
+        tail: `Tu écoutes déjà ${names}. Elle chante une pop brésilienne nourrie de funk, dans la même veine, et Deezer la rapproche d'Anitta. Elle peut être une belle découverte.`,
+        spoken: `Luísa Sonza est une chanteuse brésilienne révélée sur YouTube. Comme tu écoutes déjà ${names}, je me suis dit que sa pop nourrie de funk ferait une belle découverte.`,
+      };
+    }
     const tail = `Deezer la rapproche de ${kin.join(' et de ')}, que tu retrouves dans ce voyage. Comme tu aimes ces tonalités, elle peut être une belle découverte.`;
     return {tail, spoken: 'Luísa Sonza est une chanteuse brésilienne, révélée par ses reprises sur YouTube. Comme tu aimes ces tonalités, je me suis dit qu\'elle ferait une belle découverte.'};
   },
