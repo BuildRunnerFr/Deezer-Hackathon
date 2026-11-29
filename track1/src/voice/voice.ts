@@ -9,7 +9,7 @@
 //         conclusion incomplète : la page transcrit alors l'enregistrement entier)
 //   POST /api/voice/suggest {text?, envie?, tastes, count?} → {title, why, tracks} : des titres selon les goûts, chacun avec sa raison (conseil.ts)
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
-//   GET  /api/voice/status                   → {configured, brain, voice, voices}
+//   GET  /api/voice/status                   → {configured, brain, voice, voices, themes} (themes : nombre de thèmes de l'index, 0 s'il n'est pas installé sur ce poste)
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
 //        (cached=1 : seulement une fiche déjà gardée, sans interroger Wikidata ; sert à donner la priorité à la bio Deezer)
 //        (catalog=1 : sans fiche vérifiée, rend une fiche bâtie sur le catalogue Deezer, marquée catalog: true, human: false)
@@ -18,13 +18,21 @@
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {createHash, randomBytes} from 'node:crypto';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {forSpeech, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
+import {forSpeech, fixHeard, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
-import type {AdvisorTastes, Suggestion} from './conseil.ts';
+import {themeOf, themed, byArtist, zonePlaylist, type AdvisorTastes, type Suggestion, type ZoneArtist} from './conseil.ts';
+import {createThemes, foldTheme, type Themes} from './themes.ts';
+import {createDeezerCache} from './deezer-cache.ts';
+// Le lanceur de `claude -p` du lot trajet, repris tel quel (invitation de Nicolas, #15) : le modèle de secours du poste.
+import {claudeRunner, claudeMissing, claudeBin} from '../plan/understand.ts';
+import {agyRunner, agyMissing, agyBin, firstOf} from './agy.ts';
+// La carte du lot trajet, en lecture seule : sert à savoir si un terme y existe (sinon c'est un thème, pas un voyage).
+import {loadGraph} from '../plan/graph.ts';
+import {resolve as onTheMap} from '../plan/zones.ts';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -36,6 +44,10 @@ export const VOICES: Record<string, string> = {
   apolline: '6oIkS98REoVZ1dEw',
 };
 export const DEFAULT_VOICE = 'clemence';
+// Antigravity en ligne de commande : le modèle demandé (un modèle rapide ; s'il n'existe pas pour le compte, `agy` garde
+// son modèle par défaut) et la patience qu'on lui accorde avant de passer à Claude.
+const AGY_MODEL = 'gemini-3.8-flash-medium';
+const AGY_PATIENCE_MS = 6000;
 /**
  * Écoute en direct : 3 sessions au plus (limite de l'offre gratuite de Gradium), 3 s pour ouvrir, 45 s de vie, 512 Ko par
  * envoi (10 s de son). `idleMs` : sans envoi pendant 6 s, la session est fermée. La page envoie toutes les 240 ms ; une
@@ -47,15 +59,29 @@ type LiveEntry = {session: LiveAsr; life: ReturnType<typeof setTimeout>; idle: R
 export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes: 16 * 1024};
 
 export type VoiceOptions = {
+  /** Port du serveur (3000 par défaut). La vraie appli à côté de la démo du pitch tourne sur 3001 : la voix n'accepte que l'adresse de son propre serveur. */
+  port?: number;
   gradium?: Gradium; // absent : pas de clé, seules les phrases déjà en cache se jouent
   /** Rythme de la voix : débit (padding_bonus de Gradium, négatif = plus vif) et pause maximale entre deux phrases, en secondes. */
   pace?: {paddingBonus?: number; maxPause?: number};
   /** Voix personnalisée du compte Gradium (GRADIUM_VOICE_ID) : elle devient la voix par défaut, sous le nom « maison ». */
   customVoiceId?: string;
   fiches?: {fiche(artistId: string, options?: {cachedOnly?: boolean}): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string, facts?: Facts | null): Promise<Fiche>; catalog?(artistId: string): Promise<Catalog | null>; rememberCatalog?(artistId: string, name: string, facts: Facts): Catalog};
-  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
+  /** La requête vient-elle de l'onglet du pitch (version de démo) ? Absent : jamais. */
+  demo?: (req: IncomingMessage) => boolean;
+  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context; pitch?: boolean}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
   /** Le conseiller : des titres proposés d'après les goûts, chacun avec sa raison (conseil.ts). */
   advisor?: {suggest(input: {tastes: AdvisorTastes; envie?: string | null; count?: number}): Promise<Suggestion>};
+  /** Playlists par thème, tirées des titres de playlists du dataset (themes.ts). Absent : la recherche Deezer seule. */
+  themes?: Pick<Themes, 'suggest'>;
+  /** Nombre de thèmes de l'index chargé, pour que l'équipe voie d'un coup d'œil s'il est installé sur le poste du pitch. */
+  themesCount?: number;
+  /** Le quartier ou le genre de la carte que ce thème nomme, avec ses artistes et leur titre phare. null sinon. */
+  zoneArtists?: (theme: string) => {name: string; artists: ZoneArtist[]} | null;
+  /** Cet artiste est-il sur la carte ? (un artiste peu suivi mais présent sur la galaxie a droit à sa playlist) */
+  artistOnMap?: (name: string) => boolean;
+  /** L'accès à l'API publique Deezer pour les propositions (avec son cache disque) ; par défaut, fetch. */
+  deezerFetch?: typeof fetch;
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -113,11 +139,14 @@ export function createVoice(options: VoiceOptions = {}): Voice {
     if (!entry) return;
     live.delete(id); clearTimeout(entry.life); clearTimeout(entry.idle); entry.session.close();
   };
+  // L'adresse que la voix accepte : celle de son propre serveur, et aucune autre (une autre page ne dépense pas nos crédits).
+  const ownHost = `localhost:${Number.isInteger(options.port) && options.port! > 0 && options.port! < 65536 ? options.port : 3000}`;
   const pending = new Map<string, Promise<Buffer>>(); // une même phrase demandée deux fois ne coûte qu'un appel
   // Un identifiant de voix Gradium fait 16 caractères alphanumériques ; autre chose est ignoré.
   const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
   const voices: Record<string, string> = custom ? {maison: custom, ...VOICES} : VOICES;
   const defaultVoice = custom ? 'maison' : DEFAULT_VOICE;
+  let customBroken = false; // la voix « maison » a échoué là où la voix d'origine a réussi : on ne la réessaie plus
   const bonus = Number.isFinite(options.pace?.paddingBonus) ? Math.max(-2, Math.min(2, options.pace!.paddingBonus!)) : 0;
   const maxPause = Number.isFinite(options.pace?.maxPause) ? Math.max(0, Math.min(2, options.pace!.maxPause!)) : 0;
   // Le rythme fait partie de la clé de cache : une phrase gardée à l'ancien rythme n'est pas resservie.
@@ -211,7 +240,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Content-Security-Policy', CSP);
     try {
-      if (req.headers.host !== 'localhost:3000') throw new HttpError(403, 'forbidden');
+      if (req.headers.host !== ownHost) throw new HttpError(403, 'forbidden');
       if (req.method === 'GET') {
         const page = PAGES[path];
         if (page) {
@@ -220,7 +249,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           res.setHeader('Permissions-Policy', 'microphone=(self)');
           return res.end(await readFile(join(root, page[0])));
         }
-        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: defaultVoice, voices: Object.keys(voices)});
+        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: defaultVoice, voices: Object.keys(voices), themes: options.themesCount ?? 0});
         const match = /^\/api\/fiche\/(\d{1,12})$/.exec(path);
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
@@ -242,7 +271,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
       }
       if (req.method !== 'POST') throw new HttpError(405, 'method_not_allowed');
       // Une autre page web ne doit pas pouvoir dépenser nos crédits de voix.
-      if (req.headers.origin !== ORIGIN) throw new HttpError(403, 'forbidden');
+      if (req.headers.origin !== `http://${ownHost}`) throw new HttpError(403, 'forbidden');
       const type = String(req.headers['content-type'] || '');
       if (path === '/api/voice/say') {
         if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
@@ -255,13 +284,29 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (!voiceId) throw new HttpError(400, 'invalid_voice');
         // Phrase neuve : le son part vers la page à mesure que Gradium le produit (la voix commence en moins d'une seconde
         // au lieu d'attendre la phrase entière, 5 à 7 s). Phrase déjà dite : le fichier gardé, d'un bloc.
-        if (await sayStream(text, voiceId, res)) return;
-        const {audio, cached} = await speech(text, voiceId);
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('Content-Length', String(audio.length));
-        res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss');
-        return res.end(audio);
+        const sayWith = async (id: string) => {
+          if (await sayStream(text, id, res)) return;
+          const {audio, cached} = await speech(text, id);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('Content-Length', String(audio.length));
+          res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss');
+          res.end(audio);
+        };
+        // La voix « maison » (GRADIUM_VOICE_ID) n'existe que dans un compte Gradium : sur un poste qui a la clé d'un autre
+        // compte (le pitch se joue sur un autre Mac), sa synthèse échoue et la fiche n'était plus lue. Si la voix
+        // d'origine réussit là où elle vient d'échouer, on y reste pour la suite, sans la réessayer à chaque phrase.
+        const isCustom = Boolean(custom) && voiceId === custom;
+        if (!isCustom) return void await sayWith(voiceId);
+        if (customBroken) return void await sayWith(voices[DEFAULT_VOICE]);
+        try { return void await sayWith(voiceId); }
+        catch (error) {
+          if (res.headersSent) throw error;
+          await sayWith(voices[DEFAULT_VOICE]); // si elle échoue aussi, c'est Gradium ou le réseau : l'erreur remonte, rien n'est retenu
+          customBroken = true;
+          log('voix : la voix « maison » ne répond pas avec cette clé Gradium, la voix d’origine la remplace', error);
+          return;
+        }
       }
       // Chiffres d'un artiste sans biographie, lus par le navigateur avec le compte Deezer connecté (GraphQL) : fiche « catalogue ».
       const factsMatch = /^\/api\/fiche\/(\d{1,12})\/facts$/.exec(path);
@@ -295,11 +340,11 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (!options.brain) throw new HttpError(503, 'brain_not_configured');
         let body: any;
         try { body = JSON.parse((await readBody(req, 8 * LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
-        const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
+        const text = typeof body?.text === 'string' ? fixHeard(normalizeText(body.text)) : ''; // mêmes corrections d'écoute que la transcription : la phrase peut venir d'un autre lot
         if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
         const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
         try {
-          const understood = await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined});
+          const understood = await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined, ...(options.demo?.(req) ? {pitch: true} : {})});
           // Journal local (console du serveur seulement) : ce qui a été entendu et ce qui en a été compris, pour diagnostiquer un « je ne trouve pas ».
           const i = understood.intent as Record<string, unknown>;
           log(`entendu « ${text.slice(0, 120)} » → ${i.intent}${i.intent === 'plan' ? ` (${i.from} → ${i.to}${i.mood ? ', humeur' : ''})` : i.intent === 'question' ? ` (${i.artist}, ${i.artistId ? 'trouvé' : 'introuvable'})` : ''}`);
@@ -325,7 +370,34 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         };
         const envie = text(body?.envie, 200) || text(body?.text, 200) || null;
         const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
-        const suggestion = await options.advisor.suggest({tastes, envie, count});
+        // Un thème (« Disney », « années 80 », un artiste) : la recherche Deezer d'abord. Sinon, ou si elle ne donne rien, les goûts.
+        const theme = /\b(?:underground|p[ée]pites?|peu connus?|inconnus?)\b/i.test(envie || '') ? '' : themeOf(text(body?.envie, 200));
+        // Dans l'ordre : ce que les auditeurs Deezer ont eux-mêmes rangé sous ce thème (index tiré du dataset) ; un quartier
+        // ou un genre de la galaxie (ses titres phares, sans réseau) ; un artiste nommé (ses titres les plus écoutés) ; à
+        // défaut la recherche Deezer. « rap parisien » y donnait des titres au hasard, « Daft Punk » deux titres de lui.
+        let suggestion: Suggestion | null = null;
+        if (theme) {
+          const zone = options.zoneArtists?.(theme);
+          const onMap = (name: string) => Boolean(options.artistOnMap?.(name));
+          // Une échéance commune : la page attend 15 s. Quand Deezer ne répond pas, chaque étape garde son délai mais
+          // l'ensemble ne dépasse pas 11 s (mesuré par la revue du 29 : « Stromae », 20 s, la page avait abandonné).
+          const startedAt = Date.now(), left = () => 11_000 - (Date.now() - startedAt);
+          const within = <T>(work: Promise<T | null> | undefined, ms: number): Promise<T | null> => (!work || ms <= 0 ? Promise.resolve(null)
+            : Promise.race([work.catch(() => null), new Promise<null>(done => setTimeout(() => done(null), ms))]));
+          suggestion = await within(options.themes?.suggest(theme, tastes, count), Math.min(8500, left()));
+          // Le thème est le nom d'un artiste (ses playlists ne contiennent que lui) : ses titres les plus écoutés valent
+          // mieux que ceux « propres au thème », qui écartent justement ses tubes (« Michael Jackson » sans Billie Jean).
+          const byName = suggestion ? suggestion.tracks.filter(t => foldTheme(t.artist.name) === foldTheme(theme)).length : 0;
+          // Même chose quand le thème est un artiste de la carte et que ces playlists contiennent au moins un titre de lui
+          // (« Coldplay », 18 playlists : des remix et deux titres du groupe) ; sans aucun titre de lui, le thème parle
+          // d'autre chose (« Avatar » le film, pas le groupe) et l'index reste.
+          if (suggestion && (byName >= Math.ceil(suggestion.tracks.length * 0.6) || (byName >= 1 && onMap(theme)))) suggestion = await within(byArtist(theme, tastes, count, options.deezerFetch, onMap), Math.min(4000, left())) || suggestion;
+          suggestion = suggestion
+            || (zone ? zonePlaylist(zone.name, zone.artists, tastes, count) : null)
+            || await within(byArtist(theme, tastes, count, options.deezerFetch, onMap), Math.min(5000, left() - 1500))
+            || await within(themed(theme, tastes, count, options.deezerFetch), Math.min(5000, left() - 500));
+        }
+        suggestion ||= await options.advisor.suggest({tastes, envie, count});
         log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
         return send(200, suggestion);
       }
@@ -403,6 +475,39 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   };
 }
 
+/**
+ * Réponses du modèle gardées sur disque (data/voix/cerveau.json, hors git) : 400 au plus, 18 h chacune. Le modèle
+ * gratuit est limité à 500 appels par jour pour toute l'équipe : une phrase déjà comprise ne le rappelle pas, et les
+ * phrases de la démo jouées une fois le matin ne dépendent plus de lui l'après-midi.
+ */
+export async function answersCache(file: string, log: (message: string, error?: unknown) => void = () => {}, now: () => number = Date.now) {
+  const LIFE = 18 * 3600_000, MAX = 400;
+  let entries = new Map<string, {at: number; value: Understanding}>();
+  try { entries = new Map(Object.entries(JSON.parse(await readFile(file, 'utf8')))); } catch { /* pas encore de cache */ }
+  let writing: Promise<void> = Promise.resolve();
+  const save = () => {
+    writing = writing.then(async () => {
+      // Fichier temporaire puis renommage : un serveur arrêté en pleine écriture ne laisse pas un JSON tronqué.
+      try { await mkdir(join(file, '..'), {recursive: true}); await writeFile(`${file}.tmp`, JSON.stringify(Object.fromEntries(entries))); await rename(`${file}.tmp`, file); } catch (error) { log('cache du modèle non écrit', error); }
+    });
+  };
+  return {
+    get(key: string) {
+      const found = entries.get(key);
+      if (!found) return undefined;
+      if (now() - found.at > LIFE) { entries.delete(key); return undefined; }
+      return found.value;
+    },
+    set(key: string, value: Understanding) {
+      entries.delete(key); entries.set(key, {at: now(), value});
+      while (entries.size > MAX) entries.delete(entries.keys().next().value!);
+      save();
+    },
+    /** Pour les tests : attend la fin de l'écriture en cours. */
+    flushed: () => writing,
+  };
+}
+
 /** Assemble le lot avec la configuration du poste : clé dans GRADIUM_API_KEY, caches dans data/ (hors git). */
 export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): Promise<Voice> {
   const {createGradium} = await import('./gradium.ts');
@@ -411,8 +516,22 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   const {createBrain} = await import('./brain.ts');
   const {createAdvisor} = await import('./conseil.ts');
   const key = (env.GRADIUM_API_KEY || '').trim();
-  const fiches = createFiches({cacheDir: join(data, 'fiches')});
   const log = (message: string, error?: unknown) => console.error(message, error instanceof Error ? error.message : '');
+  // Les réponses de l'API publique Deezer sont gardées sur le disque : au pitch, le quota se partage entre toutes les
+  // équipes de la salle, et une demande déjà répétée ne doit plus en dépendre (deezer-cache.ts).
+  const deezer = createDeezerCache({dir: join(data, 'voix', 'deezer'), log});
+  // Le voyage figé du pitch (#10) : la fiche de l'artiste peu connu dit pourquoi il est dans ce voyage. Le texte est composé
+  // à partir du trajet réellement en place, et la page ne le prend que si la fiche est ouverte depuis ce voyage. Servi
+  // sans drapeau de démo (consigne de la session de Nicolas : un contenu préparé pour une entrée précise). Sans fichier
+  // de trajet sur le poste, rien ne change.
+  let demoFiches: Record<string, Fiche> | null = null;
+  try {
+    const {tailorFiches} = await import('../fiche/demo.ts');
+    demoFiches = tailorFiches(JSON.parse(await readFile(join(data, 'trajet-demo.json'), 'utf8')));
+    log(`fiche : ${Object.keys(demoFiches).length} fiche(s) écrite(s) pour le voyage figé (${Object.values(demoFiches).map(f => f.name).join(', ') || 'aucune'})`);
+  } catch { /* pas de trajet figé sur ce poste : fiches habituelles */ }
+  const {PREPARED} = await import('../fiche/preparees.ts');
+  const fiches = createFiches({cacheDir: join(data, 'fiches'), fetcher: deezer, ...(demoFiches && Object.keys(demoFiches).length ? {prepared: {...PREPARED, ...demoFiches}} : {})});
   // Clé Gemini dans GEMINI_API_KEY ; GEMINI_MODELS (noms séparés par des virgules) change l'ordre des modèles essayés.
   const gemini = (env.GEMINI_API_KEY || '').trim();
   const models = (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean);
@@ -423,22 +542,69 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   let zones: string[] = [];
   // Le quartier de chaque artiste de la carte, par nom : sert à déduire les styles aimés des artistes favoris d'un compte.
   const artistZones = new Map<string, string>();
+  const zoneArtists = new Map<string, {name: string; artists: ZoneArtist[]}>();
   const foldName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   try {
     const map = JSON.parse(await readFile(join(data, 'map', 'map.json'), 'utf8'));
     const names = [...(Array.isArray(map?.genres) ? map.genres : []), ...(Array.isArray(map?.districts) ? map.districts.map((d: any) => d?.name) : [])];
     zones = [...new Set(names.filter((n: unknown): n is string => typeof n === 'string' && n.length > 0 && n.length <= 60))].slice(0, 300);
-    for (const node of Array.isArray(map?.nodes) ? map.nodes : []) if (typeof node?.n === 'string' && typeof node?.s === 'string') artistZones.set(foldName(node.n), node.s);
+    for (const node of Array.isArray(map?.nodes) ? map.nodes : []) {
+      if (typeof node?.n !== 'string' || typeof node?.s !== 'string') continue;
+      artistZones.set(foldName(node.n), node.s);
+      // Titre phare de chaque artiste, rangé sous son quartier et sous son genre : de quoi faire une playlist par zone.
+      if (!Number.isInteger(node.id) || !Number.isInteger(node.tid) || typeof node.t !== 'string' || !node.t) continue;
+      const artist: ZoneArtist = {id: node.id, name: node.n, fans: Number(node.f) || 0, trackId: node.tid, track: node.t};
+      for (const name of [node.s, Array.isArray(map.genres) ? map.genres[node.g] : null]) {
+        if (typeof name !== 'string' || !name) continue;
+        const entry = zoneArtists.get(foldName(name)) || {name, artists: []};
+        if (!entry.artists.includes(artist)) entry.artists.push(artist);
+        zoneArtists.set(foldName(name), entry);
+      }
+    }
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
+  // Secours du modèle : la commande `claude` du poste, avec la connexion Claude Code déjà faite (aucun identifiant ici).
+  // Elle répond quand Gemini refuse (quota), tarde, ou n'a pas de clé. AGENT_CLAUDE=0 la coupe, CLAUDE_BIN donne son chemin.
+  const claude = env.AGENT_CLAUDE === '0' || claudeMissing(claudeBin()) ? undefined : claudeRunner({timeoutMs: 7000});
+  const claudeName = `claude ${env.AGENT_CLAUDE_MODEL || 'sonnet'}`;
+  // Antigravity en ligne de commande (demande d'Ethan, 29 nov.) : avec AGENT_AGY=1, et la commande `agy` installée et
+  // connectée, il répond avant Claude, qui reste le filet. Sans cette variable rien ne change, même si `agy` est installé :
+  // l'équipe a mesuré Claude préchauffé à 1 à 1,7 s et n'a pas décidé de changer de modèle sur le poste du pitch (#10).
+  // AGY_BIN donne son chemin, AGENT_AGY_MODEL son modèle (vide = celui du compte). Jamais lancé pendant les tests.
+  const wantsAgy = env.AGENT_AGY === '1' && !process.env.NODE_TEST_CONTEXT;
+  if (wantsAgy && agyMissing(agyBin(env), env)) log('cerveau : AGENT_AGY=1 mais la commande agy est introuvable (AGY_BIN donne son chemin)');
+  const agy = !wantsAgy || agyMissing(agyBin(env), env) ? undefined
+    : agyRunner({model: env.AGENT_AGY_MODEL ?? AGY_MODEL, timeoutMs: AGY_PATIENCE_MS, reserve: 2, env, log});
+  // Avec `agy` branché ici, la commande de secours du lot trajet (SECOURS_CMD, lancée à froid avant claude) est coupée pour
+  // la voix : elle relancerait le même outil une seconde fois, et mangerait le temps qui reste à Claude.
+  const claudeOnly = agy && claude ? claudeRunner({timeoutMs: 7000, secoursCmd: ''}) : claude;
+  const local = agy && claudeOnly ? firstOf({name: 'antigravity', run: agy}, {name: claudeName, run: claudeOnly}, {log}) : agy ?? claude;
+  log(agy ? `cerveau : Antigravity en premier (agy)${claude ? ', Claude en secours (claude -p)' : ''}`
+    : claude ? 'cerveau : secours local prêt (claude -p)' : 'cerveau : pas de secours local (commandes agy et claude absentes, ou coupées)');
+  const themes = createThemes({file: join(data, 'voix', 'themes.json'), idsFile: join(data, 'voix', 'themes-ids.json'), log});
+  const themesIndex: {keys?: object} | null = await themes.ready();
+  const themesCount = themesIndex?.keys ? Object.keys(themesIndex.keys).length : 0;
+  if (!themesCount) log('thèmes : index absent (data/voix/themes.json) ; les thèmes passeront par la recherche Deezer. Pour le construire : uv run --project track2 python -I track1/src/voice/themes.py');
+  const {isDemoRequest} = await import('../socle/demo.ts');
   return createVoice({
+    demo: req => isDemoRequest(env, req),
+    // PORT=3001 pour la vraie appli lancée à côté de la démo du pitch (demo/PITCH.md) ; sans variable, 3000.
+    port: Number(env.PORT) || undefined,
     gradium: key ? createGradium(key) : undefined,
     customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
     // Rythme par défaut : un peu plus vif, et jamais plus de 0,28 s de blanc entre deux phrases. VOICE_PADDING_BONUS=0 et VOICE_MAX_PAUSE=0 rendent le rythme d'origine.
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
-    advisor: createAdvisor({}),
-    brain: gemini ? createBrain({
-      apiKey: gemini, models, log, places: places as never, zones, zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
+    advisor: createAdvisor({fetcher: deezer}),
+    deezerFetch: deezer,
+    themes,
+    themesCount,
+    zoneArtists: theme => zoneArtists.get(foldName(theme)) ?? null,
+    artistOnMap: name => artistZones.has(foldName(name)),
+    brain: gemini || local ? createBrain({
+      apiKey: gemini, local, localName: agy && !claude ? 'antigravity' : claudeName, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
+      // Carte absente ou illisible : on ne conclut rien (tout terme est supposé connu, comme avant).
+      onMap: term => { try { return Boolean(onTheMap(loadGraph(), term)); } catch { return true; } },
+      isTheme: term => themes.has(term),
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
       ficheById: async id => (await fiches.fiche(id)) || fiches.catalog(id),
       lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? (await fiches.fiche(id)) || fiches.catalog(id) : null; },

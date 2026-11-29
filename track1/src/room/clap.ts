@@ -30,6 +30,8 @@ export type ClapSpace = AudioSpace & {
 
 const WORD_BATCH = 32; // le service en accepte 64 (clap_server.py)
 
+const PRIOR_MIN_TRACKS = 200; // en dessous, la proximité ordinaire d'un mot n'est pas fiable : pas de filtre
+
 export function createClapSpace(opts: ClapOptions): ClapSpace {
   const base = (opts.url || DEFAULT_CLAP_URL).replace(/\/+$/, '');
   const doFetch = opts.fetch ?? globalThis.fetch;
@@ -131,7 +133,27 @@ export function createClapSpace(opts: ClapOptions): ClapSpace {
     return cached(wordKey(prompt));
   }
 
-  return {tracks, word, online: () => now() >= downUntil};
+  // Proximité ordinaire d'un mot : sur tous les titres gardés, recalculée quand l'écoute en connaît 50 de plus.
+  const priors = new WeakMap<number[], {n: number; mean: number; sd: number}>();
+  function wordPrior(v: number[]): {mean: number; sd: number} | null {
+    const keys = store.keys?.().filter((k) => k.startsWith('t:')) ?? [];
+    if (keys.length < PRIOR_MIN_TRACKS) return null;
+    const hit = priors.get(v);
+    if (hit && keys.length < hit.n + 50) return hit;
+    const cos: number[] = [];
+    for (const k of keys) {
+      const t = store.get(k);
+      if (isVector(t) && t.length === v.length) { let s = 0; for (let i = 0; i < v.length; i++) s += t[i] * v[i]; cos.push(s); }
+    }
+    if (cos.length < PRIOR_MIN_TRACKS) return null;
+    const mean = cos.reduce((a, b) => a + b, 0) / cos.length;
+    const sd = Math.sqrt(cos.reduce((a, b) => a + (b - mean) ** 2, 0) / cos.length);
+    const prior = {n: keys.length, mean, sd};
+    priors.set(v, prior);
+    return prior;
+  }
+
+  return {tracks, word, wordPrior, online: () => now() >= downUntil};
 }
 
 function isVector(v: unknown): v is number[] {

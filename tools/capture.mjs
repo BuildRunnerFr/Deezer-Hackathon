@@ -2,6 +2,9 @@
 // une capture par étape dans captures/, plus captures/rapport.json (erreurs console, durée par étape).
 // Usage : node tools/capture.mjs            (URL de demo/parcours.json)
 //         node tools/capture.mjs --url http://localhost:3000 --demo   (--demo ajoute ?demo=1 : graine fixe, IA en cache)
+//         node tools/capture.mjs --via http://localhost:3331   (le navigateur reste sur l'adresse du parcours, localhost:3000,
+//           mais chaque requête part vers ce serveur avec l'hôte d'origine : pour une machine où le port 3000 est pris ;
+//           certaines routes, comme la voix, n'acceptent que l'hôte localhost:3000)
 // Sans Playwright : explique quoi installer, ne plante pas. Les agents (testeur-parcours, jury-simule) regardent ensuite les images.
 import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,8 +31,21 @@ const rapport = { base, debut: new Date().toISOString(), etapes: [], erreurs: []
 
 const navigateur = await chromium.launch();
 const page = await navigateur.newPage({ viewport: { width: 1280, height: 800 } });
+const via = opt('--via')?.replace(/\/$/, '');
+if (via) {
+  const hote = new URL(base).host;
+  await page.route((u) => u.origin === new URL(base).origin, async (route) => {
+    const req = route.request();
+    const rep = await route.fetch({ url: via + req.url().slice(base.length), headers: { ...req.headers(), host: hote } }).catch(() => null);
+    if (rep) await route.fulfill({ response: rep }); else await route.abort();
+  });
+}
 // Erreurs console retenues : celles du produit lui-même (pas favicon, pas les domaines tiers).
-page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_BLOCKED_BY_CLIENT|googletagmanager|analytics/i.test(m.text())) rapport.erreurs.push({ etape: rapport.etapes.length, texte: m.text().slice(0, 300) }); });
+// absents_attendus (demo/parcours.json) : chemins dont le 404 est prévu (fichier local ignoré par git, avec un repli) ;
+// seul le 404 de ces chemins exacts est ignoré, tout autre échec de chargement reste une erreur.
+const attendus = new Set(parcours.absents_attendus || []);
+const absentAttendu = (m) => { try { return /status of 404/.test(m.text()) && attendus.has(new URL(m.location().url).pathname); } catch { return false; } };
+page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_BLOCKED_BY_CLIENT|googletagmanager|analytics/i.test(m.text()) && !absentAttendu(m)) rapport.erreurs.push({ etape: rapport.etapes.length, texte: m.text().slice(0, 300) + (m.location().url ? ` (${m.location().url.slice(0, 160)})` : '') }); });
 page.on('pageerror', (e) => rapport.erreurs.push({ etape: rapport.etapes.length, texte: String(e.message).slice(0, 300) }));
 
 for (const [k, e] of parcours.etapes.entries()) {
@@ -43,6 +59,23 @@ for (const [k, e] of parcours.etapes.entries()) {
       if (a.fill) await page.fill(a.fill.selector, a.fill.texte, { timeout: a.timeout || 10000 });
       if (a.attendre) await page.waitForSelector(a.attendre, { timeout: a.timeout || 30000 });
       if (a.pause) await page.waitForTimeout(a.pause);
+      if (a.touche) await page.keyboard.press(a.touche);
+      if (a.avance) {
+        // l'image d'un canvas change entre deux relevés espacés de ms (une animation ou une vidéo qui avance)
+        const image = () => page.$eval(a.avance.selector, (c) => c.toDataURL('image/jpeg', 0.5));
+        const avant = await image(); await page.waitForTimeout(a.avance.ms || 3000);
+        if ((await image()) === avant) throw new Error(`${a.avance.selector} n'avance pas en ${a.avance.ms || 3000} ms`);
+      }
+      // script : code joué dans la page (par exemple un micro simulé) ; vrai : expression attendue vraie (une promesse est
+      // attendue), relue toutes les 250 ms jusqu'au délai, pour ce qu'aucun sélecteur ne montre (dz.demo, l'adresse).
+      if (a.script) await page.evaluate(a.script);
+      if (a.vrai) {
+        const fin = Date.now() + (a.timeout || 10000);
+        while (!(await page.evaluate(a.vrai).catch(() => false))) {
+          if (Date.now() > fin) throw new Error(`reste faux : ${a.vrai.slice(0, 120)}`);
+          await page.waitForTimeout(250);
+        }
+      }
       if (a.api) { const rep = await page.request.fetch(base + a.api); r.api = { statut: rep.status(), corps: (await rep.text()).slice(0, 200) }; }
     }
     const fichier = join(out, `${String(n).padStart(2, '0')}-${(e.nom || 'etape').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`);

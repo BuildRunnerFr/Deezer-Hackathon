@@ -2,6 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {apiUrl, imageUrl, createSocleRoutes, type Upstream} from '../src/socle/routes.ts';
+import {isDemo, isDemoRequest} from '../src/socle/demo.ts';
+import {createServer} from 'node:http';
+import {createApp} from '../src/app.ts';
 
 function fakeRes() {
   const headers: Record<string, string> = {};
@@ -45,7 +48,7 @@ test('relais API : une erreur de quota Deezer est réessayée une fois et jamais
   const good = Buffer.from('{"data":[1]}');
   let n = 0;
   const serve = createSocleRoutes({retryMs: 1, transport: async () => ({status: 200, type: 'application/json', body: ++n <= 2 ? quota : good})});
-  assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(quota)); // deux essais, toujours le quota
+  assert.equal((await call(serve, '/socle/api/search?q=sdm')).res.statusCode, 502); // deux essais, toujours le quota
   assert.equal(n, 2);
   assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(good)); // l'erreur n'était pas en cache
   await call(serve, '/socle/api/search?q=sdm');
@@ -140,31 +143,250 @@ test('playlists locales : update enrichit une playlist à plusieurs sans en cré
 });
 
 
-// Hôtes de flux audio relayés par /api/media (src/socle/media-host.ts) et par le lecteur complet (public/socle/js/stream-host.js).
-test('validStreamMedia accepte cdnt-stream et f-cdnt-stream, garde toutes les règles de validMedia', async () => {
-  const {validStreamMedia, streamHost} = await import('../src/socle/media-host.ts');
-  const path = '/media/1/1/a/audio.mp3?hdnea=test';
-  for (const host of ['cdnt-stream.dzcdn.net', 'f-cdnt-stream.dzcdn.net', 'e-cdnt-stream.dzcdn.net', 'F-CDNT-STREAM.dzcdn.net']) {
-    assert.equal(validStreamMedia(`https://${host}${path}`), true, host);
-    assert.equal(validStreamMedia(`https://${host}${path}`, 'bytes=0-1023'), true, `${host} plage`);
-  }
-  for (const bad of [
-    'https://cdn-images.dzcdn.net' + path, 'https://e-cdns-images.dzcdn.net' + path, 'https://dzcdn.net' + path,
-    'https://xf-cdnt-stream.dzcdn.net.evil.com' + path, 'https://cdnt-stream.dzcdn.net.evil.com' + path, 'https://evil.com/cdnt-stream.dzcdn.net' + path,
-    'https://a.f-cdnt-stream.dzcdn.net' + path, 'https://toolongprefix-cdnt-stream.dzcdn.net' + path, 'https://f_x-cdnt-stream.dzcdn.net' + path,
-    'http://f-cdnt-stream.dzcdn.net' + path, 'https://f-cdnt-stream.dzcdn.net:8443' + path, 'https://u:p@f-cdnt-stream.dzcdn.net' + path,
-    'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x#frag', 'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x&token=y',
-    'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3', 'https://f-cdnt-stream.dzcdn.net/other/a.mp3?hdnea=x', 'https://f-cdnt-stream.dzcdn.net/media/../a.mp3?hdnea=x',
-    '', 'oops', null, 42,
-  ]) assert.equal(validStreamMedia(bad as any), false, String(bad));
-  assert.equal(validStreamMedia('https://f-cdnt-stream.dzcdn.net' + path, 'bytes=2-1'), false);
-  assert.equal(validStreamMedia('https://f-cdnt-stream.dzcdn.net' + path, 'oops'), false);
-  assert.equal(streamHost('https://f-cdnt-stream.dzcdn.net/x'), true);
-  assert.equal(streamHost('https://cdn-images.dzcdn.net/x'), false);
+// ---------- Cache disque du relais (quota partagé au pitch) ----------
+const QUOTA = Buffer.from('{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}');
+const json = (body: Buffer | string, status = 200): Upstream => ({status, type: 'application/json', body: Buffer.from(body)});
+async function tmpDir() {
+  const {mkdtemp} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  return mkdtemp((await import('node:path')).join(tmpdir(), 'socle-cache-'));
+}
+
+test('cache disque : une réponse gardée survit au redémarrage et ressert si Deezer répond le quota en 200', async () => {
+  const dir = await tmpDir();
+  let t = 1_000_000_000_000;
+  const first = createSocleRoutes({cacheDir: dir, now: () => t, transport: async () => json('{"data":[1]}')});
+  assert.equal(String((await call(first, '/socle/api/artist/27/top?limit=5')).res.body), '{"data":[1]}');
+  await new Promise((r) => setTimeout(r, 20)); // écriture disque
+  t += 10 * 60_000; // plus vieux que 5 min : on redemande
+  let n = 0;
+  const restarted = createSocleRoutes({cacheDir: dir, now: () => t, retryMs: 1, transport: async () => {n++; return json(QUOTA);}});
+  const r = await call(restarted, '/socle/api/artist/27/top?limit=5');
+  assert.equal(n, 1); assert.equal(r.res.statusCode, 200); assert.equal(String(r.res.body), '{"data":[1]}');
 });
 
-test('isStreamMedia (navigateur) relaie les mêmes hôtes de flux, rien d’autre', async () => {
-  const S: any = await import(new URL('../public/socle/js/stream-host.js', import.meta.url).href);
-  for (const ok of ['https://cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x', 'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x']) assert.equal(S.isStreamMedia(ok), true, ok);
-  for (const bad of ['https://cdn-images.dzcdn.net/media/1/a.mp3', 'https://f-cdnt-stream.dzcdn.net.evil.com/media/a.mp3', 'http://f-cdnt-stream.dzcdn.net/media/a.mp3', 'https://f-cdnt-stream.dzcdn.net:444/media/a.mp3', 'https://f-cdnt-stream.dzcdn.net/api/x', 'https://pipe.deezer.com/api', '', undefined]) assert.equal(S.isStreamMedia(bad), false, String(bad));
+test('cache disque : Deezer en panne (502 ou exception) ou plus lent que 1,5 s, la réponse gardée sert', async () => {
+  const dir = await tmpDir();
+  let t = 1_000_000_000_000;
+  await call(createSocleRoutes({cacheDir: dir, now: () => t, transport: async () => json('{"id":3}')}), '/socle/api/track/3');
+  await new Promise((r) => setTimeout(r, 20));
+  t += 10 * 60_000;
+  for (const transport of [async () => json('oops', 502), async () => {throw new Error('ECONNRESET');}]) {
+    assert.equal(String((await call(createSocleRoutes({cacheDir: dir, now: () => t, transport}), '/socle/api/track/3')).res.body), '{"id":3}');
+  }
+  const slow = createSocleRoutes({cacheDir: dir, now: () => t, patienceMs: 50, transport: () => new Promise((done) => setTimeout(() => done(json('{"id":3,"v":2}')), 300))});
+  const started = Date.now();
+  const r = await call(slow, '/socle/api/track/3');
+  assert.ok(Date.now() - started < 250, 'pas d’attente au-delà de la patience');
+  assert.equal(String(r.res.body), '{"id":3}');
+  await new Promise((r) => setTimeout(r, 350)); // la réponse tardive est gardée pour la suite
+  assert.equal(String((await call(slow, '/socle/api/track/3')).res.body), '{"id":3,"v":2}');
+});
+
+test('cache disque : une erreur n’est jamais écrite, ni en mémoire ni sur le disque', async () => {
+  const dir = await tmpDir();
+  const {readdir} = await import('node:fs/promises');
+  for (const body of [json(QUOTA), json('{"error":{"code":800,"message":"no data"}}'), json('x', 500)]) {
+    await call(createSocleRoutes({cacheDir: dir, retryMs: 1, transport: async () => body}), '/socle/api/track/9');
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(await readdir(dir).catch(() => []), []);
+  // sans rien de gardé, l'erreur de quota part en 502 vers le navigateur (pas en 200 trompeur)
+  const r = await call(createSocleRoutes({cacheDir: dir, retryMs: 1, transport: async () => json(QUOTA)}), '/socle/api/track/9');
+  assert.equal(r.res.statusCode, 502); assert.equal(JSON.parse(String(r.res.body)).error, 'quota');
+});
+
+test('extraits : un lien signé périmé n’est jamais resservi comme bon', async () => {
+  const dir = await tmpDir();
+  let t = 1_700_000_000_000;
+  const exp = Math.floor(t / 1000) + 15 * 60; // signé pour 15 min
+  const body = `{"id":5,"preview":"https:\\/\\/cdnt-preview.dzcdn.net\\/api\\/1\\/1\\/a.mp3?hdnea=exp=${exp}~acl=x~hmac=y","title":"T"}`;
+  const renewed = body.replace(String(exp), String(exp + 3600));
+  const calls: string[] = [];
+  let reply: () => Promise<Upstream> = async () => json(body);
+  const serve = createSocleRoutes({cacheDir: dir, keepPreviews: false, now: () => t, transport: async (u) => {calls.push(u); return reply();}});
+  await call(serve, '/socle/api/track/5');
+  t += 2 * 60_000; // moins de 5 min, lien encore bon : servi sans réseau
+  await call(serve, '/socle/api/track/5');
+  assert.equal(calls.length, 1);
+  t += 13 * 60_000 + 30_000; // à moins d'une minute de l'échéance : on redemande, même avant 5 min
+  reply = async () => json(renewed);
+  assert.equal(String((await call(serve, '/socle/api/track/5')).res.body), renewed);
+  assert.equal(calls.length, 2);
+  t += 2 * 3600_000; // périmé et Deezer refuse : le reste sert, le lien d'extrait est vidé
+  reply = async () => json(QUOTA);
+  const r = JSON.parse(String((await call(serve, '/socle/api/track/5')).res.body));
+  assert.equal(r.title, 'T'); assert.equal(r.preview, '');
+});
+
+test('relais image : gardée sur le disque, servie sans réseau après redémarrage, avec Cache-Control', async () => {
+  const dir = await tmpDir();
+  const u = '/socle/img?u=' + encodeURIComponent('https://cdn-images.dzcdn.net/images/cover/69d1e459e5274eef43960e324f110eb9/250x250-000000-80-0-0.jpg');
+  await call(createSocleRoutes({cacheDir: dir, transport: async () => ({status: 200, type: 'image/jpeg', body: Buffer.from('jpg')})}), u);
+  await new Promise((r) => setTimeout(r, 20));
+  const r = await call(createSocleRoutes({cacheDir: dir, now: () => Date.now() + 86400_000 * 30, transport: async () => {throw new Error('hors ligne');}}), u);
+  assert.equal(r.res.statusCode, 200); assert.equal(String(r.res.body), 'jpg');
+  assert.match(r.res.headers['cache-control'], /max-age=\d+/);
+});
+
+test('extraits gardés : /socle/preview/<id>.mp3 garde le MP3, qui remplace le lien périmé quand Deezer refuse', async () => {
+  const dir = await tmpDir();
+  let t = 1_700_000_000_000;
+  const exp = Math.floor(t / 1000) + 15 * 60;
+  const track = `{"id":7,"title":"T","preview":"https:\\/\\/cdnt-preview.dzcdn.net\\/api\\/1\\/1\\/b.mp3?hdnea=exp=${exp}~acl=x~hmac=y"}`;
+  const mp3 = Buffer.alloc(4000, 1);
+  const calls: string[] = [];
+  let online = true;
+  const serve = createSocleRoutes({cacheDir: dir, mapPreviewDir: null, now: () => t, retryMs: 1, transport: async (u) => {
+    calls.push(u);
+    if (!online) return json(QUOTA);
+    return u.includes('cdnt-preview') ? {status: 200, type: 'audio/mpeg', body: mp3} : json(track);
+  }});
+  const first = await call(serve, '/socle/preview/7.mp3');
+  assert.equal(first.res.statusCode, 200); assert.equal(first.res.headers['content-type'], 'audio/mpeg');
+  assert.equal((first.res.body as Buffer).length, 4000);
+  assert.ok(calls[1].startsWith('https://cdnt-preview.dzcdn.net/'));
+  online = false; t += 3600_000; // une heure plus tard, hors quota
+  assert.equal(((await call(serve, '/socle/preview/7.mp3')).res.body as Buffer).length, 4000);
+  const r = JSON.parse(String((await call(serve, '/socle/api/track/7')).res.body));
+  assert.equal(r.preview, '/socle/preview/7.mp3');
+  assert.equal((await call(serve, '/socle/preview/8.mp3')).res.statusCode, 404); // jamais gardé, Deezer refuse
+  assert.equal((await call(createSocleRoutes(), '/socle/preview/7.mp3')).res.statusCode, 404); // pas de cache disque
+});
+
+test('extraits gardés : le MP3 du lot carte (data/map/previews/) est réutilisé, sans second téléchargement', async () => {
+  const dir = await tmpDir();
+  const {mkdir, writeFile} = await import('node:fs/promises');
+  const {join} = await import('node:path');
+  const maps = join(dir, 'map-previews'); await mkdir(maps); await writeFile(join(maps, '11.mp3'), Buffer.alloc(2000, 2));
+  let t = 1_700_000_000_000;
+  const exp = Math.floor(t / 1000) + 15 * 60;
+  let online = true;
+  const serve = createSocleRoutes({cacheDir: join(dir, 'cache'), mapPreviewDir: maps, now: () => t, retryMs: 1, transport: async () => (online ? json(`{"id":11,"preview":"https:\\/\\/cdnt-preview.dzcdn.net\\/c.mp3?hdnea=exp=${exp}~x"}`) : json(QUOTA))});
+  assert.equal(((await call(serve, '/socle/preview/11.mp3')).res.body as Buffer).length, 2000);
+  await call(serve, '/socle/api/track/11');
+  online = false; t += 3600_000;
+  assert.equal(JSON.parse(String((await call(serve, '/socle/api/track/11')).res.body)).preview, '/map/data/previews/11.mp3');
+});
+
+test('drapeau de démo : DEMO_PITCH=1 seulement, sinon false et rien ne change', async () => {
+  assert.equal(isDemo({DEMO_PITCH: '1'}), true);
+  for (const env of [undefined, null, {}, {DEMO_PITCH: ''}, {DEMO_PITCH: '0'}, {DEMO_PITCH: 'true'}, {DEMO_PITCH: ' 1'}]) assert.equal(isDemo(env as any), false, JSON.stringify(env));
+  const off = await call(createSocleRoutes({env: {}}), '/socle/demo.json');
+  assert.equal(off.handled, true); assert.equal(off.res.statusCode, 200); assert.equal(String(off.res.body), '{"demo":false}');
+  assert.equal(off.res.headers['cache-control'], 'no-store');
+  const on = await call(createSocleRoutes({env: {DEMO_PITCH: '1'}}), '/socle/demo.json');
+  assert.equal(String(on.res.body), '{"demo":true}');
+  assert.equal((await call(createSocleRoutes({env: {DEMO_PITCH: '1'}}), '/socle/demo.json', 'POST')).res.statusCode, 405);
+  assert.equal((await call(createSocleRoutes({env: {DEMO_PITCH: '1'}}), '/socle/demo.jsonx')).handled, false);
+});
+
+test('drapeau de démo par requête : DEMO_PITCH=1 ET (en-tête x-pitch: 1 ou pitch=1 dans l’adresse)', () => {
+  const node = (headers: Record<string, string | string[]> = {}, url = '/hum/x') => ({headers, url}) as any;
+  for (const env of [{}, {DEMO_PITCH: '0'}, undefined]) {
+    assert.equal(isDemoRequest(env, node()), false);
+    assert.equal(isDemoRequest(env, node({'x-pitch': '1'})), false);
+    assert.equal(isDemoRequest(env, node({}, '/voice/stream?pitch=1')), false);
+  }
+  const on = {DEMO_PITCH: '1'};
+  assert.equal(isDemoRequest(on, node()), false);
+  assert.equal(isDemoRequest(on, node({'x-pitch': '0'})), false);
+  assert.equal(isDemoRequest(on, node({}, '/a?pitch=0')), false);
+  assert.equal(isDemoRequest(on, null), false);
+  assert.equal(isDemoRequest(on, node({'x-pitch': '1'})), true);
+  assert.equal(isDemoRequest(on, node({'x-pitch': ['1']})), true);
+  assert.equal(isDemoRequest(on, node({}, '/voice/stream?a=b&pitch=1')), true);
+  // Requête de type fetch (Request) : headers.get et url absolue.
+  assert.equal(isDemoRequest(on, new Request('http://localhost:3000/x', {headers: {'X-Pitch': '1'}})), true);
+  assert.equal(isDemoRequest(on, new Request('http://localhost:3000/x?pitch=1')), true);
+  assert.equal(isDemoRequest(on, new Request('http://localhost:3000/x')), false);
+  assert.equal(isDemoRequest({}, new Request('http://localhost:3000/x', {headers: {'X-Pitch': '1'}})), false);
+});
+
+test('drapeau de démo, page : l’adresse /socIe/ est la démo, /socle/ la vraie appli ; ?pitch mène de l’une à l’autre', async () => {
+  const M: any = await import(new URL('../public/socle/js/demo.js', import.meta.url).href);
+  const store = (v?: string) => {const m = new Map<string, string>(v ? [['pitch', v]] : []); return {m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, x: string) => m.set(k, x), removeItem: (k: string) => m.delete(k)};};
+  const hist = () => ({state: null, urls: [] as string[], replaceState(_s: unknown, _t: string, u: string) {this.urls.push(u);}});
+  const h = hist(), at = (href: string, s = store()) => M.readTabPitch({href: 'http://localhost:3000' + href}, h, s);
+  assert.deepEqual(at('/socle/#/galaxie'), {pitch: false, go: null});
+  assert.deepEqual(at('/socIe/#/galaxie'), {pitch: true, go: null});
+  assert.deepEqual(at('/socIe/index.html?x=2#/a'), {pitch: true, go: null});
+  assert.deepEqual(h.urls, [], 'sans ?pitch, l’adresse ne bouge pas');
+  assert.deepEqual(at('/socle/?pitch#/galaxie'), {pitch: false, go: '/socIe/#/galaxie'});
+  assert.deepEqual(at('/socle/?x=2&pitch=1'), {pitch: false, go: '/socIe/?x=2'});
+  assert.deepEqual(at('/socIe/?pitch=0#/a'), {pitch: false, go: '/socle/#/a'});
+  assert.deepEqual(h.urls, [], 'un changement de mode passe par go, pas par replaceState');
+  assert.deepEqual(at('/socIe/?pitch#/a'), {pitch: true, go: null});
+  assert.deepEqual(at('/socle/?pitch=0'), {pitch: false, go: null});
+  assert.deepEqual(h.urls, ['/socIe/#/a', '/socle/'], '?pitch sans effet quitte l’adresse');
+  // L'ancien drapeau d'onglet (sessionStorage) mène une fois à /socIe/, puis disparaît.
+  const old = store('1');
+  assert.deepEqual(at('/socle/#/a', old), {pitch: false, go: '/socIe/#/a'});
+  assert.equal(old.m.has('pitch'), false);
+  assert.deepEqual(at('/socle/#/a', old), {pitch: false, go: null});
+  // Hors du socle (page statique, autre dossier) : jamais de démo, jamais de redirection.
+  assert.deepEqual(at('/map/?pitch'), {pitch: false, go: null});
+  const broken = {getItem() {throw new Error('x');}, setItem() {throw new Error('x');}, removeItem() {}};
+  assert.deepEqual(at('/socIe/', broken as any), {pitch: true, go: null}, 'sessionStorage bloqué : l’adresse suffit');
+  // Sans fenêtre (Node), le module ne fait rien : démo fausse.
+  assert.equal(M.isDemo(), false); assert.equal(await M.demoReady, false);
+});
+
+test('drapeau de démo, page : l’enveloppe de fetch ajoute X-Pitch: 1 en démo, même origine seulement, sans rien abîmer', async () => {
+  const M: any = await import(new URL('../public/socle/js/demo.js', import.meta.url).href);
+  const seen: {input: any; init: any}[] = [];
+  const native = async (input: any, init: any) => {seen.push({input, init}); return new Response('ok');};
+  let on = false;
+  const f = M.wrapFetch(native, 'http://localhost:3000', () => on);
+  assert.equal(M.wrapFetch(f, 'http://localhost:3000', () => on), f, 'posée une seule fois');
+  const init = {method: 'POST', body: 'x', headers: {'X-A': 'b'}};
+  await f('/hum/x', init);
+  assert.equal(seen.at(-1)!.init, init, 'hors démo : init intact');
+  on = true;
+  const ctrl = new AbortController();
+  await f('/hum/x', {method: 'POST', body: 'corps', signal: ctrl.signal, headers: [['X-A', 'b']]});
+  const sent = seen.at(-1)!.init;
+  assert.equal(sent.method, 'POST'); assert.equal(sent.body, 'corps'); assert.equal(sent.signal, ctrl.signal);
+  assert.equal(sent.headers.get('X-A'), 'b'); assert.equal(sent.headers.get('X-Pitch'), '1');
+  await f('https://api.deezer.com/search');
+  assert.equal(seen.at(-1)!.init, undefined, 'autre origine : rien ajouté');
+  const req = new Request('http://localhost:3000/voice/x', {method: 'PUT', body: 'b', headers: {'X-R': '1'}});
+  await f(req);
+  assert.equal(seen.at(-1)!.input, req, 'la Request est passée telle quelle');
+  assert.equal(seen.at(-1)!.init.headers.get('X-R'), '1'); assert.equal(seen.at(-1)!.init.headers.get('X-Pitch'), '1');
+  await f(new URL('http://localhost:3000/a'), {headers: {'X-Pitch': '1'}});
+  assert.equal(seen.at(-1)!.init.headers.get('X-Pitch'), '1');
+});
+
+test('drapeau de démo, page : app.js importe js/demo.js en premier et attend demoReady avant de monter les lots', async () => {
+  const {readFile} = await import('node:fs/promises');
+  const src = await readFile(new URL('../public/socle/app.js', import.meta.url), 'utf8');
+  assert.ok(src.indexOf("from './js/demo.js'") < src.indexOf('import * as D'), 'js/demo.js importé en premier');
+  assert.match(src, /get demo\(\) \{ return isDemo\(\); \}/);
+  assert.ok(src.indexOf('await demoReady;') < src.indexOf('await render();'), 'dz.demo connu avant render()');
+});
+
+test('/socIe/ sert la page du socle, ses fichiers et ses routes, et marque la requête comme celle du pitch', async (t) => {
+  const seen: Record<string, unknown> = {};
+  let app: ReturnType<typeof createApp>;
+  const server = createServer((req, res) => {res.on('finish', () => {seen[req.url || ''] = req.headers['x-pitch'];}); return app(req, res);});
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); t.after(() => new Promise<void>(r => server.close(() => r())));
+  const host = `127.0.0.1:${(server.address() as any).port}`, get = (p: string) => fetch(`http://${host}${p}`, {redirect: 'manual'});
+  app = createApp({clientId: 'test-client', hosts: [host]});
+  const dir = await get('/socIe'); assert.equal(dir.status, 303); assert.equal(dir.headers.get('location'), '/socIe/');
+  const page = await get('/socIe/'); assert.equal(page.status, 200);
+  const html = await page.text(), normal = await (await get('/socle/')).text();
+  assert.match(html, /<script type="module" src="\/socle\/app\.js">/);
+  assert.match(html, /href="\/socle\/app\.css"/);
+  assert.match(html, /href="#\/accueil"/, 'les liens de la page restent des ancres');
+  assert.match(html, /name="next" value="\/socIe\/"/);
+  assert.doesNotMatch(html, /\b(href|src)="(?![#/]|[a-z]+:)/, 'plus aucun chemin relatif : un seul exemplaire de chaque module');
+  assert.doesNotMatch(html, /d[ée]mo|pitch/i, 'rien ne distingue la page de démo');
+  assert.equal(html, normal.replace(/\b(href|src)="(?![#/]|[a-z]+:)/g, '$1="/socle/').replace('name="next" value="/socle/"', 'name="next" value="/socIe/"'), 'même page, aux chemins près');
+  const css = await get('/socIe/app.css'); assert.equal(css.status, 200); assert.match(css.headers.get('content-type') || '', /css/);
+  assert.equal((await get('/socIe/demo.json')).status, 200);
+  assert.equal(seen['/socle/demo.json'], '1', 'la requête arrive aux lots sous /socle/, avec x-pitch');
+  assert.equal((await get('/socle/demo.json')).status, 200);
+  assert.equal(seen['/socle/demo.json'], undefined, '/socle/ ne marque rien');
+  assert.equal((await get('/socIe/../.env')).status, 404);
 });

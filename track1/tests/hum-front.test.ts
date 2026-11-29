@@ -72,7 +72,7 @@ test('contourBars et bucketFrames résument le fil', () => {
 });
 
 test('foundPhrase annonce le titre et l\'artiste ; preview gardé seulement sur le CDN Deezer', () => {
-  assert.equal(A.foundPhrase({title: 'Menina de Vermelho', artist: 'MC Menor JP'}), "OK, je crois que j'ai trouvé ton son : Menina de Vermelho, de MC Menor JP. Place à la musique !");
+  assert.equal(A.foundPhrase({title: 'Menina de Vermelho', artist: 'MC Menor JP'}), "C'est Menina de Vermelho, de MC Menor JP.");
   const r = A.normalizeResponse({candidates: [
     {trackId: 1, title: 'a', confidence: 0.9, preview: 'https://cdnt-preview.dzcdn.net/api/1/x.mp3?hdnea=1'},
     {trackId: 2, title: 'b', confidence: 0.5, preview: 'https://exemple.com/x.mp3'},
@@ -127,9 +127,31 @@ test('openingEnd : seule la question d’ouverture est coupée, jamais les parol
   const question = words("Deezer, c'est quoi cette musique déjà ?");
   const end = question[5].stop; // « déjà »
   assert.equal(A.openingEnd(question), end);
-  assert.equal(A.openingEnd([...question, ...words('au gré des saisons des photomathons', end + 2)]), end);
-  assert.equal(A.openingEnd(words('au gré des saisons des photomathons je m’abandonne')), 0);
+  assert.equal(A.openingEnd([...question, ...words('sur le pont de bois les lanternes dansent', end + 2)]), end);
+  assert.equal(A.openingEnd(words('sur le pont de bois les lanternes dansent encore')), 0);
   assert.equal(A.openingEnd(words('je sais pas quoi te dire')), 0);
   assert.equal(A.openingEnd(words("Tout à l'heure,")), 0);
   assert.equal(A.openingEnd([]), 0); assert.equal(A.openingEnd(undefined), 0);
+});
+
+test('moins de 7 s d’air : un titre trouvé par la mélodie reste incertain ; reconnu aux paroles, il est annoncé', () => {
+  const rate = 24000, wavBytes = (s: number) => 44 + s * rate * 2;
+  assert.equal(A.airSeconds(wavBytes(14), rate, 4), 10);
+  assert.equal(A.airSeconds(wavBytes(3), rate, 5), 0);
+  assert.equal(A.airSeconds(wavBytes(9), 0), 0);
+  const melody = {source: 'acr'}, words = {source: 'paroles'};
+  assert.equal(A.MIN_AIR_S, 7);
+  assert.equal(A.announceFound(true, melody, 6.9), false);
+  assert.equal(A.announceFound(true, melody, 7), true);
+  assert.equal(A.announceFound(false, melody, 20), false);
+  assert.equal(A.announceFound(true, words, 0), true);
+});
+
+test('takeParts : la prise refaite pour l’air seul n’est ni coupée ni tenue pour chantée', () => {
+  const words = "Deezer, c'est quoi cette musique déjà ?".split(' ').map((text, i) => ({text, start: i * 0.4, stop: i * 0.4 + 0.3}));
+  const first = {text: "Deezer, c'est quoi cette musique déjà ?", words, speechEnd: words.at(-1)!.stop};
+  assert.equal(A.takeParts(first).cut, words[5].stop); assert.equal(A.takeParts(first).transcript.replace(/[ ?]/g, ''), '');
+  assert.deepEqual(A.takeParts({...first, speechEnd: 0}), {cut: 0, transcript: ''});
+  const sung = {text: 'des mots chantés ici', words: [{text: 'des mots chantés ici', start: 0.2, stop: 3}], speechEnd: 3};
+  assert.deepEqual(A.takeParts(sung), {cut: 0, transcript: 'des mots chantés ici'});
 });

@@ -3,7 +3,7 @@
 .voyage-page {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  padding: 8px 32px 24px;
+  padding: 8px 0 24px; /* la carte prend toute la largeur de la vue (revue à froid, point 15) */
   height: calc(100vh - var(--topbar-h, 80px) - var(--player-h, 81px) - 24px);
   min-height: 520px;
   color: var(--dz-white);
@@ -35,10 +35,16 @@
 @media (prefers-reduced-motion: reduce) {
   .voyage-page__playlist, .voyage-page__playlist .track { animation: none; }
 }
+/* Les boutons de la carte (« Vue d'ensemble », « Mon récap 2026 ») se posent à gauche de l'aperçu, et juste au-dessus
+   quand l'aperçu passe en bas (variables du lot carte, map/map-ui.css). */
+.voyage-page__map { --map-actions-right: 388px; }
 @media (max-width: 1100px) {
+  .voyage-page__map { --map-actions-right: 24px; --map-actions-top: calc(54% - 116px); }
   .voyage-page { height: auto; }
   .voyage-page__stage { height: 640px; }
   .voyage-page__playlist { top: auto; left: 14px; width: auto; height: 46%; }
+  /* Le bouton de l'agent (64 px, coin bas droit) ne couvre plus la colonne des durées (contre-visite, b-4). */
+  .voyage-page__playlist .tracks { padding-right: 88px; }
 }
 
 /* Prototype « Énergie » (lot humeur) : deux courbes fines, énergie en accent, humeur en gris. */
@@ -51,3 +57,77 @@
 .voyage-page__energy figcaption { display: flex; gap: 14px; margin-top: 4px; font: 450 12px "Inter", var(--dz-font-ui), system-ui, sans-serif; color: var(--n70, #a2a1a8); }
 .voyage-page__energy figcaption span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; background: currentColor; }
 .voyage-page__energy figcaption .is-energy::before { background: var(--accent, #ad47ff); }
+
+/* Le champ discret en bas à gauche de la galaxie : jouer le voyage sans micro. Il s'arrête avant l'aperçu (360 px). */
+.voyage-page__ask {
+  position: absolute; left: 14px; bottom: 14px; z-index: 3; display: flex; align-items: center; gap: 8px;
+  width: min(620px, calc(100% - 402px)); min-width: 300px; padding: 6px; border-radius: 18px;
+  background: var(--n190, var(--dz-surface)); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); opacity: 0.82;
+  font-family: "Inter", var(--dz-font-ui), system-ui, sans-serif;
+}
+.voyage-page__reply {
+  position: absolute; left: 14px; bottom: 68px; z-index: 3; margin: 0; padding: 10px 14px; border-radius: 14px;
+  max-width: min(620px, calc(100% - 402px)); min-width: 260px; background: var(--n190, var(--dz-surface));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); font: 450 14px/1.4 "Inter", var(--dz-font-ui), system-ui, sans-serif; color: var(--dz-white);
+}
+.voyage-page__reply[hidden] { display: none; }
+.voyage-page__ask:hover, .voyage-page__ask:focus-within { opacity: 1; }
+.voyage-page__ask .pill-btn { flex: none; white-space: nowrap; }
+.voyage-page__input {
+  flex: 1; min-width: 0; height: 32px; padding: 0 12px; border: 1px solid var(--n140, var(--dz-line)); border-radius: 12px;
+  background: transparent; color: var(--dz-white); font: inherit; font-size: 14px;
+}
+.voyage-page__input::placeholder { color: var(--n70, var(--dz-mute)); }
+.voyage-page__input:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 1px; }
+@media (max-width: 1100px) {
+  .voyage-page__ask { top: 14px; bottom: auto; width: calc(100% - 28px); }
+  .voyage-page__reply { top: 68px; bottom: auto; max-width: calc(100% - 28px); }
+}
+
+.voyage-page__ask[hidden] { display: none; }
+/* Sans le champ (démo), la réponse prend sa place, en bas à gauche (au-dessus de l'aperçu sous 1100 px). */
+.voyage-page__stage:has(.voyage-page__ask[hidden]) .voyage-page__reply { bottom: 14px; }
+@media (max-width: 1100px) {
+  .voyage-page__stage:has(.voyage-page__ask[hidden]) .voyage-page__reply { top: 14px; bottom: auto; }
+}
+
+/* ---------- Téléphone (moins de 760 px) : la carte en haut, l'aperçu en feuille basse, le champ en haut. ----------
+   La coque (socle/mobile.css) met la barre du haut à 60 px, le mini-lecteur et les onglets dans --player-h, et le
+   bouton de l'agent (56 px) à 14 px au-dessus du mini-lecteur. Rien ici ne s'applique au-dessus de 760 px. */
+@media (max-width: 760px) {
+  .voyage-page {
+    padding: 0;
+    /* la scène remplit la place visible entre la barre du haut et le mini-lecteur (24 px : marge haute de .lot-page) */
+    height: calc(100vh - var(--topbar-h, 60px) - var(--player-h, 112px) - 24px);
+    height: calc(100dvh - var(--topbar-h, 60px) - var(--player-h, 112px) - 24px);
+    min-height: 0;
+  }
+  .voyage-page__stage { height: auto; }
+  .voyage-page__map {
+    border-radius: 18px;
+    /* les boutons de la carte : juste au-dessus de la feuille (50 % de la scène) */
+    --map-actions-right: 8px; --map-actions-top: calc(50% - 52px);
+  }
+  .voyage-page__playlist {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 50%;
+    padding: 12px 0 0 12px; border-radius: 18px 18px 0 0;
+  }
+  .voyage-page__playlist .pl-mini__head { row-gap: 8px; }
+  .voyage-page__open, .voyage-page__actions .pill-btn { min-height: 44px; }
+  /* le « … » de chaque ligne reste touchable à gauche du bouton de l'agent (56 px à 14 px du bord) */
+  .voyage-page__playlist .tracks { padding-right: 72px; }
+  /* Le champ, seule façon de lancer un voyage sans micro : en haut de la carte, pleine largeur moins 8 px. */
+  .voyage-page__ask {
+    top: 8px; bottom: auto; left: 8px; right: 8px; width: auto; min-width: 0;
+    padding: 4px; gap: 6px; opacity: 1;
+  }
+  .voyage-page__ask .pill-btn { min-height: 44px; padding: 0 14px; }
+  /* le raccourci « Paris → samba » laisse la place au champ, dont l'invite se lit en entier */
+  .voyage-page__scenario { display: none; }
+  .voyage-page__input { height: 44px; font-size: 16px; } /* 16 px : Safari ne zoome pas à la saisie */
+  .voyage-page__reply,
+  .voyage-page__stage:has(.voyage-page__ask[hidden]) .voyage-page__reply {
+    top: 68px; bottom: auto; left: 8px; right: 8px; max-width: none; min-width: 0;
+  }
+  .voyage-page__stage:has(.voyage-page__ask[hidden]) .voyage-page__reply { top: 8px; }
+}

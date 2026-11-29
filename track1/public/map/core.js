@@ -124,12 +124,29 @@ export function districtZoom(W, H) {
 }
 
 /** Borne le zoom et garde le centre au-dessus de la carte. */
-export function clampCamera(cam, b, limits, W, H) {
+export function clampCamera(cam, b, limits, W, H, ins = null) {
   const z = clamp(cam.z, limits.min, limits.max);
   if (!(W > 0 && H > 0)) { const m = 80; return { x: clamp(cam.x, b.minX - m, b.maxX + m), y: clamp(cam.y, b.minY - m, b.maxY + m), z }; }
-  // en pixels écran : au moins un tiers de la largeur (et de la hauteur) de l'écran reste sur la galaxie, à tout zoom
-  const mx = W / (6 * z), my = H / (6 * z);
-  return { x: clamp(cam.x, b.minX - mx, b.maxX + mx), y: clamp(cam.y, b.minY - my, b.maxY + my), z };
+  // marges (ins) : un panneau couvre une partie de la carte ; on borne alors le centre de la zone libre
+  const { dx, dy, w, h } = insetBox(W, H, ins);
+  // en pixels écran : au moins un tiers de la largeur (et de la hauteur) de la zone libre reste sur la galaxie, à tout zoom
+  const mx = w / (6 * z), my = h / (6 * z);
+  return { x: clamp(cam.x + dx / z, b.minX - mx, b.maxX + mx) - dx / z, y: clamp(cam.y + dy / z, b.minY - my, b.maxY + my) - dy / z, z };
+}
+
+/**
+ * Zone libre d'une carte W × H dont des panneaux couvrent les bords (ins = { top, right, bottom, left } en pixels) :
+ * sa taille, et le décalage de son centre par rapport au centre de l'écran.
+ */
+export function insetBox(W, H, ins = null) {
+  const t = ins?.top || 0, r = ins?.right || 0, bt = ins?.bottom || 0, l = ins?.left || 0;
+  return { dx: (l - r) / 2, dy: (t - bt) / 2, w: Math.max(1, W - l - r), h: Math.max(1, H - t - bt) };
+}
+
+/** Caméra qui met le point monde (x, y) au centre de la zone libre, au zoom z. */
+export function centerIn(x, y, z, W, H, ins = null) {
+  const { dx, dy } = insetBox(W, H, ins);
+  return { x: x - dx / z, y: y - dy / z, z };
 }
 
 /** Nouvelle caméra de zoom z telle que le point monde sous l'écran (sx, sy) y reste. */
@@ -574,4 +591,21 @@ export function loopFormat(isSupported = (t) => globalThis.MediaRecorder?.isType
     if (isSupported(mime)) return { mime, ext };
   }
   return null;
+}
+
+// Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
+export const ROUTE_RAMP = 0.12, ROUTE_CAM_MS = 180;
+/** Avance du trait à l'horloge (indépendante des images rendues), null s'il n'y a pas de trait ou s'il est fini. */
+export function routeProgressAt(route, now) {
+  if (!route || route.progress >= 1) return null;
+  const p = route.dur > 0 ? routeEase(clamp01((now - route.start) / route.dur)) : 1;
+  return p < 1 ? p : null;
+}
+export function routeEase(x) {
+  const e = ROUTE_RAMP, v = 1 / (1 - e);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  if (x < e) return (v * x * x) / (2 * e);
+  if (x > 1 - e) return 1 - (v * (1 - x) ** 2) / (2 * e);
+  return v * (x - e / 2);
 }

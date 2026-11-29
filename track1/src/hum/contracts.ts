@@ -148,12 +148,22 @@ const basic = (t: any): TrackInfo => ({
 // Les échecs réseau ne sont pas gardés.
 export const DEEZER_MEMO_MS = 10 * 60 * 1000;
 export const DEEZER_GAP_MS = 120; // au moins 120 ms entre deux appels à l'API Deezer (limite de débit)
-export function createDeezer(fetchJson: (path: string) => Promise<any> = getJson, now: () => number = Date.now, gapMs = DEEZER_GAP_MS): Deezer {
+// perWindow : au plus ce nombre d'appels par fenêtre glissante de 5 s (quota Deezer : 50). Avec cette limite, l'écart
+// minimal peut être court : une recherche groupe ses appels au lieu d'attendre 120 ms entre chacun.
+export const DEEZER_WINDOW_MS = 5000;
+export function createDeezer(fetchJson: (path: string) => Promise<any> = getJson, now: () => number = Date.now, gapMs = DEEZER_GAP_MS, perWindow = 0): Deezer {
   let nextSlot = 0;
+  const slots: number[] = []; // instants réservés, pour la fenêtre glissante
   const get = async (path: string) => {
-    const t = Date.now(), wait = nextSlot - t;
-    nextSlot = Math.max(t, nextSlot) + gapMs;
-    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    const t = Date.now();
+    let at = Math.max(t, nextSlot);
+    if (perWindow > 0) {
+      while (slots.length && slots[0] <= at - DEEZER_WINDOW_MS) slots.shift();
+      if (slots.length >= perWindow) at = Math.max(at, slots[slots.length - perWindow] + DEEZER_WINDOW_MS);
+      slots.push(at);
+    }
+    nextSlot = at + gapMs;
+    if (at > t) await new Promise(r => setTimeout(r, at - t));
     return fetchJson(path);
   };
   const memo = new Map<string, {p: Promise<any>; at: number}>();
@@ -196,4 +206,5 @@ export function createDeezer(fetchJson: (path: string) => Promise<any> = getJson
     }),
   };
 }
-export const deezer = createDeezer();
+export const DEEZER_PER_WINDOW = 40; // marge sous le quota de 50 appels par 5 s
+export const deezer = createDeezer(getJson, Date.now, 20, DEEZER_PER_WINDOW);

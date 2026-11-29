@@ -67,13 +67,15 @@ export async function mountFiltres(map, o) {
   tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Filtrer la galaxie');
   const fmt = new Intl.NumberFormat('fr-FR');
   const buttons = [];
+  let current = 'tous';
   const pick = async (b, f) => {
+    current = f.key;
     await o.onPick?.(f.key);
     for (const x of buttons) {
       const on = x === b;
       x.classList.toggle('is-on', on); x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1;
     }
-    map.setFilter(f.idxs);
+    map.setFilter(f.idxs, { frame: true });
   };
   for (const f of filters) {
     const b = document.createElement('button');
@@ -95,5 +97,11 @@ export async function mountFiltres(map, o) {
   }
   bar.append(scrim, tabs);
   o.parent.append(bar);
-  return { unmount: () => { map.setFilter(null); bar.remove(); }, filters };
+  return {
+    unmount: () => { map.setFilter(null); bar.remove(); }, filters,
+    /** Onglet actif ('tous', 'underground', 'mes-artistes'). */
+    get current() { return current; },
+    /** Active un onglet comme un clic. */
+    select: (key) => { const k = filters.findIndex((f) => f.key === key); return k < 0 ? null : pick(buttons[k], filters[k]); },
+  };
 }

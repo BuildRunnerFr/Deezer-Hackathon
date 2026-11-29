@@ -7,7 +7,8 @@
 // drawFinal(c, R, h, t) dessine l'image entière à l'instant t (secondes) dans un contexte 1080 × 1920 :
 //   R = { model (buildPerso), data (map.json préparé : nodes, districts, bounds) }
 //   h = { colors, fonts, cover(i) (grande pochette ou null), atlas: { img, tile, cols, index: Map(albumId → case) }, logo,
-//         segments (barre de progression, 4 par défaut ; 7 pour la vidéo), chrome (false : ni barre ni logo, peints par le montage) }
+//         segments (barre de progression, 4 par défaut ; 7 pour la vidéo), chrome (false : ni barre ni logo, peints par le montage),
+//         find ({ title, artist, img } : le dernier son trouvé, variante ?trouvaille du récap ; absent, rien n'est dessiné) }
 // t ne sert qu'à la dérive lente de la caméra et à l'entrée des éléments (t ≥ 2 : tout est en place, image fixe).
 import { constellation } from './perso-g.js';
 
@@ -17,7 +18,6 @@ const BG = '#0f0d13';
 const SCENE = { x0: 60, x1: 1020, y0: 1020, y1: 1210 }; // où tombent les pieds des pochettes debout (sous le titre)
 const TILT = (58 * Math.PI) / 180; // inclinaison du plan (0 = vu de dessus)
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const enter = (t, t0, d = 0.35) => easeOut(clamp01((t - t0) / d));
 const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
@@ -47,7 +47,9 @@ function scene(R) {
   const D = 900, f = 1100, k = (1.1 * W * D) / (f * spread);
   const cam = { cx, cz, k, D, f, sx: W / 2, sy: (SCENE.y0 + SCENE.y1) / 2 };
   // mes deux genres les plus écoutés, avec leur part de mon écoute (lisible par quelqu'un qui ne connaît pas l'appli)
-  const gtot = (R.model.genres || []).reduce((a, g) => a + g.v, 0) || 1;
+  // même base que le temps « Mes genres » du récap (categories, perso-e.js) : la part de TOUS mes coups de cœur, pour que
+  // les deux écrans disent le même pourcentage
+  const gtot = [...(R.model.w?.values?.() || [])].reduce((a, v) => a + v, 0) || (R.model.genres || []).reduce((a, g) => a + g.v, 0) || 1;
   const genres = (R.model.genres || []).slice(0, 2).map((g) => ({ name: g.name, pct: Math.round((100 * g.v) / gtot) }));
   return (R._final = { s, top3, wmax, stars, edges, cam, genres });
 }
@@ -215,11 +217,28 @@ export function drawFinal(c, R, h, t = 10) {
   while (c.measureText(F.s.title).width > W - 2 * M && size > 100) { size -= 6; c.font = `800 ${size}px ${TITLE}`; }
   c.fillStyle = '#FFFFFF'; c.fillText(F.s.title, M, 430 + size * 0.98 + 20 * (1 - ta));
   c.restore();
-  // trois chiffres, qui comptent jusqu'à leur valeur
+  // variante ?trouvaille : le dernier son trouvé de la session, en haut à droite (pochette penchée, deux lignes à sa gauche)
+  if (h.find) {
+    const a = enter(t, 1.5, 0.5), S = 132, x1 = W - M, cy = by + 34 + S / 2 - 8, tx = x1 - S - 26 + 30 * (1 - a), maxW = 470;
+    const fit = (txt) => { if (c.measureText(txt).width <= maxW) return txt; let k = txt.length; while (k > 1 && c.measureText(`${txt.slice(0, k).trimEnd()}…`).width > maxW) k--; return `${txt.slice(0, k).trimEnd()}…`; };
+    c.save(); c.globalAlpha = a;
+    c.save(); c.translate(x1 - S / 2, cy); c.rotate(0.07 * a); c.scale(0.8 + 0.2 * a, 0.8 + 0.2 * a);
+    c.shadowColor = hexA(colors.purple, 0.9); c.shadowBlur = 34; c.fillStyle = '#1b1722'; c.beginPath(); c.roundRect(-S / 2, -S / 2, S, S, 14); c.fill(); c.shadowBlur = 0;
+    if (h.find.img) { c.save(); c.beginPath(); c.roundRect(-S / 2, -S / 2, S, S, 14); c.clip(); c.drawImage(h.find.img, -S / 2, -S / 2, S, S); c.restore(); }
+    c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,0.9)'; c.beginPath(); c.roundRect(-S / 2, -S / 2, S, S, 14); c.stroke();
+    c.restore();
+    c.textAlign = 'right'; c.textBaseline = 'alphabetic';
+    c.font = `700 22px ${UI}`; c.letterSpacing = '3px'; c.fillStyle = colors.purple300; c.fillText('MA DERNIÈRE TROUVAILLE', tx, cy - 30);
+    c.letterSpacing = '0px';
+    c.font = `700 38px ${UI}`; c.fillStyle = '#FFFFFF'; c.fillText(fit(h.find.title), tx, cy + 14);
+    if (h.find.artist) { c.font = `600 28px ${UI}`; c.fillStyle = 'rgba(255,255,255,0.72)'; c.fillText(fit(h.find.artist), tx, cy + 52); }
+    c.restore();
+  }
+  // trois chiffres, qui entrent l'un après l'autre
   const stats = [[F.s.n, '', 'artistes'], ...F.genres.map((g) => [g.pct, ' %', g.name])];
   const colW = (W - 2 * M) / 3, sy = 1405;
   stats.forEach(([v, suf, label], k) => {
-    const a = enter(t, 0.9 + 0.06 * k), shown = Math.round(v * ease(clamp01((t - 0.9) / 0.9)));
+    const a = enter(t, 0.9 + 0.06 * k), shown = v; // la valeur exacte dès l'entrée : une image arrêtée ne montre jamais un chiffre faux
     c.save(); c.globalAlpha = a; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
     c.font = `800 110px ${TITLE}`; c.fillStyle = ACCENT; c.fillText(`${shown}${suf}`, M + k * colW, sy + 24 * (1 - a));
     c.font = `600 34px ${UI}`; c.fillStyle = 'rgba(255,255,255,0.82)'; c.fillText(label, M + k * colW, sy + 44 + 24 * (1 - a));

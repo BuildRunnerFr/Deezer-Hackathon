@@ -61,7 +61,9 @@ async function readCapped(response: Response, max: number): Promise<Buffer> {
 // Noms propres que la transcription française écorche, relevés sur les phrases de la démo : on les remet d'aplomb,
 // sinon le planificateur du lot trajet reçoit un lieu qu'il ne connaît pas (« San Paolo »).
 const HEARD_FIXES: [RegExp, string][] = [
-  [/\bs[aã][on]\s+pa[ou]l[oa]\b/gi, 'São Paulo'],
+  // La destination du pitch (« Fais-moi une playlist pour mon voyage à São Paulo ») : toutes les écritures plausibles d'une
+  // transcription française (« San Paolo », « Sao Polo », « Saint-Paulo », « Saopaulo »).
+  [/\b(?:s[aã][on]|saint|sant?o?)[\s-]*p(?:a[ou]|o)l[oa]\b/gi, 'São Paulo'],
   // Entendus par la boucle voix → transcription (28 nov.) : « Ménina de Vermelio », « Menina de Vermello ».
   [/\bm[eé]nina\s+d[eé]\s+verm[eé]ll?[hiy]?[ao]\b/gi, 'Menina de Vermelho'],
   // « Mets du Damso » → « Mets du damseau » ; aucun de ces mots n'existe en français.
@@ -73,6 +75,13 @@ const HEARD_FIXES: [RegExp, string][] = [
   [/\b[eé]li[sz]ett?h?e?\s+cardo[sz]o\b/gi, 'Elizeth Cardoso'],
   // Entendu en vrai (essai d'Ethan, 28 nov.) : « c'est quoi cet article » pour « c'est qui cet artiste ». Dans une appli de musique, on ne parle jamais d'article.
   [/\bcet(te)? article\b/gi, 'cet artiste'],
+  // Retour de Titouan (essai réel) : « MC Menor » entendu « mac menor », « mais que menor » ; le voyage partait sur Mac Miller.
+  // 29 nov., entendu sur le poste du pitch : « ce son de MCMénor », en un mot et avec un accent. La carte ne le reconnaissait
+  // pas et la demande de voyage échouait : l'espace devient facultative, « é » est accepté, « Jipé » aussi. Un autre
+  // artiste garde son nom (MC Menor da VG, MC Menor MR).
+  [/\b(?:mac|mais que|mes que|m\.?\s?c\.?)\s*m[eé]nor(?:\s+(?:jp|j\.?\s?p\.?|jip[eé]))?(?![\p{L}])(?!\s+(?:da|do|mr|mt|sp|vg)\b)/giu, 'MC Menor JP'],
+  // Autre transcription entendue sur le poste du pitch, dix minutes plus tard : « ce son de McMinorve ». Ce mot n'existe pas.
+  [/\bm\.?\s?c\.?\s*m[ie]nor(?:ve|v|veu)\b(?:\s+(?:jp|j\.?\s?p\.?|jip[eé]))?/gi, 'MC Menor JP'],
   [/\bc['’ ]?est quoi cet artiste\b/gi, "c'est qui cet artiste"],
 ];
 export const fixHeard = (text: string) => HEARD_FIXES.reduce((t, [pattern, right]) => t.replace(pattern, right), text);
@@ -111,6 +120,8 @@ const VOWEL = /[AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜ]/;
 /** Le texte tel que la voix doit le lire. Fonction pure ; un texte sans nom à chiffres, sigle ni symbole est rendu tel quel. */
 export function forSpeech(text: string): string {
   return text
+    // Deux noms d'artistes dont le chiffre se dit en anglais (fiches préparées) : « cinquante cent » et « Maroon cinq » sonnaient faux.
+    .replace(/\b50 Cent\b/g, 'Fifty Cent').replace(/\bMaroon 5\b/g, 'Maroon Five')
     // R&B, RnB, R'n'B, R’n’B : « R'n'B » est entendu « Rennes B » ; « ère-ène-bi » est transcrit « R'n'B ».
     .replace(/\bR\s*(?:&|n|'n'|’n’)\s*B\b/g, 'ère-ène-bi')
     // « feat. », « ft. », « featuring » → « avec ».

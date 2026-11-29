@@ -5,19 +5,28 @@ import { colors, genreColors, fonts, fontsReady } from '/brand/kit/tokens.js';
 import {
   prepareData, buildGrid, fitCamera, zoomLimits, districtZoom, clampCamera, zoomAt, toWorld, wheelFactor,
   flight, hitTest, hoverSize, buildRoute, nearestNeighbourOrder, coreBounds, focusNeighbours, FrameStats, clamp, clamp01, COVER_CAP,
-  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity,
+  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity, routeEase, routeProgressAt, ROUTE_CAM_MS,
+  insetBox, centerIn,
 } from './core.js';
 import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
-const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
+const GUEST_WAIT_MS = 4000;
+/** Sous un filtre, les pochettes retenues restent sous la barre des onglets de la galaxie (px depuis le haut de la carte). */
+const FILTER_TOP = 72; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
+import { createHoverPreview } from './survol.js';
+import { createClickSound } from './ecoute.js';
 import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, EXTRA_KINDS } from './perso.js';
 
+// icônes « lecture » et « pause » de l'appli (socle/js/icons.js)
+const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.6-6.8c.6-.4.6-1.3 0-1.7L9.6 4.3C8.9 3.9 8 4.4 8 5.2Z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg>';
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
 const HOVER_DELAY = 250; // ms de survol avant l'extrait
 const PREVIEW_TTL = 9 * 60_000; // l'URL signée expire vers 15 min ; le serveur la garde 10 min
 const DPR_MAX = 1.5; // au-delà, le coût du rendu double sans gain visible sur une carte d'étoiles floutées
 const SELECT_REPEAT_MS = 400; // un double-clic sur le même artiste ne lance pas deux lectures
+const phone = () => window.matchMedia?.('(max-width: 760px)').matches ?? false;
 const TAP_TIP_MS = 1500; // au doigt, l'info-bulle reste visible après le toucher
 const screenDpr = () => Math.min(DPR_MAX, window.devicePixelRatio || 1);
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -44,22 +53,11 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 
 /**
  * @param {HTMLElement} container
- * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, onPlay?: (trackId: number, info: { artistId: number }) => any, duck?: (on: boolean) => void }} [options]
- * onPlay : le clic délègue la lecture (lecteur du bas du socle) au lieu de l'extrait de la carte ;
- * duck : baisser (true) ou remonter (false) la musique de l'hôte pendant l'extrait de survol.
+ * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, getTrack?: (trackId: number) => Promise<any>, dz?: any }} [options]
+ * getTrack : le clic joue ce titre dans le lecteur du bas (dz.play) au lieu de l'extrait de la carte ;
+ * dz : l'API du socle (window.dz par défaut) : pas d'extrait de survol pendant qu'elle joue.
  * @returns {MapApi}
  */
-// Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
-const ROUTE_RAMP = 0.12, ROUTE_CAM_MS = 180;
-function routeEase(x) {
-  const e = ROUTE_RAMP, v = 1 / (1 - e);
-  if (x <= 0) return 0;
-  if (x >= 1) return 1;
-  if (x < e) return (v * x * x) / (2 * e);
-  if (x > 1 - e) return 1 - (v * (1 - x) ** 2) / (2 * e);
-  return v * (x - e / 2);
-}
-
 export function createMap(container, options = {}) {
   const dataUrl = options.dataUrl || '/map/data/map.json';
   const dataBase = new URL(dataUrl, location.href);
@@ -84,14 +82,17 @@ export function createMap(container, options = {}) {
   Object.assign(root.style, { position: 'relative', width: '100%', height: '100%', overflow: 'hidden', background: colors.bg, touchAction: 'none', userSelect: 'none' });
   const canvas = document.createElement('canvas');
   canvas.setAttribute('data-map', '');
+  // tant que map-ui.css n'est pas arrivé, le fondu d'entrée n'existe pas : le canvas resterait visible puis s'effacerait
+  if (!uiLink.sheet) { canvas.style.opacity = '0'; const show = () => { canvas.style.opacity = ''; }; uiLink.addEventListener('load', show, { once: true }); uiLink.addEventListener('error', show, { once: true }); }
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'application');
   canvas.setAttribute('aria-roledescription', 'carte');
-  canvas.setAttribute('aria-label', 'Galaxie des artistes. Flèches pour se déplacer, plus et moins pour zoomer, Entrée pour écouter l’artiste au centre, Échap pour la vue d’ensemble.');
+  canvas.setAttribute('aria-label', 'Galaxie des artistes. Les flèches déplacent la carte, plus et moins zooment, Entrée lance l’artiste au centre, Échap revient à la vue d’ensemble.');
   Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' });
   const tip = document.createElement('div');
+  tip.className = 'map-tip'; // sur téléphone, feuille basse (map-ui.css, sous 760 px)
   Object.assign(tip.style, {
-    position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 140ms ease',
+    position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 160ms ease',
     // comme les menus de l'appli : Inter, fond --n190, rayon 8 px
     background: 'var(--n190, #141216)', color: '#FFFFFF', borderRadius: '8px', padding: '8px 12px 9px', whiteSpace: 'nowrap',
     boxShadow: '0 6px 24px rgba(0,0,0,0.5)', border: '1px solid var(--n170, #2e2c30)', maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis',
@@ -108,11 +109,13 @@ export function createMap(container, options = {}) {
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button'; homeBtn.className = 'pill-btn map-home'; homeBtn.textContent = 'Vue d’ensemble';
   homeBtn.title = 'Vue d’ensemble (Échap)';
-  // story (étape 6) : visible après un trajet dessiné ou une étoile née
+  // le récap de 30 s (étape 6) : bouton principal de la carte, visible après un trajet dessiné ou une étoile née, et
+  // en permanence dans « Ma galaxie » (pinRecap). Il ouvre la feuille où se trouve l'action « Partager en story ».
   const storyBtn = document.createElement('button');
   storyBtn.type = 'button'; storyBtn.className = 'pill-btn map-story';
-  // icône « partager » de l'appli (socle/js/icons.js)
-  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 5.5 20 12l-7 6.5v-3.8c-4.5 0-7.4 1.3-9.5 4.3.6-5 3.2-8.8 9.5-9.6z"/></svg><span>Partager en story</span>';
+  storyBtn.title = 'Lire mon récap (30 s)';
+  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Mon récap 2026</span>';
+  let recapPinned = false;
   // les commandes de la carte, regroupées en haut à droite (socle.js y ajoute « Toute la galaxie »)
   const actions = document.createElement('div');
   actions.className = 'map-actions';
@@ -170,7 +173,10 @@ export function createMap(container, options = {}) {
    * avec une marge pour le halo du terrain et les étiquettes des continents du bord.
    */
   let ovBounds = null; // calculé une fois par chargement (tri des positions)
-  const overview = () => fitCamera((ovBounds ||= coreBounds(data.nodes, 0.002, 0.998)), W, H, 0.08);
+  // marges : la page pose un panneau sur la carte (aperçu du voyage) ; cadrages et bornes visent la zone libre
+  let insets = null;
+  const fitIn = (b, pad, zmax = Infinity) => { const v = insetBox(W, H, insets), f = fitCamera(b, v.w, v.h, pad); return centerIn(f.x, f.y, Math.min(f.z, zmax), W, H, insets); };
+  const overview = () => fitIn((ovBounds ||= coreBounds(data.nodes, 0.002, 0.998)), 0.08);
   const invalidate = () => { baseDirty = true; kick(); };
   function kick() { if (!raf && !destroyed) raf = requestAnimationFrame(frame); }
 
@@ -204,14 +210,14 @@ export function createMap(container, options = {}) {
     if (wheel) {
       const d = Math.log(wheel.target / cam.z);
       const z = Math.abs(d) < 0.003 ? wheel.target : Math.exp(Math.log(cam.z) + d * 0.3);
-      cam = clampCamera(zoomAt(cam, W, H, wheel.sx, wheel.sy, z), data.bounds, limits, W, H);
+      cam = clampCamera(zoomAt(cam, W, H, wheel.sx, wheel.sy, z), data.bounds, limits, W, H, insets);
       if (z === wheel.target) wheel = null;
       baseDirty = true; active = true;
     }
     if (inertia) {
       // élan après un glisser : la vitesse du relâché s'éteint en 300 ms environ
       const dt = Math.min(50, now - inertia.last); inertia.last = now;
-      cam = clampCamera({ x: cam.x - (inertia.vx * dt) / cam.z, y: cam.y - (inertia.vy * dt) / cam.z, z: cam.z }, data.bounds, limits, W, H);
+      cam = clampCamera({ x: cam.x - (inertia.vx * dt) / cam.z, y: cam.y - (inertia.vy * dt) / cam.z, z: cam.z }, data.bounds, limits, W, H, insets);
       const k = Math.exp(-dt / 90); inertia.vx *= k; inertia.vy *= k;
       if (Math.hypot(inertia.vx, inertia.vy) < 0.02 || now - inertia.start > 450) inertia = null;
       baseDirty = true; active = true;
@@ -259,7 +265,8 @@ export function createMap(container, options = {}) {
       // lissage indépendant de la cadence : même allure à 30, 60 ou 120 images/s
       const [hx, hy] = pointAt(R.pts, R.cum, R.progress), dt = Math.min(100, now - (R.camT ?? now)), k = 1 - Math.exp(-dt / ROUTE_CAM_MS);
       R.camT = now;
-      cam = clampCamera({ x: cam.x + (hx - cam.x) * k, y: cam.y + (hy - cam.y) * k, z: cam.z }, data.bounds, limits, W, H);
+      const goal = centerIn(hx, hy, cam.z, W, H, insets); // la tête au centre de la zone libre
+      cam = clampCamera({ x: cam.x + (goal.x - cam.x) * k, y: cam.y + (goal.y - cam.y) * k, z: cam.z }, data.bounds, limits, W, H, insets);
       baseDirty = true;
     }
     const RV = scene.reveal;
@@ -281,6 +288,7 @@ export function createMap(container, options = {}) {
     render(now);
     if (renderer.missingBuildable()) { baseDirty = true; active = true; }
     if (scene.hover) placeTip();
+    if (clickSound.sound) placeSoundBtn();
     updateUi();
     if (active) kick();
   }
@@ -293,7 +301,7 @@ export function createMap(container, options = {}) {
     let away = false;
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
-    storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
+    storyBtn.classList.toggle('is-shown', visible && Boolean(recapPinned || (scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
     // les commandes réservent leur place : les étiquettes de genre ne passent pas dessous
     const rr = root.getBoundingClientRect(), res = [];
     for (const b of actions.children) {
@@ -330,11 +338,11 @@ export function createMap(container, options = {}) {
     canvas.width = Math.max(1, Math.round(W * dpr)); canvas.height = Math.max(1, Math.round(H * dpr));
     base = makeCanvas(canvas.width, canvas.height); baseCtx = base.getContext('2d');
     if (data && W && H) {
-      limits = zoomLimits(data.bounds, W, H);
+      { const v = insetBox(W, H, insets); limits = zoomLimits(data.bounds, v.w, v.h); }
       // vue d'ensemble : le gros de la galaxie (centiles 2 à 98), pas les quelques artistes isolés aux bords
       // tant que personne n'a bougé, chaque redimensionnement recadre (projecteur branché après le chargement)
       if (!fitted || !moved) { cam = overview(); fitted = true; }
-      cam = clampCamera(cam, data.bounds, limits, W, H);
+      cam = clampCamera(cam, data.bounds, limits, W, H, insets);
     }
     invalidate();
   }
@@ -352,7 +360,7 @@ export function createMap(container, options = {}) {
   // ---------- chargement ----------
   function showStatus(kind) {
     status.dataset.kind = kind || '';
-    statusText.textContent = kind === 'error' ? 'Carte indisponible' : kind === 'loading' ? 'Chargement de la galaxie…' : '';
+    statusText.textContent = kind === 'error' ? 'La galaxie ne s’est pas chargée.' : kind === 'loading' ? 'La galaxie se charge…' : '';
     status.classList.toggle('is-shown', Boolean(kind));
   }
   let loading = null;
@@ -378,11 +386,13 @@ export function createMap(container, options = {}) {
       for (const [ids, color] of pendingMine) setMine(ids, color);
       pendingMine = [];
       W = 0; resize();
-      showStatus(null);
+      // options.keepLoading : la page garde « La galaxie se charge… » jusqu'à son propre fondu (api.loaded)
+      if (!options.keepLoading) showStatus(null);
+      root.classList.add('is-loaded'); // la galaxie entre en fondu (map-ui.css)
       root.dispatchEvent(new CustomEvent('map:ready'));
       return true;
     } catch (error) {
-      console.error('Carte : chargement impossible.', error);
+      console.error('carte : la galaxie ne se charge pas', error);
       if (!destroyed) showStatus('error');
       return false;
     }
@@ -390,14 +400,15 @@ export function createMap(container, options = {}) {
   load();
   retryBtn.addEventListener('click', () => { if (!data) load(); });
 
-  // ---------- son : un extrait de survol et une lecture au clic, jamais deux extraits à la fois ----------
+  // ---------- son : un extrait de survol et une lecture au clic, jamais deux sons à la fois ----------
   const previews = new Map(); // trackId → { at, value: Promise }
   function getPreview(tid) {
     const hit = previews.get(tid);
     if (hit && performance.now() - hit.at < PREVIEW_TTL) return hit.value;
     const value = fetch(previewUrl(tid)).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`extrait ${r.status}`))));
     previews.set(tid, { at: performance.now(), value });
-    value.catch(() => previews.delete(tid));
+    // ni un échec ni une réponse sans extrait (quota, URL périmée) ne restent : on redemandera au prochain survol
+    value.then((j) => { if (!j?.preview && previews.get(tid)?.value === value) previews.delete(tid); }, () => previews.delete(tid));
     return value;
   }
   function makeVoice() {
@@ -421,47 +432,46 @@ export function createMap(container, options = {}) {
     };
   }
   const hoverVoice = makeVoice(), fullVoice = makeVoice();
-  let hoverToken = 0, fullToken = 0, ducked = false;
-  const duck = (on) => {
-    if (ducked === on) return; ducked = on;
-    if (options.duck) { try { options.duck(on); } catch (e) { console.warn('carte : duck a échoué', e); } return; }
-    if (!fullVoice.el.paused) fullVoice.fadeTo(on ? 0.15 : 1, 250);
-    try { window.player?.duck?.(on); } catch (e) { console.warn('carte : player.duck a échoué', e); }
-  };
-  async function playHover(idx) {
-    const my = ++hoverToken, n = data.nodes[idx];
-    if (!n.tid) return;
-    let info;
-    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); return; }
-    if (my !== hoverToken || !info.preview) return;
-    const el = hoverVoice.el;
-    if (!el.paused) await hoverVoice.fadeTo(0, 120);
-    if (my !== hoverToken) return;
-    el.src = info.preview; el.volume = 0;
-    try { await el.play(); } catch { return; } // lecture refusée (pas encore de geste de l'utilisateur) : on se tait
-    if (my !== hoverToken) { el.pause(); return; }
-    duck(true);
-    hoverVoice.fadeTo(0.8, 400);
+  // aucun aperçu de survol tant que le lecteur du socle (dz) ou la carte elle-même joue (survol.js)
+  const hostPlayer = options.dz ?? window.dz;
+  const hover = createHoverPreview({ voice: hoverVoice, getPreview, dz: hostPlayer, busy: () => !fullVoice.el.paused });
+  // le son du clic (ecoute.js) et son bouton pause, posé près de son étoile
+  const soundBtn = document.createElement('button');
+  soundBtn.type = 'button'; soundBtn.className = 'map-sound'; soundBtn.hidden = true;
+  const clickSound = createClickSound({
+    voice: fullVoice, getPreview, dz: hostPlayer, getTrack: options.getTrack,
+    onChange(now, before) {
+      if (now && now.idx !== before?.idx) setPlaying(now.idx);
+      else if (!now && before?.mode === 'extrait') setPlaying(-1);
+      soundBtn.hidden = !now;
+      if (now) {
+        soundBtn.innerHTML = now.paused ? ICON_PLAY : ICON_PAUSE;
+        const who = data.nodes[now.idx].n;
+        soundBtn.title = now.paused ? 'Reprendre' : 'Pause';
+        soundBtn.setAttribute('aria-label', now.paused ? `Reprendre ${who}` : `Mettre ${who} en pause`);
+        placeSoundBtn();
+      }
+      invalidate();
+    },
+  });
+  soundBtn.addEventListener('click', () => clickSound.toggle());
+  root.append(soundBtn);
+  fullVoice.el.addEventListener('ended', () => clickSound.ended());
+  // Échap coupe le son du clic même quand le clavier n'est plus sur la carte
+  const onEscape = (e) => { if (e.key === 'Escape') clickSound.stop(); };
+  document.addEventListener('keydown', onEscape);
+  function placeSoundBtn() {
+    const s = clickSound.sound;
+    soundBtn.hidden = !s || Boolean(scene.hidden || scene.reveal);
+    if (soundBtn.hidden) return;
+    const n = data.nodes[s.idx];
+    const p = renderer.placements.find((q) => q.idx === s.idx) || renderer.smallPlacements.find((q) => q.idx === s.idx);
+    const half = p ? p.size / 2 : 6, m = 22;
+    // sur le coin bas droit de la pochette, toujours dans le canvas
+    const x = clamp(W / 2 + (n.x - cam.x) * cam.z + half + 6, m, Math.max(m, W - m));
+    const y = clamp(H / 2 + (n.y - cam.y) * cam.z + half + 6, m, Math.max(m, H - m));
+    soundBtn.style.transform = `translate(${Math.round(x - 18)}px, ${Math.round(y - 18)}px)`;
   }
-  function stopHover(ms = 300) {
-    const my = ++hoverToken;
-    const el = hoverVoice.el;
-    if (!el.paused) hoverVoice.fadeTo(0, ms).then(() => { if (my === hoverToken) el.pause(); });
-    duck(false);
-  }
-  async function playFull(idx) {
-    const my = ++fullToken, n = data.nodes[idx];
-    stopHover(150);
-    if (!n.tid) return;
-    let info;
-    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); if (my === fullToken) setPlaying(-1); return; }
-    if (my !== fullToken || !info.preview) return;
-    const el = fullVoice.el;
-    el.src = info.preview; el.volume = 0;
-    try { await el.play(); } catch { if (my === fullToken) setPlaying(-1); return; }
-    fullVoice.fadeTo(1, 300);
-  }
-  fullVoice.el.addEventListener('ended', () => { if (scene.playing && !window.player?.play) setPlaying(-1); });
 
   function setPlaying(idx, info) {
     if (idx < 0) scene.playing = null;
@@ -491,14 +501,14 @@ export function createMap(container, options = {}) {
     clearTimeout(hoverTimer);
     if (idx < 0) {
       scene.hover = null; tip.style.opacity = '0'; canvas.style.cursor = drag?.moved ? 'grabbing' : 'grab';
-      stopHover();
+      hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
     } else {
       showTip(idx);
       canvas.style.cursor = 'pointer';
-      if (cur >= 0) stopHover(200);
+      if (cur >= 0) hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
-      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { playHover(idx); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
+      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { hover.play(data.nodes[idx].tid); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
     }
     kick();
   }
@@ -547,7 +557,7 @@ export function createMap(container, options = {}) {
     if (idx < 0) return;
     const n = data.nodes[idx];
     let ids = [];
-    try { ids = await deezer.mix(n.id, n.tid); } catch (e) { console.warn('carte : mix Deezer indisponible', e); }
+    try { ids = await deezer.mix(n.id, n.tid); } catch (e) { console.warn('carte : le mix Deezer ne répond pas', e); }
     if (!ids.length || clickFocus !== idx || destroyed) return;
     const a = scene.focus?.idx === idx ? scene.focus.a : 0;
     if (hoverFocus < 0 || hoverFocus === idx) { scene.focus = { ...focusNeighbours(data, idx, mixIdxs(ids)), a, leaving: false }; refreshSets(); invalidate(); }
@@ -560,22 +570,12 @@ export function createMap(container, options = {}) {
     lastSelect = { idx, at: t };
     // le clic remplace l'extrait de survol : le minuteur du survol ne doit plus lancer d'extrait par-dessus la lecture
     clearTimeout(hoverTimer);
+    hover.stop(); // et l'extrait de survol déjà lancé se tait (sans lecteur du socle, le clic joue lui aussi un extrait)
     if (scene.hover?.idx === idx) { hoverFocus = idx; updateFocus(); }
     const detail = { artistId: n.id, trackId: n.tid || null };
     window.dispatchEvent(new CustomEvent('map:select', { detail }));
     container.dispatchEvent(new CustomEvent('map:select', { detail }));
-    setPlaying(idx, { title: n.t, artist: n.n });
-    if (options.onPlay && n.tid) {
-      // lecteur de l'hôte (socle) ; s'il échoue, l'extrait de 30 s de la carte
-      stopHover(150); fullVoice.el.pause();
-      const fallback = (e) => { console.warn('carte : onPlay a échoué, extrait de 30 s à la place', e); playFull(idx); };
-      try { Promise.resolve(options.onPlay(n.tid, { artistId: n.id })).catch(fallback); } catch (e) { fallback(e); }
-    } else if (typeof window.player?.play === 'function' && n.tid) {
-      stopHover(150); fullVoice.el.pause();
-      // lecteur du socle ; s'il échoue, on retombe sur l'extrait de 30 s
-      const fallback = (e) => { console.warn('carte : player.play a échoué, extrait de 30 s à la place', e); playFull(idx); };
-      try { Promise.resolve(window.player.play(n.tid)).catch(fallback); } catch (e) { fallback(e); }
-    } else playFull(idx);
+    clickSound.click(idx, n.tid);
     return true;
   }
 
@@ -609,7 +609,7 @@ export function createMap(container, options = {}) {
       const [a, b] = [...pointers.values()];
       const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       const z = clamp(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.dist, limits.min, limits.max);
-      cam = clampCamera({ x: pinch.world[0] - (mid[0] - W / 2) / z, y: pinch.world[1] - (mid[1] - H / 2) / z, z }, data.bounds, limits, W, H);
+      cam = clampCamera({ x: pinch.world[0] - (mid[0] - W / 2) / z, y: pinch.world[1] - (mid[1] - H / 2) / z, z }, data.bounds, limits, W, H, insets);
       moved = true; invalidate();
       return;
     }
@@ -617,7 +617,7 @@ export function createMap(container, options = {}) {
       const dx = pt[0] - drag.x, dy = pt[1] - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) > drag.slop) { drag.moved = true; stopMotion(); setHover(-1); canvas.style.cursor = 'grabbing'; }
       if (drag.moved) {
-        cam = clampCamera({ x: drag.cam.x - dx / cam.z, y: drag.cam.y - dy / cam.z, z: cam.z }, data.bounds, limits, W, H);
+        cam = clampCamera({ x: drag.cam.x - dx / cam.z, y: drag.cam.y - dy / cam.z, z: cam.z }, data.bounds, limits, W, H, insets);
         moved = true; invalidate();
         const now = performance.now(); drag.trail.push([now, pt[0], pt[1]]);
         while (drag.trail.length > 2 && now - drag.trail[0][0] > 100) drag.trail.shift();
@@ -642,7 +642,10 @@ export function createMap(container, options = {}) {
     if (wasClick) {
       const idx = hitAt(pt[0], pt[1]);
       if (idx >= 0) { if (select(idx)) focusClick(idx); if (e.pointerType === 'touch') tapTip(idx); }
-      else if (clickFocus >= 0) focusClick(-1);
+      else {
+        clickSound.stop(); if (clickFocus >= 0) focusClick(-1); // clic sur le fond : le son du clic se tait
+        if (phone() && scene.hover) { scene.hover = null; tip.style.opacity = '0'; kick(); } // et la feuille se ferme
+      }
     }
     if (pointers.size === 1) {
       // On lève un doigt d'un pincement : l'autre continue de glisser, sans compter comme un clic.
@@ -654,6 +657,7 @@ export function createMap(container, options = {}) {
   function tapTip(idx) {
     clearTimeout(hoverTimer); clearTimeout(tapTimer);
     showTip(idx); kick();
+    if (phone()) return; // sur téléphone, la feuille de l'artiste reste ouverte jusqu'au toucher suivant
     tapTimer = setTimeout(() => { if (scene.hover?.idx === idx) { scene.hover = null; tip.style.opacity = '0'; kick(); } }, TAP_TIP_MS);
   }
   function onWheel(e) {
@@ -668,7 +672,7 @@ export function createMap(container, options = {}) {
     const trackpadPan = !e.ctrlKey && e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
     if (trackpadPan) {
       wheel = null;
-      cam = clampCamera({ x: cam.x + e.deltaX / cam.z, y: cam.y + e.deltaY / cam.z, z: cam.z }, data.bounds, limits, W, H);
+      cam = clampCamera({ x: cam.x + e.deltaX / cam.z, y: cam.y + e.deltaY / cam.z, z: cam.z }, data.bounds, limits, W, H, insets);
       gestureUntil = performance.now() + 150; clearTimeout(gestureTimer); gestureTimer = setTimeout(invalidate, 170);
       setHover(-1); invalidate();
       return;
@@ -730,10 +734,12 @@ export function createMap(container, options = {}) {
   homeBtn.addEventListener('click', () => { goOverview(); canvas.focus({ preventScroll: true }); });
   // « Partager en story » : la feuille de partage du récap de 30 s (recap-sheet.js) ; l'ancienne image fixe reste
   // derrière map.story() pour le mode essai
-  storyBtn.addEventListener('click', async () => {
-    if (!(await loading)) return;
-    (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
-  });
+  /** Ouvre la feuille du récap par-dessus la carte (bouton « Mon récap 2026 », ou adresse #/galaxie?recap). */
+  async function openRecap() {
+    if (!(await loading)) return null;
+    return (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
+  }
+  storyBtn.addEventListener('click', () => openRecap());
   // proposition en module qui tourne en boucle : un clic, un glisser ou la molette la met en pause (voir interact)
   const persoInteract = () => { const P = scene.perso; if (P?.mod?.interact) P.mod.interact(P, performance.now()); };
   canvas.addEventListener('pointerdown', persoInteract);
@@ -745,8 +751,15 @@ export function createMap(container, options = {}) {
    * Filtre de « Ma galaxie » : les pochettes des artistes donnés (indices de nœuds) restent nettes, grossissent et portent
    * un halo violet, tout le reste descend à 20 % d'opacité, en fondu de 300 ms ; null l'enlève.
    */
-  function setFilter(idxs) {
+  function setFilter(idxs, { frame = false } = {}) {
     const from = scene.filterA || 0;
+    if (frame && idxs?.length && data) {
+      // les pochettes retenues entières dans la zone libre, et au moins FILTER_TOP px sous le haut (barre des onglets)
+      const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      for (const i of idxs) { const n = data.nodes[i]; if (!n) continue; b.minX = Math.min(b.minX, n.x); b.maxX = Math.max(b.maxX, n.x); b.minY = Math.min(b.minY, n.y); b.maxY = Math.max(b.maxY, n.y); }
+      const ins = { ...(insets || {}), top: Math.max(insets?.top || 0, FILTER_TOP) }, v = insetBox(W, H, ins), f = fitCamera(b, v.w, v.h, 0.08);
+      startFlight(centerIn(f.x, f.y, f.z, W, H, ins));
+    }
     if (!idxs) { if (scene.filter) { scene.filter.fade = { from, to: 0, t0: performance.now() }; } }
     else scene.filter = { set: new Set(idxs), fade: { from: scene.filter ? from : 0, to: 1, t0: performance.now() } };
     refreshSets(); invalidate();
@@ -783,8 +796,11 @@ export function createMap(container, options = {}) {
     P.routeRef = scene.route; P.starRef = scene.star ? scene.star.idx : -1;
     P.explored = exploredShare(N, P.clear.map((p) => [p.x, p.y, p.r * 0.8]));
   }
-  /** Active une proposition ('A' | 'B' | 'C') ou rien (null) ; cadre mes artistes pour A et B. */
-  async function setPerso(kind) {
+  /**
+   * Active une proposition ('A' | 'B' | 'C') ou rien (null) ; cadre mes artistes pour A et B.
+   * instant : cadrage posé d'un coup et constellation déjà allumée (arrivée sur « Ma galaxie », carte encore cachée).
+   */
+  async function setPerso(kind, { instant = false } = {}) {
     if (!(await loading)) return null;
     const k = persoKind(kind);
     if (!k) { scene.perso = null; refreshSets(); invalidate(); return null; }
@@ -793,7 +809,7 @@ export function createMap(container, options = {}) {
     if (EXTRA_KINDS.includes(k)) {
       // proposition en module (perso-<lettre>.js) : elle part de la galaxie 2D, vue d'ensemble, prise en image juste avant
       let mod;
-      try { mod = await import(`./perso-${k.toLowerCase()}.js`); } catch (e) { console.warn(`carte : proposition ${k} introuvable`, e); return null; }
+      try { mod = await import(`./perso-${k.toLowerCase()}.js`); } catch (e) { console.warn(`carte : la proposition ${k} ne se charge pas`, e); return null; }
       scene.perso = null; refreshSets(); invalidate();
       await startFlight(overview(), 700);
       const flat = await flatView();
@@ -801,13 +817,14 @@ export function createMap(container, options = {}) {
       refreshSets(); invalidate();
       return { kind: k, source: t.source, artists: model.idxs.length, title: mod.title(model, scene.perso) };
     }
-    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined };
+    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined, t0: instant ? 0 : performance.now() };
     if (k === 'B') persoClear(scene.perso, 0);
     refreshSets(); invalidate();
     if (!isRelief(k) && model.idxs.length) {
       const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
       for (const i of model.idxs) { const n = data.nodes[i]; b.minX = Math.min(b.minX, n.x); b.maxX = Math.max(b.maxX, n.x); b.minY = Math.min(b.minY, n.y); b.maxY = Math.max(b.maxY, n.y); }
-      startFlight(fitCamera(b, W, H, 0.18));
+      if (instant) { stopMotion(); cam = clampCamera(fitIn(b, 0.18), data.bounds, limits, W, H, insets); moved = true; refreshSets(); invalidate(); }
+      else startFlight(fitIn(b, 0.18));
     }
     return { kind: k, source: t.source, artists: model.idxs.length, title: persoTitle(k, model, scene.perso.explored) };
   }
@@ -844,7 +861,7 @@ export function createMap(container, options = {}) {
   function startFlight(target, duration) {
     stopMotion();
     setHover(-1); // la souris ne bouge pas, mais ce qu'elle survolait s'en va
-    const to = clampCamera(target, data.bounds, limits, W, H);
+    const to = clampCamera(target, data.bounds, limits, W, H, insets);
     const path = flight(cam, to, W || 1);
     // mouvement réduit (réglage du système) : un vol dure 200 ms au plus
     const dur = reducedMotion() ? Math.min(200, duration ?? path.duration) : duration ?? path.duration;
@@ -859,7 +876,7 @@ export function createMap(container, options = {}) {
   async function flyTo(artistId, opts = {}) {
     if (!(await loading)) return false;
     const idx = data.byId.get(Number(artistId));
-    if (idx === undefined) { console.warn(`Carte : artiste ${artistId} absent de la carte.`); return false; }
+    if (idx === undefined) { console.warn(`carte : l’artiste ${artistId} n’est pas sur la carte`); return false; }
     const n = data.nodes[idx];
     scene.highlight = idx; scene.marker = null; refreshSets(); invalidate();
     const arrived = await startFlight({ x: n.x, y: n.y, z: districtZoom(W, H) }, opts.duration);
@@ -881,7 +898,7 @@ export function createMap(container, options = {}) {
     if (placing) {
       Promise.all([placing, done]).then(() => {
         const placed = missing.filter((id) => data.byId.has(id));
-        if (placed.length < missing.length) console.warn(`Carte : ${missing.length - placed.length} artiste(s) du trajet sans place sur la carte.`);
+        if (placed.length < missing.length) console.warn(`carte : ${missing.length - placed.length} artiste(s) du trajet ne sont pas sur la carte`);
         if (placed.length && call === routeCalls) drawRoute(artistIds, { ...opts, animate: false, camera: null, ghost: false });
       });
     }
@@ -918,14 +935,26 @@ export function createMap(container, options = {}) {
     const prev = scene.route;
     const r = buildRoute(data.nodes, idxs);
     const defDur = opts.duration ?? clamp(700 + r.total * 3, 900, 3500);
-    const fitCam = () => { const f = fitCamera(r.bounds, W, H, 0.25); f.z = Math.min(f.z, districtZoom(W, H) * 1.2); return f; };
+    const fitCam = () => { const v = insetBox(W, H, insets); return fitIn(r.bounds, 0.25, districtZoom(v.w, v.h) * 1.2); };
     /** Pose le trajet et le dessine en dur ms ; résolue à la fin du dessin. */
     const begin = (dur, follow = false) => {
       const now = performance.now();
       scene.ghost = ghost && prev ? { pts: prev.pts, a: animate ? 0 : 1, start: now } : null;
-      scene.route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
+      const route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
+      scene.route = route;
       refreshSets(); invalidate();
-      return animate ? new Promise((resolve) => { routeState = { resolve }; }) : Promise.resolve(true);
+      if (!animate) return Promise.resolve(true);
+      // la fin se calcule à l'horloge : si aucune image n'est rendue (onglet en arrière-plan, navigateur sans écran),
+      // ce minuteur termine le dessin à l'heure prévue
+      return new Promise((resolve) => {
+        const state = { resolve };
+        routeState = state;
+        setTimeout(() => {
+          if (scene.route === route) route.progress = 1;
+          if (routeState === state) { routeState = null; resolve(true); }
+          invalidate();
+        }, dur + 30);
+      });
     };
     const still = () => my === routeSeq && !destroyed;
 
@@ -933,14 +962,14 @@ export function createMap(container, options = {}) {
       const drawn = begin(defDur);
       if (!(opts.fit || camera)) return drawn;
       const f = fitCam();
-      const flown = animate ? startFlight(f) : (cam = clampCamera(f, data.bounds, limits, W, H), invalidate(), Promise.resolve(true));
+      const flown = animate ? startFlight(f) : (cam = clampCamera(f, data.bounds, limits, W, H, insets), invalidate(), Promise.resolve(true));
       const [a, b] = await Promise.all([drawn, flown]);
       return a && b;
     }
     if (camera === 'B') {
       // caméra B : on se pose sur le départ, la caméra suit la tête du trajet, puis recule sur tout le voyage
       const zf = districtZoom(W, H) * 0.6, [x0, y0] = r.pts[0];
-      if (!(await startFlight({ x: x0, y: y0, z: zf })) || !still()) return false;
+      if (!(await startFlight(centerIn(x0, y0, zf, W, H, insets))) || !still()) return false;
       const dur = opts.duration ?? clamp((r.total * zf) / 0.42, 2500, 9000);
       if (!(await begin(dur, true)) || !still()) return false;
       return startFlight(fitCam());
@@ -973,20 +1002,20 @@ export function createMap(container, options = {}) {
     if (at && typeof at === 'object' && at.zoom) {
       // cadrage resserré : zoom × la vue d'ensemble, l'étoile posée au point (x, y) du canvas
       const z = Math.min(limits.max, overview().z * at.zoom), ax = (at.x ?? 0.5) - 0.5, ay = (at.y ?? 0.5) - 0.5;
-      return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H);
+      return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H, insets);
     }
     if (at === 'fit') {
       // la vue d'ensemble un peu reculée, l'étoile là où elle vit ; remontée si elle tombe trop près du bas (son nom dessous)
       const ov = overview(), z = ov.z * 0.9;
       const sy = H / 2 + (n.y - ov.y) * z, room = H - 110;
-      return clampCamera({ x: ov.x, y: sy > room ? ov.y + (sy - room) / z : ov.y, z }, data.bounds, limits, W, H);
+      return clampCamera({ x: ov.x, y: sy > room ? ov.y + (sy - room) / z : ov.y, z }, data.bounds, limits, W, H, insets);
     }
     const ov = overview(), b = coreBounds(data.nodes, 0.002, 0.998);
     const half = { x: Math.max(n.x - b.minX, b.maxX - n.x) * 1.08, y: Math.max(n.y - b.minY, b.maxY - n.y) * 1.08 };
     const zc = Math.min(W / (2 * Math.max(1, half.x)), H / (2 * Math.max(1, half.y)));
     const z = Math.min(ov.z, Math.max(ov.z * 0.6, zc));
     const ax = at ? at.x - 0.5 : 0, ay = at ? at.y - 0.5 : 0;
-    return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H);
+    return clampCamera({ x: n.x - (ax * W) / z, y: n.y - (ay * H) / z, z }, data.bounds, limits, W, H, insets);
   }
   /** Où se posera l'étoile de reveal(artistId, { at }), en pixels du canvas (null si l'artiste est absent). */
   async function revealSpot(artistId, at) {
@@ -1001,7 +1030,7 @@ export function createMap(container, options = {}) {
   async function reveal(artistId, opts = {}) {
     if (!(await loading)) return false;
     const idx = data.byId.get(Number(artistId));
-    if (idx === undefined) { console.warn(`Carte : artiste ${artistId} absent de la carte.`); return false; }
+    if (idx === undefined) { console.warn(`carte : l’artiste ${artistId} n’est pas sur la carte`); return false; }
     const my = ++revealSeq;
     if (scene.reveal) { const old = scene.reveal; scene.reveal = null; old.done(false); }
     stopMotion(); setHover(-1);
@@ -1011,7 +1040,7 @@ export function createMap(container, options = {}) {
     const n = data.nodes[idx], galaxy = calm ? 400 : opts.duration ?? REVEAL.galaxy, lead = calm ? 250 : opts.lead ?? REVEAL.star;
     moved = true;
     const over = revealCamera(n, opts.at);
-    cam = kind === 'C' ? clampCamera({ x: n.x, y: n.y, z: Math.min(limits.max, districtZoom(W, H) * 1.6) }, data.bounds, limits, W, H) : over;
+    cam = kind === 'C' ? clampCamera({ x: n.x, y: n.y, z: Math.min(limits.max, districtZoom(W, H) * 1.6) }, data.bounds, limits, W, H, insets) : over;
     scene.hidden = false;
     // cover : l'étoile entoure la pochette de l'artiste (arrivée) ; label : nom dessous ('below'), à droite ('right'),
     // ou du côté qui cache le moins de pochettes voisines ('auto')
@@ -1037,7 +1066,7 @@ export function createMap(container, options = {}) {
     stopMotion(); setHover(-1);
     hoverFocus = -1; clickFocus = -1; scene.focus = null;
     scene.hidden = true; scene.star = null; scene.route = null; scene.ghost = null; scene.highlight = -1; scene.marker = null;
-    if (data) { cam = clampCamera(overview(), data.bounds, limits, W, H); refreshSets(); }
+    if (data) { cam = clampCamera(overview(), data.bounds, limits, W, H, insets); refreshSets(); }
     moved = false;
     invalidate();
   }
@@ -1116,7 +1145,7 @@ export function createMap(container, options = {}) {
     if (!(await loading)) return { source: 'simulé', count: 0 };
     let ids = null;
     try { const m = await deezer.mine(); if (m) ids = m.all.filter((id) => data.byId.has(id)); }
-    catch (e) { console.warn('carte : favoris Deezer indisponibles, profil simulé à la place', e); }
+    catch (e) { console.warn('carte : les favoris Deezer ne répondent pas, un profil simulé les remplace', e); }
     if (ids && ids.length) { setMine(ids, color); return { source: 'deezer', count: ids.length }; }
     const r = await fetch(profileUrl, { cache: 'no-store' });
     if (!r.ok) throw new Error(`profil simulé introuvable (${r.status})`);
@@ -1187,6 +1216,9 @@ export function createMap(container, options = {}) {
     if (ownUiLink && document.querySelectorAll('canvas[data-map]').length <= 1) uiLink.remove();
     ro.disconnect(); mq?.removeEventListener('change', onDpr);
     window.removeEventListener('track:change', onTrackChange);
+    hover.destroy();
+    clickSound.destroy(); // changement de page : le son du clic se tait
+    document.removeEventListener('keydown', onEscape);
     for (const v of [hoverVoice, fullVoice]) { v.el.pause(); v.el.removeAttribute('src'); }
     if (flightState) flightState.done(false);
     if (routeState) routeState.resolve(false);
@@ -1199,7 +1231,7 @@ export function createMap(container, options = {}) {
   /** Caméra et vue courantes. */
   const camera = () => ({ ...cam, width: W, height: H, dpr });
   /** Place la caméra (interrompt un vol). */
-  function setCamera(c) { stopMotion(); setHover(-1); moved = true; cam = clampCamera({ ...cam, ...c }, data.bounds, limits, W, H); invalidate(); }
+  function setCamera(c) { stopMotion(); setHover(-1); moved = true; cam = clampCamera({ ...cam, ...c }, data.bounds, limits, W, H, insets); invalidate(); }
   /** Résolue quand plus rien ne charge ni ne bouge (ou au bout de timeout ms). background : attendre aussi toutes les vignettes. */
   async function whenIdle(timeout = 10_000, { background = false } = {}) {
     await loading;
@@ -1247,9 +1279,31 @@ export function createMap(container, options = {}) {
   /** @type {MapApi & Record<string, any>} */
   const api = {
     get ready() { return loading; },
+    openRecap,
+    /** « Ma galaxie » : le bouton du récap reste visible quel que soit le filtre ou la vue. */
+    pinRecap: (on = true) => { recapPinned = Boolean(on); updateUi(); },
+    /**
+     * Marges en pixels ({ top, right, bottom, left }) couvertes par un panneau de la page, ou null : le cadrage des
+     * trajets, la caméra qui suit la tête, la vue d'ensemble et les bornes du zoom visent alors la zone libre.
+     */
+    setInsets(m) {
+      const ok = m && ['top', 'right', 'bottom', 'left'].some((k) => Number(m[k]) > 0);
+      insets = ok ? { top: Math.max(0, Number(m.top) || 0), right: Math.max(0, Number(m.right) || 0), bottom: Math.max(0, Number(m.bottom) || 0), left: Math.max(0, Number(m.left) || 0) } : null;
+      if (data && W && H) { const v = insetBox(W, H, insets); limits = zoomLimits(data.bounds, v.w, v.h); cam = clampCamera(cam, data.bounds, limits, W, H, insets); }
+      invalidate();
+    },
+    /** L'étoile du son, posée sans animation (retour sur « Ma galaxie » après un fredonnement, voir socle.js). */
+    async setStar(artistId) {
+      if (!(await loading)) return false;
+      const idx = data.byId.get(Number(artistId));
+      if (idx === undefined || scene.reveal) return false;
+      scene.star = { idx, a: 1, cover: 0, label: 'below' };
+      refreshSets(); invalidate();
+      return true;
+    },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
     /** Avance du trait du voyage en cours (0 à 1, adoucie aux deux bouts), null quand aucun trait ne se dessine. */
-    routeProgress: () => (scene.route && scene.route.progress < 1 ? scene.route.progress : null),
+    routeProgress: () => routeProgressAt(scene.route, performance.now()),
     /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null. */
     setFilter,
     /** Son trouvé : l'étoile porte la pochette du titre (voir socle.js). */
@@ -1269,6 +1323,10 @@ export function createMap(container, options = {}) {
     story: (info) => openStoryNow(info),
     /** Galaxie personnelle à l'essai : 'A' constellation, 'B' territoires, 'C' relief ; null l'éteint. */
     setPerso,
+    /** Fin du chargement côté page (avec options.keepLoading) : le message « La galaxie se charge… » s'en va. */
+    loaded: () => { if (status.dataset.kind === 'loading') showStatus(null); },
+    /** Les pochettes du plan large sont là (avant, la carte montre des points de couleur). */
+    coversReady: () => Boolean(renderer?.coversReady()),
     persoFrame,
     get perso() { return scene.perso ? scene.perso.kind : null; },
     /** Bornes de la galaxie en coordonnées monde (banc). */

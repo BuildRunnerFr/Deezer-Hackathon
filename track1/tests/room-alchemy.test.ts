@@ -137,6 +137,18 @@ test('creuset sans écoute : l’ordre du vivier, applied false, et la phrase ne
   assert.deepEqual(r.items.slice(0, 3).map((i) => (i.tag.kind === 'shares' ? i.tag.shares[0].memberId : '')), ['moi', 'bia', 'caio']);
 });
 
+test('creuset : la pastille du mot seulement pour un titre vraiment proche du mot (référence de l’écoute), sélection inchangée', async () => {
+  const base = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space()}).run(input({words: [brass]}));
+  const cos = V[221][3]; // cosinus brut du jazz cuivré avec « cuivres »
+  const withPrior = (mean: number) => createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: {...space(), wordPrior: () => ({mean, sd: 1})}}).run(input({words: [brass]}));
+  const ordinary = await withPrior(cos - 1); // z = 1 sur la référence : le plus cuivré du vivier, pas vraiment cuivré
+  assert.deepEqual(ids(ordinary), ids(base), 'la sélection ne change pas');
+  assert.ok(ordinary.items.every((i) => i.tag.kind !== 'word'), 'aucune pastille « cuivres »');
+  assert.doesNotMatch(ordinary.summary, /penche vers eux/);
+  const real = await withPrior(cos - 3); // z = 3 : vraiment cuivré
+  assert.deepEqual(real.items.find((i) => i.track.id === 221)!.tag, {kind: 'word', word: 'cuivres', label: 'Cuivres', level: 2});
+});
+
 test('creuset : CLAP trop lent → l’ordre du vivier, sans attendre plus que le délai', async () => {
   const waits: number[] = [];
   const slow: AudioSpace = {tracks: async (_ts, o) => {waits.push(o?.waitMs ?? Infinity); return new Map();}, word: async () => null}; // CLAP rend le cache, vide
@@ -266,4 +278,19 @@ test('parseAlchemyRequest : la base est bornée et réduite aux champs utiles', 
   assert.equal('extra' in (ok as any).base[0], false);
   assert.equal(typeof parseAlchemyRequest({members: m, seeds: [{trackId: 1, memberId: 'moi'}], base: [{id: 'x'}]}), 'string');
   assert.equal(typeof parseAlchemyRequest({members: m, seeds: [{trackId: 1, memberId: 'moi'}], base: Array.from({length: 61}, (_, i) => ({id: i + 1}))}), 'string');
+});
+
+test('creuset : Deezer ou le mot trop lents → une réponse dans le délai, jamais d’attente sans fin (Nicolas, 29 nov.)', async () => {
+  const never = <T>() => new Promise<T>(() => {});
+  const stuck = {...fakeCatalog(), relatedArtists: () => never<never[]>(), artistRadio: () => never<never[]>(), topTracks: () => never<never[]>()};
+  let t0 = Date.now();
+  const r = await createAlchemy({catalog: stuck, mixes: memoryStore(), space: space(), budgetMs: 200}).run(input());
+  assert.ok(Date.now() - t0 < 1_000, `vivier bloqué : ${Date.now() - t0} ms`);
+  assert.deepEqual(r.items, [], 'réponse vide : la page garde sa liste');
+  const slowWord: AudioSpace = {...space(), word: () => never<number[] | null>()};
+  t0 = Date.now();
+  const w = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: slowWord, budgetMs: 200})
+    .run({...input(), words: [{def: resolveWord('piano')!, memberId: 'bia'}]});
+  assert.ok(Date.now() - t0 < 1_000, `mot bloqué : ${Date.now() - t0} ms`);
+  assert.ok(w.items.length > 0, 'le repli rend une liste');
 });

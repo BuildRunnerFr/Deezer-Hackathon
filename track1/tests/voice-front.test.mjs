@@ -874,6 +874,12 @@ test('une phrase inachevée se reconnaît à ses derniers mots', async () => {
   for (const text of ['', 'c’est qui lui', 'Je pars de Paris et je rejoins mes potes à São Paulo.', 'je finis en samba', 'propose-moi des sons', 'c’est quoi cette musique déjà']) assert.ok(!looksUnfinished(text), text);
 });
 
+test('« c’est qui ? » est une question finie ; « qui » après un nom laisse la phrase en suspens', async () => {
+  const { looksUnfinished } = await import('../public/voice/voice.js');
+  for (const text of ["C'est qui ?", 'c’est qui', 'qui c’est', "c'est quoi", "c'est qui lui", "c'est qui ça", 'Deezer, c’est qui ?']) assert.ok(!looksUnfinished(text), text);
+  for (const text of ['fais-moi une playlist qui', 'je cherche un son qui', 'je pars de', "c'est l'artiste qui", 'un son que', 'le truc c’est que']) assert.ok(looksUnfinished(text), text);
+});
+
 test('le décompte de silence repart quand la personne reprend la parole', async () => {
   const { createEndpointer } = await import('../public/voice/voice.js');
   const e = createEndpointer({ silenceMs: 1000, latch: false });
@@ -885,4 +891,59 @@ test('le décompte de silence repart quand la personne reprend la parole', async
   for (let t = 4020; t <= 4500; t += 20) e.push(0, t);
   assert.ok(e.quietFor(4500) > 400 && e.quietFor(4500) < 600);
   assert.equal(createEndpointer().quietFor(5000), 0);          // rien entendu : pas de silence « en cours »
+});
+
+test('raccourci : demander des infos sur celui qui chante ouvre la fiche, sans attendre le modèle', async () => {
+  const { shortcut } = await import('../public/voice/voice.js');
+  for (const text of ["donne-moi plus d'infos sur celui qui chante", 'Parle-moi de lui', "parle-moi juste de celui qui a fait ce son", "plus d'infos sur l'artiste", "j'aimerais des infos sur ce chanteur", 'dis-m’en plus sur elle'])
+    assert.equal(shortcut(text, true)?.intent.intent, 'fiche', text);
+  for (const text of ['parle-moi de Damso', "donne-moi des infos sur la météo", "plus d'infos sur Ninho", 'parle-moi de ta journée'])
+    assert.equal(shortcut(text, true), null, text);
+  assert.equal(shortcut("donne-moi plus d'infos sur celui qui chante", false), null); // rien ne joue : au modèle de répondre
+});
+
+test('une phrase qui annonce un air se reconnaît, pour laisser le temps de le fredonner', async () => {
+  const { expectsHum } = await import('../public/voice/voice.js');
+  for (const text of ["c'est quoi ce son", 'Deezer, c’est quoi cette musique déjà ?', "j'ai un air dans la tête", 'attends, je te la fredonne']) assert.ok(expectsHum(text), text);
+  for (const text of ['', "c'est qui lui", 'je pars de Paris', "c'est quoi ce style", 'propose-moi des sons']) assert.ok(!expectsHum(text), text);
+});
+
+test('un air transcrit en syllabes après « c’est quoi ce son ? » reste l’annonce d’un air', async () => {
+  const { expectsHum } = await import('../public/voice/voice.js');
+  const phrases = ["C'est quoi ce son ? Mmh.", "C'est quoi ce son ? Ouh ouh", "C'est quoi ce son ? Dou dou dou", "C'est quoi ce son ? Tu tu tu", "c'est quoi ce son, ça fait na na na", "C'est quoi cette musique ? Hmm hmm", "c'est quoi ce son pa pa pa ta ta", "C'est quoi ce son ? Lalala la la"];
+  for (const text of phrases) {
+    assert.ok(expectsHum(text), text);
+    for (const playing of [true, false]) assert.equal(shortcut(text, playing)?.intent.intent, 'hum', `${text} (${playing})`);
+  }
+  // Des syllabes seules, ou après autre chose qu'une annonce d'air, ne font rien.
+  for (const text of ['na na na', 'dou dou', "c'est quoi ce style ? Dou dou", 'je pars de Paris tu tu']) { assert.ok(!expectsHum(text), text); assert.equal(shortcut(text, false), null, text); }
+  assert.equal(shortcut("C'est qui ? Mmh", true)?.intent.intent, 'fiche');
+});
+
+test('une phrase qui s’arrête sur « playlist » attend sa suite', async () => {
+  const { looksUnfinished } = await import('../public/voice/voice.js');
+  for (const text of ['Fais-moi une playlist', 'fais moi une playlist,', 'je veux une playlist']) assert.ok(looksUnfinished(text), text);
+  for (const text of ['Fais-moi une playlist pour mon voyage à São Paulo.', 'Fais-moi une playlist Ghibli', 'Qui est l’artiste underground de ce trajet ?', 'C’est qui ?']) assert.ok(!looksUnfinished(text), text);
+});
+
+test('ficheSpeech : la fiche écrite pour le voyage figé n’est prise que depuis ce voyage, et ne redit pas la raison', async () => {
+  const { ficheSpeech } = await import('../public/voice/voice.js');
+  const bio20s = 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. Elle a été choriste du groupe Raça Negra et chante sur l’album Serenata da GG, sorti en 2024.';
+  const why = 'Gina García n’a que 107 fans. Elle chante ce titre avec Péricles, qu’on vient d’entendre.';
+  const voyage = { why, bio20s: `${bio20s} Dans ton voyage, elle chante en duo avec Péricles, la voix de l’escale samba.`, spoken: 'Gina García, 107 fans seulement, est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, elle chante en duo avec Péricles, la voix de l’escale samba.' };
+  const plain = { name: 'Gina García', bio20s };
+  const fiche = { ...plain, voyage };
+  // Fiche habituelle : les premières phrases, puis la raison du trajet, qui reste affichée sous le texte.
+  assert.deepEqual(ficheSpeech(plain, why), { text: `Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. ${why}`, why, fiche: plain });
+  assert.deepEqual(ficheSpeech(plain), { text: 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove.', why: null, fiche: plain });
+  // Ouverte depuis le voyage figé (même raison) : le texte écrit pour lui, affiché et dit, sans seconde raison.
+  const inTrip = ficheSpeech(fiche, why);
+  assert.equal(inTrip.text, voyage.spoken); assert.equal(inTrip.why, null); assert.equal(inTrip.fiche.bio20s, voyage.bio20s); assert.equal(inTrip.fiche.name, 'Gina García');
+  assert.equal(ficheSpeech(fiche, `  ${why.replace(' ', '  ')} `).text, voyage.spoken, 'les espaces ne comptent pas');
+  // Depuis la galaxie (sans raison) ou depuis un autre voyage (autre raison) : « dans ton voyage » serait faux, fiche habituelle.
+  assert.deepEqual(ficheSpeech(fiche), { text: 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove.', why: null, fiche });
+  const other = 'Gina García n’a que 107 fans, et Deezer rapproche sa musique de celle de Nego Damoé.';
+  assert.deepEqual(ficheSpeech(fiche, other), { text: `Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. ${other}`, why: other, fiche });
+  // Fiche sans texte : au moins le nom.
+  assert.deepEqual(ficheSpeech({ name: 'Inconnu', bio20s: '' }), { text: 'Inconnu', why: null, fiche: { name: 'Inconnu', bio20s: '' } });
 });
