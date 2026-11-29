@@ -279,18 +279,25 @@ export async function mount(root, dz) {
   // Le trajet entier dans la partie de la galaxie que l'aperçu ne couvre pas (vol court, après celui de la carte).
   async function reframe(items) {
     if (!map?.camera || !map?.setCamera || !items.length) return;
-    await map.whenIdle?.(2500);
+    await map.whenIdle?.(700); // la carte n'est jamais tout à fait au repos (étoiles) : on n'attend pas plus
     const cam = map.camera();
     const W = cam.width, H = cam.height;
-    const visible = W - column.offsetWidth - 32;
-    if (!(W > 0 && H > 0 && visible > 200)) return;
+    // La zone libre de la carte : à gauche de l'aperçu (≥ 1100 px), ou au-dessus quand il passe en bas (< 1100 px).
+    const mapBox = $('#map').getBoundingClientRect(), col = column.getBoundingClientRect();
+    const below = col.width > mapBox.width * 0.6;
+    const free = below
+      ? { x0: 0, x1: W, y0: 0, y1: Math.min(H, col.top - mapBox.top - 16) }
+      : { x0: 0, x1: Math.min(W, col.left - mapBox.left - 16), y0: 0, y1: H };
+    const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
+    if (!(W > 0 && H > 0 && fw > 200 && fh > 160)) return;
     const xs = items.map((t) => Number(t.x)).filter(Number.isFinite);
     const ys = items.map((t) => Number(t.y)).filter(Number.isFinite);
     if (!xs.length) return;
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
     // Le trajet remplit la zone que le panneau laisse libre (marges de 12 %), sans zoomer au-delà de 1,6 fois la vue.
-    const z = Math.min(cam.z * 1.6, visible / (Math.max(1, maxX - minX) * 1.24), H / (Math.max(1, maxY - minY) * 1.24));
-    const to = { x: (minX + maxX) / 2 + (W - visible) / 2 / z, y: (minY + maxY) / 2, z };
+    const z = Math.min(cam.z * 1.6, fw / (Math.max(1, maxX - minX) * 1.24), fh / (Math.max(1, maxY - minY) * 1.24));
+    // Le centre du trajet vient au centre de la zone libre (écran = W/2 + (x - cam.x) × z).
+    const to = { x: (minX + maxX) / 2 - ((free.x0 + free.x1) / 2 - W / 2) / z, y: (minY + maxY) / 2 - ((free.y0 + free.y1) / 2 - H / 2) / z, z };
     const from = { x: cam.x, y: cam.y, z: cam.z };
     const t0 = performance.now();
     const ease = (k) => 1 - (1 - k) ** 3;
