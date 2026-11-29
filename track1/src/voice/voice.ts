@@ -549,12 +549,18 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   // Elle répond quand Gemini refuse (quota), tarde, ou n'a pas de clé. AGENT_CLAUDE=0 la coupe, CLAUDE_BIN donne son chemin.
   const claude = env.AGENT_CLAUDE === '0' || claudeMissing(claudeBin()) ? undefined : claudeRunner({timeoutMs: 7000});
   const claudeName = `claude ${env.AGENT_CLAUDE_MODEL || 'sonnet'}`;
-  // Antigravity en ligne de commande (décision d'Ethan, 29 nov.) : installé et connecté, il répond avant Claude, qui reste
-  // le filet. AGENT_AGY=0 le coupe, AGY_BIN donne son chemin, AGENT_AGY_MODEL son modèle (vide = celui du compte).
-  // Jamais lancé pendant les tests : il garde des processus prêts d'avance.
-  const agy = env.AGENT_AGY === '0' || process.env.NODE_TEST_CONTEXT || agyMissing(agyBin(env), env) ? undefined
+  // Antigravity en ligne de commande (demande d'Ethan, 29 nov.) : avec AGENT_AGY=1, et la commande `agy` installée et
+  // connectée, il répond avant Claude, qui reste le filet. Sans cette variable rien ne change, même si `agy` est installé :
+  // l'équipe a mesuré Claude préchauffé à 1 à 1,7 s et n'a pas décidé de changer de modèle sur le poste du pitch (#10).
+  // AGY_BIN donne son chemin, AGENT_AGY_MODEL son modèle (vide = celui du compte). Jamais lancé pendant les tests.
+  const wantsAgy = env.AGENT_AGY === '1' && !process.env.NODE_TEST_CONTEXT;
+  if (wantsAgy && agyMissing(agyBin(env), env)) log('cerveau : AGENT_AGY=1 mais la commande agy est introuvable (AGY_BIN donne son chemin)');
+  const agy = !wantsAgy || agyMissing(agyBin(env), env) ? undefined
     : agyRunner({model: env.AGENT_AGY_MODEL ?? AGY_MODEL, timeoutMs: AGY_PATIENCE_MS, reserve: 2, env, log});
-  const local = agy && claude ? firstOf({name: 'antigravity', run: agy}, {name: claudeName, run: claude}, {log}) : agy ?? claude;
+  // Avec `agy` branché ici, la commande de secours du lot trajet (SECOURS_CMD, lancée à froid avant claude) est coupée pour
+  // la voix : elle relancerait le même outil une seconde fois, et mangerait le temps qui reste à Claude.
+  const claudeOnly = agy && claude ? claudeRunner({timeoutMs: 7000, secoursCmd: ''}) : claude;
+  const local = agy && claudeOnly ? firstOf({name: 'antigravity', run: agy}, {name: claudeName, run: claudeOnly}, {log}) : agy ?? claude;
   log(agy ? `cerveau : Antigravity en premier (agy)${claude ? ', Claude en secours (claude -p)' : ''}`
     : claude ? 'cerveau : secours local prêt (claude -p)' : 'cerveau : pas de secours local (commandes agy et claude absentes, ou coupées)');
   const themes = createThemes({file: join(data, 'voix', 'themes.json'), idsFile: join(data, 'voix', 'themes-ids.json'), log});
