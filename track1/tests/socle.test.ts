@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {apiUrl, imageUrl, createSocleRoutes, type Upstream} from '../src/socle/routes.ts';
-import {isDemo} from '../src/socle/demo.ts';
+import {isDemo, isDemoRequest} from '../src/socle/demo.ts';
 
 function fakeRes() {
   const headers: Record<string, string> = {};
@@ -279,11 +279,77 @@ test('drapeau de démo : DEMO_PITCH=1 seulement, sinon false et rien ne change',
   assert.equal((await call(createSocleRoutes({env: {DEMO_PITCH: '1'}}), '/socle/demo.jsonx')).handled, false);
 });
 
-test('drapeau de démo : la page expose dz.demo (false par défaut) et attend la réponse avant de monter les lots', async () => {
+test('drapeau de démo par requête : DEMO_PITCH=1 ET (en-tête x-pitch: 1 ou pitch=1 dans l’adresse)', () => {
+  const node = (headers: Record<string, string | string[]> = {}, url = '/hum/x') => ({headers, url}) as any;
+  for (const env of [{}, {DEMO_PITCH: '0'}, undefined]) {
+    assert.equal(isDemoRequest(env, node()), false);
+    assert.equal(isDemoRequest(env, node({'x-pitch': '1'})), false);
+    assert.equal(isDemoRequest(env, node({}, '/voice/stream?pitch=1')), false);
+  }
+  const on = {DEMO_PITCH: '1'};
+  assert.equal(isDemoRequest(on, node()), false);
+  assert.equal(isDemoRequest(on, node({'x-pitch': '0'})), false);
+  assert.equal(isDemoRequest(on, node({}, '/a?pitch=0')), false);
+  assert.equal(isDemoRequest(on, null), false);
+  assert.equal(isDemoRequest(on, node({'x-pitch': '1'})), true);
+  assert.equal(isDemoRequest(on, node({'x-pitch': ['1']})), true);
+  assert.equal(isDemoRequest(on, node({}, '/voice/stream?a=b&pitch=1')), true);
+  // Requête de type fetch (Request) : headers.get et url absolue.
+  assert.equal(isDemoRequest(on, new Request('http://localhost:3000/x', {headers: {'X-Pitch': '1'}})), true);
+  assert.equal(isDemoRequest(on, new Request('http://localhost:3000/x?pitch=1')), true);
+  assert.equal(isDemoRequest(on, new Request('http://localhost:3000/x')), false);
+  assert.equal(isDemoRequest({}, new Request('http://localhost:3000/x', {headers: {'X-Pitch': '1'}})), false);
+});
+
+test('drapeau de démo, page : ?pitch met l’onglet en démo (sessionStorage) et quitte l’adresse, ?pitch=0 le retire', async () => {
+  const M: any = await import(new URL('../public/socle/js/demo.js', import.meta.url).href);
+  const store = () => {const m = new Map<string, string>(); return {getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, v), removeItem: (k: string) => m.delete(k)};};
+  const hist = () => ({state: null, urls: [] as string[], replaceState(_s: unknown, _t: string, u: string) {this.urls.push(u);}});
+  const s = store(), h = hist();
+  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/#/galaxie'}, h, s), false);
+  assert.deepEqual(h.urls, []);
+  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?pitch#/galaxie'}, h, s), true);
+  assert.deepEqual(h.urls, ['/socle/#/galaxie']);
+  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/#/galaxie'}, h, s), true, 'rechargement : toujours en démo');
+  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?x=2&pitch=0'}, h, s), false);
+  assert.equal(h.urls.at(-1), '/socle/?x=2');
+  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?pitch=1'}, hist(), store()), true);
+  const broken = {getItem() {throw new Error('x');}, setItem() {throw new Error('x');}, removeItem() {}};
+  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?pitch'}, hist(), broken), false, 'sessionStorage bloqué : pas de démo, pas d’erreur');
+  // Sans fenêtre (Node), le module ne fait rien : démo fausse.
+  assert.equal(M.isDemo(), false); assert.equal(await M.demoReady, false);
+});
+
+test('drapeau de démo, page : l’enveloppe de fetch ajoute X-Pitch: 1 en démo, même origine seulement, sans rien abîmer', async () => {
+  const M: any = await import(new URL('../public/socle/js/demo.js', import.meta.url).href);
+  const seen: {input: any; init: any}[] = [];
+  const native = async (input: any, init: any) => {seen.push({input, init}); return new Response('ok');};
+  let on = false;
+  const f = M.wrapFetch(native, 'http://localhost:3000', () => on);
+  assert.equal(M.wrapFetch(f, 'http://localhost:3000', () => on), f, 'posée une seule fois');
+  const init = {method: 'POST', body: 'x', headers: {'X-A': 'b'}};
+  await f('/hum/x', init);
+  assert.equal(seen.at(-1)!.init, init, 'hors démo : init intact');
+  on = true;
+  const ctrl = new AbortController();
+  await f('/hum/x', {method: 'POST', body: 'corps', signal: ctrl.signal, headers: [['X-A', 'b']]});
+  const sent = seen.at(-1)!.init;
+  assert.equal(sent.method, 'POST'); assert.equal(sent.body, 'corps'); assert.equal(sent.signal, ctrl.signal);
+  assert.equal(sent.headers.get('X-A'), 'b'); assert.equal(sent.headers.get('X-Pitch'), '1');
+  await f('https://api.deezer.com/search');
+  assert.equal(seen.at(-1)!.init, undefined, 'autre origine : rien ajouté');
+  const req = new Request('http://localhost:3000/voice/x', {method: 'PUT', body: 'b', headers: {'X-R': '1'}});
+  await f(req);
+  assert.equal(seen.at(-1)!.input, req, 'la Request est passée telle quelle');
+  assert.equal(seen.at(-1)!.init.headers.get('X-R'), '1'); assert.equal(seen.at(-1)!.init.headers.get('X-Pitch'), '1');
+  await f(new URL('http://localhost:3000/a'), {headers: {'X-Pitch': '1'}});
+  assert.equal(seen.at(-1)!.init.headers.get('X-Pitch'), '1');
+});
+
+test('drapeau de démo, page : app.js importe js/demo.js en premier et attend demoReady avant de monter les lots', async () => {
   const {readFile} = await import('node:fs/promises');
   const src = await readFile(new URL('../public/socle/app.js', import.meta.url), 'utf8');
-  assert.match(src, /let demo = false;/);
-  assert.match(src, /get demo\(\) \{ return demo; \}/);
-  assert.match(src, /demoReady,/);
+  assert.ok(src.indexOf("from './js/demo.js'") < src.indexOf('import * as D'), 'js/demo.js importé en premier');
+  assert.match(src, /get demo\(\) \{ return isDemo\(\); \}/);
   assert.ok(src.indexOf('await demoReady;') < src.indexOf('await render();'), 'dz.demo connu avant render()');
 });

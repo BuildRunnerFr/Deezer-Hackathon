@@ -155,7 +155,7 @@ Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et qu
 
 Événements de fenêtre : `dz:ready` (appli démarrée), `dz:route` (`detail.route`, `detail.path`).
 
-Version de démo du pitch : `dz.demo` vaut `true` seulement si le serveur tourne avec `DEMO_PITCH=1` (lu sur `GET /socle/demo.json`). Il est connu avant le montage des pages de lots et des `setup(dz)` ; un module qui démarre plus tôt attend `await dz.demoReady` (résolue avec le booléen, `false` si la réponse échoue). Rien ne s'affiche : c'est à chaque lot de figer ses étapes. Côté serveur : `isDemo(process.env)` de `track1/src/socle/demo.ts`.
+Version de démo du pitch, **par onglet** : lancer le serveur avec `DEMO_PITCH=1`, puis ouvrir une fois `/socle/?pitch` dans l'onglet du pitch. Le paramètre quitte l'adresse aussitôt, l'onglet le garde au rechargement (`sessionStorage`) et `/socle/?pitch=0` le retire. Les autres onglets restent la vraie appli. `dz.demo` vaut `true` seulement dans cet onglet et si le serveur a la variable. Il est connu avant le montage des pages de lots et des `setup(dz)` ; un module qui démarre plus tôt attend `await dz.demoReady` (résolue avec le booléen final, `false` en cas d'échec). Rien ne s'affiche : c'est à chaque lot de figer ses étapes. En démo, les `fetch` de l'onglet vers le serveur portent l'en-tête `X-Pitch: 1` ; une requête hors `fetch` (audio, `EventSource`, WebSocket) ajoute `pitch=1` à son adresse si `dz.demo` est vrai. Côté serveur : `isDemoRequest(process.env, req)` de `track1/src/socle/demo.ts` (variable ET en-tête ou paramètre ; marche avec l'`IncomingMessage` de Node comme avec une `Request`).
 
 Exemples :
 
