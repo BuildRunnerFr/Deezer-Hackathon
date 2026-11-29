@@ -19,7 +19,7 @@ export function createHoverPreview({ voice, getPreview, dz, busy }) {
     const my = token;
     if (!tid || playing()) return;
     let info;
-    try { info = await getPreview(tid); } catch (e) { console.warn(`carte : extrait du titre ${tid} indisponible`, e); return; }
+    try { info = await getPreview(tid); } catch (e) { console.warn(`carte : pas d’extrait pour le titre ${tid}`, e); return; }
     if (my !== token || playing() || !info.preview) return;
     el.src = info.preview; el.volume = 0;
     try { await el.play(); } catch { return; } // lecture refusée (pas encore de geste de l'utilisateur) : on se tait
