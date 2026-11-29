@@ -854,3 +854,19 @@ test('voix « maison » : si la voix d’origine échoue aussi (Gradium en panne
   assert.equal((await json('/api/voice/say', {text: 'Bonjour.'})).status, 200);
   assert.equal(tried.at(-1), 'n6qqLsKXtw4XbktZ', 'la voix « maison » est réessayée, elle n’était pas en cause');
 });
+
+test('port du serveur : la voix n’accepte que l’adresse de son propre serveur (3001 pour la vraie appli à côté de la démo)', async t => {
+  const {gradium} = fakeGradium();
+  const {call} = await serve(createVoice({gradium, port: 3001}), t);
+  const say = (host: string, origin: string) => call('POST', '/api/voice/say', {body: JSON.stringify({text: 'Bonjour.'}), headers: {host, origin, 'content-type': 'application/json'}});
+  assert.equal((await say('localhost:3001', 'http://localhost:3001')).status, 200);
+  assert.equal((await call('GET', '/api/voice/status', {headers: {host: 'localhost:3001'}})).status, 200);
+  // L'adresse de l'autre serveur, ou une page d'ailleurs, est refusée.
+  assert.equal((await say('localhost:3000', 'http://localhost:3000')).status, 403);
+  assert.equal((await say('localhost:3001', 'http://localhost:3000')).status, 403);
+  assert.equal((await say('localhost:3001', 'http://exemple.test')).status, 403);
+  // Sans port donné : 3000, comme avant.
+  const usual = await serve(createVoice({gradium}), t);
+  assert.equal((await usual.call('GET', '/api/voice/status')).status, 200);
+  assert.equal((await usual.call('GET', '/api/voice/status', {headers: {host: 'localhost:3001'}})).status, 403);
+});

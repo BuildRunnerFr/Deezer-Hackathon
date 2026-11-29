@@ -1,4 +1,5 @@
 // Réplique de la web app Deezer : coque, routage par hash, lecteur, API window.dz.
+import { isDemo, demoReady } from './js/demo.js'; // en premier : ?pitch retiré de l'adresse, fetch enveloppé
 import * as D from './data.js';
 import * as P from './js/player.js';
 import * as V from './js/views.js';
@@ -433,6 +434,11 @@ document.addEventListener('keydown', (e) => {
 function uiNode(html) { const d = document.createElement('div'); d.innerHTML = html; const n = d.firstElementChild; requestAnimationFrame(markCurrentRows); return n; }
 const withFx = (tracks, fx, result) => { if (fx && tracks) fxQueued(tracks, fx === true ? null : fx); return result; };
 window.dz = Object.freeze({
+  /** Version de démo du pitch (js/demo.js) : true seulement si le serveur a DEMO_PITCH=1 ET cet onglet a été ouvert
+   *  une fois avec ?pitch. Connu avant le montage des pages de lots. Rien ne s'affiche. */
+  get demo() { return isDemo(); },
+  /** Promesse résolue avec dz.demo final (false en cas d'échec, 2 s au plus). */
+  demoReady,
   /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file.
    *  opts.startMs : démarre à cette position (morceau complet du SDK ; un extrait part du début). */
   play: (track, list, index, opts) => P.play(track, list, index, opts),
@@ -494,6 +500,7 @@ initFullPlayer();
     paintTrack(P.current());
   } catch (e) { console.error('[replique] démarrage', e); }
   await renderSidebar();
+  await demoReady; // dz.demo connu avant que les pages des lots (render) et les setup ne démarrent
   await render();
   initAgent(window.dz);
   window.dispatchEvent(new CustomEvent('dz:ready'));

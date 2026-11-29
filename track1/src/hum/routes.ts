@@ -492,9 +492,24 @@ async function referenced(result: RefineResult, deezer: Deezer): Promise<RefineR
   return {...result, candidates: candidates.filter(c => Number.isInteger(c.trackId) && c.trackId > 0)};
 }
 
+// Version de démo du pitch, convention du 29 nov. (9 h 20) sur #10 : DEMO_PITCH=1 sur le serveur ET requête venue de
+// l'onglet du pitch (en-tête x-pitch: 1 posé par le socle, ou pitch=1 dans l'adresse). Les autres onglets restent la vraie
+// appli. Même règle que isDemoRequest (track1/src/socle/demo.ts, lot socle) : à remplacer par celle-ci une fois fusionnée.
+export function isPitchRequest(env: NodeJS.ProcessEnv, req: IncomingMessage, url?: URL): boolean {
+  if (env.DEMO_PITCH !== '1') return false;
+  const h = req.headers?.['x-pitch'];
+  return (Array.isArray(h) ? h[0] : h) === '1' || url?.searchParams.get('pitch') === '1';
+}
+// Le titre rendu par la version de démo du pitch : Menina de Vermelho, celui qu'ACRCloud trouve en vrai.
+export const DEMO_MIN_SECONDS = 2;
+export const DEMO_TRACK: Candidate = {
+  trackId: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 286253401, confidence: 0.93, source: 'acr',
+  cover: 'https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/250x250-000000-80-0-0.jpg',
+};
+
 export function createHumServe(overrides: Partial<HumDeps> = {}) {
   const deps: HumDeps = {...defaults, ...overrides};
-  return async function serve({path, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
+  return async function serve({path, url, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
     if (path !== '/api/hum' && path !== '/api/hum/refine') return false;
     const send = (status: number, data: unknown) => {res.statusCode = status; res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.end(JSON.stringify(data));};
     const repoRoot = join(root, '..');
@@ -515,6 +530,15 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         if (!audio?.length) throw new BadRequest('missing_audio');
         let pcm;
         try {pcm = decodeWav(audio);} catch {throw new BadRequest('invalid_wav');}
+        // Version de démo du pitch (DEMO_PITCH=1, convention du 29 nov. sur #10) : un air réellement capté d'au moins
+        // DEMO_MIN_SECONDS rend toujours le titre de la démo, présenté comme trouvé ; les deux autres candidats viennent
+        // de hum2song (3 s au plus). Une prise plus courte suit le chemin normal. Hors démo, rien ne change.
+        if (isPitchRequest(deps.env, req, url) && pcm.samples.length / pcm.sampleRate >= DEMO_MIN_SECONDS) {
+          const hummed = await deps.identifyWithHum2song(audio, deps.env).catch(() => [] as Hum2songMatch[]);
+          const top = await atLeastThree([DEMO_TRACK], hummed.filter(m => m.trackId !== DEMO_TRACK.trackId), deps.deezer);
+          const out = await withPreviews({kind: 'hum', engine: 'acr', candidates: top, found: true} as Reply, deps.deezer);
+          return keep(audio, out), send(200, out), true;
+        }
         const key = cacheKey('hum', audio, demoTranscript || '', ...(given === null ? [] : ['transcription', given]));
         const cached = demo ? readCache(dir, key) : null;
         if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
