@@ -3,12 +3,14 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice, trimWav, shortcut, planSentence, speaksOfMood, closeTo, shortBio } from '/voice/voice.js';
+import { voice, trimWav, shortcut, speaksOfMood, closeTo, shortBio } from '/voice/voice.js';
 
 const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
 // Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
 // 13 s, trouvé à 0,97). L'arrêt automatique coupe à la première respiration : on redemande alors l'air, 11 s sans arrêt automatique.
-const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000, HUM_TIMEOUT_MS = 20000;
+// Retour d'Ethan : dire « c'est quoi ce son ? » puis fredonner d'un trait doit suffire. Dès 3,5 s d'air dans la première
+// prise, on cherche tout de suite ; la seconde prise ne sert plus que si la phrase a été dite seule.
+const HUM_MIN_SECONDS = 3.5, HUM_TAKE_MS = 11000, HUM_TIMEOUT_MS = 20000;
 const wavSeconds = (wav) => Math.max(0, ((wav?.size || 0) - 44) / (24000 * 2));
 // Volume de la musique pendant un échange avec la voix (0,25 laissait la musique trop présente) : elle glisse à 15 % en
 // 0,3 s, et remonte en 0,6 s, 450 ms après la fin du dernier échange.
@@ -117,6 +119,8 @@ let closeFiche = () => {};
 
 // --- Conseil : des titres proposés selon les goûts de l'auditeur, chacun avec sa raison ---
 let closeConseil = () => {};
+// Une demande peut être longue à dire : 30 s au plus (retour d'Ethan : coupé à 14 s en pleine phrase). « Terminer » coupe avant.
+const LISTEN_MAX_MS = 30000;
 const SUGGEST_TIMEOUT_MS = 15000;
 const JOURNEY_HINT = /\b(?:pars de|partir de|je finis|finir en|finis en|en passant par|rejoins|jusqu)/i;
 const ADVICE_HINT = /\b(?:propose|conseill|d[ée]couvr|mon style|recommand|sugg[èe]r)/i;
@@ -486,8 +490,12 @@ export function wireAgent(dz) {
       // Une prise longue est sans doute un air fredonné : on l'envoie à la reconnaissance pendant la transcription, au lieu
       // d'attendre l'une puis l'autre (jusqu'à 13 s d'attente mesurées par Nicolas). Une phrase courte ne déclenche rien.
       let early = null;
-      const onWav = (wav) => { if (still() && wav.size > 44 + PARALLEL_HUM_SECONDS * 24000 * 2) early = recognise({ wav, speechEnd: 0 }, dz); early.catch(() => {}); };
-      const heard = await voice.listen({ autoStop: true, maxMs: 14000, onWav, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
+      // Seulement pour un air sans paroles : une longue phrase parlée ne doit pas coûter un appel au service de reconnaissance.
+      const onWav = (wav, soFar) => {
+        if (!still() || soFar || wav.size <= 44 + PARALLEL_HUM_SECONDS * 24000 * 2) return;
+        early = recognise({ wav, speechEnd: 0 }, dz); early.catch(() => {});
+      };
+      const heard = await voice.listen({ autoStop: true, maxMs: LISTEN_MAX_MS, onWav, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
       heard.early = early;
       if (!still()) return;
       // `return await` partout : sans lui, le `finally` rendait la musique dès le début de la suite (seconde prise,
@@ -506,16 +514,21 @@ export function wireAgent(dz) {
       // repartait en voyage quand le modèle tardait (retour de Titouan).
       const quick = shortcut(heard.text, Boolean(current));
       if (onVoyage && quick?.intent.intent === 'fiche') { dz.agent.close(); return window.agentVoyage.send('C’est qui ?'); }
-      if (onVoyage && !speaksOfMood(heard.text) && !ADVICE_HINT.test(heard.text)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
+      // Sur la page du voyage, un trajet dit en clair (« je pars de… », « jusqu'à… ») ou une humeur part droit à son agent,
+      // qui confie les humeurs au lot humeur et dessine sur la galaxie. Le reste passe par le modèle : « fais-moi une
+      // playlist avec les Disney » n'est pas un voyage (retour d'Ethan : la page répondait en parlant de jazz).
+      if (onVoyage && (JOURNEY_HINT.test(heard.text) || speaksOfMood(heard.text)) && !ADVICE_HINT.test(heard.text)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
       // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
       const understood = quick || await voice.understand(heard.text, { context, tastes: await fullTastes().catch(() => undefined) });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
       let intent = understood?.intent;
-      if (onVoyage && intent?.intent !== 'conseil' && !(intent?.intent === 'hum' && intent.lyrics) && !(intent?.intent === 'plan' && intent.mood)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
+      // Sur la page du voyage : un trajet, la fiche et le « pourquoi » reviennent à son agent (il sait de quel voyage on
+      // parle) ; sans réponse du modèle aussi. Propositions, questions, fredonnement et ouverture de page restent ici.
+      if (onVoyage && (!intent || ['plan', 'fiche', 'why'].includes(intent.intent))) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       if (!intent) return await reply('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
-      // Des paroles chantées ou citées (« au gré des saisons, des photomatons… ») : recherche par les paroles, sans
+      // Des paroles chantées ou citées (« sous les néons de la gare, je compte les trains… ») : recherche par les paroles, sans
       // redemander un air. Demande de Titouan (#15) : ces phrases partaient en voyage.
       if (intent.intent === 'hum' && intent.lyrics) return await byLyrics(intent.lyrics, still, reply, heard);
       if (intent.intent === 'hum') return await hum(heard, still, reply);
@@ -531,11 +544,11 @@ export function wireAgent(dz) {
         const event = new CustomEvent('agent:mood', { cancelable: true, detail: { text: heard.text, plan: intent, tastes } });
         if (!window.dispatchEvent(event)) { dz.agent.close(); return; }
         // Demande d'Ethan (28 nov., 22 h 40) : une playlist d'humeur se dessine sur la galaxie, comme tout voyage, et
-        // n'ouvre plus la page du lot humeur. Ce lot peut toujours prendre la main par l'événement `agent:mood` ci-dessus.
-        // La raison du choix, fondée sur ses goûts, est dite avant : la page du voyage coupe toute voix en cours quand elle parle.
-        if (intent.why) { dz.agent.state('parle', intent.why); await voice.say(intent.why).catch(() => {}); if (!still()) return; }
+        // n'ouvre pas la page du lot humeur. Depuis le 29 nov., la page du voyage confie elle-même les phrases d'humeur
+        // au lot humeur (/api/mood/plan, demande de Titouan) et trace ses titres sur la galaxie : on lui remet donc la
+        // phrase telle quelle. Si cette route ne répond pas, son agent redemande au modèle, qui rend nos zones.
         dz.agent.close();
-        return await toVoyage(planSentence(intent) || heard.text, dz);
+        return await toVoyage(heard.text, dz);
       }
       // « Propose-moi des sons » : des titres choisis d'après ses goûts, la raison dite et affichée pour chacun.
       // Le modèle range parfois « fais-moi une playlist : je pars de Paris, je finis en samba… » dans les conseils.

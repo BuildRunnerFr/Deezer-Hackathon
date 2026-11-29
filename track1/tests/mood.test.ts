@@ -2,7 +2,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {ANCHORS, parseMinutes, parseWithRules, readTrajectory, targetAt, curve, describe, understand, moodPoint, type Trajectory} from '../src/mood/trajectory.ts';
+import {ANCHORS, parseMinutes, parseWithRules, readTrajectory, targetAt, curve, describe, understand, moodPoint, createGeminiGate, type Trajectory} from '../src/mood/trajectory.ts';
 import {makeLibrary, makeSong, normalize, parseLibrary, type Song} from '../src/mood/library.ts';
 import {select, cost, bpmJump, tasteVector, isSensitive, type Resolved} from '../src/mood/selector.ts';
 import {createResolver, matchResult, previewExpired, type Resolver} from '../src/mood/deezer.ts';
@@ -419,4 +419,78 @@ test('sans titre du style disponible, rien ne bouche le trou : ni autre style, n
 test('titres sur l’automutilation écartés', () => {
   assert.ok(isSensitive('Baby Don’t Cut (Acoustic)'));
   assert.ok(!isSensitive('Cut To The Feeling'));
+});
+
+// --- Quota Gemini : réponses gardées et limiteur (aucun appel réel) ---
+const GOOD = {start: {v: 0.1, a: 0.1}, end: {v: 0.9, a: 0.9}, duration_min: 20, shape: 'rapide'};
+function fakeGemini(status = () => 200) {
+  const calls: string[] = [];
+  const fetcher = (async (url: string) => {
+    calls.push(String(url));
+    const code = status();
+    return new Response(code === 200 ? JSON.stringify({candidates: [{content: {parts: [{text: JSON.stringify(GOOD)}]}}]}) : '', {status: code});
+  }) as typeof fetch;
+  return {calls, fetcher};
+}
+
+test('Gemini : une phrase n’est demandée qu’une fois, à la casse, aux accents et à la ponctuation près', async () => {
+  const {calls, fetcher} = fakeGemini();
+  const cache = memoryStore();
+  const deps = {geminiKey: 'k', fetch: fetcher, cache, gate: createGeminiGate()};
+  const [one, twin] = await Promise.all([understand('Du calme, énormément !', deps), understand('du calme enormement', deps)]);
+  one.trajectory.duration_min = 99; // l'appelant la modifie : la réponse gardée n'en dépend pas
+  const later = await understand('DU CALME ÉNORMÉMENT', deps);
+  assert.equal(calls.length, 1);
+  assert.deepEqual([twin.engine, later.engine, later.trajectory.duration_min], ['gemini', 'gemini', 20]);
+  // Après un redémarrage, sans clé ni réseau : la réponse gardée sert encore.
+  const offline = await understand('du calme énormément', {cache});
+  assert.deepEqual([offline.engine, offline.trajectory.shape], ['gemini', 'rapide']);
+});
+
+test('Gemini : 3 appels par minute au plus, puis les règles tout de suite', async () => {
+  const {calls, fetcher} = fakeGemini();
+  let time = 1_000_000;
+  const deps = {geminiKey: 'k', fetch: fetcher, cache: memoryStore(), gate: createGeminiGate({now: () => time}), models: ['modele-un', 'modele-deux']};
+  const engines = [];
+  for (const text of ['triste', 'joyeux', 'calme', 'motivant']) engines.push((await understand(text, deps)).engine);
+  assert.deepEqual(engines, ['gemini', 'gemini', 'gemini', 'rules']);
+  assert.equal(calls.length, 3);
+  time += 61_000;
+  assert.equal((await understand('motivant', deps)).engine, 'gemini'); // les règles ne sont jamais gardées
+  assert.equal(calls.length, 4);
+});
+
+test('Gemini : après un 429, les règles tout de suite, sans essayer un autre modèle, puis pendant une minute', async () => {
+  let code = 429, time = 1_000_000;
+  const {calls, fetcher} = fakeGemini(() => code);
+  const cache = memoryStore();
+  const deps = {geminiKey: 'k', fetch: fetcher, cache, gate: createGeminiGate({now: () => time}), models: ['modele-un', 'modele-deux']};
+  assert.equal((await understand('triste', deps)).engine, 'rules');
+  assert.equal(calls.length, 1);
+  code = 200; time += 30_000;
+  assert.equal((await understand('joyeux', deps)).engine, 'rules');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(cache.data, {});
+  time += 31_000;
+  assert.equal((await understand('joyeux', deps)).engine, 'gemini');
+  assert.equal(calls.length, 2);
+});
+
+test('pendant les tests, une clé sans faux réseau ne déclenche aucun appel', async (t) => {
+  const spy = t.mock.method(globalThis, 'fetch', async () => {throw new Error('appel réel');});
+  assert.equal((await understand('triste', {geminiKey: 'une-vraie-cle'})).engine, 'rules');
+  assert.equal(spy.mock.callCount(), 0);
+});
+
+test('route : la même phrase avec d’autres goûts ou après la mémoire courte ne rappelle pas Gemini', async () => {
+  const {calls, fetcher} = fakeGemini();
+  const serve = createMoodServe({
+    env: {GEMINI_API_KEY: 'k'}, fetch: fetcher, answers: memoryStore(), trajectories: memoryStore(), memoMs: 0,
+    library: async () => library, resolve: fake(s => sheet(s)),
+  });
+  for (const body of [{text: 'triste puis motivant'}, {text: 'Triste, puis motivant !', seeds: ['Artiste 2']}, {text: 'triste puis motivant'}]) {
+    const answer = await call(serve, body);
+    assert.deepEqual([answer.status, answer.data.engine], [200, 'gemini']);
+  }
+  assert.equal(calls.length, 1);
 });

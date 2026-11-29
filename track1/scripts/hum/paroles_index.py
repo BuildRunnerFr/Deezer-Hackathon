@@ -40,7 +40,8 @@ for f in files:  # un fichier à la fois : peu de mémoire
     pa.default_memory_pool().release_unused()
     print(f.name, len(best), flush=True)
 
-rows = sorted(best.values(), reverse=True)[:count]
+# Un extrait court seulement (l'équivalent de 30 s de chanson), quoi que contienne le dataset.
+rows = [(pop, artist, title, lyrics[:500]) for pop, artist, title, lyrics in sorted(best.values(), reverse=True)[:count]]
 out = root / "data" / "hum" / "paroles.db"
 part = out.with_suffix(".part")
 part.unlink(missing_ok=True)

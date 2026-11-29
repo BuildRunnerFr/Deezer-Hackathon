@@ -24,7 +24,7 @@ import {join} from 'node:path';
 import {forSpeech, fixHeard, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
-import type {AdvisorTastes, Suggestion} from './conseil.ts';
+import {themeOf, themed, type AdvisorTastes, type Suggestion} from './conseil.ts';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -325,7 +325,9 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         };
         const envie = text(body?.envie, 200) || text(body?.text, 200) || null;
         const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
-        const suggestion = await options.advisor.suggest({tastes, envie, count});
+        // Un thème (« Disney », « années 80 », un artiste) : la recherche Deezer d'abord. Sinon, ou si elle ne donne rien, les goûts.
+        const theme = themeOf(text(body?.envie, 200));
+        const suggestion = (theme ? await themed(theme, tastes, count).catch(() => null) : null) || await options.advisor.suggest({tastes, envie, count});
         log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
         return send(200, suggestion);
       }
@@ -403,6 +405,38 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   };
 }
 
+/**
+ * Réponses du modèle gardées sur disque (data/voix/cerveau.json, hors git) : 400 au plus, 18 h chacune. Le modèle
+ * gratuit est limité à 500 appels par jour pour toute l'équipe : une phrase déjà comprise ne le rappelle pas, et les
+ * phrases de la démo jouées une fois le matin ne dépendent plus de lui l'après-midi.
+ */
+export async function answersCache(file: string, log: (message: string, error?: unknown) => void = () => {}, now: () => number = Date.now) {
+  const LIFE = 18 * 3600_000, MAX = 400;
+  let entries = new Map<string, {at: number; value: Understanding}>();
+  try { entries = new Map(Object.entries(JSON.parse(await readFile(file, 'utf8')))); } catch { /* pas encore de cache */ }
+  let writing: Promise<void> = Promise.resolve();
+  const save = () => {
+    writing = writing.then(async () => {
+      try { await mkdir(join(file, '..'), {recursive: true}); await writeFile(file, JSON.stringify(Object.fromEntries(entries))); } catch (error) { log('cache du modèle non écrit', error); }
+    });
+  };
+  return {
+    get(key: string) {
+      const found = entries.get(key);
+      if (!found) return undefined;
+      if (now() - found.at > LIFE) { entries.delete(key); return undefined; }
+      return found.value;
+    },
+    set(key: string, value: Understanding) {
+      entries.delete(key); entries.set(key, {at: now(), value});
+      while (entries.size > MAX) entries.delete(entries.keys().next().value!);
+      save();
+    },
+    /** Pour les tests : attend la fin de l'écriture en cours. */
+    flushed: () => writing,
+  };
+}
+
 /** Assemble le lot avec la configuration du poste : clé dans GRADIUM_API_KEY, caches dans data/ (hors git). */
 export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): Promise<Voice> {
   const {createGradium} = await import('./gradium.ts');
@@ -438,7 +472,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     fiches,
     advisor: createAdvisor({}),
     brain: gemini ? createBrain({
-      apiKey: gemini, models, log, places: places as never, zones, zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
+      apiKey: gemini, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
       ficheById: async id => (await fiches.fiche(id)) || fiches.catalog(id),
       lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? (await fiches.fiche(id)) || fiches.catalog(id) : null; },
