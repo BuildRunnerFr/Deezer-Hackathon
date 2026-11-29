@@ -3,7 +3,7 @@
 //                    pose l'entrée « C'est qui ? » du menu « … » de chaque titre, et la fiche artiste.
 //   mount(root, dz)  la page #/lot/voice : les mêmes fonctions, avec des raccourcis pour la démo.
 // Aucun fichier du socle n'est modifié : tout passe par window.dz.
-import { voice, trimWav, shortcut, closeTo, shortBio, expectsHum } from '/voice/voice.js';
+import { voice, trimWav, shortcut, closeTo, shortBio, expectsHum, startsWithHum } from '/voice/voice.js';
 
 const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
 // Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
@@ -229,7 +229,7 @@ export function ficheEyebrow(fiche) {
   // « Humain vérifié » : le pitch dit à cet instant « chaque artiste qu'on vous fait découvrir est un humain vérifié », et
   // la fiche doit le montrer (contre-visite de Nicolas, 29 nov.). Vrai pour toute fiche tirée de Wikidata, de Wikipédia,
   // de MusicBrainz ou préparée à la main ; pas pour une fiche bâtie sur le seul catalogue.
-  return [fiche.catalog ? 'Catalogue Deezer' : byDeezer ? 'Biographie Deezer' : fiche.human ? 'Humain vérifié' : '', fiche.country].filter(Boolean).join(' · ') || 'Artiste';
+  return [fiche.catalog ? 'Catalogue Deezer' : byDeezer ? 'Biographie Deezer' : fiche.human && (fiche.sources || []).some((url) => /^https:\/\/(?:www\.wikidata\.org|[a-z]{2}\.wikipedia\.org|musicbrainz\.org)\//.test(url)) ? 'Humain vérifié' : '', fiche.country].filter(Boolean).join(' · ') || 'Artiste';
 }
 function fichePanel() {
   // Un panneau non modal : la page reste utilisable derrière. Il porte le nom de l'artiste comme titre, prend le focus à
@@ -354,7 +354,7 @@ export function createHumCap({ capMs = HUM_CAP_MS, hintMs = HUM_HINT_MS, startMs
     push(level, now, live) {
       if (level > loud) { soundAt ??= now; lastLoud = now; }
       if (!live || now - live.at > freshMs) return null; // transcription en direct absente ou en retard : on ne sait pas
-      if (live.text !== text) { text = live.text; textAt = now; }
+      if (live.text !== text) { const sameCue = Boolean(text && text.trim()) && isHumCue(text) && isHumCue(live.text); text = live.text; if (!sameCue) textAt = now; }
       // L'air commence au premier son s'il n'y a aucun mot ; après une phrase qui l'annonce, à la fin de cette phrase,
       // dont le texte arrive avec ~1,2 s de retard sur la voix (mesuré : phrase finie à 4,1 s, texte complet à 5,6 s).
       const from = !text.trim() ? soundAt : isHumCue(text) ? textAt - liveLagMs : null;
@@ -494,10 +494,28 @@ async function refineByVoice(candidates, dz) {
  * le rideau pendant qu'elle est dite, puis le rideau se ferme ; si la voix est en panne, elle reste affichée.
  * Exporté pour les tests.
  */
+/** « C'est quoi ce titre / ce son / cette musique ? » tout court : ni « déjà », ni air annoncé, ni syllabes chantées. */
+export const asksWhatPlays = (text) => {
+  const t = String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return /^(?:deezer |dis |dis moi |euh |et )*(?:c est quoi|qu est ce que c est|c est quel|quel est)(?: que)? (?:ce|cet|cette|le|la) (?:titre|son|musique|chanson|morceau|truc)(?: la| qui passe| qui joue| en cours| qu on entend)?$/.test(t);
+};
+const SUNG = /^(?:la+|na+|da+|pa+|ta+|dou+|tu+|dam|doum?|hum+|h*m+h*|ouh+|oh+|ah+|euh)$/;
+const spokenEnd = (heard) => {
+  const said = (heard.words || []).filter((w) => !SUNG.test(String(w?.text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, '')));
+  return (heard.words || []).length ? (said.length ? Number(said.at(-1).stop) || 0 : 0) : heard.speechEnd || 0;
+};
 export function wireAgent(dz) {
   let run = 0;
+  // Le lot fredonnement a pris la main sur `agent:hum` (preventDefault) au moins une fois : il fait sa propre recherche,
+  // la recherche anticipée du lot voix ne servirait qu'à doubler les appels au service de reconnaissance.
+  let humLotSearches = false;
   const hum = async (heard, still, reply) => {
     if (wavSeconds(heard.wav) - (heard.speechEnd || 0) < HUM_MIN_SECONDS) {
+      // « C'est quoi ce titre ? » pendant qu'un titre joue, et aucun air ensuite : la question porte sur ce qui joue.
+      // La demander de fredonner était absurde (revue du 29). Dès qu'un air suit, ou que la phrase parle de fredonner
+      // (« … déjà ? Attends, je te la fredonne »), on ne passe pas ici : le pitch n'est pas concerné.
+      const playing = dz.isPlaying?.() ? dz.current?.() : null;
+      if (playing?.title && asksWhatPlays(heard.text)) return await reply(`C’est ${playing.title}${playing.artist?.name ? `, de ${playing.artist.name}` : ''}.`);
       // Pas assez d'air dans la première prise (une phrase seule, ou un air coupé à la première respiration) :
       // on l'enregistre à part, sans arrêt automatique. « J'ai fini » ou Entrée coupe plus tôt.
       dz.agent.state('ecoute', 'Vas-y, fredonne une dizaine de secondes.');
@@ -507,14 +525,14 @@ export function wireAgent(dz) {
       try { take = await voice.listen({ maxMs: HUM_TAKE_MS, transcribe: false, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) }); }
       finally { clearTimeout(nudge); }
       if (!still()) return;
-      heard = { text: heard.text, words: heard.words, wav: take.wav, speechEnd: 0, early: null };
+      heard = { text: heard.text, words: [], wav: take.wav, speechEnd: 0, early: null }; // les mots datés sont ceux de la première prise : le lot fredonnement couperait le début de la seconde
     }
     // Le lot fredonnement peut prendre la main : s'il écoute `agent:hum` et appelle preventDefault(), on s'arrête là.
     // Les phrases de recherche partent avant : quand le lot fredonnement prend la main, elles continuent pendant sa recherche.
     dz.agent.state('cherche', SEARCH_STEPS[0][1]);
     const stopSteps = searchSteps(dz, still);
     const event = new CustomEvent('agent:hum', { cancelable: true, detail: { wav: heard.wav, text: heard.text, words: heard.words, speechEnd: heard.speechEnd } });
-    if (!window.dispatchEvent(event)) return;
+    if (!window.dispatchEvent(event)) { humLotSearches = true; return; }
     let found;
     try {
       // La recherche lancée pendant la transcription n'est gardée que pour un air sans phrase devant : sinon la voix
@@ -614,7 +632,7 @@ export function wireAgent(dz) {
         if (!still() || soFar || wav.size <= 44 + PARALLEL_HUM_SECONDS * 24000 * 2) return;
         // `soFar` vide veut dire « aucun mot » seulement si la transcription en direct a répondu pendant l'écoute : sinon
         // c'est peut-être une longue phrase parlée, qui ne doit pas coûter un appel au service de reconnaissance.
-        if (!liveText) return;
+        if (!liveText || humLotSearches) return;
         early = recognise({ wav, speechEnd: 0 }, dz); early.catch(() => {});
       };
       // Un air qui continue : on le dit (« J'écoute ton air… »), on rappelle « Terminer » à 8 s, on coupe seul à 10 s.
@@ -638,6 +656,7 @@ export function wireAgent(dz) {
       // « J'ai fini » ou une fermeture pendant l'ouverture du micro : l'écoute est annulée, ce n'est pas « rien entendu ».
       if (heard.cancelled) { if (still()) dz.agent.close(); return; }
       if (!heard.text) return await hum(heard, still, reply); // rien de dit : c'est un air
+      heard.speechEnd = spokenEnd(heard);
       dz.agent.state('parle', heard.text);
       // Sur la page du voyage, une phrase sans humeur va droit à son agent : c'est rapide, et c'est le parcours de la démo.
       // Une phrase d'humeur (« j'ai le moral à zéro ») passe d'abord par le modèle : la carte ne connaît que des styles.
@@ -662,6 +681,7 @@ export function wireAgent(dz) {
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
       let intent = understood?.intent;
+      if (!intent && startsWithHum(heard.text)) intent = { intent: 'hum' };
       // La fiche, sur la page du voyage : la question toute simple, comme le raccourci local. L'agent du voyage choisit
       // lui-même l'artiste underground du trajet ; la phrase entendue, parfois abîmée (« ce qui l'artiste peut tourner du
       // trajet »), lui faisait rappeler le serveur. Serveur en panne ou trop lent (understand rend null) : une question

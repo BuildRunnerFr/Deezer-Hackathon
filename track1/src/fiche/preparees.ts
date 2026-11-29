@@ -266,6 +266,17 @@ export const PREPARED: Record<string, Fiche> = {
     human: true,
     sources: ['https://pt.wikipedia.org/wiki/Gloria_Groove', 'https://pt.wikipedia.org/wiki/Serenata_da_GG,_Vol._1', 'https://musicbrainz.org/artist/27744d27-caef-4e91-b62b-c64f3595789f', 'https://api.deezer.com/artist/13191619/top'],
   },
+  // L'autre artiste peu connu du voyage du pitch (titre 6). Mêmes faits que la fiche que le serveur avait vérifiée
+  // en ligne (Wikidata Q105489699, lié à son identifiant Deezer 4775444, et Wikipédia FR) : préparée, elle ne dépend plus
+  // ni du fichier gardé sur le disque ni de Wikimédia le jour du pitch.
+  '4775444': {
+    artistId: '4775444',
+    name: 'Abou Tall',
+    country: 'France',
+    bio20s: 'Abou Tall, de son vrai nom Aboubacar Tall, est un rappeur et chanteur de RnB franco-sénégalais, né le 17 septembre 1991 dans le 9e arrondissement de Paris.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q105489699', 'https://fr.wikipedia.org/wiki/Abou_Tall'],
+  },
   // Wikidata Q134378968 sans identifiant Deezer. Identité certaine : Menina de Vermelho, Mafu et Ma Bella avec Jul,
   // cités par Wikipédia FR, sont ses titres Deezer.
   '286253401': {
