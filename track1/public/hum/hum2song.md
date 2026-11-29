@@ -88,6 +88,13 @@ leurs paroles), puis Gemini devine si l'index n'est pas sûr ; chaque titre est 
 uv run --project track2 python -I track1/scripts/hum/paroles_index.py
 ```
 
+Quand l'index n'est pas sûr (24 % des lignes du dataset ont un extrait, et seulement le début des paroles), trois
+repliements tournent en parallèle (`lyrics-search.ts`) : la recherche Deezer sur des morceaux de 4 mots (elle tient
+compte des paroles de certains titres), les titres cités dans le chant même déformés, et jusqu'à 3 hypothèses de Gemini,
+chacune vérifiée chez Deezer. Les demandes dites autour du chant sont retirées. « Trouvé » seulement si Gemini et une
+autre source s'accordent ; un indice faible ne passe pas devant la mélodie. Mesure sur 28 extraits de chansons
+françaises déformés : 1er 19/28 (16 avant), sans l'index 8/28 et 11 dans les 3 premiers (0 avant), aucun « trouvé » faux.
+
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
 la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde

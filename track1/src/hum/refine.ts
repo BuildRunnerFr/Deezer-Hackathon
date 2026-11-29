@@ -247,8 +247,8 @@ async function fromAnswer(top: any[], seen: Map<number, Partial<TrackInfo> & Par
 // Paroles chantées : Gemini propose au plus 2 titres, gardés seulement s'ils existent chez Deezer. Sans clé, en erreur ou
 // trop lent : aucun titre. (La recherche dans l'index local des paroles, lyrics.ts, passe avant.)
 const ASK_LYRICS = `Voici la transcription automatique, approximative, de paroles qu'une personne vient de chanter (elle peut contenir des fautes ou des mots parlés autour).
-Quelles chansons existantes contiennent ces paroles ? Ne propose un titre que si tu reconnais vraiment les paroles ; sinon rends une liste vide.
-Format : {"paroles_devinees":[{"titre":"…","artiste":"…"}]} ; au plus 2.`;
+Quelles chansons existantes contiennent ces paroles ? Donne jusqu'à 3 hypothèses, de la plus probable à la moins probable, même incertaines (rap, pop, français ou non) ; chacune sera vérifiée dans le catalogue. Si ce ne sont pas des paroles mais une demande ou une conversation, rends une liste vide.
+Format : {"paroles_devinees":[{"titre":"…","artiste":"…"}]}.`;
 export async function guessByLyrics(lyrics: string, deps: RefineDeps): Promise<TrackInfo[]> {
   if (!deps.geminiKey || !lyrics.trim()) return [];
   const ms = deps.timeoutMs ?? GEMINI_TIMEOUT_MS;
@@ -257,7 +257,7 @@ export async function guessByLyrics(lyrics: string, deps: RefineDeps): Promise<T
     return await Promise.race([
       (async () => {
         const answer = await generate(deps, [{role: 'user', parts: [{text: `${JSON.stringify({paroles: lyrics.slice(0, 500)})}\n${ASK_LYRICS}`}]}], Date.now() + ms);
-        const guesses = (parseJson(answer.text)?.paroles_devinees || []).slice(0, 2)
+        const guesses = (parseJson(answer.text)?.paroles_devinees || []).slice(0, 3)
           .map((g: any) => ({title: String(g?.titre || '').trim().slice(0, 100), artist: String(g?.artiste || '').trim().slice(0, 80)})).filter((g: {title: string}) => g.title);
         return verifyGuesses(guesses, deps);
       })(),

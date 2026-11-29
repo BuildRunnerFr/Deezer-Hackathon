@@ -6,6 +6,7 @@ import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {rankLyrics, searchLyrics, type LyricHit} from '../src/hum/lyrics.ts';
+import {stripRequests, titleSung, fragments, searchDeezerText} from '../src/hum/lyrics-search.ts';
 import {createHumServe, isSung, type HumDeps} from '../src/hum/routes.ts';
 import {encodeWav} from '../src/hum/wav.ts';
 import type {Candidate, Deezer, TrackInfo} from '../src/hum/contracts.ts';
@@ -84,4 +85,43 @@ test('aucun titre par les paroles, ou trois mots seulement : la réponse de la m
   assert.deepEqual(ids(none), [2]); assert.equal(none.found, true);
   const short = await run(t, {searchLyrics: async () => {asked++; return [hit('Le chant des sirènes', true)];}}, "Tout à l'heure,");
   assert.deepEqual(ids(short), [2]); assert.equal(asked, 0);
+});
+
+test('les demandes dites autour du chant ne sont pas des paroles', () => {
+  for (const asked of ["Tu peux m'aider à retrouver ce son s'il te plaît", "Deezer, c'est quoi cette musique déjà ?", 'trouve le son qui fait', "Est-ce que tu peux me parler de ce son ? s'il te plaît"]) {
+    assert.equal(isSung(asked), false, asked);
+  }
+  assert.equal(stripRequests("c'est quoi ce son je dribble avec des ballons"), 'je dribble avec des ballons');
+  assert.equal(isSung('je dribble avec des ballons zipette zipette'), true);
+});
+
+test('titre cité dans le chant, même déformé ; morceaux de quatre mots', () => {
+  const words = 'double banks je dribble avec des ballons zipette zipette'.split(' ');
+  assert.equal(titleSung('Zipette', words), true); assert.equal(titleSung('Double Bang 6', words), true);
+  assert.equal(titleSung('Comme avec', 'comme avec toi'.split(' ')), false); assert.equal(titleSung('Banks', words), false);
+  assert.ok(fragments(words).every(f => f.split(' ').length === 4)); assert.ok(fragments(words).length <= 8);
+});
+
+test('recherche Deezer sur le chant : il faut deux morceaux concordants, ou le titre chanté', async () => {
+  const t = (trackId: number, title: string): TrackInfo => ({trackId, title, artist: 'A' + trackId, rank: trackId});
+  const fake: Deezer = {...deezer, async search(q) {return [...(q.includes('lueurs') || q.includes('gre') ? [t(5, 'Le chant des sirènes')] : []), ...(q.includes('saisons des photomatons je') ? [t(6, 'Une fois')] : [])];}};
+  const hits = await searchDeezerText('au gré des saisons des photomatons je m abandonne à ces lueurs d autrefois', fake);
+  assert.equal(hits[0].track.trackId, 5); assert.ok(hits[0].votes >= 2); assert.ok(!hits.some(h => h.track.trackId === 6));
+});
+
+test('indices concordants : Gemini et la recherche des paroles d’accord → affirmé ; seuls → « peut-être »', async t => {
+  const guess = info('Titre deviné');
+  const text: Deezer = {...deezer, async search(q) {return q.startsWith('artist:') || q.startsWith('track:') ? deezer.search(q) : [guess];}};
+  const agreed = await run(t, {guessByLyrics: async () => [guess], deezer: text});
+  assert.equal(agreed.candidates[0].trackId, 3); assert.equal(agreed.found, true);
+  const alone = await run(t, {deezer: text});
+  assert.equal(alone.candidates[0].trackId, 3); assert.equal(alone.found, false); assert.ok(alone.candidates.some((c: Candidate) => c.trackId === 2));
+});
+
+test('un indice faible des paroles ne déloge pas la mélodie : il vient juste après', async t => {
+  // « Titre deviné » est cité dans la phrase : un seul indice, faible.
+  const text: Deezer = {...deezer, async search(q) {return q.startsWith('artist:') || q.startsWith('track:') ? deezer.search(q) : q === 'devine' || q.startsWith('titre devin') ? [info('Titre deviné')] : [];}};
+  const phrase = 'on chante titre devine au bord de la mer ce soir';
+  const r = await run(t, {deezer: text}, phrase);
+  assert.deepEqual(ids(r), [2, 3]); assert.equal(r.found, true); assert.equal(r.why, undefined);
 });
