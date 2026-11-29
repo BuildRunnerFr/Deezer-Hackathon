@@ -220,3 +220,19 @@ test('fansText : exact sous 1 000, au millier ou au dixième de million près', 
   assert.equal(fansText(1_000_000), '1 million de fans');
   assert.equal(fansText(9_381_281), 'environ 9,4 millions de fans');
 });
+
+test('thème : « avec les Disney » donne une playlist par la recherche Deezer, avec une raison honnête', async () => {
+  const {themeOf, themed} = await import('../src/voice/conseil.ts');
+  assert.equal(themeOf('avec les Disney'), 'Disney'); assert.equal(themeOf('années 80'), 'années 80'); assert.equal(themeOf('du Stromae'), 'Stromae');
+  for (const not of ['', null, 'des découvertes', 'du récent', 'pour courir', 'plus calme', 'dans mon style', 'des sons']) assert.equal(themeOf(not as any), '', String(not));
+  const rows = Array.from({length: 12}, (_, i) => ({id: 100 + i, title: `Chanson ${i}`, title_short: `Chanson ${i}`, rank: 1000 - i, duration: 180, artist: {id: i < 6 ? 1 : 10 + i, name: i < 6 ? 'Disney' : `Artiste ${i}`}, album: {id: 5, title: 'Album', cover_medium: 'https://cdn-images.dzcdn.net/images/cover/x/250x250.jpg'}}));
+  const fetcher = (async (url: string) => { assert.match(String(url), /api\.deezer\.com\/search\?limit=50&q=Disney/); return Response.json({data: rows}); }) as unknown as typeof fetch;
+  const out = (await themed('Disney', {likes: [{title: 'x', artist: 'Artiste 7'}]}, 8, fetcher))!;
+  assert.equal(out.title, 'Playlist Disney'); assert.equal(out.tracks.length, 8);
+  assert.equal(out.tracks.filter(t => t.artist.name === 'Disney').length, 2); // deux titres au plus par artiste
+  assert.match(out.why, /^Tu m'as demandé Disney : voici 8 titres trouvés sur Deezer pour ce thème\. 1 vient d'artistes que tu as déjà aimés\.$/);
+  assert.match(out.tracks.find(t => t.artist.name === 'Artiste 7')!.why, /tu as déjà aimé 1 titre de Artiste 7/);
+  // Quota, panne ou thème inconnu : null, l'appelant propose selon les goûts.
+  assert.equal(await themed('Disney', {}, 8, (async () => Response.json({error: {code: 4}})) as unknown as typeof fetch), null);
+  assert.equal(await themed('Disney', {}, 8, (async () => { throw new Error('réseau'); }) as unknown as typeof fetch), null);
+});

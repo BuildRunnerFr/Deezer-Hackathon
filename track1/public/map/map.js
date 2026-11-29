@@ -5,14 +5,19 @@ import { colors, genreColors, fonts, fontsReady } from '/brand/kit/tokens.js';
 import {
   prepareData, buildGrid, fitCamera, zoomLimits, districtZoom, clampCamera, zoomAt, toWorld, wheelFactor,
   flight, hitTest, hoverSize, buildRoute, nearestNeighbourOrder, coreBounds, focusNeighbours, FrameStats, clamp, clamp01, COVER_CAP,
-  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity,
+  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity, routeEase, routeProgressAt, ROUTE_CAM_MS,
 } from './core.js';
 import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
 const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
+import { createHoverPreview } from './survol.js';
+import { createClickSound } from './ecoute.js';
 import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, EXTRA_KINDS } from './perso.js';
 
+// icônes « lecture » et « pause » de l'appli (socle/js/icons.js)
+const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.6-6.8c.6-.4.6-1.3 0-1.7L9.6 4.3C8.9 3.9 8 4.4 8 5.2Z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg>';
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
 const HOVER_DELAY = 250; // ms de survol avant l'extrait
 const PREVIEW_TTL = 9 * 60_000; // l'URL signée expire vers 15 min ; le serveur la garde 10 min
@@ -44,22 +49,11 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 
 /**
  * @param {HTMLElement} container
- * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, onPlay?: (trackId: number, info: { artistId: number }) => any, duck?: (on: boolean) => void }} [options]
- * onPlay : le clic délègue la lecture (lecteur du bas du socle) au lieu de l'extrait de la carte ;
- * duck : baisser (true) ou remonter (false) la musique de l'hôte pendant l'extrait de survol.
+ * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, getTrack?: (trackId: number) => Promise<any>, dz?: any }} [options]
+ * getTrack : le clic joue ce titre dans le lecteur du bas (dz.play) au lieu de l'extrait de la carte ;
+ * dz : l'API du socle (window.dz par défaut) : pas d'extrait de survol pendant qu'elle joue.
  * @returns {MapApi}
  */
-// Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
-const ROUTE_RAMP = 0.12, ROUTE_CAM_MS = 180;
-function routeEase(x) {
-  const e = ROUTE_RAMP, v = 1 / (1 - e);
-  if (x <= 0) return 0;
-  if (x >= 1) return 1;
-  if (x < e) return (v * x * x) / (2 * e);
-  if (x > 1 - e) return 1 - (v * (1 - x) ** 2) / (2 * e);
-  return v * (x - e / 2);
-}
-
 export function createMap(container, options = {}) {
   const dataUrl = options.dataUrl || '/map/data/map.json';
   const dataBase = new URL(dataUrl, location.href);
@@ -108,11 +102,13 @@ export function createMap(container, options = {}) {
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button'; homeBtn.className = 'pill-btn map-home'; homeBtn.textContent = 'Vue d’ensemble';
   homeBtn.title = 'Vue d’ensemble (Échap)';
-  // story (étape 6) : visible après un trajet dessiné ou une étoile née
+  // le récap de 30 s (étape 6) : bouton principal de la carte, visible après un trajet dessiné ou une étoile née, et
+  // en permanence dans « Ma galaxie » (pinRecap). Il ouvre la feuille où se trouve l'action « Partager en story ».
   const storyBtn = document.createElement('button');
   storyBtn.type = 'button'; storyBtn.className = 'pill-btn map-story';
-  // icône « partager » de l'appli (socle/js/icons.js)
-  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 5.5 20 12l-7 6.5v-3.8c-4.5 0-7.4 1.3-9.5 4.3.6-5 3.2-8.8 9.5-9.6z"/></svg><span>Partager en story</span>';
+  storyBtn.title = 'Mon récap 2026 : 30 secondes à partager en story';
+  storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Mon récap 2026</span>';
+  let recapPinned = false;
   // les commandes de la carte, regroupées en haut à droite (socle.js y ajoute « Toute la galaxie »)
   const actions = document.createElement('div');
   actions.className = 'map-actions';
@@ -281,6 +277,7 @@ export function createMap(container, options = {}) {
     render(now);
     if (renderer.missingBuildable()) { baseDirty = true; active = true; }
     if (scene.hover) placeTip();
+    if (clickSound.sound) placeSoundBtn();
     updateUi();
     if (active) kick();
   }
@@ -293,7 +290,7 @@ export function createMap(container, options = {}) {
     let away = false;
     if (visible) { const ov = overview(); away = cam.z > ov.z * 1.15 || cam.z < ov.z / 1.15 || Math.abs(cam.x - ov.x) * cam.z > W * 0.12 || Math.abs(cam.y - ov.y) * cam.z > H * 0.12; }
     homeBtn.classList.toggle('is-shown', visible && away);
-    storyBtn.classList.toggle('is-shown', visible && Boolean((scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
+    storyBtn.classList.toggle('is-shown', visible && Boolean(recapPinned || (scene.route && scene.route.progress >= 1) || scene.star || scene.perso));
     // les commandes réservent leur place : les étiquettes de genre ne passent pas dessous
     const rr = root.getBoundingClientRect(), res = [];
     for (const b of actions.children) {
@@ -390,7 +387,7 @@ export function createMap(container, options = {}) {
   load();
   retryBtn.addEventListener('click', () => { if (!data) load(); });
 
-  // ---------- son : un extrait de survol et une lecture au clic, jamais deux extraits à la fois ----------
+  // ---------- son : un extrait de survol et une lecture au clic, jamais deux sons à la fois ----------
   const previews = new Map(); // trackId → { at, value: Promise }
   function getPreview(tid) {
     const hit = previews.get(tid);
@@ -421,47 +418,45 @@ export function createMap(container, options = {}) {
     };
   }
   const hoverVoice = makeVoice(), fullVoice = makeVoice();
-  let hoverToken = 0, fullToken = 0, ducked = false;
-  const duck = (on) => {
-    if (ducked === on) return; ducked = on;
-    if (options.duck) { try { options.duck(on); } catch (e) { console.warn('carte : duck a échoué', e); } return; }
-    if (!fullVoice.el.paused) fullVoice.fadeTo(on ? 0.15 : 1, 250);
-    try { window.player?.duck?.(on); } catch (e) { console.warn('carte : player.duck a échoué', e); }
-  };
-  async function playHover(idx) {
-    const my = ++hoverToken, n = data.nodes[idx];
-    if (!n.tid) return;
-    let info;
-    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); return; }
-    if (my !== hoverToken || !info.preview) return;
-    const el = hoverVoice.el;
-    if (!el.paused) await hoverVoice.fadeTo(0, 120);
-    if (my !== hoverToken) return;
-    el.src = info.preview; el.volume = 0;
-    try { await el.play(); } catch { return; } // lecture refusée (pas encore de geste de l'utilisateur) : on se tait
-    if (my !== hoverToken) { el.pause(); return; }
-    duck(true);
-    hoverVoice.fadeTo(0.8, 400);
+  // aucun aperçu de survol tant que le lecteur du socle (dz) ou la carte elle-même joue (survol.js)
+  const hostPlayer = options.dz ?? window.dz;
+  const hover = createHoverPreview({ voice: hoverVoice, getPreview, dz: hostPlayer, busy: () => !fullVoice.el.paused });
+  // le son du clic (ecoute.js) et son bouton pause, posé près de son étoile
+  const soundBtn = document.createElement('button');
+  soundBtn.type = 'button'; soundBtn.className = 'map-sound'; soundBtn.hidden = true;
+  const clickSound = createClickSound({
+    voice: fullVoice, getPreview, dz: hostPlayer, getTrack: options.getTrack,
+    onChange(now, before) {
+      if (now && now.idx !== before?.idx) setPlaying(now.idx);
+      else if (!now && before?.mode === 'extrait') setPlaying(-1);
+      soundBtn.hidden = !now;
+      if (now) {
+        soundBtn.innerHTML = now.paused ? ICON_PLAY : ICON_PAUSE;
+        soundBtn.title = now.paused ? 'Relancer' : 'Mettre en pause';
+        soundBtn.setAttribute('aria-label', `${soundBtn.title} : ${data.nodes[now.idx].n}`);
+        placeSoundBtn();
+      }
+      invalidate();
+    },
+  });
+  soundBtn.addEventListener('click', () => clickSound.toggle());
+  root.append(soundBtn);
+  fullVoice.el.addEventListener('ended', () => clickSound.ended());
+  // Échap coupe le son du clic même quand le clavier n'est plus sur la carte
+  const onEscape = (e) => { if (e.key === 'Escape') clickSound.stop(); };
+  document.addEventListener('keydown', onEscape);
+  function placeSoundBtn() {
+    const s = clickSound.sound;
+    soundBtn.hidden = !s || Boolean(scene.hidden || scene.reveal);
+    if (soundBtn.hidden) return;
+    const n = data.nodes[s.idx];
+    const p = renderer.placements.find((q) => q.idx === s.idx) || renderer.smallPlacements.find((q) => q.idx === s.idx);
+    const half = p ? p.size / 2 : 6, m = 22;
+    // sur le coin bas droit de la pochette, toujours dans le canvas
+    const x = clamp(W / 2 + (n.x - cam.x) * cam.z + half + 6, m, Math.max(m, W - m));
+    const y = clamp(H / 2 + (n.y - cam.y) * cam.z + half + 6, m, Math.max(m, H - m));
+    soundBtn.style.transform = `translate(${Math.round(x - 18)}px, ${Math.round(y - 18)}px)`;
   }
-  function stopHover(ms = 300) {
-    const my = ++hoverToken;
-    const el = hoverVoice.el;
-    if (!el.paused) hoverVoice.fadeTo(0, ms).then(() => { if (my === hoverToken) el.pause(); });
-    duck(false);
-  }
-  async function playFull(idx) {
-    const my = ++fullToken, n = data.nodes[idx];
-    stopHover(150);
-    if (!n.tid) return;
-    let info;
-    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); if (my === fullToken) setPlaying(-1); return; }
-    if (my !== fullToken || !info.preview) return;
-    const el = fullVoice.el;
-    el.src = info.preview; el.volume = 0;
-    try { await el.play(); } catch { if (my === fullToken) setPlaying(-1); return; }
-    fullVoice.fadeTo(1, 300);
-  }
-  fullVoice.el.addEventListener('ended', () => { if (scene.playing && !window.player?.play) setPlaying(-1); });
 
   function setPlaying(idx, info) {
     if (idx < 0) scene.playing = null;
@@ -491,14 +486,14 @@ export function createMap(container, options = {}) {
     clearTimeout(hoverTimer);
     if (idx < 0) {
       scene.hover = null; tip.style.opacity = '0'; canvas.style.cursor = drag?.moved ? 'grabbing' : 'grab';
-      stopHover();
+      hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
     } else {
       showTip(idx);
       canvas.style.cursor = 'pointer';
-      if (cur >= 0) stopHover(200);
+      if (cur >= 0) hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
-      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { playHover(idx); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
+      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { hover.play(data.nodes[idx].tid); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
     }
     kick();
   }
@@ -564,18 +559,7 @@ export function createMap(container, options = {}) {
     const detail = { artistId: n.id, trackId: n.tid || null };
     window.dispatchEvent(new CustomEvent('map:select', { detail }));
     container.dispatchEvent(new CustomEvent('map:select', { detail }));
-    setPlaying(idx, { title: n.t, artist: n.n });
-    if (options.onPlay && n.tid) {
-      // lecteur de l'hôte (socle) ; s'il échoue, l'extrait de 30 s de la carte
-      stopHover(150); fullVoice.el.pause();
-      const fallback = (e) => { console.warn('carte : onPlay a échoué, extrait de 30 s à la place', e); playFull(idx); };
-      try { Promise.resolve(options.onPlay(n.tid, { artistId: n.id })).catch(fallback); } catch (e) { fallback(e); }
-    } else if (typeof window.player?.play === 'function' && n.tid) {
-      stopHover(150); fullVoice.el.pause();
-      // lecteur du socle ; s'il échoue, on retombe sur l'extrait de 30 s
-      const fallback = (e) => { console.warn('carte : player.play a échoué, extrait de 30 s à la place', e); playFull(idx); };
-      try { Promise.resolve(window.player.play(n.tid)).catch(fallback); } catch (e) { fallback(e); }
-    } else playFull(idx);
+    clickSound.click(idx, n.tid);
     return true;
   }
 
@@ -642,7 +626,7 @@ export function createMap(container, options = {}) {
     if (wasClick) {
       const idx = hitAt(pt[0], pt[1]);
       if (idx >= 0) { if (select(idx)) focusClick(idx); if (e.pointerType === 'touch') tapTip(idx); }
-      else if (clickFocus >= 0) focusClick(-1);
+      else { clickSound.stop(); if (clickFocus >= 0) focusClick(-1); } // clic sur le fond : le son du clic se tait
     }
     if (pointers.size === 1) {
       // On lève un doigt d'un pincement : l'autre continue de glisser, sans compter comme un clic.
@@ -730,10 +714,12 @@ export function createMap(container, options = {}) {
   homeBtn.addEventListener('click', () => { goOverview(); canvas.focus({ preventScroll: true }); });
   // « Partager en story » : la feuille de partage du récap de 30 s (recap-sheet.js) ; l'ancienne image fixe reste
   // derrière map.story() pour le mode essai
-  storyBtn.addEventListener('click', async () => {
-    if (!(await loading)) return;
-    (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
-  });
+  /** Ouvre la feuille du récap par-dessus la carte (bouton « Mon récap 2026 », ou adresse #/galaxie?recap). */
+  async function openRecap() {
+    if (!(await loading)) return null;
+    return (await import('./recap-sheet.js')).openRecapSheet(root, api, { returnFocus: storyBtn });
+  }
+  storyBtn.addEventListener('click', () => openRecap());
   // proposition en module qui tourne en boucle : un clic, un glisser ou la molette la met en pause (voir interact)
   const persoInteract = () => { const P = scene.perso; if (P?.mod?.interact) P.mod.interact(P, performance.now()); };
   canvas.addEventListener('pointerdown', persoInteract);
@@ -923,9 +909,21 @@ export function createMap(container, options = {}) {
     const begin = (dur, follow = false) => {
       const now = performance.now();
       scene.ghost = ghost && prev ? { pts: prev.pts, a: animate ? 0 : 1, start: now } : null;
-      scene.route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
+      const route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
+      scene.route = route;
       refreshSets(); invalidate();
-      return animate ? new Promise((resolve) => { routeState = { resolve }; }) : Promise.resolve(true);
+      if (!animate) return Promise.resolve(true);
+      // la fin se calcule à l'horloge : si aucune image n'est rendue (onglet en arrière-plan, navigateur sans écran),
+      // ce minuteur termine le dessin à l'heure prévue
+      return new Promise((resolve) => {
+        const state = { resolve };
+        routeState = state;
+        setTimeout(() => {
+          if (scene.route === route) route.progress = 1;
+          if (routeState === state) { routeState = null; resolve(true); }
+          invalidate();
+        }, dur + 30);
+      });
     };
     const still = () => my === routeSeq && !destroyed;
 
@@ -1187,6 +1185,9 @@ export function createMap(container, options = {}) {
     if (ownUiLink && document.querySelectorAll('canvas[data-map]').length <= 1) uiLink.remove();
     ro.disconnect(); mq?.removeEventListener('change', onDpr);
     window.removeEventListener('track:change', onTrackChange);
+    hover.destroy();
+    clickSound.destroy(); // changement de page : le son du clic se tait
+    document.removeEventListener('keydown', onEscape);
     for (const v of [hoverVoice, fullVoice]) { v.el.pause(); v.el.removeAttribute('src'); }
     if (flightState) flightState.done(false);
     if (routeState) routeState.resolve(false);
@@ -1247,9 +1248,12 @@ export function createMap(container, options = {}) {
   /** @type {MapApi & Record<string, any>} */
   const api = {
     get ready() { return loading; },
+    openRecap,
+    /** « Ma galaxie » : le bouton du récap reste visible quel que soit le filtre ou la vue. */
+    pinRecap: (on = true) => { recapPinned = Boolean(on); updateUi(); },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
     /** Avance du trait du voyage en cours (0 à 1, adoucie aux deux bouts), null quand aucun trait ne se dessine. */
-    routeProgress: () => (scene.route && scene.route.progress < 1 ? scene.route.progress : null),
+    routeProgress: () => routeProgressAt(scene.route, performance.now()),
     /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null. */
     setFilter,
     /** Son trouvé : l'étoile porte la pochette du titre (voir socle.js). */

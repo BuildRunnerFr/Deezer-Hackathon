@@ -10,14 +10,13 @@
 // attend noire et ce flyTo devient la naissance de l'étoile (map.reveal) ; sans flyTo dans les 3 s, elle naît quand même.
 // « Vient de trouver » ne lit pas dz.audio (avec le SDK Deezer, il reste en pause) : un dz:agent-found de moins de 8 s,
 // la révélation du socle (.fx-reveal) encore à l'écran, ou, en mode extrait seulement, un extrait démarré il y a moins de 8 s.
-// Le clic sur une étoile joue dans le vrai lecteur du bas (dz.play) ; l'extrait de survol baisse sa musique.
+// Le clic sur une étoile joue dans le vrai lecteur du bas (dz.play) ; tant qu'il joue, le survol se tait.
 // Un son dont l'artiste n'est pas sur la carte y entre comme invité (map.addGuest) avant la naissance : près du premier de
 // ses artistes similaires présent sur la carte, sinon parmi les artistes de son genre. La carte ne reste jamais noire :
 // sans étoile (erreur, artiste introuvable), elle s'affiche telle quelle, et au plus tard WATCHDOG_MS après s'être cachée.
 import { createMap } from './map.js';
 import { arrive, fakeHandoff } from './arrivee.js';
 
-const DUCK = 0.15;
 /** Apparition par défaut tant que Nicolas n'a pas choisi sur la page d'essai : A, l'onde qui part de l'étoile. */
 export const DEFAULT_VARIANT = 'A';
 /** « Ma galaxie » (#/galaxie?moi=1) : la galaxie personnelle montrée, en attendant le choix de Nicolas (A, B, C ou D). */
@@ -118,7 +117,9 @@ export async function mount(root, dz) {
   const revealId = Number(params.get('reveal')) || null;
   const variant = (params.get('variant') || DEFAULT_VARIANT).toUpperCase();
   const essai = params.get('essai') === '1';
-  const moi = params.get('moi') === '1' && !params.get('perso');
+  // #/galaxie?recap : « Ma galaxie », et le récap de 30 s s'ouvre tout de suite (adresse courte pour la démo)
+  const recap = params.has('recap') && !params.get('perso');
+  const moi = (params.get('moi') === '1' || recap) && !params.get('perso');
   const replay = params.get('arrivee') === '1';
   const trajet = (params.get('trajet') || 'A').toUpperCase();
   // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
@@ -133,30 +134,10 @@ export async function mount(root, dz) {
   box.className = 'map-socle__box';
   root.append(box);
 
-  // Baisse la musique du lecteur du bas pendant l'extrait de survol, puis la remet au volume d'avant la baisse.
-  // dz.duck (socle avec le SDK) vaut pour les deux moteurs, morceau complet ou extrait ; sans lui, fondu sur dz.audio.
-  let fade = 0, ducked = false, before = 1;
-  const duck = (on) => {
-    if (ducked === on) return;
-    if (typeof dz?.duck === 'function') { ducked = on; dz.duck(on, DUCK); return; }
-    const el = dz?.audio;
-    if (!el) return;
-    ducked = on;
-    cancelAnimationFrame(fade);
-    if (on) before = el.volume;
-    const from = el.volume, to = on ? Math.min(DUCK, before) : before, t0 = performance.now(), ms = on ? 250 : 400;
-    const step = () => {
-      const k = Math.min(1, (performance.now() - t0) / ms);
-      el.volume = from + (to - from) * k;
-      if (k < 1) fade = requestAnimationFrame(step);
-    };
-    step();
-  };
-
   const map = createMap(box, {
     hidden: Boolean(revealId) || essai || replay || Boolean(pendingId),
-    duck,
-    onPlay: async (trackId) => dz.play(await dz.data.api(`track/${trackId}`)),
+    dz,
+    getTrack: (trackId) => dz.data.api(`track/${trackId}`),
   });
   window.map = map;
 
@@ -281,7 +262,8 @@ export async function mount(root, dz) {
       moiBtn.addEventListener('click', () => setMoi(!map.perso));
       const actions = box.querySelector('.map-actions');
       if (actions) actions.prepend(moiBtn); else (box.querySelector('.map-root') || box).append(moiBtn);
-      setMoi(true);
+      map.pinRecap?.(true); // « Mon récap 2026 » reste visible même sous un filtre ou sur toute la galaxie
+      setMoi(true).then(() => { if (recap && !gone) map.openRecap?.(); });
     });
   }
   const showPlaylist = async (p) => {
@@ -311,8 +293,6 @@ export async function mount(root, dz) {
     window.removeEventListener('dz:agent-found', onAgentFound);
     for (const off of offs) { try { off?.(); } catch {} }
     essaiOff?.(); persoOff?.(); filtresOff?.(); playlistSink = null; moiBtn?.remove();
-    cancelAnimationFrame(fade);
-    if (ducked) { if (typeof dz?.duck === 'function') dz.duck(false); else if (dz?.audio) dz.audio.volume = before; }
     map.destroy();
     if (window.map === map) delete window.map;
     root.classList.remove('map-socle');

@@ -51,3 +51,29 @@
 .voyage-page__energy figcaption { display: flex; gap: 14px; margin-top: 4px; font: 450 12px "Inter", var(--dz-font-ui), system-ui, sans-serif; color: var(--n70, #a2a1a8); }
 .voyage-page__energy figcaption span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; background: currentColor; }
 .voyage-page__energy figcaption .is-energy::before { background: var(--accent, #ad47ff); }
+
+/* Le champ discret en bas à gauche de la galaxie : jouer le voyage sans micro. Il s'arrête avant l'aperçu (360 px). */
+.voyage-page__ask {
+  position: absolute; left: 14px; bottom: 14px; z-index: 3; display: flex; align-items: center; gap: 8px;
+  width: min(620px, calc(100% - 402px)); min-width: 300px; padding: 6px; border-radius: 18px;
+  background: var(--n190, var(--dz-surface)); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); opacity: 0.82;
+  font-family: "Inter", var(--dz-font-ui), system-ui, sans-serif;
+}
+.voyage-page__reply {
+  position: absolute; left: 14px; bottom: 68px; z-index: 3; margin: 0; padding: 10px 14px; border-radius: 14px;
+  max-width: min(620px, calc(100% - 402px)); min-width: 260px; background: var(--n190, var(--dz-surface));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); font: 450 14px/1.4 "Inter", var(--dz-font-ui), system-ui, sans-serif; color: var(--dz-white);
+}
+.voyage-page__reply[hidden] { display: none; }
+.voyage-page__ask:hover, .voyage-page__ask:focus-within { opacity: 1; }
+.voyage-page__ask .pill-btn { flex: none; white-space: nowrap; }
+.voyage-page__input {
+  flex: 1; min-width: 0; height: 32px; padding: 0 12px; border: 1px solid var(--n140, var(--dz-line)); border-radius: 12px;
+  background: transparent; color: var(--dz-white); font: inherit; font-size: 14px;
+}
+.voyage-page__input::placeholder { color: var(--n70, var(--dz-mute)); }
+.voyage-page__input:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 1px; }
+@media (max-width: 1100px) {
+  .voyage-page__ask { top: 14px; bottom: auto; width: calc(100% - 28px); }
+  .voyage-page__reply { top: 68px; bottom: auto; max-width: calc(100% - 28px); }
+}

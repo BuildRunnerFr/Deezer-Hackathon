@@ -3,7 +3,7 @@
 // trajet tracé, l'aperçu de playlist du socle entre à droite et la file d'attente devient le voyage.
 // Filet de sécurité de la démo : #/voyage?q=<phrase> trace ce voyage à l'ouverture.
 // Contrat du socle : mount(root, dz) remplit #lot-root et renvoie le démontage (track1/public/socle/README.md).
-import { ask, state } from './agent.js';
+import { ask, state, staysOnVoyage } from './agent.js';
 import { animate as voyageAnimate, cancel as cancelVoyage, routePrefix } from './voyage.js';
 import { askMood, toPlan, energyCurve } from './mood.js';
 
@@ -16,6 +16,8 @@ const QUEUE_DELAY_MS = 1800;
 // Recadrage de la galaxie quand l'aperçu entre : le trajet se cale dans la partie restée visible.
 const REFRAME_MS = 650;
 const FOLLOW_IDLE_MS = 5000;
+// Jouer sans micro (salle bruyante, micro refusé) : le champ écrit, ou la phrase de la démo d'un clic.
+const SCENARIO = 'Je pars de Paris, je finis en samba, en passant par la drill UK.';
 // La position de chaque titre sur le trait (part de la longueur, 0 à 1), avec la géométrie même de la carte
 // (buildRoute de /map/core.js : courbe lissée, découpée par longueur d'arc). Un titre hors carte vaut 1.
 function routeStops(core, tracks) {
@@ -34,27 +36,27 @@ function routeStops(core, tracks) {
 // L'avance du trait en cours (0 à 1, null avant le dessin). La carte la donne par map.routeProgress() (demandé au
 // lot carte, #6) ; sinon on l'estime : avec la caméra B, la carte vole d'abord au départ (le zoom change), puis
 // dessine sans zoomer ; le dessin commence quand le zoom se fige. Sans vol visible, 1,2 s après l'appel.
-function traceProgress(map) {
-  const t0 = performance.now();
-  let start = null, lastZ = null, flying = false, seen = false;
+// Le départ du trait : la carte vole d'abord au départ (1 à 1,6 s, mesuré ~1 s), puis dessine.
+const TRACE_LEAD_MS = 1200;
+// Même avance adoucie que le trait du lot carte (routeEase de map/map.js : 12 % d'accélération, vitesse constante,
+// 12 % de freinage).
+const RAMP = 0.12;
+const traceEase = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < RAMP ? x * x / (2 * RAMP * (1 - RAMP)) : x > 1 - RAMP ? 1 - (1 - x) ** 2 / (2 * RAMP * (1 - RAMP)) : (x - RAMP / 2) / (1 - RAMP));
+// L'avance du trait pour la liste, de 0 à 1 (null avant le dessin). Elle se calcule à l'horloge et ne dépend
+// jamais des images rendues : sans écran ou dans un onglet en arrière-plan, requestAnimationFrame ne rappelle plus,
+// map.routeProgress() reste figé, et le voyage doit quand même arriver au bout. L'avance de la carte ne sert que
+// si elle est en avance sur l'horloge ; null après une avance déjà vue = trait fini.
+function traceProgress(map, now = () => performance.now()) {
+  const t0 = now();
+  let seen = false;
   return (durationMs) => {
-    // map.routeProgress() (lot carte) : l'avance adoucie pendant le dessin, null avant et après ; null après une
-    // avance déjà vue veut dire trait fini (sinon les derniers titres attendraient pour rien).
-    if (typeof map.routeProgress === 'function') {
-      const p = map.routeProgress();
-      if (p != null) { seen = true; return p; }
-      return seen ? 1 : null;
-    }
-    const now = performance.now();
-    if (start == null) {
-      const z = map.camera().z;
-      if (lastZ != null && Math.abs(z - lastZ) > 1e-6) flying = true;
-      else if (flying && lastZ != null) start = now - 20;
-      lastZ = z;
-      if (start == null && now - t0 > 2200) start = t0 + 1200;
-      if (start == null) return null;
-    }
-    return Math.min(1, (now - start) / Math.max(1, durationMs));
+    const x = (now() - t0 - TRACE_LEAD_MS) / Math.max(1, durationMs);
+    const clock = x > 0 ? traceEase(x) : null;
+    let drawn = typeof map?.routeProgress === 'function' ? map.routeProgress() : null;
+    if (drawn != null) seen = true;
+    else if (seen) drawn = 1;
+    if (drawn == null) return clock;
+    return clock == null ? drawn : Math.max(drawn, clock);
   };
 }
 
@@ -115,6 +117,12 @@ export async function mount(root, dz) {
       <div class="voyage-page__stage">
         <section id="map" class="voyage-page__map" aria-label="Galaxie d'artistes"></section>
         <aside id="playlist" class="voyage-page__playlist" aria-label="Playlist du voyage" hidden></aside>
+        <p class="voyage-page__reply" role="status" hidden></p>
+        <form class="voyage-page__ask" aria-label="Écrire son voyage">
+          <button type="button" class="pill-btn voyage-page__scenario" data-phrase="${SCENARIO}">Paris → samba</button>
+          <input class="voyage-page__input" type="text" maxlength="300" autocomplete="off" aria-label="Ta phrase de voyage" placeholder="Écris ton voyage : de Paris à la samba…">
+          <button type="submit" class="pill-btn">Tracer</button>
+        </form>
       </div>
     </div>`;
   const $ = (sel) => root.querySelector(sel);
@@ -131,7 +139,16 @@ export async function mount(root, dz) {
   // page à window.agentVoyage.send. La réponse est dite par la voix et écrite par l'agent (dz.agent.say), jamais
   // sur la page.
   const voice = voiceModule?.voice ?? window.voice;
+  // Une phrase écrite : la réponse de l'agent (« jusqu'où ? », « d'où on part ? ») s'affiche au-dessus du champ.
+  let written = false;
+  const answer = (text) => {
+    const line = $('.voyage-page__reply');
+    if (!line) return;
+    line.textContent = text;
+    line.hidden = !text;
+  };
   const speak = (text) => {
+    if (written) answer(text);
     dz.agent?.say?.(text);
     return voice?.say ? voice.say(text) : undefined;
   };
@@ -162,6 +179,8 @@ export async function mount(root, dz) {
       const full = await tracks.all(list);
       clearTimeout(queueTimer);
       queueTimer = setTimeout(() => {
+        // Le voyage part du titre qui joue : il continue où il en est au lieu de repartir du début.
+        if (dz.isPlaying() && full.length && String(dz.current()?.id) === String(full[0].id)) return dz.play(full[0], full, 0, { startMs: dz.position() });
         dz.queue(full, { play: true, startIndex: 0 });
       }, QUEUE_DELAY_MS);
     },
@@ -271,7 +290,7 @@ export async function mount(root, dz) {
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
     const stops = routeStops(mapCore, list);
-    const sync = stops && map?.camera ? { stops, progress: traceProgress(map) } : {};
+    const sync = stops && map?.camera ? { stops, progress: traceProgress(map), leadMs: TRACE_LEAD_MS } : {};
     return voyageAnimate(plan, { ...env, camera, ...sync, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
   };
 
@@ -359,7 +378,8 @@ export async function mount(root, dz) {
 
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
   const asCurrent = (t) => (t ? { id: t.id, title: t.title, artist: t.artist?.name, artistId: t.artist?.id } : null);
-  const syncCurrent = () => { state.current = dz.isPlaying() ? asCurrent(dz.current()) : null; };
+  // loaded : le titre posé dans le lecteur, même en pause (« la musique que je viens de mettre »).
+  const syncCurrent = () => { state.loaded = asCurrent(dz.current()); state.current = dz.isPlaying() ? state.loaded : null; };
   const offs = [
     dz.on('track', (t) => {
       if (dz.isPlaying()) state.current = asCurrent(t);
@@ -371,7 +391,9 @@ export async function mount(root, dz) {
   const onSelect = (ev) => { if (ev?.detail) state.lastSelect = { ...ev.detail, at: Date.now() }; };
   window.addEventListener('map:select', onSelect);
 
-  function send(text) {
+  function send(text, typed = false) {
+    // La voix reprend la main : la ligne écrite s'efface.
+    if (!typed) { written = false; answer(''); }
     const clean = String(text ?? '').trim();
     if (!clean) return null;
     syncCurrent();
@@ -380,7 +402,7 @@ export async function mount(root, dz) {
     const ui = { error: (msg) => { speak(msg); } };
     const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
     // Une phrase qui parle d'humeur (détecteur du lot voix) part d'abord au lot humeur ; sans réponse, voyage normal.
-    const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean);
+    const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean) && !staysOnVoyage(clean);
     const pending = mood ? moodVoyage(clean).then((done) => done || normal()) : normal();
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
@@ -400,12 +422,28 @@ export async function mount(root, dz) {
     });
     plan.artistIds = plan.tracks.map((t) => t.artistId);
     state.lastPlan = { plan, args: { text }, at: Date.now() };
+    state.pending = null; // un voyage d'humeur clôt la question « jusqu'où ? »
     speak(`Voici ton voyage, ${plan.title}.`);
     await animate(plan, { map, player, voice: speaker });
     return true;
   }
 
-  window.agentVoyage = { send, state, map }; // map : pour les outils de mesure et les tests de bout en bout
+  const form = $('.voyage-page__ask');
+  const input = $('.voyage-page__input');
+  const write = (text) => {
+    if (!String(text).trim()) return false;
+    written = true;
+    answer('');
+    send(text, true);
+    return true;
+  };
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (write(input.value)) input.value = '';
+  });
+  $('.voyage-page__scenario').addEventListener('click', (ev) => write(ev.currentTarget.dataset.phrase));
+
+  window.agentVoyage = { send: (text) => send(text), state, map }; // map : pour les outils de mesure et les tests de bout en bout
   // Filet de sécurité (démo, parcours) : #/voyage?q=<phrase encodée> trace ce voyage à l'ouverture (?dire= aussi).
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const start = params.get('q') || params.get('dire');

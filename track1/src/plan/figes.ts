@@ -17,7 +17,8 @@ const TO = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro']
 // La clé d'un trajet figé, ou null si ce trajet n'est pas figé.
 export function frozenKey(input: PlanKeyInput): string | null {
   if (!FROM.has(normalize(input.from)) || !TO.has(normalize(input.to))) return null;
-  return JSON.stringify([normalize(input.from), input.via.map(normalize), normalize(input.to), input.minutes ?? null, input.avoid.map(normalize).sort(), input.end ?? null]);
+  // Le numéro change avec la façon de composer : un trajet figé avant n'est plus resservi.
+  return JSON.stringify(['v2', normalize(input.from), input.via.map(normalize), normalize(input.to), input.minutes ?? null, input.avoid.map(normalize).sort(), input.end ?? null]);
 }
 
 const complete = (p: PlanResult) => p.tracks.some((t) => t.underground && t.verified);

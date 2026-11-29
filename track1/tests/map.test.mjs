@@ -10,7 +10,7 @@ import { createApp } from '../src/app.ts';
 import {
   interpolateZoom, flight, zoomAt, toWorld, toScreen, clampCamera, fitCamera, zoomLimits, districtZoom, wheelFactor,
   buildGrid, gridQuery, hitTest, placeCovers, pointRadius, smoothPath, pathLengths, slicePath, buildRoute,
-  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP,
+  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP, routeEase, routeProgressAt,
 } from '../public/map/core.js';
 
 // ---------- outils ----------
@@ -555,4 +555,157 @@ test('galaxie personnelle : D (constellation en relief) et format de la boucle v
   assert.deepEqual(loopFormat((t) => t === 'video/webm'), { mime: 'video/webm', ext: 'webm' });
   assert.deepEqual(loopFormat((t) => t.startsWith('video/mp4')), { mime: 'video/mp4;codecs=avc1', ext: 'mp4' });
   assert.equal(loopFormat(() => false), null);
+});
+
+function fauxSurvol({ joue = false, extrait = () => Promise.resolve({ preview: 'extrait.mp3' }) } = {}) {
+  const el = { paused: true, src: '', volume: 1, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
+  const ecoute = new Map();
+  const dz = { joue, isPlaying() { return this.joue; }, on(e, fn) { ecoute.set(e, fn); return () => ecoute.delete(e); } };
+  return { el, dz, ecoute, deps: { voice: { el, fadeTo: (v) => { el.volume = v; } }, getPreview: extrait, dz } };
+}
+
+test('survol : aucun aperçu pendant une lecture (lecteur du socle ou extrait de la carte)', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const a = fauxSurvol({ joue: true });
+  await createHoverPreview(a.deps).play(1);
+  assert.deepEqual([a.el.paused, a.el.src], [true, '']);
+  const b = fauxSurvol();
+  await createHoverPreview({ ...b.deps, busy: () => true }).play(1);
+  assert.deepEqual([b.el.paused, b.el.src], [true, '']);
+});
+
+test('survol : l’aperçu s’arrête net quand la souris quitte l’étoile et quand une lecture démarre', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const f = fauxSurvol(), survol = createHoverPreview(f.deps);
+  await survol.play(1);
+  assert.equal(f.el.paused, false);
+  survol.stop();
+  assert.equal(f.el.paused, true);
+  for (const evenement of ['track', 'play']) {
+    await survol.play(1);
+    assert.equal(f.el.paused, false);
+    f.ecoute.get(evenement)();
+    assert.equal(f.el.paused, true, evenement);
+  }
+  survol.destroy();
+  assert.equal(f.ecoute.size, 0);
+});
+
+test('survol : un extrait arrivé après le départ de la souris ou le début d’une lecture reste muet', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  for (const apres of [(s) => s.stop(), (s, f) => { f.dz.joue = true; }]) {
+    let livre;
+    const f = fauxSurvol({ extrait: () => new Promise((r) => { livre = r; }) }), survol = createHoverPreview(f.deps);
+    const enCours = survol.play(1);
+    apres(survol, f);
+    livre({ preview: 'extrait.mp3' });
+    await enCours;
+    assert.deepEqual([f.el.paused, f.el.src], [true, '']);
+  }
+});
+
+// Faux lecteur du socle : comme le vrai, dz.play et dz.resume annoncent « track » pendant l'appel.
+function fauxClic({ socle = true } = {}) {
+  const el = { paused: true, src: '', volume: 1, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
+  const ecoute = new Map();
+  const dire = (e) => ecoute.get(e)?.();
+  const dz = {
+    titre: null, joue: false, journal: [],
+    current() { return this.titre && { id: this.titre }; },
+    isPlaying() { return this.joue; },
+    play(t) { this.journal.push(`play ${t.id}`); this.titre = t.id; dire('track'); this.joue = true; dire('play'); },
+    pause() { this.journal.push('pause'); this.joue = false; dire('pause'); },
+    resume() { this.journal.push('resume'); dire('track'); this.joue = true; dire('play'); },
+    on(e, fn) { ecoute.set(e, fn); return () => ecoute.delete(e); },
+  };
+  const vu = [];
+  const deps = {
+    voice: { el, fadeTo: (v) => { el.volume = v; } }, getPreview: async () => ({ preview: 'extrait.mp3' }), dz,
+    getTrack: socle ? async (tid) => ({ id: tid }) : undefined, onChange: (s) => vu.push(s),
+  };
+  return { el, dz, deps, vu, ecoute };
+}
+
+test('clic : le même clic met en pause puis relance par dz, et couper ne laisse rien', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  assert.equal(clic.sound.paused, false);
+  clic.click(0, 7);
+  assert.deepEqual([clic.sound.paused, f.dz.joue], [true, false]);
+  clic.click(0, 7);
+  assert.deepEqual([clic.sound.paused, f.dz.joue], [false, true]);
+  clic.stop();
+  assert.equal(clic.sound, null);
+  assert.deepEqual(f.dz.journal, ['play 7', 'pause', 'resume', 'pause']);
+  assert.equal(f.el.src, '', 'aucun élément audio à part');
+  clic.destroy();
+  assert.equal(f.ecoute.size, 0);
+});
+
+test('clic : une playlist lancée ailleurs n’est jamais coupée', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  f.dz.play({ id: 99 }); // le voyage prend la main
+  assert.equal(clic.sound, null);
+  clic.stop(); clic.destroy();
+  assert.deepEqual([f.dz.joue, f.dz.journal.includes('pause')], [true, false]);
+  // clic sur l'étoile du titre que la playlist est en train de jouer : il reste à la playlist
+  const g = fauxClic(), autre = createClickSound(g.deps);
+  g.dz.play({ id: 7 });
+  await autre.click(0, 7);
+  autre.destroy();
+  assert.deepEqual(g.dz.journal, ['play 7']);
+});
+
+test('clic : couper pendant le chargement annule la lecture ; changer de page coupe le son', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  const enCours = clic.click(0, 7);
+  clic.stop();
+  await enCours;
+  assert.deepEqual(f.dz.journal, []);
+  await clic.click(0, 7);
+  clic.destroy();
+  assert.equal(f.dz.joue, false);
+});
+
+test('clic sans lecteur du socle pour la carte (voyage) : extrait coupable, jamais par-dessus la playlist', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic({ socle: false }), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  assert.equal(f.el.paused, false);
+  clic.click(0, 7);
+  assert.equal(f.el.paused, true);
+  clic.click(0, 7);
+  assert.equal(f.el.paused, false);
+  f.dz.play({ id: 99 });
+  assert.deepEqual([f.el.paused, clic.sound], [true, null]);
+  await clic.click(1, 8);
+  assert.deepEqual([f.el.paused, clic.sound, f.dz.joue], [true, null, true]);
+  assert.deepEqual(f.dz.journal, ['play 99']);
+});
+
+// ---------- tracé du voyage : avance à l'horloge ----------
+
+test('tracé du voyage : avance adoucie, monotone, de 0 à 1', () => {
+  assert.equal(routeEase(0), 0);
+  assert.equal(routeEase(1), 1);
+  assert.ok(Math.abs(routeEase(0.5) - 0.5) < 1e-9);
+  let prev = 0;
+  for (let i = 1; i <= 1000; i++) { const y = routeEase(i / 1000); assert.ok(y >= prev); prev = y; }
+  // départ et arrivée plus lents que le milieu
+  assert.ok(routeEase(0.03) < 0.03 && 1 - routeEase(0.97) < 0.03);
+});
+
+test('tracé du voyage : routeProgress se lit à l\'horloge, sans aucune image rendue', () => {
+  // route.progress reste à 0 : la boucle d'images n'a jamais tourné (onglet en arrière-plan, navigateur sans écran)
+  const route = { start: 1000, dur: 11000, progress: 0 };
+  assert.equal(routeProgressAt(route, 1000), 0);
+  assert.ok(Math.abs(routeProgressAt(route, 6500) - 0.5) < 1e-9);
+  assert.equal(routeProgressAt(route, 12000), null); // fini à l'heure prévue
+  assert.equal(routeProgressAt(route, 99999), null);
+  assert.equal(routeProgressAt(null, 5000), null);
+  assert.equal(routeProgressAt({ start: 0, dur: 500, progress: 1 }, 100), null); // trait posé sans animation
 });

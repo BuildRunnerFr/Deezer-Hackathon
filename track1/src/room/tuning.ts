@@ -31,6 +31,8 @@ export type Listening = {
   vector(id: number): number[] | undefined;
   /** Le score z du mot pour ce titre, sur le vivier ; undefined si le titre ou le mot n'a pas de vecteur. */
   wordZ(word: string, id: number): number | undefined;
+  /** Le cosinus brut du mot avec ce titre (proximité absolue, pas relative au vivier) ; undefined sans vecteur. */
+  wordCos(word: string, id: number): number | undefined;
   /** Les mots dont le vecteur est connu. */
   words: string[];
 };
@@ -51,14 +53,16 @@ export function buildListening(tracks: Map<number, number[]>, words: Map<string,
   for (const id of same) centered.set(id, normalize(same.length >= 2 ? tracks.get(id)!.map((v, i) => v - mean[i]) : tracks.get(id)!));
 
   const z = new Map<string, Map<number, number>>();
+  const cos = new Map<string, Map<number, number>>();
   for (const [w, wv] of words) {
     if (wv.length !== dim || !same.length) continue;
     const raw = same.map((id) => dot(tracks.get(id)!, wv));
+    cos.set(w, new Map(same.map((id, i) => [id, raw[i]])));
     const m = raw.reduce((a, b) => a + b, 0) / raw.length;
     const sd = Math.sqrt(raw.reduce((a, b) => a + (b - m) ** 2, 0) / raw.length);
     z.set(w, new Map(same.map((id, i) => [id, sd > 1e-9 ? (raw[i] - m) / sd : 0])));
   }
-  return {vector: (id) => centered.get(id), wordZ: (w, id) => z.get(w)?.get(id), words: [...z.keys()]};
+  return {vector: (id) => centered.get(id), wordZ: (w, id) => z.get(w)?.get(id), wordCos: (w, id) => cos.get(w)?.get(id), words: [...z.keys()]};
 }
 
 export type RankContext = {
