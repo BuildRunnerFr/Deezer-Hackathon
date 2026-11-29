@@ -110,6 +110,20 @@
 }
 .map-root .map-recap.is-leaving { animation: map-recap-out 180ms ease both; }
 @keyframes map-recap-in { from { opacity: 0; } }
+/* ?intro= sur ordinateur : la feuille reste transparente pendant que la carte 2D devient la planète en plein écran
+   (.map-recap__stage), puis le cadre du téléphone et les commandes arrivent. Sans ?intro=, rien de ceci ne s'applique. */
+.map-root .map-recap.has-intro { transition: background-color 400ms ease; }
+.map-root .map-recap.is-intro { background: transparent; backdrop-filter: none; }
+.map-root .map-recap__stage { position: absolute; z-index: 0; display: block; pointer-events: none; opacity: 0; transition: opacity 400ms ease; }
+.map-root .map-recap.is-stage .map-recap__stage { opacity: 1; }
+.map-root .map-recap.has-intro :is(.map-recap__col, .map-recap__close) { z-index: 1; transition: opacity 350ms ease; }
+.map-root .map-recap.has-intro .map-recap__col { position: relative; }
+.map-root .map-recap.is-intro :is(.map-recap__col, .map-recap__close) { opacity: 0; pointer-events: none; }
+.map-root .map-recap__prep {
+  position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); margin: 0; padding: 9px 16px; border-radius: 999px; display: none;
+  color: #fff; background: rgba(20, 18, 22, 0.86); font: 500 14px/1.3 var(--font, Inter), Arial, sans-serif;
+}
+.map-root .map-recap.is-prep .map-recap__prep { display: block; }
 @keyframes map-recap-out { to { opacity: 0; } }
 .map-root .map-recap__col { display: flex; flex-direction: column; align-items: center; gap: 14px; height: 100%; max-height: 1000px; min-height: 0; }
 .map-root .map-recap__phone {
