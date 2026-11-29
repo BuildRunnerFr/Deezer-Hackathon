@@ -11,6 +11,7 @@ Dépend du code de `lot/mac-mini` (colonnes, tables) : le lancer avec `PYTHONPAT
 livrer avant 11 h).
 """
 
+# ruff: noqa: I001  (banc.mac_ethan et mac_mini_m2 viennent d'autres branches : l'ordre attendu change)
 import json
 import os
 import sys
