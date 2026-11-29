@@ -445,6 +445,7 @@ test('route /api/fiche/:id/facts : fiche « catalogue » depuis les chiffres lus
 test('forSpeech : noms à chiffres, sigles et symboles réécrits pour la voix (formes validées par la boucle voix → transcription)', async () => {
   const {forSpeech} = await import('../src/voice/gradium.ts');
   // Entendus après réécriture : « Ma2X », « PNL et SCH », « R'n'B », « rap et hip-hop ».
+  assert.equal(forSpeech('50 Cent et Maroon 5 sont américains.'), 'Fifty Cent et Maroon Five sont américains.');
   assert.equal(forSpeech('MA2X est classé en rap sur Deezer.'), 'Ma deux X est classé en rap sur Deezer.');
   assert.equal(forSpeech('PNL et SCH, avec 13 Block.'), 'pé-ène-èl et èss-cé-ache, avec 13 Block.');
   assert.equal(forSpeech('Du R&B : Damso feat. Hamza.'), 'Du ère-ène-bi : Damso avec Hamza.');
