@@ -603,3 +603,86 @@ test('survol : un extrait arrivé après le départ de la souris ou le début d�
     assert.deepEqual([f.el.paused, f.el.src], [true, '']);
   }
 });
+
+// Faux lecteur du socle : comme le vrai, dz.play et dz.resume annoncent « track » pendant l'appel.
+function fauxClic({ socle = true } = {}) {
+  const el = { paused: true, src: '', volume: 1, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
+  const ecoute = new Map();
+  const dire = (e) => ecoute.get(e)?.();
+  const dz = {
+    titre: null, joue: false, journal: [],
+    current() { return this.titre && { id: this.titre }; },
+    isPlaying() { return this.joue; },
+    play(t) { this.journal.push(`play ${t.id}`); this.titre = t.id; dire('track'); this.joue = true; dire('play'); },
+    pause() { this.journal.push('pause'); this.joue = false; dire('pause'); },
+    resume() { this.journal.push('resume'); dire('track'); this.joue = true; dire('play'); },
+    on(e, fn) { ecoute.set(e, fn); return () => ecoute.delete(e); },
+  };
+  const vu = [];
+  const deps = {
+    voice: { el, fadeTo: (v) => { el.volume = v; } }, getPreview: async () => ({ preview: 'extrait.mp3' }), dz,
+    getTrack: socle ? async (tid) => ({ id: tid }) : undefined, onChange: (s) => vu.push(s),
+  };
+  return { el, dz, deps, vu, ecoute };
+}
+
+test('clic : le même clic met en pause puis relance par dz, et couper ne laisse rien', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  assert.equal(clic.sound.paused, false);
+  clic.click(0, 7);
+  assert.deepEqual([clic.sound.paused, f.dz.joue], [true, false]);
+  clic.click(0, 7);
+  assert.deepEqual([clic.sound.paused, f.dz.joue], [false, true]);
+  clic.stop();
+  assert.equal(clic.sound, null);
+  assert.deepEqual(f.dz.journal, ['play 7', 'pause', 'resume', 'pause']);
+  assert.equal(f.el.src, '', 'aucun élément audio à part');
+  clic.destroy();
+  assert.equal(f.ecoute.size, 0);
+});
+
+test('clic : une playlist lancée ailleurs n’est jamais coupée', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  f.dz.play({ id: 99 }); // le voyage prend la main
+  assert.equal(clic.sound, null);
+  clic.stop(); clic.destroy();
+  assert.deepEqual([f.dz.joue, f.dz.journal.includes('pause')], [true, false]);
+  // clic sur l'étoile du titre que la playlist est en train de jouer : il reste à la playlist
+  const g = fauxClic(), autre = createClickSound(g.deps);
+  g.dz.play({ id: 7 });
+  await autre.click(0, 7);
+  autre.destroy();
+  assert.deepEqual(g.dz.journal, ['play 7']);
+});
+
+test('clic : couper pendant le chargement annule la lecture ; changer de page coupe le son', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic(), clic = createClickSound(f.deps);
+  const enCours = clic.click(0, 7);
+  clic.stop();
+  await enCours;
+  assert.deepEqual(f.dz.journal, []);
+  await clic.click(0, 7);
+  clic.destroy();
+  assert.equal(f.dz.joue, false);
+});
+
+test('clic sans lecteur du socle pour la carte (voyage) : extrait coupable, jamais par-dessus la playlist', async () => {
+  const { createClickSound } = await import('../public/map/ecoute.js');
+  const f = fauxClic({ socle: false }), clic = createClickSound(f.deps);
+  await clic.click(0, 7);
+  assert.equal(f.el.paused, false);
+  clic.click(0, 7);
+  assert.equal(f.el.paused, true);
+  clic.click(0, 7);
+  assert.equal(f.el.paused, false);
+  f.dz.play({ id: 99 });
+  assert.deepEqual([f.el.paused, clic.sound], [true, null]);
+  await clic.click(1, 8);
+  assert.deepEqual([f.el.paused, clic.sound, f.dz.joue], [true, null, true]);
+  assert.deepEqual(f.dz.journal, ['play 99']);
+});

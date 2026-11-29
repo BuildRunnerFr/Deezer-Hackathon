@@ -12,8 +12,12 @@ import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
 import { createHoverPreview } from './survol.js';
+import { createClickSound } from './ecoute.js';
 import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, EXTRA_KINDS } from './perso.js';
 
+// icônes « lecture » et « pause » de l'appli (socle/js/icons.js)
+const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6c0 .8.9 1.3 1.6.9l10.6-6.8c.6-.4.6-1.3 0-1.7L9.6 4.3C8.9 3.9 8 4.4 8 5.2Z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg>';
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
 const HOVER_DELAY = 250; // ms de survol avant l'extrait
 const PREVIEW_TTL = 9 * 60_000; // l'URL signée expire vers 15 min ; le serveur la garde 10 min
@@ -45,8 +49,8 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 
 /**
  * @param {HTMLElement} container
- * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, onPlay?: (trackId: number, info: { artistId: number }) => any, dz?: any }} [options]
- * onPlay : le clic délègue la lecture (lecteur du bas du socle) au lieu de l'extrait de la carte ;
+ * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, getTrack?: (trackId: number) => Promise<any>, dz?: any }} [options]
+ * getTrack : le clic joue ce titre dans le lecteur du bas (dz.play) au lieu de l'extrait de la carte ;
  * dz : l'API du socle (window.dz par défaut) : pas d'extrait de survol pendant qu'elle joue.
  * @returns {MapApi}
  */
@@ -282,6 +286,7 @@ export function createMap(container, options = {}) {
     render(now);
     if (renderer.missingBuildable()) { baseDirty = true; active = true; }
     if (scene.hover) placeTip();
+    if (clickSound.sound) placeSoundBtn();
     updateUi();
     if (active) kick();
   }
@@ -422,22 +427,45 @@ export function createMap(container, options = {}) {
     };
   }
   const hoverVoice = makeVoice(), fullVoice = makeVoice();
-  let fullToken = 0;
   // aucun aperçu de survol tant que le lecteur du socle (dz) ou la carte elle-même joue (survol.js)
-  const hover = createHoverPreview({ voice: hoverVoice, getPreview, dz: options.dz ?? window.dz, busy: () => !fullVoice.el.paused });
-  async function playFull(idx) {
-    const my = ++fullToken, n = data.nodes[idx];
-    hover.stop();
-    if (!n.tid) return;
-    let info;
-    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); if (my === fullToken) setPlaying(-1); return; }
-    if (my !== fullToken || !info.preview) return;
-    const el = fullVoice.el;
-    el.src = info.preview; el.volume = 0;
-    try { await el.play(); } catch { if (my === fullToken) setPlaying(-1); return; }
-    fullVoice.fadeTo(1, 300);
+  const hostPlayer = options.dz ?? window.dz;
+  const hover = createHoverPreview({ voice: hoverVoice, getPreview, dz: hostPlayer, busy: () => !fullVoice.el.paused });
+  // le son du clic (ecoute.js) et son bouton pause, posé près de son étoile
+  const soundBtn = document.createElement('button');
+  soundBtn.type = 'button'; soundBtn.className = 'map-sound'; soundBtn.hidden = true;
+  const clickSound = createClickSound({
+    voice: fullVoice, getPreview, dz: hostPlayer, getTrack: options.getTrack,
+    onChange(now, before) {
+      if (now && now.idx !== before?.idx) setPlaying(now.idx);
+      else if (!now && before?.mode === 'extrait') setPlaying(-1);
+      soundBtn.hidden = !now;
+      if (now) {
+        soundBtn.innerHTML = now.paused ? ICON_PLAY : ICON_PAUSE;
+        soundBtn.title = now.paused ? 'Relancer' : 'Mettre en pause';
+        soundBtn.setAttribute('aria-label', `${soundBtn.title} : ${data.nodes[now.idx].n}`);
+        placeSoundBtn();
+      }
+      invalidate();
+    },
+  });
+  soundBtn.addEventListener('click', () => clickSound.toggle());
+  root.append(soundBtn);
+  fullVoice.el.addEventListener('ended', () => clickSound.ended());
+  // Échap coupe le son du clic même quand le clavier n'est plus sur la carte
+  const onEscape = (e) => { if (e.key === 'Escape') clickSound.stop(); };
+  document.addEventListener('keydown', onEscape);
+  function placeSoundBtn() {
+    const s = clickSound.sound;
+    soundBtn.hidden = !s || Boolean(scene.hidden || scene.reveal);
+    if (soundBtn.hidden) return;
+    const n = data.nodes[s.idx];
+    const p = renderer.placements.find((q) => q.idx === s.idx) || renderer.smallPlacements.find((q) => q.idx === s.idx);
+    const half = p ? p.size / 2 : 6, m = 22;
+    // sur le coin bas droit de la pochette, toujours dans le canvas
+    const x = clamp(W / 2 + (n.x - cam.x) * cam.z + half + 6, m, Math.max(m, W - m));
+    const y = clamp(H / 2 + (n.y - cam.y) * cam.z + half + 6, m, Math.max(m, H - m));
+    soundBtn.style.transform = `translate(${Math.round(x - 18)}px, ${Math.round(y - 18)}px)`;
   }
-  fullVoice.el.addEventListener('ended', () => { if (scene.playing && !window.player?.play) setPlaying(-1); });
 
   function setPlaying(idx, info) {
     if (idx < 0) scene.playing = null;
@@ -540,18 +568,7 @@ export function createMap(container, options = {}) {
     const detail = { artistId: n.id, trackId: n.tid || null };
     window.dispatchEvent(new CustomEvent('map:select', { detail }));
     container.dispatchEvent(new CustomEvent('map:select', { detail }));
-    setPlaying(idx, { title: n.t, artist: n.n });
-    if (options.onPlay && n.tid) {
-      // lecteur de l'hôte (socle) ; s'il échoue, l'extrait de 30 s de la carte
-      hover.stop(); fullVoice.el.pause();
-      const fallback = (e) => { console.warn('carte : onPlay a échoué, extrait de 30 s à la place', e); playFull(idx); };
-      try { Promise.resolve(options.onPlay(n.tid, { artistId: n.id })).catch(fallback); } catch (e) { fallback(e); }
-    } else if (typeof window.player?.play === 'function' && n.tid) {
-      hover.stop(); fullVoice.el.pause();
-      // lecteur du socle ; s'il échoue, on retombe sur l'extrait de 30 s
-      const fallback = (e) => { console.warn('carte : player.play a échoué, extrait de 30 s à la place', e); playFull(idx); };
-      try { Promise.resolve(window.player.play(n.tid)).catch(fallback); } catch (e) { fallback(e); }
-    } else playFull(idx);
+    clickSound.click(idx, n.tid);
     return true;
   }
 
@@ -618,7 +635,7 @@ export function createMap(container, options = {}) {
     if (wasClick) {
       const idx = hitAt(pt[0], pt[1]);
       if (idx >= 0) { if (select(idx)) focusClick(idx); if (e.pointerType === 'touch') tapTip(idx); }
-      else if (clickFocus >= 0) focusClick(-1);
+      else { clickSound.stop(); if (clickFocus >= 0) focusClick(-1); } // clic sur le fond : le son du clic se tait
     }
     if (pointers.size === 1) {
       // On lève un doigt d'un pincement : l'autre continue de glisser, sans compter comme un clic.
@@ -1164,6 +1181,8 @@ export function createMap(container, options = {}) {
     ro.disconnect(); mq?.removeEventListener('change', onDpr);
     window.removeEventListener('track:change', onTrackChange);
     hover.destroy();
+    clickSound.destroy(); // changement de page : le son du clic se tait
+    document.removeEventListener('keydown', onEscape);
     for (const v of [hoverVoice, fullVoice]) { v.el.pause(); v.el.removeAttribute('src'); }
     if (flightState) flightState.done(false);
     if (routeState) routeState.resolve(false);

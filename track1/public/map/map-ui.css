@@ -21,6 +21,18 @@
 .map-root .map-actions .pill-btn svg { width: 18px; height: 18px; margin-left: -4px; }
 .map-root .map-actions .map-home:not(.is-shown), .map-root .map-actions .map-story:not(.is-shown) { display: none; }
 
+/* pause ou reprise du son lancé par le clic, près de son étoile : le bouton lecture rond de l'appli */
+.map-root .map-sound {
+  position: absolute; left: 0; top: 0; z-index: 2; width: 36px; height: 36px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 50%; background: var(--accent, #a238ff); color: var(--white, #fff); cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+.map-root .map-sound[hidden] { display: none; }
+.map-root .map-sound:hover { filter: brightness(1.12); }
+.map-root .map-sound:focus-visible { outline: 2px solid var(--white, #fff); outline-offset: 2px; }
+.map-root .map-sound svg { width: 18px; height: 18px; }
+
 .map-root .map-status {
   position: absolute; inset: 0; z-index: 3;
   display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
