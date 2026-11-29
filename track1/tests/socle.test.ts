@@ -45,7 +45,7 @@ test('relais API : une erreur de quota Deezer est réessayée une fois et jamais
   const good = Buffer.from('{"data":[1]}');
   let n = 0;
   const serve = createSocleRoutes({retryMs: 1, transport: async () => ({status: 200, type: 'application/json', body: ++n <= 2 ? quota : good})});
-  assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(quota)); // deux essais, toujours le quota
+  assert.equal((await call(serve, '/socle/api/search?q=sdm')).res.statusCode, 502); // deux essais, toujours le quota
   assert.equal(n, 2);
   assert.equal(String((await call(serve, '/socle/api/search?q=sdm')).res.body), String(good)); // l'erreur n'était pas en cache
   await call(serve, '/socle/api/search?q=sdm');
@@ -139,3 +139,129 @@ test('playlists locales : update enrichit une playlist à plusieurs sans en cré
   assert.equal(store.update(id, {collaborative: false}).members.length, 0);
 });
 
+
+// ---------- Cache disque du relais (quota partagé au pitch) ----------
+const QUOTA = Buffer.from('{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}');
+const json = (body: Buffer | string, status = 200): Upstream => ({status, type: 'application/json', body: Buffer.from(body)});
+async function tmpDir() {
+  const {mkdtemp} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  return mkdtemp((await import('node:path')).join(tmpdir(), 'socle-cache-'));
+}
+
+test('cache disque : une réponse gardée survit au redémarrage et ressert si Deezer répond le quota en 200', async () => {
+  const dir = await tmpDir();
+  let t = 1_000_000_000_000;
+  const first = createSocleRoutes({cacheDir: dir, now: () => t, transport: async () => json('{"data":[1]}')});
+  assert.equal(String((await call(first, '/socle/api/artist/27/top?limit=5')).res.body), '{"data":[1]}');
+  await new Promise((r) => setTimeout(r, 20)); // écriture disque
+  t += 10 * 60_000; // plus vieux que 5 min : on redemande
+  let n = 0;
+  const restarted = createSocleRoutes({cacheDir: dir, now: () => t, retryMs: 1, transport: async () => {n++; return json(QUOTA);}});
+  const r = await call(restarted, '/socle/api/artist/27/top?limit=5');
+  assert.equal(n, 1); assert.equal(r.res.statusCode, 200); assert.equal(String(r.res.body), '{"data":[1]}');
+});
+
+test('cache disque : Deezer en panne (502 ou exception) ou plus lent que 1,5 s, la réponse gardée sert', async () => {
+  const dir = await tmpDir();
+  let t = 1_000_000_000_000;
+  await call(createSocleRoutes({cacheDir: dir, now: () => t, transport: async () => json('{"id":3}')}), '/socle/api/track/3');
+  await new Promise((r) => setTimeout(r, 20));
+  t += 10 * 60_000;
+  for (const transport of [async () => json('oops', 502), async () => {throw new Error('ECONNRESET');}]) {
+    assert.equal(String((await call(createSocleRoutes({cacheDir: dir, now: () => t, transport}), '/socle/api/track/3')).res.body), '{"id":3}');
+  }
+  const slow = createSocleRoutes({cacheDir: dir, now: () => t, patienceMs: 50, transport: () => new Promise((done) => setTimeout(() => done(json('{"id":3,"v":2}')), 300))});
+  const started = Date.now();
+  const r = await call(slow, '/socle/api/track/3');
+  assert.ok(Date.now() - started < 250, 'pas d’attente au-delà de la patience');
+  assert.equal(String(r.res.body), '{"id":3}');
+  await new Promise((r) => setTimeout(r, 350)); // la réponse tardive est gardée pour la suite
+  assert.equal(String((await call(slow, '/socle/api/track/3')).res.body), '{"id":3,"v":2}');
+});
+
+test('cache disque : une erreur n’est jamais écrite, ni en mémoire ni sur le disque', async () => {
+  const dir = await tmpDir();
+  const {readdir} = await import('node:fs/promises');
+  for (const body of [json(QUOTA), json('{"error":{"code":800,"message":"no data"}}'), json('x', 500)]) {
+    await call(createSocleRoutes({cacheDir: dir, retryMs: 1, transport: async () => body}), '/socle/api/track/9');
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(await readdir(dir).catch(() => []), []);
+  // sans rien de gardé, l'erreur de quota part en 502 vers le navigateur (pas en 200 trompeur)
+  const r = await call(createSocleRoutes({cacheDir: dir, retryMs: 1, transport: async () => json(QUOTA)}), '/socle/api/track/9');
+  assert.equal(r.res.statusCode, 502); assert.equal(JSON.parse(String(r.res.body)).error, 'quota');
+});
+
+test('extraits : un lien signé périmé n’est jamais resservi comme bon', async () => {
+  const dir = await tmpDir();
+  let t = 1_700_000_000_000;
+  const exp = Math.floor(t / 1000) + 15 * 60; // signé pour 15 min
+  const body = `{"id":5,"preview":"https:\\/\\/cdnt-preview.dzcdn.net\\/api\\/1\\/1\\/a.mp3?hdnea=exp=${exp}~acl=x~hmac=y","title":"T"}`;
+  const renewed = body.replace(String(exp), String(exp + 3600));
+  const calls: string[] = [];
+  let reply: () => Promise<Upstream> = async () => json(body);
+  const serve = createSocleRoutes({cacheDir: dir, now: () => t, transport: async (u) => {calls.push(u); return reply();}});
+  await call(serve, '/socle/api/track/5');
+  t += 2 * 60_000; // moins de 5 min, lien encore bon : servi sans réseau
+  await call(serve, '/socle/api/track/5');
+  assert.equal(calls.length, 1);
+  t += 13 * 60_000 + 30_000; // à moins d'une minute de l'échéance : on redemande, même avant 5 min
+  reply = async () => json(renewed);
+  assert.equal(String((await call(serve, '/socle/api/track/5')).res.body), renewed);
+  assert.equal(calls.length, 2);
+  t += 2 * 3600_000; // périmé et Deezer refuse : le reste sert, le lien d'extrait est vidé
+  reply = async () => json(QUOTA);
+  const r = JSON.parse(String((await call(serve, '/socle/api/track/5')).res.body));
+  assert.equal(r.title, 'T'); assert.equal(r.preview, '');
+});
+
+test('relais image : gardée sur le disque, servie sans réseau après redémarrage, avec Cache-Control', async () => {
+  const dir = await tmpDir();
+  const u = '/socle/img?u=' + encodeURIComponent('https://cdn-images.dzcdn.net/images/cover/69d1e459e5274eef43960e324f110eb9/250x250-000000-80-0-0.jpg');
+  await call(createSocleRoutes({cacheDir: dir, transport: async () => ({status: 200, type: 'image/jpeg', body: Buffer.from('jpg')})}), u);
+  await new Promise((r) => setTimeout(r, 20));
+  const r = await call(createSocleRoutes({cacheDir: dir, now: () => Date.now() + 86400_000 * 30, transport: async () => {throw new Error('hors ligne');}}), u);
+  assert.equal(r.res.statusCode, 200); assert.equal(String(r.res.body), 'jpg');
+  assert.match(r.res.headers['cache-control'], /max-age=\d+/);
+});
+
+test('extraits gardés : /socle/preview/<id>.mp3 garde le MP3, qui remplace le lien périmé quand Deezer refuse', async () => {
+  const dir = await tmpDir();
+  let t = 1_700_000_000_000;
+  const exp = Math.floor(t / 1000) + 15 * 60;
+  const track = `{"id":7,"title":"T","preview":"https:\\/\\/cdnt-preview.dzcdn.net\\/api\\/1\\/1\\/b.mp3?hdnea=exp=${exp}~acl=x~hmac=y"}`;
+  const mp3 = Buffer.alloc(4000, 1);
+  const calls: string[] = [];
+  let online = true;
+  const serve = createSocleRoutes({cacheDir: dir, mapPreviewDir: null, now: () => t, retryMs: 1, transport: async (u) => {
+    calls.push(u);
+    if (!online) return json(QUOTA);
+    return u.includes('cdnt-preview') ? {status: 200, type: 'audio/mpeg', body: mp3} : json(track);
+  }});
+  const first = await call(serve, '/socle/preview/7.mp3');
+  assert.equal(first.res.statusCode, 200); assert.equal(first.res.headers['content-type'], 'audio/mpeg');
+  assert.equal((first.res.body as Buffer).length, 4000);
+  assert.ok(calls[1].startsWith('https://cdnt-preview.dzcdn.net/'));
+  online = false; t += 3600_000; // une heure plus tard, hors quota
+  assert.equal(((await call(serve, '/socle/preview/7.mp3')).res.body as Buffer).length, 4000);
+  const r = JSON.parse(String((await call(serve, '/socle/api/track/7')).res.body));
+  assert.equal(r.preview, '/socle/preview/7.mp3');
+  assert.equal((await call(serve, '/socle/preview/8.mp3')).res.statusCode, 404); // jamais gardé, Deezer refuse
+  assert.equal((await call(createSocleRoutes(), '/socle/preview/7.mp3')).res.statusCode, 404); // pas de cache disque
+});
+
+test('extraits gardés : le MP3 du lot carte (data/map/previews/) est réutilisé, sans second téléchargement', async () => {
+  const dir = await tmpDir();
+  const {mkdir, writeFile} = await import('node:fs/promises');
+  const {join} = await import('node:path');
+  const maps = join(dir, 'map-previews'); await mkdir(maps); await writeFile(join(maps, '11.mp3'), Buffer.alloc(2000, 2));
+  let t = 1_700_000_000_000;
+  const exp = Math.floor(t / 1000) + 15 * 60;
+  let online = true;
+  const serve = createSocleRoutes({cacheDir: join(dir, 'cache'), mapPreviewDir: maps, now: () => t, retryMs: 1, transport: async () => (online ? json(`{"id":11,"preview":"https:\\/\\/cdnt-preview.dzcdn.net\\/c.mp3?hdnea=exp=${exp}~x"}`) : json(QUOTA))});
+  assert.equal(((await call(serve, '/socle/preview/11.mp3')).res.body as Buffer).length, 2000);
+  await call(serve, '/socle/api/track/11');
+  online = false; t += 3600_000;
+  assert.equal(JSON.parse(String((await call(serve, '/socle/api/track/11')).res.body)).preview, '/map/data/previews/11.mp3');
+});

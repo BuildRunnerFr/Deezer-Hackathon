@@ -279,6 +279,11 @@ Le visuel de « Son trouvé » vit en entier dans le bloc « Son trouvé » de `
 - `GET /socle/api/<chemin>` : relais en lecture de l'API publique `https://api.deezer.com` (catalogue seulement : search, artist, album, track, playlist, chart, genre, radio). Par exemple `/socle/api/search?q=aya`.
 - `GET /socle/img?u=<url>` : relais d'image du CDN Deezer, car la CSP du kit n'accepte que les images de localhost.
 - `GET /socle/data/<nom>.json` : les données préparées, lues dans `data/socle/`.
+- `GET /socle/preview/<id>.mp3` : l'extrait de 30 s gardé sur le disque (celui du lot carte, `data/map/previews/`, d'abord).
+
+**Avant le pitch (quota de l'API partagé dans la salle)** : serveur lancé, `node track1/scripts/socle/chauffe.mjs` une fois, en ligne, avant d’entrer en salle.
+Le relais garde alors sur le disque (`data/socle/cache/`, hors git) chaque réponse et chaque MP3 du fil (liste : `data/socle/fil-requetes.json`) ; il les ressert si l'API refuse, rend l'erreur de quota ou tarde plus de 1,5 s.
+Un lien d'extrait expiré n'est jamais resservi : il est remplacé par le MP3 gardé, ou vidé ; « 0 en échec » à la fin de la commande, sinon la relancer.
 
 ## Limites connues
 
