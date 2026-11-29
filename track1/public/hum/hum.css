@@ -16,8 +16,8 @@
 .hum-consigne[hidden] { display: none; }
 .hum-consigne__texte { color: var(--dz-purple-300); letter-spacing: 0.06em; text-transform: uppercase; }
 .hum-consigne__temps { min-width: 3ch; }
-.hum-demo { font-size: 0.8125rem; }
-.hum-demo[hidden] { display: none; }
+.hum-reessayer { align-self: flex-start; pointer-events: auto; }
+.hum-reessayer[hidden] { display: none; }
 
 /* Lien discret (« J'ai fini », « Pas ça ») */
 .hum-lien { background: none; border: 0; color: var(--dz-mute); font: 500 0.9375rem/1 var(--dz-font-ui); cursor: pointer; padding: 10px 6px; text-decoration: underline; text-decoration-color: var(--dz-line); text-underline-offset: 4px; }

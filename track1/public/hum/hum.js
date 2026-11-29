@@ -63,8 +63,15 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     try {
       if (demo || !navigator.mediaDevices?.getUserMedia) throw new Error('pas de micro');
       rec = await startRecorder({ minMs, onFrame: (f) => { fil.push(f); tick(f.t); } });
-    } catch {
-      usedDemo = true; // pas de micro (refus, page file://, démo) : on rejoue un air enregistré pour garder la scène
+    } catch (e) {
+      if (!demo) { // micro refusé ou absent : on le dit, sans jouer un air enregistré qui passerait pour un vrai essai
+        console.warn('micro', e);
+        ui.hint(null);
+        ui.say('Je n\'ai pas accès au micro. Autorise-le, puis réessaie.');
+        await ui.retry();
+        return capture(hint, { listen, retry });
+      }
+      usedDemo = true; // mode démo : on rejoue un air enregistré pour garder la scène
       rec = simulateHum((f) => { fil.push(f); tick(f.t); });
     }
     currentRec = rec;
@@ -83,25 +90,39 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     return out;
   }
 
+  async function recorded(candidates) { // mode démo (?demo) seulement : la réponse enregistrée
+    usedDemo = true;
+    const res = normalizeResponse(await fetch(demoUrl).then((r) => r.json()));
+    if (demo === 'miss' && !candidates) res.found = false;
+    return res;
+  }
+
+  async function send(url, take, candidates) {
+    const fd = new FormData();
+    fd.append('audio', take.blob, 'fredonnement.wav');
+    if (candidates) fd.append('candidates', JSON.stringify(candidates));
+    const headers = {};
+    const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
+    if (csrf) headers['X-CSRF-Token'] = csrf;
+    const r = await fetch(url, { method: 'POST', body: fd, headers, credentials: 'same-origin' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return normalizeResponse(await r.json());
+  }
+
+  // Serveur injoignable (redémarrage, réseau) : la prise est gardée et un bouton « Réessayer » la renvoie. La réponse
+  // enregistrée ne remplace jamais un vrai essai : elle passerait pour un résultat.
   async function ask(url, take, candidates) {
-    fil.search(); ui.thinking(true);
-    try {
-      if (!take.blob || demo) throw new Error('démo');
-      const fd = new FormData();
-      fd.append('audio', take.blob, 'fredonnement.wav');
-      if (candidates) fd.append('candidates', JSON.stringify(candidates));
-      const headers = {};
-      const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
-      if (csrf) headers['X-CSRF-Token'] = csrf;
-      const r = await fetch(url, { method: 'POST', body: fd, headers, credentials: 'same-origin' });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return normalizeResponse(await r.json());
-    } catch {
-      usedDemo = true;
-      const res = normalizeResponse(await fetch(demoUrl).then((r) => r.json()));
-      if (demo === 'miss' && !candidates) res.found = false;
-      return res;
-    } finally { ui.thinking(false); }
+    for (;;) {
+      fil.search(); ui.thinking(true);
+      try {
+        return demo ? await recorded(candidates) : await send(url, take, candidates);
+      } catch (e) {
+        console.warn('fredonnement', e);
+        ui.thinking(false);
+        ui.say('Je n\'arrive pas à joindre le serveur. Ton air est gardé.');
+        await ui.retry();
+      } finally { ui.thinking(false); }
+    }
   }
 
   function stopPlaying() { playToken++; playing?.ctl.stop(); playing = null; hushAll(); ui.nowPlaying(null); }
@@ -129,11 +150,18 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
   // Seulement une liste de 2 ou 3 : un titre seul y déclencherait sa propre lecture et le départ vers la galaxie.
   // Un choix fait dans cette fiche est repris ici comme un clic sur la carte.
   let agentSeq = 0;
-  async function syncAgent(pool) {
+  async function syncAgent(pool, found = true) {
     if (typeof dz?.agent?.found !== 'function' || pool.length < 2) return;
     const seq = ++agentSeq;
     const tracks = await Promise.all(pool.slice(0, 3).map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
-    if (seq === agentSeq) { try { dz.agent.found(tracks); } catch (e) { console.warn('dz.agent.found', e); } }
+    if (seq !== agentSeq) return;
+    try {
+      const card = await dz.agent.found(tracks);
+      if (!card || seq !== agentSeq) return;
+      ui.covered(true); // la fiche du socle a pris la main : le panneau de la page ne montre pas un second résultat
+      if (!found) card.update?.(tracks, { kicker: 'Peut-être l\'un de ceux-là ?' });
+      card.done?.then((why) => { if (why === 'close' && seq === agentSeq) ui.covered(false); }); // fiche fermée : les cartes reviennent
+    } catch (e) { console.warn('dz.agent.found', e); }
   }
   const offAgent = dz?.agent?.on ? dz.agent.on('choose', (t) => { if (t?._hum) ui.pick(t._hum); }) : null;
 
@@ -156,7 +184,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
 
   async function run() {
     await speak(ASK_HUM);
-    let take = await capture('Ton air se dessine sur la carte');
+    let take = await capture('Je t\'écoute');
     let res = await ask(endpoint, take);
     let pool = res.candidates;
     let waiting = null; // une action déjà faite sur les cartes « peut-être », à traiter par la boucle d'attente
@@ -164,7 +192,6 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       if (!res.found && !refined && pool.length) {
         refined = true;
         stopPlaying();
-        ui.demoBadge(usedDemo);
         const bars = contourBars(fil.frames.length ? fil.frames : take.frames, 14);
         const choice = await offerChoice(pool, res, bars);
         if (choice.answer) {
@@ -189,12 +216,11 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
         stopPlaying(); ui.clearCards();
         await speak('Toujours rien. On recommence depuis le début ?');
         refined = false;
-        take = await capture('Ton air se dessine sur la carte');
+        take = await capture('Je t\'écoute');
         res = await ask(endpoint, take);
         pool = res.candidates;
         continue;
       }
-      ui.demoBadge(usedDemo);
       const bars = contourBars(fil.frames.length ? fil.frames : take.frames, 14);
       if (waiting) {
         // les cartes « peut-être » sont déjà à l'écran
@@ -202,13 +228,13 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
         // trouvé : la carte s'ouvre, la voix annonce le titre, puis le son part tout seul
         const top = pool[0];
         fil.fade();
-        ui.cards(pool, { label: refined ? 'Avec ta précision' : 'Trouvé du premier coup', bars, mode: 'auto' });
+        ui.cards(pool, { label: refined ? 'Avec ta précision' : 'Trouvé', bars, mode: 'auto' });
         syncAgent(pool);
         await speak(foundPhrase(top), { fallbackFile: top.trackId === DEMO_TRACK ? here('./demo-voix.wav') : undefined });
         await launch(top, res);
       } else {
         ui.cards(pool, { label: 'Peut-être…', bars, mode: 'choose' });
-        syncAgent(pool);
+        syncAgent(pool, false);
         await speak(ASK_CHOICE);
       }
       // la suite dépend de l'utilisateur : un autre candidat, ou « Pas ça »
@@ -271,13 +297,14 @@ function mountUi(mount, panelHost, dz) {
   const stopBtn = el('button', 'hum-lien', 'J\'ai fini'); stopBtn.type = 'button';
   hint.append(hintText, bar, hintTime, stopBtn);
   const chipRow = el('div', 'hum-puces'); chipRow.hidden = true;
-  const badge = el('span', 'dz-chip dz-chip--acid hum-demo', 'Mode démo · réponse enregistrée'); badge.hidden = true;
-  agent.append(bubble, chipRow, hint, badge);
+  const retryBtn = el('button', 'dz-btn hum-reessayer', 'Réessayer'); retryBtn.type = 'button'; retryBtn.hidden = true;
+  agent.append(bubble, chipRow, hint, retryBtn);
   const aside = el('aside', panelHost ? 'hum-panneau hum-panneau--dans' : 'hum-panneau'); aside.hidden = true;
   aside.setAttribute('aria-label', 'Sons proposés');
   root.append(agent);
   (panelHost || root).append(aside);
   mount.append(root);
+  let hiddenBySocle = false;
   let thinkBeat, onStop = () => {}, waiter = null, queued = [], order = [], current = null, view = {};
   stopBtn.addEventListener('click', () => onStop());
   let onInterrupt = () => {};
@@ -287,7 +314,7 @@ function mountUi(mount, panelHost, dz) {
   function render() {
     const { label, bars, mode } = view;
     aside.replaceChildren();
-    aside.hidden = false;
+    aside.hidden = hiddenBySocle;
     const [top, ...rest] = order;
     aside.append(el('p', 'dz-eyebrow hum-panneau__label', label));
     const big = el('article', 'hum-carte hum-carte--top dz-enter-up');
@@ -310,7 +337,7 @@ function mountUi(mount, panelHost, dz) {
     big.append(cover, name, row, now);
     // action principale de la carte : aller voir l'artiste sur la galaxie (la musique continue)
     if ((dz?.navigate || window.map?.flyTo) && top.artistId) {
-      const go = el('button', 'dz-btn hum-galaxie', 'Voir dans la galaxie'); go.type = 'button';
+      const go = el('button', 'dz-btn hum-galaxie', 'Voir sur la galaxie'); go.type = 'button';
       go.addEventListener('click', () => flyToOnGalaxy(dz, top.artistId));
       big.append(go);
     }
@@ -375,7 +402,7 @@ function mountUi(mount, panelHost, dz) {
     if (current?.c === p.top && current.ctl) {
       const paused = current.ctl.paused === true;
       p.nowTitle.textContent = current.ctl.source === 'none' ? 'Extrait indisponible' : paused ? 'En pause' : 'En lecture';
-      p.nowSub.textContent = current.ctl.source === 'full' ? 'Titre complet, Deezer' : current.ctl.source === 'socle' ? 'Dans le lecteur en bas' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
+      p.nowSub.textContent = current.ctl.source === 'full' ? 'Titre complet, Deezer' : current.ctl.source === 'socle' ? '' : current.ctl.source === 'player' ? 'Titre complet' : current.ctl.source === 'preview' ? 'Extrait · 30 s' : 'Choisis un autre son';
       if (paused || current.ctl.source === 'none') { p.play.innerHTML = PLAY; p.play.setAttribute('aria-label', 'Lecture'); }
       else {
         p.play.replaceChildren(p.playBeat); p.play.setAttribute('aria-label', 'Pause');
@@ -403,9 +430,11 @@ function mountUi(mount, panelHost, dz) {
     onInterrupt(fn) { onInterrupt = fn; },
     thinking(on) { think.hidden = !on; if (on) bubbleBeat().follow(levelsFake(96)); else thinkBeat?.stop(); },
     speaking(levels) { think.hidden = !levels; if (levels) bubbleBeat().follow(levels); else thinkBeat?.stop(); },
-    demoBadge(on) { badge.hidden = !on; },
-    clearCards() { aside.hidden = true; aside.replaceChildren(); view = {}; queued = []; },
-    cards(candidates, { label, bars, mode }) { order = candidates.slice(); view = { label, bars, mode }; queued = []; render(); },
+    // Bouton « Réessayer » : résout au clic.
+    retry() { retryBtn.hidden = false; return new Promise((r) => { retryBtn.onclick = () => { retryBtn.hidden = true; r(); }; }); },
+    covered(on) { hiddenBySocle = on; aside.hidden = on || !aside.childNodes.length; },
+    clearCards() { hiddenBySocle = false; aside.hidden = true; aside.replaceChildren(); view = {}; queued = []; },
+    cards(candidates, { label, bars, mode }) { hiddenBySocle = false; order = candidates.slice(); view = { label, bars, mode }; queued = []; render(); },
     nowPlaying(c, { loading = false, ctl = null } = {}) {
       current = c ? { c, loading, ctl } : null;
       if (c && view.player && view.player.top !== c) { order = [c, ...order.filter((x) => x !== c)]; render(); return; }

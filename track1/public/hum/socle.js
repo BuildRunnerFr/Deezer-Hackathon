@@ -67,7 +67,7 @@ export async function mount(root, dz) {
   scene.setAttribute('aria-label', 'Retrouver un son fredonné');
   const head = document.createElement('header'); head.className = 'hum-socle__tete';
   const eyebrow = document.createElement('p'); eyebrow.className = 'dz-eyebrow'; eyebrow.textContent = 'Fredonner';
-  const title = document.createElement('h2'); title.className = 'dz-h1'; title.textContent = 'Un son en tête, mais pas son nom ?';
+  const title = document.createElement('h2'); title.className = 'dz-h1'; title.textContent = 'Fredonne, je trouve le titre.';
   head.append(eyebrow, title);
   const invite = document.createElement('div'); invite.className = 'hum-invite hum-invite--socle';
   const reply = document.createElement('div'); reply.className = 'dz-reply';

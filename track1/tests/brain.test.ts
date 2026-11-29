@@ -452,3 +452,34 @@ test('réponses gardées : la même demande ne rappelle pas le modèle ; un quot
   await assert.rejects(createBrain({apiKey: 'k', fetcher: quota.fetcher, models: ['a1b', 'b2c']}).understand({text: 'Je pars de Paris, je finis en samba.'}), /model_429/);
   assert.deepEqual(quota.seen.map(s => s.model), ['a1b']);
 });
+
+test('thèmes et univers : ce que la carte ne connaît pas devient une playlist sur ce thème, pas un voyage', async () => {
+  const onMap = (term: string) => /samba|rap|jazz|stromae|pause acoustique/i.test(term);
+  // Dit en clair : sans le modèle.
+  const none = gemini(() => 429);
+  const local = await createBrain({apiKey: 'k', fetcher: none.fetcher, onMap}).understand({text: 'Fais-moi une playlist Ghibli.'});
+  assert.deepEqual(local.intent, {intent: 'conseil', envie: 'Ghibli'}); assert.equal(none.seen.length, 0);
+  // Un terme que la carte connaît reste l'affaire du modèle.
+  const known = gemini(() => call('trajet', {from: 'rap français', to: 'samba'}));
+  assert.equal((await createBrain({apiKey: 'k', fetcher: known.fetcher, onMap}).understand({text: 'Fais-moi une playlist samba.'})).intent.intent, 'plan');
+  assert.equal(known.seen.length, 1);
+  // Le modèle invente un voyage vers un univers hors carte : playlist sur ce thème.
+  const trip = gemini(() => call('trajet', {from: 'Pause acoustique', to: 'studio Ghibli'}));
+  const out = await createBrain({apiKey: 'k', fetcher: trip.fetcher, onMap}).understand({text: 'je veux me faire une playlist, des sons posés, tu vois un peu le studio Ghibli'});
+  assert.deepEqual(out.intent, {intent: 'conseil', envie: 'studio Ghibli'});
+  // Modèle en panne, thème dit en clair mais connu de la carte : des propositions sur ce thème plutôt qu'une erreur.
+  const down = gemini(() => 429);
+  assert.deepEqual((await createBrain({apiKey: 'k', fetcher: down.fetcher, onMap}).understand({text: 'Mets-moi du Stromae.'})).intent, {intent: 'conseil', envie: 'Stromae'});
+  // Sans carte (onMap absent) : rien ne change.
+  const plain = gemini(() => call('trajet', {from: 'rap français', to: 'studio Ghibli'}));
+  assert.equal((await createBrain({apiKey: 'k', fetcher: plain.fetcher}).understand({text: 'emmène-moi du rap français vers le studio Ghibli'})).intent.intent, 'plan');
+});
+
+test('un univers cité dans une phrase d’humeur est la demande, s’il est un thème de playlists absent de la carte', async () => {
+  const none = gemini(() => call('trajet', {from: 'Pop', to: 'Pause acoustique'}));
+  const options = {apiKey: 'k', fetcher: none.fetcher, onMap: (t: string) => /rap|samba|pause acoustique|pop/i.test(t), isTheme: (t: string) => ['studio ghibli', 'ghibli', 'rap', 'habitude'].includes(t)};
+  const out = await createBrain(options).understand({text: 'je suis dans un mood un peu calme, je veux des sons posés, un peu comme le studio Ghibli tu vois'});
+  assert.deepEqual(out.intent, {intent: 'conseil', envie: 'studio ghibli'}); assert.equal(none.seen.length, 0);
+  // Un style de la carte après « genre » reste au modèle.
+  assert.equal((await createBrain(options).understand({text: 'un truc calme genre rap pour ce soir'})).intent.intent, 'plan');
+});

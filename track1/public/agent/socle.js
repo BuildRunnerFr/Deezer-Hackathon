@@ -3,7 +3,7 @@
 // trajet tracé, l'aperçu de playlist du socle entre à droite et la file d'attente devient le voyage.
 // Filet de sécurité de la démo : #/voyage?q=<phrase> trace ce voyage à l'ouverture.
 // Contrat du socle : mount(root, dz) remplit #lot-root et renvoie le démontage (track1/public/socle/README.md).
-import { ask, state, staysOnVoyage } from './agent.js';
+import { ask, state, staysOnVoyage, parse } from './agent.js';
 import { animate as voyageAnimate, cancel as cancelVoyage, routePrefix } from './voyage.js';
 import { askMood, toPlan, energyCurve } from './mood.js';
 
@@ -77,6 +77,9 @@ const voyageHash = (phrase) => {
 };
 const asFound = (t) => (t?.id != null ? { id: t.id, title: t.title, artist: t.artist?.name ?? t.artist, artistId: t.artist?.id ?? t.artistId } : null);
 window.addEventListener('dz:agent-found', (e) => { lastFound = asFound(e.detail?.track) ?? lastFound; });
+
+// Une phrase de voyage selon la grammaire (« C'est qui ? », « pourquoi ce son ? » n'en sont pas).
+const isVoyagePhrase = (text) => parse(text)?.intent === 'plan';
 
 const voyageTitle = (plan) => {
   if (plan?.title) return plan.title; // un voyage d'humeur porte son arc (« triste → motivé »)
@@ -279,18 +282,25 @@ export async function mount(root, dz) {
   // Le trajet entier dans la partie de la galaxie que l'aperçu ne couvre pas (vol court, après celui de la carte).
   async function reframe(items) {
     if (!map?.camera || !map?.setCamera || !items.length) return;
-    await map.whenIdle?.(2500);
+    await map.whenIdle?.(700); // la carte n'est jamais tout à fait au repos (étoiles) : on n'attend pas plus
     const cam = map.camera();
     const W = cam.width, H = cam.height;
-    const visible = W - column.offsetWidth - 32;
-    if (!(W > 0 && H > 0 && visible > 200)) return;
+    // La zone libre de la carte : à gauche de l'aperçu (≥ 1100 px), ou au-dessus quand il passe en bas (< 1100 px).
+    const mapBox = $('#map').getBoundingClientRect(), col = column.getBoundingClientRect();
+    const below = col.width > mapBox.width * 0.6;
+    const free = below
+      ? { x0: 0, x1: W, y0: 0, y1: Math.min(H, col.top - mapBox.top - 16) }
+      : { x0: 0, x1: Math.min(W, col.left - mapBox.left - 16), y0: 0, y1: H };
+    const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
+    if (!(W > 0 && H > 0 && fw > 200 && fh > 160)) return;
     const xs = items.map((t) => Number(t.x)).filter(Number.isFinite);
     const ys = items.map((t) => Number(t.y)).filter(Number.isFinite);
     if (!xs.length) return;
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
     // Le trajet remplit la zone que le panneau laisse libre (marges de 12 %), sans zoomer au-delà de 1,6 fois la vue.
-    const z = Math.min(cam.z * 1.6, visible / (Math.max(1, maxX - minX) * 1.24), H / (Math.max(1, maxY - minY) * 1.24));
-    const to = { x: (minX + maxX) / 2 + (W - visible) / 2 / z, y: (minY + maxY) / 2, z };
+    const z = Math.min(cam.z * 1.6, fw / (Math.max(1, maxX - minX) * 1.24), fh / (Math.max(1, maxY - minY) * 1.24));
+    // Le centre du trajet vient au centre de la zone libre (écran = W/2 + (x - cam.x) × z).
+    const to = { x: (minX + maxX) / 2 - ((free.x0 + free.x1) / 2 - W / 2) / z, y: (minY + maxY) / 2 - ((free.y0 + free.y1) / 2 - H / 2) / z, z };
     const from = { x: cam.x, y: cam.y, z: cam.z };
     const t0 = performance.now();
     const ease = (k) => 1 - (1 - k) ** 3;
@@ -428,6 +438,9 @@ export async function mount(root, dz) {
     if (!clean) return null;
     syncCurrent();
     lastPhrase = clean;
+    // Une nouvelle phrase de voyage : l'aperçu repart de l'état de départ tout de suite (pas de « done » périmé de
+    // l'ancien trajet pendant que le nouveau se calcule).
+    if (isVoyagePhrase(clean)) delete column.dataset.voyage;
     root.dataset.agentBusy = 'true';
     const ui = { error: (msg) => { speak(msg); } };
     const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
@@ -478,16 +491,21 @@ export async function mount(root, dz) {
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const start = params.get('q') || params.get('dire');
   // Revenir sur la page (ou changer ?q=, qui la remonte) retrouve le dernier voyage : trajet posé, aperçu ouvert.
+  // La phrase de l'adresse : la même que le voyage déjà tracé (retour arrière, rechargement de l'adresse réécrite),
+  // le trajet restauré suffit. Une nouvelle phrase de voyage l'emporte toujours : rien n'est restauré, l'aperçu part
+  // de zéro, l'adresse prend la nouvelle phrase. Une autre phrase (« C'est qui ? ») se pose sur le trajet restauré,
+  // et l'adresse garde la phrase du dernier voyage.
+  const fresh = Boolean(start) && start !== drawnPhrase && isVoyagePhrase(start);
   const previous = state.lastPlan?.plan;
-  if (previous?.tracks?.length) {
+  if (previous?.tracks?.length && !fresh) {
     const ids = routePrefix(previous.tracks, previous.tracks.length - 1);
     Promise.resolve(map?.showRoute?.(ids, { ghost: false, animate: false, fit: true })).catch(() => {});
     listView.done(previous);
   }
-  // La même phrase que le voyage déjà tracé (retour arrière, adresse réécrite) : le trajet est déjà posé, rien à
-  // retracer. Une autre phrase part à l'agent ; l'adresse garde alors la phrase du dernier voyage (« C'est qui ? »
-  // ne la remplace pas), et animate y écrit la nouvelle si c'est un voyage.
-  if (start && !(start === drawnPhrase && previous?.tracks?.length)) {
+  if (fresh) {
+    send(start);
+    history.replaceState(history.state, '', voyageHash(start));
+  } else if (start && start !== drawnPhrase) {
     send(start);
     history.replaceState(history.state, '', voyageHash(drawnPhrase));
   }

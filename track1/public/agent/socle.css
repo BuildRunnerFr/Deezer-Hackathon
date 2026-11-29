@@ -3,7 +3,7 @@
 .voyage-page {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  padding: 8px 32px 24px;
+  padding: 8px 0 24px; /* la carte prend toute la largeur de la vue (revue à froid, point 15) */
   height: calc(100vh - var(--topbar-h, 80px) - var(--player-h, 81px) - 24px);
   min-height: 520px;
   color: var(--dz-white);
