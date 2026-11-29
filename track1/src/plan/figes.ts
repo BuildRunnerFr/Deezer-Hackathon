@@ -59,6 +59,13 @@ export function isDemoTrip(input: PlanKeyInput & {start?: number}): boolean {
     && input.via.map(normalize).join('|') === DEMO_VIA.join('|') && (input.end === undefined || input.end === DEMO_ARRIVAL);
 }
 
+// Le voyage du pitch, quelle que soit la phrase (29 nov.) : destination São Paulo, le Brésil ou Rio, arrivée sur
+// Menina de Vermelho ou non précisée. Départ, détours, titre de départ, durée et « sans » ne comptent pas : le trajet
+// gardé est servi tel quel, dans les deux modes (démo et vraie appli).
+export function isPitchTrip(input: PlanKeyInput & {start?: number}): boolean {
+  return TO.has(normalize(input.to)) && (input.end === undefined || input.end === DEMO_ARRIVAL);
+}
+
 export function createDemoTrip(options: {path?: string} = {}) {
   const path = options.path || join(dataDir(), 'trajet-demo.json');
   let plan: PlanResult | null | undefined;

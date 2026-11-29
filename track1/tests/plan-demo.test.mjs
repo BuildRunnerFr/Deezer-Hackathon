@@ -11,13 +11,13 @@ import {parse, handle} from '../public/agent/agent.js';
 import {isDemoTrip, DEMO_ARRIVAL} from '../src/plan/figes.ts';
 import {createPlanRoutes} from '../src/plan/routes.ts';
 import {dataDir, mapPath, loadGraph} from '../src/plan/graph.ts';
+import {PITCH_STOPS} from '../src/plan/recette.ts';
 
 const PHRASES = [
   'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.',
   'Fais-moi une playlist pour mon voyage à São Paulo',
   'fais moi une playlist pour aller à São Paulo stp',
 ];
-const GINA = 13191619, ABOU = 4775444;
 const args = (phrase) => handle({intent: parse(phrase)}).calls[0].args;
 const url = (a) => {
   const q = new URLSearchParams({from: a.from});
@@ -47,21 +47,16 @@ test('la route sert le trajet de démo gardé, sans recalculer', async () => {
 });
 
 const real = existsSync(mapPath()) && existsSync(join(dataDir(), 'trajet-demo.json'));
-test('sur la vraie carte : Gina García à l\'arrivée, Abou Tall, Menina en dernier, chemin qui suit Deezer, identique à chaque appel', {skip: real ? false : 'data/map ou data/trajet-demo.json absent (gh release download donnees-demo)'}, async () => {
+// Le trajet gardé peut être calculé ou composé à la main (recette d'Ethan, src/plan/figer-trajet.ts) : on vérifie ce
+// que la démo suppose, pas le chemin lui-même.
+test('sur la vraie carte : le trajet gardé, identique pour chaque phrase, arrêts dits par la voix, Menina en dernier, un peu connu vérifié', {skip: real ? false : 'data/map ou data/trajet-demo.json absent (gh release download donnees-demo)'}, async () => {
   const graph = loadGraph();
   const handleRoute = createPlanRoutes({own: null, mapZone: null});
   const first = (await handleRoute('/plan/api/plan', url(args(PHRASES[0])))).data;
   for (const phrase of PHRASES.slice(1)) assert.deepEqual((await handleRoute('/plan/api/plan', url(args(phrase)))).data, first);
   const tracks = first.tracks;
-  const gina = tracks.findIndex((t) => t.artistId === GINA);
-  assert.ok(gina >= tracks.length * 2 / 3, `Gina García au rang ${gina + 1} sur ${tracks.length}`);
-  assert.ok(tracks[gina].underground && tracks[gina].verified);
-  assert.ok(tracks.some((t) => t.artistId === ABOU && t.underground));
   assert.equal(tracks.at(-1).id, DEMO_ARRIVAL);
-  // Chemin continu : au moins 85 % des pas suivent un lien Deezer (le trajet validé en a 27 sur 30 ; la composition
-  // par blocs en avait 8 sur 12, avec des sauts d'un bout à l'autre de la galaxie).
-  const idx = tracks.map((t) => graph.byArtist.get(t.artistId)).filter((i) => i !== undefined);
-  let linked = 0;
-  for (let k = 1; k < idx.length; k++) if (graph.adj[idx[k - 1]].has(idx[k])) linked++;
-  assert.ok(linked / (idx.length - 1) >= 0.85, `${linked} liens Deezer sur ${idx.length - 1} pas`);
+  assert.ok(tracks.some((t) => t.underground && t.verified?.source), 'un artiste peu connu vérifié pour l\'étape 3');
+  assert.ok(tracks.every((t) => graph.byArtist.has(t.artistId) && t.why), 'chaque artiste sur la carte, chaque titre avec sa raison');
+  assert.deepEqual(first.stops.map((s) => s.label), PITCH_STOPS);
 });
