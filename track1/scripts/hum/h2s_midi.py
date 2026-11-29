@@ -21,8 +21,10 @@ Ce sont des données non fiables : les archives sont lues en mémoire, jamais ex
 
 BRANCHEMENT : le serveur de h2s.py charge tout index*.npz. Seul `--sortie index-midi` branche les MIDI dans
 l'application ; le nom par défaut (midi-candidat) reste hors de sa portée tant que la validation n'est pas faite.
-Mesure du 28/11 : à poids égal, les MIDI font reculer les titres connus par l'audio (leurs mélodies exactes attirent
-les fredonnements). `--poids 0.9` multiplie leur cosinus par 0,9 ; chiffres dans la pull request.
+Mesure du 29/11 (4 995 titres MIDI, 2 966 titres audio) : à poids plein, les MIDI font reculer les titres connus par
+l'audio (leurs mélodies exactes attirent les fredonnements) : banc de 77 requêtes déformées top 1 60 → 53 %, 10 vrais
+fredonnements top 3 6 → 3. `--poids` multiplie le cosinus des MIDI : à 0,9, top 1 58 %, top 3 vrais 5 ; à 0,8, aucune
+perte, mais un titre connu par son seul MIDI ne remonte presque plus (top 3 : 13 % à 1, 9 % à 0,9, 4 % à 0,8).
 """
 
 from __future__ import annotations
@@ -509,13 +511,11 @@ def _get(path: str) -> dict:
         raise
 
 
-def deezer_search(query: str, limit: RateLimit) -> list[dict] | None:
-    artist, title = query.split("|", 1)
-    q = urllib.parse.quote(f'artist:"{artist}" track:"{title}"')
+def _ask(q: str, limit: RateLimit) -> list[dict] | None:
     for attempt in range(6):
         limit.wait()
         try:
-            data = _get(f"/search?q={q}&limit=5")
+            data = _get(f"/search?q={urllib.parse.quote(q)}&limit=5")
         except Exception:
             INCIDENTS["réseau"] += 1
             if attempt:  # la première coupure est souvent la connexion gardée que le serveur a fermée
@@ -530,6 +530,18 @@ def deezer_search(query: str, limit: RateLimit) -> list[dict] | None:
         return [{"id": t["id"], "title": t.get("title_short") or t["title"], "artist": t["artist"]["name"],
                  "duration": t.get("duration"), "rank": t.get("rank")} for t in data.get("data", [])]
     return None  # pas de réponse : sera redemandé au prochain passage
+
+
+def deezer_search(query: str, limit: RateLimit, strict: bool = True) -> list[dict] | None:
+    """Recherche par champs puis, si elle ne rend rien, recherche libre « artiste titre ». La recherche par champs
+    rend très souvent une liste vide pour des titres présents (mesuré le 29/11 : Stromae « Papaoutai »). Les réponses
+    des deux passent par le même filtre (best_match)."""
+    artist, title = query.split("|", 1)
+    if strict:
+        results = _ask(f'artist:"{artist}" track:"{title}"', limit)
+        if results or results is None:
+            return results
+    return _ask(f"{artist} {title}", limit)
 
 
 def read_map() -> dict:
@@ -572,7 +584,11 @@ def by_priority(entries: list[dict]) -> list[dict]:
 def cmd_correspondre(args) -> None:
     _, _, entries = load_candidates()
     cache = read_map()
-    todo = [k for k in dict.fromkeys(query_key(e) for e in by_priority(entries)) if k not in cache]
+    keys = dict.fromkeys(query_key(e) for e in by_priority(entries))
+    if args.reprendre_vides:  # réponses vides d'un passage sans repli : recherche libre seule
+        todo = [k for k in keys if cache.get(k) == []]
+    else:
+        todo = [k for k in keys if k not in cache]
     if args.limite:
         todo = todo[:args.limite]
     print(f"{len(entries)} morceaux, {len(todo)} requêtes à faire", flush=True)
@@ -581,7 +597,7 @@ def cmd_correspondre(args) -> None:
     with ThreadPoolExecutor(max_workers=4) as pool:
         for start in range(0, len(todo), 250):
             batch = todo[start:start + 250]
-            for key, results in zip(batch, pool.map(lambda k: deezer_search(k, limit), batch)):
+            for key, results in zip(batch, pool.map(lambda k: deezer_search(k, limit, not args.reprendre_vides), batch)):
                 if results is not None:
                     cache[key] = results
             write_json(DEEZER_MAP, cache)
@@ -661,6 +677,7 @@ def cmd_index(args) -> None:
     chosen = tracks[:args.max]
     print(f"{stats} ; {len(tracks)} titres Deezer distincts, {len(chosen)} retenus", flush=True)
     device = torch.device("mps" if torch.backends.mps.is_available() and not args.cpu else "cpu")
+    torch.set_num_threads(2)
     encoder = _encoder(h2s).to(device)
     cache_path = EXT / f"vecteurs-{args.fenetres}.npz"
     cache = _read_vectors(cache_path)
@@ -681,10 +698,8 @@ def cmd_index(args) -> None:
         load = os.getloadavg()[0]
         print(f"{min(first + 200, len(chosen))}/{len(chosen)} titres, {fresh} fenêtres encodées, "
               f"{time.time() - started:.0f} s, charge {load:.1f}", flush=True)
-        for _ in range(20):
-            if os.getloadavg()[0] <= 20:
-                break
-            time.sleep(30)  # le Mac sature : on laisse passer les autres calculs (10 min au plus par tranche)
+        if block and load > 20:
+            time.sleep(30)  # le Mac sature : on ralentit pour laisser passer les autres calculs
     _write_vectors(cache_path, cache)
     write_index(chosen, cache, H2S_DIR / f"{args.sortie}.npz", args.poids)
 
@@ -929,6 +944,7 @@ def main() -> None:
     sub.add_parser("candidats")
     c = sub.add_parser("correspondre")
     c.add_argument("--limite", type=int, default=0)
+    c.add_argument("--reprendre-vides", action="store_true")
     c.add_argument("--debit", type=float, default=REQUESTS_PER_S)
     i = sub.add_parser("index")
     i.add_argument("--max", type=int, default=5000)
