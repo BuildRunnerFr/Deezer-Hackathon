@@ -19,6 +19,7 @@ Mis à jour : 29 nov. 06:17
 - **MODÈLE FINAL (06:12) : `arbitre-h12ct-final`, V2 0,2076** — h12ct (h12 + capacité + seq4 + als + ease + ctr_c2 + knn_emb, V 0,2076 à 1 400 arbres) réappris sur B + V, 1 610 arbres fixés d'avance. Fichier seul validé : **`C:\Users\Adem\deezer-cache\soumissions\0612-arbitre-h12ct-final.csv`** (contrôle contre `1838` sans alerte). Classements `classement_{V2,test}_arbitre-h12ct-final.parquet` pour le mélange de « Nouvelles bases ».
   - V2 : +0,0006 [+0,0001 ; +0,0011] sur h12ct appris sur B seul (0,2070), donc pas de recul ; **+0,0050 [+0,0042 ; +0,0058] sur 2128** (0,2026).
   - Chemin de la nuit sur V : h12 0,2032 → capacité 0,2051 → + seq4 0,2065 → + als, ease, ctr_c2, knn_emb **0,2076**.
+  - Sélection gloutonne (pénalité ou bonus doux par artiste et album, λ par case) sur h12ct : +0,0002 [−0,0001 ; +0,0004] sur V impair, **fermée**. Le reclasseur règle déjà la diversité.
   - Gel à 08:00 : rien de neuf après. Le choix du fichier déposé revient à « Nouvelles bases » et à la session principale (mélange, règle du +0,001 sur V2).
 - ÉTAPE (04:00) : `arbitre-h12cs`, 0,2065 sur V** — h12 + capacité (255 feuilles, min 300, taux 0,05, 1 000 arbres) + `seq4` (encodeur séquentiel GPU3, 4 colonnes greffées). Classements `classement_{V,V2,test}_arbitre-h12cs.parquet`, V2 non noté.
   | Étape (mesure attribuable sur V) | V | écart [95 %] | moitiés |
