@@ -203,6 +203,35 @@ def exporter(decoupes: list[str]) -> None:
              f"-> {chemin}")  # fmt: skip
 
 
+def livrer(decoupes: list[str]) -> None:
+    """Note et exporte en une seule prédiction par jeu (un modèle de 1 500 arbres met plusieurs
+    minutes à prédire V : `noter` puis `exporter` le feraient deux fois)."""
+    sortie = suivi.dossier() / "export"
+    sortie.mkdir(exist_ok=True)
+    for d in decoupes:
+        c = _classement(d)
+        export = c.filter(pl.col("rang") <= 200).select("playlist_idx", "track_idx", "score")
+        chemin = sortie / f"mac_mini-{d}-reclasseur_{NOM}.parquet"
+        export.write_parquet(chemin, compression="zstd")
+        nan = int(export["score"].is_nan().sum())
+        dire(f"{d} : {len(export)} lignes, {export['playlist_idx'].n_unique()} playlists, "
+             f"{nan} NaN -> {chemin}")  # fmt: skip
+        if d == "test":
+            continue
+        e = candidats.entree(d)
+        pred = reclasseur.propositions(
+            c, e, secours=[candidats.lire("voisins", d)], repli=candidats.vue(d).populaires()
+        )
+        np.save(suivi.dossier() / f"pred_{d}_mac_mini_{NOM}.npy", pred)
+        notes = comparer.noter(pred, e.masques_indptr, e.masques_indices)
+        m = mac_mini.moities(notes, np.ones(len(e), dtype=bool))
+        detail = notes.par_scenario(e.scenario)
+        dire(f"{d} entier {m['entier']['score']:.4f} (NDCG {m['entier']['ndcg']:.4f}, "
+             f"Recall {m['entier']['recall']:.4f}) ; pairs {m['pair']['score']:.4f}, "
+             f"impairs {m['impair']['score']:.4f}")  # fmt: skip
+        dire("  par scénario : " + " ".join(f"{k}={x['score']:.4f}" for k, x in detail.items()))
+
+
 if __name__ == "__main__":
     mac_mini.surveiller_memoire(PLAFOND_GO, dire)
     etape, *reste = sys.argv[1:]
@@ -218,6 +247,8 @@ if __name__ == "__main__":
         entrainer(reste or PLIS)
     elif etape == "noter":
         noter(reste or ["V", "V2"])
+    elif etape == "livrer":
+        livrer(reste or ["V", "V2", "test"])
     elif etape == "exporter":
         exporter(reste or ["V", "V2", "test"])
     else:
