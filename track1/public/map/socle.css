@@ -51,5 +51,8 @@
   .map-socle__box .map-filtre.is-on::after { bottom: 0; }
   .map-socle__box .map-filtres__voile { height: 116px; }
   /* les boutons de la carte : la ligne sous les onglets, calée à gauche */
-  .map-socle__box .map-root .map-actions { top: 48px; left: 16px; right: auto; max-width: calc(100% - 32px); }
+  /* sur deux lignes si besoin : les trois boutons restent entiers sans faire défiler (360 px de large) */
+  .map-socle__box .map-root .map-actions {
+    top: 48px; left: 16px; right: auto; max-width: calc(100% - 32px); flex-wrap: wrap; row-gap: 6px; overflow: visible;
+  }
 }
