@@ -886,3 +886,12 @@ test('le décompte de silence repart quand la personne reprend la parole', async
   assert.ok(e.quietFor(4500) > 400 && e.quietFor(4500) < 600);
   assert.equal(createEndpointer().quietFor(5000), 0);          // rien entendu : pas de silence « en cours »
 });
+
+test('raccourci : demander des infos sur celui qui chante ouvre la fiche, sans attendre le modèle', async () => {
+  const { shortcut } = await import('../public/voice/voice.js');
+  for (const text of ["donne-moi plus d'infos sur celui qui chante", 'Parle-moi de lui', "parle-moi juste de celui qui a fait ce son", "plus d'infos sur l'artiste", "j'aimerais des infos sur ce chanteur", 'dis-m’en plus sur elle'])
+    assert.equal(shortcut(text, true)?.intent.intent, 'fiche', text);
+  for (const text of ['parle-moi de Damso', "donne-moi des infos sur la météo", "plus d'infos sur Ninho", 'parle-moi de ta journée'])
+    assert.equal(shortcut(text, true), null, text);
+  assert.equal(shortcut("donne-moi plus d'infos sur celui qui chante", false), null); // rien ne joue : au modèle de répondre
+});

@@ -180,7 +180,9 @@ export function mount(root, dz) {
   const head = place(h('div', {class: 'al-head'}, friendsBox, input, menu), 380, 20);
   /** L'en-tête suit le titre de l'étagère, dont la taille a un plancher aux petites tailles. */
   function placeHead() {
-    const left = 90 + shelfLabel.offsetWidth + 28;
+    // Petit écran (vidéoprojecteur 1024) : le titre de l'étagère cède sa place au tour et à la recherche.
+    shelfLabel.hidden = INV > 2;
+    const left = shelfLabel.hidden ? 90 : 90 + shelfLabel.offsetWidth + 28;
     place(head, left, 28 + shelfLabel.offsetHeight / 2 - 20);
     head.style.setProperty('width', `${Math.max(360, 1050 - left)}px`);
   }
@@ -668,6 +670,13 @@ export function mount(root, dz) {
       onclick: () => { if (w.pending) return; state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
     }, `+ ${w.label.toLocaleLowerCase('fr')}`), wordPos(i)[0], wordPos(i)[1])));
     wordInput.placeholder = state.words.length ? 'un autre mot' : 'un mot : cuivres, voix, piano…';
+    updateHint();
+  }
+  /** Un mot sans deux sons ne mélange rien : les pochettes de l'étagère et les deux cases pulsent doucement pour
+   *  montrer quoi faire (retour de Titouan, 29 nov. : « taper un mot ne montre rien »). Pas de phrase d'aide. */
+  function updateHint() {
+    const wants = state.words.length > 0 || wordInput.value.trim() !== '' || document.activeElement === wordInput;
+    stage.classList.toggle('is-hint', state.seeds.length < 2 && wants);
   }
   /** Place du i-ième mot : en haut du creuset, à droite puis à gauche, en remontant par paires (pas sur l'étagère). */
   function wordPos(i) {
@@ -816,6 +825,7 @@ export function mount(root, dz) {
     const kept = replaceWord(entry, read.word);
     if (kept && read.word.refined === false) refineLater(kept, q);
   }
+  for (const type of ['input', 'focus', 'blur']) wordInput.addEventListener(type, () => updateHint());
   wordInput.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
