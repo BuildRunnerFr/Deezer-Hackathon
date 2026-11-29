@@ -82,7 +82,7 @@ export function createMap(container, options = {}) {
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'application');
   canvas.setAttribute('aria-roledescription', 'carte');
-  canvas.setAttribute('aria-label', 'Galaxie des artistes. Flèches pour se déplacer, plus et moins pour zoomer, Entrée pour écouter l’artiste au centre, Échap pour la vue d’ensemble.');
+  canvas.setAttribute('aria-label', 'Galaxie des artistes. Les flèches déplacent la carte, plus et moins zooment, Entrée lance l’artiste au centre, Échap revient à la vue d’ensemble.');
   Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' });
   const tip = document.createElement('div');
   Object.assign(tip.style, {
@@ -107,7 +107,7 @@ export function createMap(container, options = {}) {
   // en permanence dans « Ma galaxie » (pinRecap). Il ouvre la feuille où se trouve l'action « Partager en story ».
   const storyBtn = document.createElement('button');
   storyBtn.type = 'button'; storyBtn.className = 'pill-btn map-story';
-  storyBtn.title = 'Mon récap en 30 secondes';
+  storyBtn.title = 'Lire mon récap (30 s)';
   storyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><span>Mon récap 2026</span>';
   let recapPinned = false;
   // les commandes de la carte, regroupées en haut à droite (socle.js y ajoute « Toute la galaxie »)
@@ -354,7 +354,7 @@ export function createMap(container, options = {}) {
   // ---------- chargement ----------
   function showStatus(kind) {
     status.dataset.kind = kind || '';
-    statusText.textContent = kind === 'error' ? 'Carte indisponible' : kind === 'loading' ? 'Chargement de la galaxie…' : '';
+    statusText.textContent = kind === 'error' ? 'La galaxie ne s’est pas chargée.' : kind === 'loading' ? 'La galaxie se charge…' : '';
     status.classList.toggle('is-shown', Boolean(kind));
   }
   let loading = null;
@@ -385,7 +385,7 @@ export function createMap(container, options = {}) {
       root.dispatchEvent(new CustomEvent('map:ready'));
       return true;
     } catch (error) {
-      console.error('Carte : chargement impossible.', error);
+      console.error('carte : la galaxie ne se charge pas', error);
       if (!destroyed) showStatus('error');
       return false;
     }
@@ -438,8 +438,9 @@ export function createMap(container, options = {}) {
       soundBtn.hidden = !now;
       if (now) {
         soundBtn.innerHTML = now.paused ? ICON_PLAY : ICON_PAUSE;
-        soundBtn.title = now.paused ? 'Relancer' : 'Mettre en pause';
-        soundBtn.setAttribute('aria-label', `${soundBtn.title} : ${data.nodes[now.idx].n}`);
+        const who = data.nodes[now.idx].n;
+        soundBtn.title = now.paused ? 'Reprendre' : 'Pause';
+        soundBtn.setAttribute('aria-label', now.paused ? `Reprendre ${who}` : `Mettre ${who} en pause`);
         placeSoundBtn();
       }
       invalidate();
@@ -548,7 +549,7 @@ export function createMap(container, options = {}) {
     if (idx < 0) return;
     const n = data.nodes[idx];
     let ids = [];
-    try { ids = await deezer.mix(n.id, n.tid); } catch (e) { console.warn('carte : mix Deezer indisponible', e); }
+    try { ids = await deezer.mix(n.id, n.tid); } catch (e) { console.warn('carte : le mix Deezer ne répond pas', e); }
     if (!ids.length || clickFocus !== idx || destroyed) return;
     const a = scene.focus?.idx === idx ? scene.focus.a : 0;
     if (hoverFocus < 0 || hoverFocus === idx) { scene.focus = { ...focusNeighbours(data, idx, mixIdxs(ids)), a, leaving: false }; refreshSets(); invalidate(); }
@@ -785,7 +786,7 @@ export function createMap(container, options = {}) {
     if (EXTRA_KINDS.includes(k)) {
       // proposition en module (perso-<lettre>.js) : elle part de la galaxie 2D, vue d'ensemble, prise en image juste avant
       let mod;
-      try { mod = await import(`./perso-${k.toLowerCase()}.js`); } catch (e) { console.warn(`carte : proposition ${k} introuvable`, e); return null; }
+      try { mod = await import(`./perso-${k.toLowerCase()}.js`); } catch (e) { console.warn(`carte : la proposition ${k} ne se charge pas`, e); return null; }
       scene.perso = null; refreshSets(); invalidate();
       await startFlight(overview(), 700);
       const flat = await flatView();
@@ -851,7 +852,7 @@ export function createMap(container, options = {}) {
   async function flyTo(artistId, opts = {}) {
     if (!(await loading)) return false;
     const idx = data.byId.get(Number(artistId));
-    if (idx === undefined) { console.warn(`Carte : artiste ${artistId} absent de la carte.`); return false; }
+    if (idx === undefined) { console.warn(`carte : l’artiste ${artistId} n’est pas sur la carte`); return false; }
     const n = data.nodes[idx];
     scene.highlight = idx; scene.marker = null; refreshSets(); invalidate();
     const arrived = await startFlight({ x: n.x, y: n.y, z: districtZoom(W, H) }, opts.duration);
@@ -873,7 +874,7 @@ export function createMap(container, options = {}) {
     if (placing) {
       Promise.all([placing, done]).then(() => {
         const placed = missing.filter((id) => data.byId.has(id));
-        if (placed.length < missing.length) console.warn(`Carte : ${missing.length - placed.length} artiste(s) du trajet sans place sur la carte.`);
+        if (placed.length < missing.length) console.warn(`carte : ${missing.length - placed.length} artiste(s) du trajet ne sont pas sur la carte`);
         if (placed.length && call === routeCalls) drawRoute(artistIds, { ...opts, animate: false, camera: null, ghost: false });
       });
     }
@@ -1005,7 +1006,7 @@ export function createMap(container, options = {}) {
   async function reveal(artistId, opts = {}) {
     if (!(await loading)) return false;
     const idx = data.byId.get(Number(artistId));
-    if (idx === undefined) { console.warn(`Carte : artiste ${artistId} absent de la carte.`); return false; }
+    if (idx === undefined) { console.warn(`carte : l’artiste ${artistId} n’est pas sur la carte`); return false; }
     const my = ++revealSeq;
     if (scene.reveal) { const old = scene.reveal; scene.reveal = null; old.done(false); }
     stopMotion(); setHover(-1);
@@ -1120,7 +1121,7 @@ export function createMap(container, options = {}) {
     if (!(await loading)) return { source: 'simulé', count: 0 };
     let ids = null;
     try { const m = await deezer.mine(); if (m) ids = m.all.filter((id) => data.byId.has(id)); }
-    catch (e) { console.warn('carte : favoris Deezer indisponibles, profil simulé à la place', e); }
+    catch (e) { console.warn('carte : les favoris Deezer ne répondent pas, un profil simulé les remplace', e); }
     if (ids && ids.length) { setMine(ids, color); return { source: 'deezer', count: ids.length }; }
     const r = await fetch(profileUrl, { cache: 'no-store' });
     if (!r.ok) throw new Error(`profil simulé introuvable (${r.status})`);

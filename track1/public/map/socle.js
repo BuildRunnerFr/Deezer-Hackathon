@@ -44,7 +44,7 @@ function keepPlaying(dz, track) {
   try {
     if (Number(dz.current?.()?.id) === Number(track.id)) { if (!dz.isPlaying?.()) dz.resume?.(); }
     else dz.play?.(track);
-  } catch (e) { console.warn('Carte : lecture du son trouvé impossible.', e); }
+  } catch (e) { console.warn('carte : le son trouvé ne se lance pas', e); }
 }
 
 /** Pochette d'un titre, chargée par le relais /socle/img (qui applique les échanges de pochettes du socle), ou ''. */
@@ -168,7 +168,7 @@ export async function mount(root, dz) {
   // garde-fou : une carte cachée pour une naissance se montre au plus tard WATCHDOG_MS après
   const watch = () => {
     clearTimeout(guard);
-    guard = setTimeout(() => { if (!gone && map.hidden && !map.revealing) { console.warn('Carte : naissance trop longue, la galaxie s’affiche.'); map.show(); box.classList.remove('is-arriving'); } }, WATCHDOG_MS);
+    guard = setTimeout(() => { if (!gone && map.hidden && !map.revealing) { console.warn('carte : l’étoile tarde, la galaxie s’affiche sans elle'); map.show(); box.classList.remove('is-arriving'); } }, WATCHDOG_MS);
   };
   // before : promesse des options de reveal ({ at, lead }) résolue à l'impact de l'astéroïde (null : abandon)
   const birth = (id, before = null) => {
@@ -178,7 +178,7 @@ export async function mount(root, dz) {
     born = b;
     b.promise = Promise.all([before, placing.get(id)])
       .then(([o]) => (gone || born !== b || (before && !o) ? false : map.reveal(id, { variant, ...o })))
-      .catch((e) => { console.warn('Carte : naissance impossible.', e); return false; })
+      .catch((e) => { console.warn('carte : l’étoile du son trouvé ne naît pas', e); return false; })
       .then((ok) => {
         b.until = performance.now() + 4000;
         // repère pour le parcours de démo (tools/capture.mjs) : l'étoile du son est née, la galaxie est là
@@ -245,7 +245,7 @@ export async function mount(root, dz) {
   if (params.get('perso')) {
     import('./essai-perso.js')
       .then(async ({ mountEssaiPerso }) => { await map.ready; if (gone) return; persoOff = (await mountEssaiPerso(map, { parent: box, kind: params.get('perso') })).unmount; })
-      .catch((e) => console.warn('carte : essai de la galaxie personnelle indisponible', e));
+      .catch((e) => console.warn('carte : l’essai de la galaxie personnelle ne se charge pas', e));
   }
   // filtres (Pépites, Mes artistes) : sur la carte ordinaire et dans « Ma galaxie » (?moi=1), voir filtres.js.
   // Dans « Ma galaxie », un filtre montre toute la galaxie (le relief personnel couvrirait les pochettes retenues).
@@ -254,7 +254,7 @@ export async function mount(root, dz) {
     const onPick = (key) => { if (moi && key !== 'tous' && map.perso) return setMoi(false); };
     map.ready.then((ok) => (ok && !gone ? import('./filtres.js') : null))
       .then(async (m) => { if (m && !gone) filtresOff = (await m.mountFiltres(map, { parent: box, onPick })).unmount; })
-      .catch((e) => console.warn('carte : filtres indisponibles', e));
+      .catch((e) => console.warn('carte : les filtres ne se chargent pas', e));
   }
   // chemin d'une playlist (événement du socle émis depuis une page playlist, gardé s'il arrive avant la carte)
   // « Ma galaxie » : la variante MOI_KIND sans barre d'essai, un seul bouton pour passer à toute la galaxie et revenir
@@ -262,7 +262,7 @@ export async function mount(root, dz) {
   const setMoi = async (on) => {
     if (!moiBtn) return;
     moiBtn.textContent = on ? 'Toute la galaxie' : 'Ma galaxie';
-    moiBtn.title = on ? 'Revenir à la galaxie de pochettes' : 'Voir ma galaxie personnelle';
+    moiBtn.title = on ? 'Revenir à toutes les pochettes' : 'Montrer mes artistes et leurs liens';
     await map.setPerso(on ? MOI_KIND : null);
   };
   if (moi) {
@@ -300,7 +300,7 @@ export async function mount(root, dz) {
   if (essai) {
     import('./essai.js')
       .then(async ({ mountEssai }) => { await map.ready; if (gone) return; essaiOff = (await mountEssai(map, { parent: box })).unmount; })
-      .catch((e) => console.warn('carte : page d’essai indisponible', e));
+      .catch((e) => console.warn('carte : la page d’essai ne se charge pas', e));
   }
 
   return () => {
