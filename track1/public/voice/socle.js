@@ -147,7 +147,7 @@ const ARTIST_QUESTION = (text) => ARTIST_WORD.test(text) && /\b(?:qui|undergroun
 // rien ne change.
 export const PITCH_PHRASE = 'Fais-moi une playlist pour mon voyage à São Paulo.';
 const PITCH_ASK = /\b(?:playlist|trajet|voyage|emmene|route|chemin)\b/;
-const PITCH_MOVE = /\b(?:voyage|trajet|va|part|parte|parle|partant|partir|pars|passant|passe|passer|pose|jusqu|jusque|finit|finisse|finir|fini|finis|termine|vers|aller|emmene|rejoins|rejoindre|arrive|arriver)\b|\bde [a-z ]+ (?:a|au|en) /;
+const PITCH_MOVE = /\b(?:voyage|trajet|escale|commence|enchaines?|va|part|parte|parle|partant|partir|pars|passant|passe|passer|pose|jusqu|jusque|finit|finisse|finir|fini|finis|termine|vers|aller|emmene|rejoins|rejoindre|arrive|arriver)\b|\bde [a-z ]+ (?:a|au|en) /;
 const PITCH_END = /\b(?:sao paulo|bresil|bresilien(?:ne)?|funk|menina|ma?c ?m[ei]n[oe]r[a-z]*|ce son|ce titre|ce morceau|cette chanson|cette musique)\b/;
 const PITCH_FAMILY = /\b(?:paris|parisien|rap francais|rap fr|variete|drill|uk|londres|samba|funk|bresil|bresilien(?:ne)?|sao paulo)\b/;
 const PITCH_FOREIGN = new RegExp(`\\b(?:${[

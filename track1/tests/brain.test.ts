@@ -653,3 +653,17 @@ test('annonce d’un air prise pour une question sur l’artiste par le modèle 
     assert.deepEqual((await ficheBrain.understand({text: said, context})).intent, {intent: 'fiche'}, said);
   }
 });
+
+test('onglet du pitch : la phrase de scène de Nicolas rend le voyage vers São Paulo, sans modèle ni réponse gardée ; ailleurs, rien ne change', async () => {
+  const said = 'du coup là je suis à Charles de Gaulle je pars pour le Brésil et j\'aimerais bien me mettre dans le mood avec une petite playlist qui suit un peu mon trajet vu que je fais une escale au UK donc je commence par un peu de variété française puis tu m\'enchaînes sur de la drill UK et tu me finis sur de la funk brésilienne énergétique';
+  let asked = 0;
+  const kept = new Map<string, never>();
+  const brain = createBrain({apiKey: '', local: async () => { asked++; return '{"outil": "conseiller", "arguments": {"envie": "funk brésilienne"}}'; }, cache: {get: k => kept.get(k), set: (k, v) => { kept.set(k, v as never); }}});
+  // Hors de l'onglet du pitch : le modèle répond comme avant, et sa réponse est gardée.
+  assert.equal((await brain.understand({text: said})).intent.intent, 'conseil'); assert.equal(asked, 1);
+  // Dans l'onglet du pitch : le voyage, même si une autre réponse est gardée pour cette phrase.
+  const out = await brain.understand({text: said, pitch: true});
+  assert.deepEqual(out.intent, {intent: 'plan', from: null, via: [], to: 'São Paulo', avoid: []}); assert.equal(out.model, 'local'); assert.equal(asked, 1);
+  // Dans l'onglet du pitch, une autre demande suit le chemin habituel.
+  assert.equal((await brain.understand({text: 'fais-moi une playlist de jazz pour aller à Tokyo', pitch: true})).intent.intent, 'conseil');
+});
