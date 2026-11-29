@@ -7,6 +7,8 @@
  *   dz?: any, getTrack?: (tid: number) => Promise<any>, onChange?: (now: Sound|null, before: Sound|null) => void }} deps
  * @typedef {{ idx: number, tid: number, mode: 'socle'|'extrait', paused: boolean, launched: boolean }} Sound
  */
+const TRACK_WAIT_MS = 1500;
+
 export function createClickSound({ voice, getPreview, dz, getTrack, onChange }) {
   const el = voice.el;
   let sound = null; // le son du clic, tant qu'il nous appartient
@@ -45,7 +47,8 @@ export function createClickSound({ voice, getPreview, dz, getTrack, onChange }) 
     const my = ++token;
     set({ idx, tid, mode: 'socle', paused: false, launched: false });
     try {
-      const track = await getTrack(tid);
+      // l'API peut tarder (quota partagé au pitch) : au-delà de 1,5 s, l'extrait de la carte joue à la place
+      const track = await Promise.race([getTrack(tid), new Promise((_, no) => setTimeout(() => no(new Error('titre trop lent')), TRACK_WAIT_MS))]);
       if (my !== token) return;
       if (!track?.id) throw new Error('titre introuvable');
       sound.launched = true;
