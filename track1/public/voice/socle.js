@@ -357,7 +357,9 @@ async function cestQui(artistId, { why } = {}) {
       return null;
     }
     // Même enchaînement que voice.openFiche, avec le contrôle ci-dessus entre la recherche et la parole.
-    const speech = ficheSpeech(found, why); // ouverte depuis le voyage figé, la fiche écrite pour lui dit déjà sa raison
+    // Onglet du pitch : la fiche écrite pour le voyage se lit aussi hors de la page du voyage (page de la playlist,
+    // menu d'un titre). Nicolas, 29 nov. à 11 h 52 : demandée de là, la fiche de Luísa Sonza sortait sans sa raison.
+    const speech = ficheSpeech(found, why || (dz.demo === true ? found?.voyage?.why : undefined)); // ouverte depuis le voyage figé, la fiche écrite pour lui dit déjà sa raison
     emit('fiche:open', { fiche: speech.fiche, why: speech.why });
     // La fiche reste affichée si la voix ne part pas, et on le dit : un silence sans explication ne se diagnostique pas.
     try { await voice.say(speech.text); }
