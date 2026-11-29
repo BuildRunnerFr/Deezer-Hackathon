@@ -44,7 +44,8 @@ void main() {
 const FS_GLOBE = `#version 300 es
 precision highp float;
 in vec2 vP; in vec3 vW; in vec3 vN; out vec4 o;
-uniform sampler2D uTex; uniform vec3 uEye, uBg, uLight; uniform vec4 uRect; uniform float uFog, uBase, uBlur, uOn;
+uniform sampler2D uTex, uFar; uniform vec3 uEye, uBg, uLight; uniform vec4 uRect; uniform float uFog, uBase, uBlur, uOn;
+uniform float uLook, uFarMix; // ?rendu= : 0 le rendu d'origine, 1 continents aux couleurs des genres, 2 lueur violette
 uniform vec4 uSpot[4]; uniform vec3 uSpotCol[4];
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vW);
@@ -61,10 +62,25 @@ void main() {
     lit += g * (1.0 - uBase); add += uSpotCol[i] * g * 0.16;
   }
   c = c * lit + add;
+  if (uLook > 0.5) {
+    // planète soignée : un océan sombre sous la carte, les continents teintés vus de loin (uFar, une tache de couleur
+    // par artiste), un terminateur doux, un reflet sur l'océan, et une brume d'atmosphère qui noie le bord
+    float inMap = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+    vec3 far = texture(uFar, uv).rgb * inMap;
+    if (uLook > 1.5) far = vec3(0.66, 0.34, 1.0) * dot(far, vec3(0.45));
+    float land = clamp(dot(far, vec3(0.7)), 0.0, 1.0);
+    float day = mix(1.0, smoothstep(-0.5, 0.5, dot(n, uLight)), uOn);
+    float spec = pow(max(dot(n, normalize(uLight + v)), 0.0), 26.0) * 0.2 * day * (1.0 - land) * uOn;
+    vec3 ocean = vec3(0.075, 0.05, 0.15) * (0.2 + day) * uOn;
+    c = c * mix(1.0, 0.4 + 0.75 * day, uOn) * (1.0 - 0.4 * uFarMix * land) + far * uFarMix * (0.95 - 0.3 * day) + ocean * (1.0 - land) + vec3(0.8, 0.7, 1.0) * spec;
+    vec3 atm = mix(vec3(0.36, 0.13, 0.78), vec3(0.84, 0.5, 1.0), day);
+    c = mix(c, atm, clamp(pow(1.0 - nv, 2.4) * 0.9, 0.0, 1.0) * uOn);
+  } else {
   // volume : une lumière de côté (elle vaut 1 quand le sol est redevenu plat), et un liseré violet au bord
   float sh = clamp(0.3 + 0.7 * dot(n, uLight) / max(uLight.y, 0.05), 0.1, 1.25);
   c *= mix(1.0, sh, uOn);
   c += vec3(0.64, 0.22, 1.0) * pow(1.0 - nv, 3.0) * 0.6 * uOn;
+  }
   float f = 1.0 - exp(-pow(d * uFog, 2.0));
   o = vec4(mix(c, uBg, clamp(f, 0.0, 1.0)), 1.0);
 }`;
@@ -73,7 +89,7 @@ const VS_SKY = `#version 300 es
 in vec2 a; out vec2 vQ; void main() { vQ = a * 2.0 - 1.0; gl_Position = vec4(vQ, 0.0, 1.0); }`;
 const FS_SKY = `#version 300 es
 precision highp float; in vec2 vQ; out vec4 o;
-uniform vec3 uEye, uFwd, uRight, uUp, uC, uBg; uniform vec2 uTan; uniform float uR, uOn, uStars;
+uniform vec3 uEye, uFwd, uRight, uUp, uC, uBg, uLight; uniform vec2 uTan; uniform float uR, uOn, uStars, uLook;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main() {
   vec3 rd = normalize(uFwd + uRight * vQ.x * uTan.x + uUp * vQ.y * uTan.y);
@@ -85,6 +101,17 @@ void main() {
   vec2 cell = floor(sp), fp = fract(sp) - 0.5;
   vec2 off = (vec2(hash(cell + 3.1), hash(cell + 7.7)) - 0.5) * 0.7;
   float star = step(0.94, hash(cell)) * smoothstep(0.11, 0.0, length(fp - off)) * (0.3 + 0.7 * hash(cell + 1.3));
+  if (uLook > 0.5) {
+    // ciel soigné : halo plus vif du côté éclairé, une seconde couche d'étoiles fines, une brume violette très basse
+    float side = 0.3 + smoothstep(-0.5, 0.6, dot(normalize(uEye + rd * tca - uC), uLight));
+    glow = step(0.0, tca) * (0.8 * exp(-h * 60.0) + 0.3 * exp(-h * 9.0)) * side;
+    vec2 s2 = sp * 2.6, c2 = floor(s2), f2 = fract(s2) - 0.5;
+    star += step(0.9, hash(c2 + 11.0)) * smoothstep(0.09, 0.0, length(f2 - (vec2(hash(c2 + 5.3), hash(c2 + 9.1)) - 0.5) * 0.7)) * 0.45 * hash(c2 + 2.2);
+    vec2 nb = sp * 0.035; float neb = sin(nb.x * 3.1 + sin(nb.y * 2.3) * 1.7) * sin(nb.y * 2.7 + sin(nb.x * 1.9) * 1.3);
+    vec3 tint = mix(vec3(0.85, 0.8, 1.0), vec3(1.0, 0.86, 0.72), hash(cell + 4.4));
+    o = vec4(uBg + uOn * (vec3(0.7, 0.3, 1.0) * glow + tint * star * uStars * 1.5 + vec3(0.2, 0.06, 0.36) * 0.16 * max(neb, 0.0)), 1.0);
+    return;
+  }
   o = vec4(uBg + uOn * (vec3(0.64, 0.22, 1.0) * glow + vec3(0.85, 0.8, 1.0) * star * uStars), 1.0);
 }`;
 const VS_BLOB = `#version 300 es
@@ -223,7 +250,7 @@ export function createScene(W, H) {
     if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
     return t;
   };
-  let ground = null; // { tex, rect: [x0, z0, x1, z1] }
+  let ground = null, far = null; // { tex, rect: [x0, z0, x1, z1] } ; far : la carte vue de loin (taches de couleur)
   const covers = new Map();
 
   /**
@@ -248,15 +275,21 @@ export function createScene(W, H) {
       gl.uniform3fv(k.u.uEye, eye); gl.uniform3fv(k.u.uFwd, f.cam.fwd); gl.uniform3fv(k.u.uRight, f.cam.right); gl.uniform3fv(k.u.uUp, f.cam.up);
       gl.uniform2fv(k.u.uTan, f.cam.tan); gl.uniform3fv(k.u.uC, C); gl.uniform3fv(k.u.uBg, bg);
       gl.uniform1f(k.u.uR, gb.R); gl.uniform1f(k.u.uOn, on); gl.uniform1f(k.u.uStars, gb.stars ?? 0.7);
+      // lumière venue du haut à gauche de l'image, quel que soit le cap de la caméra
+      const toCam = norm([eye[0] - gb.x, 0, eye[2] - gb.z]);
+      const light = norm([-0.6 * f.cam.right[0] + 0.35 * toCam[0], 0.72, -0.6 * f.cam.right[2] + 0.35 * toCam[2]]);
+      const look = far && gb.look ? gb.look : 0;
+      // planète soignée : la lumière vient plus de côté, pour que le terminateur traverse la face visible
+      if (look) { const l2 = norm([-0.8 * f.cam.right[0] + 0.2 * toCam[0], 0.5, -0.8 * f.cam.right[2] + 0.2 * toCam[2]]), m = on * on; light.forEach((v, i) => { light[i] = v + (l2[i] - v) * m; }); }
+      gl.uniform3fv(k.u.uLight, light); gl.uniform1f(k.u.uLook, look);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       const g = P.globe; gl.useProgram(g.p);
       gl.uniformMatrix4fv(g.u.uVP, false, VP); gl.uniform4fv(g.u.uRect, ground.rect);
       gl.uniform4fv(g.u.uGlobe, [gb.x, gb.z, gb.R, Math.min(3.0, 5200 / gb.R)]);
       gl.uniform3fv(g.u.uEye, eye); gl.uniform3fv(g.u.uBg, bg);
       gl.uniform1f(g.u.uFog, f.fog); gl.uniform1f(g.u.uBase, f.base); gl.uniform1f(g.u.uBlur, f.blur); gl.uniform1f(g.u.uOn, on);
-      // lumière venue du haut à gauche de l'image, quel que soit le cap de la caméra
-      const toCam = norm([eye[0] - gb.x, 0, eye[2] - gb.z]);
-      gl.uniform3fv(g.u.uLight, norm([-0.6 * f.cam.right[0] + 0.35 * toCam[0], 0.72, -0.6 * f.cam.right[2] + 0.35 * toCam[2]]));
+      gl.uniform3fv(g.u.uLight, light); gl.uniform1f(g.u.uLook, look); gl.uniform1f(g.u.uFarMix, gb.far ?? 0);
+      if (far) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, far); gl.uniform1i(g.u.uFar, 1); }
       const spots = new Float32Array(16), cols = new Float32Array(12);
       (f.spots || []).slice(0, 4).forEach((s, i) => { spots.set([s.x, s.z, s.r, s.a], i * 4); cols.set(hexRgb(s.col || '#A238FF'), i * 3); });
       gl.uniform4fv(g.u.uSpot, spots); gl.uniform3fv(g.u.uSpotCol, cols);
@@ -341,6 +374,8 @@ export function createScene(W, H) {
     canvas, W, H,
     /** Sol : une image (canvas) qui couvre le rectangle de carte [x0, y0, x1, y1]. */
     setGround(img, rect) { ground = { tex: texture(img), rect: new Float32Array(rect) }; },
+    /** La carte vue de loin (?rendu=) : une image du même rectangle, faite de taches de couleur. */
+    setFar(img) { far = texture(img); },
     hasCover: (id) => covers.has(id),
     setCover(id, img) { if (!covers.has(id)) covers.set(id, texture(img)); },
     render,

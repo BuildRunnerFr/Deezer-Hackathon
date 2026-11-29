@@ -125,6 +125,7 @@ function rawShot(k, u, A) {
       const e = easeInOut(clamp01(u));
       // essais d'ouverture (A, B, C) ; sans option, celle de la v6
       const G = GLOBES[A.opening];
+      if (G?.zoom) { const z = easeIn(clamp01(u)) * 0.85 + 0.15 * clamp01(u); return { x: al.cx, z: al.cz, dist: Math.exp(lerp(Math.log(G.dist[0]), Math.log(G.dist[1]), z)), pitch: lerp(G.pitch[0], G.pitch[1], z), yaw: G.yaw[0] + (G.yaw[1] - G.yaw[0]) * u, lookUp: lerp(G.lookUp[0], G.lookUp[1], z) }; }
       if (G) return { x: al.cx + G.drift[0] * u, z: al.cz + G.drift[1] * u, dist: Math.exp(lerp(Math.log(G.dist[0]), Math.log(G.dist[1]), G.ease ? e : u)), pitch: lerp(G.pitch[0], G.pitch[1], G.ease ? e : u), yaw: G.yaw[0] + (G.yaw[1] - G.yaw[0]) * u, lookUp: lerp(G.lookUp[0], G.lookUp[1], G.ease ? e : u) };
       if (A.opening === 'A') return { x: al.cx, z: al.cz, dist: lerp(1350, 1180, u), pitch: lerp(0.5, 0.42, u), yaw: 0.2 + 0.25 * u, lookUp: 130 };
       if (A.opening === 'B') return { x: al.cx, z: al.cz, dist: Math.exp(lerp(Math.log(5200), Math.log(1500), e)), pitch: lerp(1.56, 0.62, e), yaw: 0.1 + 0.5 * e, lookUp: 0 };
@@ -258,7 +259,17 @@ const GLOBES = {
   globe: { R: 640, dist: [1750, 1600], pitch: [0.62, 0.56], yaw: [0.05, 0.4], lookUp: [60, 40], drift: [40, -30], flat: [1950, 2950], stars: 0.7 },
   'globe-doux': { R: 1250, dist: [2000, 1850], pitch: [0.8, 0.74], yaw: [0.15, 0.4], lookUp: [170, 150], drift: [30, -20], flat: [1950, 2950], stars: 0.5 },
   planete: { R: 430, dist: [3000, 2650], pitch: [1.15, 1.0], yaw: [-0.35, 0.25], lookUp: [-200, -180], drift: [0, 0], flat: [1900, 2950], stars: 0.9, ease: true },
+  // reprises du 29 nov. au matin (Nicolas : « continue d'itérer sur ces 3 idées ») : le globe tourne pour de bon
+  // (cap de la caméra autour de son axe, la lumière reste fixe à l'image) et la caméra avance pendant tout le temps 1
+  'globe-2': { R: 600, dist: [1900, 1500], pitch: [0.6, 0.52], yaw: [-0.35, 0.55], lookUp: [40, 30], drift: [60, -40], flat: [1950, 2950], stars: 0.8 },
+  'globe-doux-2': { R: 1100, dist: [2150, 1700], pitch: [0.86, 0.7], yaw: [-0.2, 0.5], lookUp: [150, 110], drift: [50, -30], flat: [1950, 2950], stars: 0.6 },
+  // la planète entière : la carte l'enveloppe presque jusqu'à l'antipode (R 330), elle tourne sur elle-même, puis zoom
+  'planete-2': { R: 330, dist: [2150, 1350], pitch: [0.78, 0.92], yaw: [-0.75, 0.3], lookUp: [-120, 10], drift: [0, 0], flat: [1900, 2950], stars: 1, ease: true, zoom: true },
 };
+// intro (?intro=planete) : avant le temps 1, la carte vue de dessus comme dans Ma galaxie se bombe et s'enroule en
+// planète, qui tourne sur elle-même ; le récap part ensuite par un zoom. Durée en ms, jouée de −durée à 0.
+const INTROS = { planete: 3400 };
+const LOOKS = { couleurs: 1, lueur: 2 }; // ?rendu= : la planète soignée (recap-gl.js, FS_GLOBE)
 // courbure gardée (?courbure=…) : après la plongée le sol ne redevient pas plat, il reste le haut d'une sphère dont le
 // rayon vaut k fois la distance de la caméra (l'horizon se voit donc autant de près que de loin). on : part de lumière
 // de côté et de liseré d'atmosphère gardée.
@@ -376,7 +387,21 @@ export async function createRecap(M, data, o = {}) {
   }
   scene.setGround(gcv, [-R, -R, R, R]);
   const A = plan(M, data), N = data.nodes;
-  A.opening = opts.opening || null; A.curve = opts.curve || null; A.top5mode = opts.top5 || null;
+  const introMs = INTROS[opts.intro] || 0;
+  if (introMs && !GLOBES[opts.opening]) opts.opening = 'planete-2'; // l'intro finit sur une planète : il en faut une
+  A.opening = opts.opening || null; A.curve = opts.curve || null; A.top5mode = opts.top5 || null; A.look = LOOKS[opts.look] || 0;
+  if (A.look) {
+    // la carte vue de loin : une tache de la couleur du genre par artiste, qui se fondent en continents
+    const FS = 1024, fk = FS / (2 * R), fcv = document.createElement('canvas'); fcv.width = FS; fcv.height = FS;
+    const fc = fcv.getContext('2d'); fc.fillStyle = '#000'; fc.fillRect(0, 0, FS, FS);
+    const dots = new Map();
+    for (const n of data.nodes) {
+      const col = n.col || '#D09AFF';
+      if (!dots.has(col)) { const d = document.createElement('canvas'); d.width = d.height = 48; const dc = d.getContext('2d'), g = dc.createRadialGradient(24, 24, 0, 24, 24, 24); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); dc.fillStyle = g; dc.fillRect(0, 0, 48, 48); dots.set(col, d); }
+      fc.globalAlpha = 0.3; fc.drawImage(dots.get(col), (n.x + R) * fk - 17, (n.y + R) * fk - 17, 34, 34);
+    }
+    scene.setFar(fcv);
+  }
   fitShots(A);
   const want = new Set([A.n1.i, ...A.gcards.map((c) => c.i), ...A.top5.map((c) => c.i), A.gem.i, ...A.top.slice(0, 3)]);
   const imgs = new Map();
@@ -537,10 +562,17 @@ export async function createRecap(M, data, o = {}) {
   // position d'un point de la carte sur le sol courbé ou le globe : [x, y, z, visibilité 0..1], pour poser les lueurs dessus
   let warp = (x, z) => [x, 0, z, 1];
   function frame(t) {
-    t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
+    const im = introMs && t < 0 && t >= -introMs ? smooth01((t + introMs * 0.74) / (introMs * 0.4)) : -1; // intro : 0 = carte à plat, 1 = planète
+    if (im < 0) t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
     const c = out.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
-    const { p, base } = camAt(t, A), cam = orbitCamera(p, W, H);
+    let { p, base } = camAt(t, A);
+    if (im >= 0) p = mixShot({ x: A.all.cx, z: A.all.cz, dist: 2500, pitch: 1.5, yaw: 0, lookUp: 0 }, p, easeInOut(im)); // de la vue de dessus de Ma galaxie au plan d'ouverture
+    const cam = orbitCamera(p, W, H);
     const { cards, spots, beams } = actors(t), fx = openingFx(A.opening, t, p, A);
+    if (fx?.globe) {
+      if (im >= 0) { fx.globe.R /= Math.max(im, 0.002); fx.globe.on *= im; } // la carte se bombe puis s'enroule
+      fx.globe.look = A.look; fx.globe.far = smooth01((p.dist - 900) / 1300); // les continents teintés ne se voient que de loin
+    }
     if (fx?.globe && A.curve) { // sol courbé pendant tout le récap : les pochettes et les faisceaux se posent sur la sphère
       const g = fx.globe;
       for (const q of [...cards, ...(beams || [])]) { const dx = q.x - g.x, dz = q.z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d; q.p = [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s]; q.n = [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R]; }
@@ -579,5 +611,5 @@ export async function createRecap(M, data, o = {}) {
     chrome(c, t);
     return out;
   }
-  return { frame, plan: A };
+  return { frame, plan: A, introMs };
 }
