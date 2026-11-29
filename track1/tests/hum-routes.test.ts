@@ -598,7 +598,12 @@ test('version de démo du pitch (DEMO_PITCH=1 et onglet du pitch) : un air capt�
   assert.equal(r.json.found, true); assert.equal(r.json.kind, 'hum');
   // Même serveur, autre onglet (sans x-pitch) : la vraie appli, rien de figé.
   assert.equal((await call(demo, root, '/api/hum', a.body, {'content-type': a.type})).json.found, false);
-  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA, 7]); // Menina d'abord, sans doublon
+  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA, 7, 606690802]); // Menina d'abord, sans doublon, complétée à trois
+  // Sans hum2song (poste du pitch) : la fiche garde ses trois titres, les deux autres sont ceux de la démo, complets.
+  const seul = createHumServe(deps({env, identifyWithAcr: async () => [], identifyWithHum2song: async () => []}));
+  const s3 = (await call(seul, root, '/api/hum', a.body, pitch)).json;
+  assert.deepEqual(s3.candidates.map((c: Candidate) => c.trackId), [MENINA, 606690802, 131980072]);
+  assert.ok(s3.candidates.every((c: Candidate) => c.title && c.artist && c.cover), JSON.stringify(s3.candidates));
   // Prise trop courte : chemin normal (rien de trouvé ici).
   const b = await multipart({audio: court});
   assert.equal((await call(demo, root, '/api/hum', b.body, {'content-type': b.type, 'x-pitch': '1'})).json.found, false);
