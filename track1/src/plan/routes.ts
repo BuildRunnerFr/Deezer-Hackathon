@@ -3,6 +3,7 @@
 //   GET /plan/api/track?q=<titre [de artiste]>&explicit=1  → { track } trouvé sur Deezer et vérifié, 404 sinon
 //   GET /plan/api/match?q=<nom>&artist=&title= (ce qui joue) → { match } nom rapproché (names.ts), match null sinon
 //   GET /plan/api/why?id=<trackId>                         → { id, why }
+//   GET /plan/api/tracks?id=<id>&id=…                       → { tracks: [{ id, title, duration, artist, album }] } (gardés sur disque)
 //   GET /plan/api/known?q=<zone>&q=…                        → { known: [vrai/faux par zone] } (la carte la reconnaît-elle ?)
 //   POST /plan/api/understand {text}                        → { intent } compris par Claude Code en local (understand.ts), 503 sinon
 // Préfixe /plan/ : convention du chargeur (un préfixe par lot, le dossier du lot étant src/plan/).
@@ -13,14 +14,14 @@ import {createVerifier, type Verifier} from './humans.ts';
 import {plan, why, PlanError} from './plan.ts';
 import {resolve} from './zones.ts';
 import {isPlace, matchName} from './names.ts';
-import {createOwnTrack, createRelated, createTrackSearch, type OwnTrack, type Related, type TrackLookup, type TrackSearch} from './tracks.ts';
+import {createOwnTrack, createRelated, createTrackDetails, createTrackSearch, type OwnTrack, type Related, type TrackDetails, type TrackLookup, type TrackSearch} from './tracks.ts';
 import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, type Understand, type ZoneMapper} from './understand.ts';
 import {createFrozenPlans, frozenKey, isDemoTrip, createDemoTrip} from './figes.ts';
 
 export type RouteReply = {status: number; data: unknown};
 
 // mapZone : une zone inconnue est traduite par Claude en local puis le calcul reprend (trois fois au plus).
-export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; search?: TrackSearch; related?: Related; tracks?: TrackLookup; frozen?: ReturnType<typeof createFrozenPlans>; demo?: ReturnType<typeof createDemoTrip>} = {}) {
+export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; search?: TrackSearch; related?: Related; tracks?: TrackLookup; details?: TrackDetails; frozen?: ReturnType<typeof createFrozenPlans>; demo?: ReturnType<typeof createDemoTrip>} = {}) {
   const graph = options.graph || (() => loadGraph());
   const frozen = options.frozen || createFrozenPlans(); // le voyage du pitch, identique sur toutes les machines (figes.ts)
   const demo = options.demo || createDemoTrip(); // la phrase de démo : la version validée par Nicolas (figes.ts)
@@ -29,8 +30,15 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
   const own = options.own === undefined ? createOwnTrack() : options.own ?? undefined;
   const related = options.related || createRelated();
   let search = options.search;
+  let details = options.details;
   return async (path: string, url: URL): Promise<RouteReply | null> => {
-    if (!['/plan/api/plan', '/plan/api/why', '/plan/api/known', '/plan/api/track', '/plan/api/match'].includes(path)) return null;
+    if (!['/plan/api/plan', '/plan/api/why', '/plan/api/known', '/plan/api/track', '/plan/api/match', '/plan/api/tracks'].includes(path)) return null;
+    if (path === '/plan/api/tracks') {
+      // Le détail des titres d'un voyage (durée, pochette), gardé sur disque : la page ne les demande plus un par un.
+      const ids = url.searchParams.getAll('id').map(Number).filter((n) => Number.isSafeInteger(n) && n > 0).slice(0, 80);
+      details ||= createTrackDetails();
+      return {status: 200, data: {tracks: await details(ids)}};
+    }
     let g: Graph;
     try { g = graph(); } catch { return {status: 503, data: {error: 'carte_absente'}}; }
     const q = url.searchParams;
