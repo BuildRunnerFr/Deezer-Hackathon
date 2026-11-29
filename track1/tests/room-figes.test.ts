@@ -127,3 +127,25 @@ test('figés : rejoués par d’autres personnes, mêmes titres, parts rendues �
   assert.deepEqual(alone.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
   for (const it of alone.items) if (it.tag.kind === 'shares') assert.deepEqual([it.tag.shares.length, it.tag.shares[0].memberId, it.reason], [1, 'moi', `${it.tag.shares[0].pct} % Moi`]);
 });
+
+test('figés : un titre de tête sorti du vivier (titres phares changés chez Deezer) est lu et écouté à part, sa raison vient de ses vecteurs', async () => {
+  const pool: Catalog = {
+    search: async () => [], relatedArtists: async () => [], topTracks: async () => [],
+    track: async (id) => (id === 15 ? track(15, 15) : null),
+    artistRadio: async () => [11, 12, 13, 14].map((id) => track(id, id)),
+  };
+  const vectors: Record<number, number[]> = {[MENINA]: [1, 0, 0], [LUCKY]: [0, 1, 0], 11: [1, 0.3, 0], 12: [0.3, 1, 0], 13: [0.6, 0.6, 0], 14: [0.5, 0.2, 0.8], 15: [0.1, 1, 0.1]};
+  const space: AudioSpace = {tracks: async (ts) => new Map(ts.filter((t) => vectors[t.id]).map((t) => [t.id, vectors[t.id]])), word: async () => null};
+  const led = await createAlchemy({catalog: pool, mixes: memoryStore(), space, frozen: createFrozenMixes(memoryStore(), {record: true, lead: 15})})
+    .run({members, seeds: H2, minus: [], words: [], size: 4});
+  assert.equal(led.items[0].track.id, 15);
+  const tag = led.items[0].tag;
+  assert.ok(tag.kind === 'shares');
+  const pct = (m: string) => tag.shares.find((s) => s.memberId === m)!.pct;
+  assert.ok(pct('bia') > pct('moi'), `proche de Get Lucky, donc surtout Bia : ${led.items[0].reason}`);
+  assert.match(led.items[0].reason, /^\d+ % Bia, \d+ % Moi$/);
+  // Sans écriture, jamais lu : le serveur du pitch ne choisit rien.
+  const live = await createAlchemy({catalog: pool, mixes: memoryStore(), space, frozen: createFrozenMixes(memoryStore(), {lead: 15})})
+    .run({members, seeds: H2, minus: [], words: [], size: 4});
+  assert.ok(live.items.every((i) => i.track.id !== 15));
+});
