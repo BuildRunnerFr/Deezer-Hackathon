@@ -11,6 +11,7 @@ un candidat absent de ses 200 reçoit le plus bas score centré de la playlist m
 
 import sys
 import time
+from pathlib import Path
 
 import lightgbm as lgb
 import numpy as np
@@ -120,9 +121,44 @@ def exporter(nom: str, nom_sortie: str) -> None:
              f"{candidats.hors_vue(tab, candidats.vue(d).comptes())} -> {chemin}")  # fmt: skip
 
 
+def moyenne_exports(chemins_par_decoupe: dict) -> None:
+    """Moyenne de modèles livrés en 200 premiers (scores centrés-réduits par playlist ; un
+    candidat absent des 200 d'un modèle reçoit le plus bas score de ce modèle moins 1)."""
+    for d, chemins in chemins_par_decoupe.items():
+        tables = [pl.read_parquet(c).select("playlist_idx", "track_idx", "score") for c in chemins]
+        notes = []
+        for t in tables:
+            notes.append(noter_table(t, d))
+        cs = [centrer(t, f"m{k}") for k, t in enumerate(tables)]
+        u = pl.concat([c.select("playlist_idx", "track_idx") for c in cs]).unique()
+        for k, c in enumerate(cs):
+            u = u.join(c, on=["playlist_idx", "track_idx"], how="left").with_columns(
+                pl.col(f"m{k}").fill_null(pl.col(f"m{k}").min().over("playlist_idx") - 1.0)
+            )
+        u = u.select(
+            "playlist_idx", "track_idx",
+            (pl.sum_horizontal([f"m{k}" for k in range(len(cs))]) / len(cs)).alias("score"),
+        )  # fmt: skip
+        r = noter_table(u, d)
+        for c, n in zip(chemins, notes, strict=True):
+            dire(
+                f"{d} {Path(c).name:<48} entier {n['tout']:.4f} ; pairs {n['pair']:.4f} ; impairs {n['impair']:.4f}"
+            )
+        dire(
+            f"{d} MOYENNE de {len(chemins)}{'':<36} entier {r['tout']:.4f} ; pairs {r['pair']:.4f} ; impairs {r['impair']:.4f}"
+        )
+        e = candidats.entree(d)
+        for c, n in zip(chemins, notes, strict=True):
+            cmp = comparer.comparer(n["notes"], r["notes"], scenarios=e.scenario)
+            print(f"  {d} : {Path(c).name} (A) contre la moyenne (B)", flush=True)
+            print("\n".join(comparer.afficher(cmp).splitlines()[:2]), flush=True)
+
+
 if __name__ == "__main__":
     etape, *reste = sys.argv[1:]
     if etape == "noter":
         noter(reste[0])
     elif etape == "exporter":
         exporter(reste[0], reste[1])
+    elif etape == "moyenne_exports":  # moyenne_exports V:a.parquet,b.parquet V2:c,d
+        moyenne_exports({x.split(":")[0]: x.split(":")[1].split(",") for x in reste})
