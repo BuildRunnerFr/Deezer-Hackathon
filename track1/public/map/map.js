@@ -5,7 +5,7 @@ import { colors, genreColors, fonts, fontsReady } from '/brand/kit/tokens.js';
 import {
   prepareData, buildGrid, fitCamera, zoomLimits, districtZoom, clampCamera, zoomAt, toWorld, wheelFactor,
   flight, hitTest, hoverSize, buildRoute, nearestNeighbourOrder, coreBounds, focusNeighbours, FrameStats, clamp, clamp01, COVER_CAP,
-  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity,
+  pointAt, REVEAL, revealPhase, continentOrder, diveStops, coverWant, gridQuery, popularity, routeEase, routeProgressAt, ROUTE_CAM_MS,
 } from './core.js';
 import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
@@ -49,17 +49,6 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
  * duck : baisser (true) ou remonter (false) la musique de l'hôte pendant l'extrait de survol.
  * @returns {MapApi}
  */
-// Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
-const ROUTE_RAMP = 0.12, ROUTE_CAM_MS = 180;
-function routeEase(x) {
-  const e = ROUTE_RAMP, v = 1 / (1 - e);
-  if (x <= 0) return 0;
-  if (x >= 1) return 1;
-  if (x < e) return (v * x * x) / (2 * e);
-  if (x > 1 - e) return 1 - (v * (1 - x) ** 2) / (2 * e);
-  return v * (x - e / 2);
-}
-
 export function createMap(container, options = {}) {
   const dataUrl = options.dataUrl || '/map/data/map.json';
   const dataBase = new URL(dataUrl, location.href);
@@ -923,9 +912,21 @@ export function createMap(container, options = {}) {
     const begin = (dur, follow = false) => {
       const now = performance.now();
       scene.ghost = ghost && prev ? { pts: prev.pts, a: animate ? 0 : 1, start: now } : null;
-      scene.route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
+      const route = { ...r, progress: animate ? 0 : 1, start: now, dur, follow, title: opts.title || null };
+      scene.route = route;
       refreshSets(); invalidate();
-      return animate ? new Promise((resolve) => { routeState = { resolve }; }) : Promise.resolve(true);
+      if (!animate) return Promise.resolve(true);
+      // la fin se calcule à l'horloge : si aucune image n'est rendue (onglet en arrière-plan, navigateur sans écran),
+      // ce minuteur termine le dessin à l'heure prévue
+      return new Promise((resolve) => {
+        const state = { resolve };
+        routeState = state;
+        setTimeout(() => {
+          if (scene.route === route) route.progress = 1;
+          if (routeState === state) { routeState = null; resolve(true); }
+          invalidate();
+        }, dur + 30);
+      });
     };
     const still = () => my === routeSeq && !destroyed;
 
@@ -1249,7 +1250,7 @@ export function createMap(container, options = {}) {
     get ready() { return loading; },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
     /** Avance du trait du voyage en cours (0 à 1, adoucie aux deux bouts), null quand aucun trait ne se dessine. */
-    routeProgress: () => (scene.route && scene.route.progress < 1 ? scene.route.progress : null),
+    routeProgress: () => routeProgressAt(scene.route, performance.now()),
     /** Filtre de « Ma galaxie » (filtres.js) : indices de nœuds mis en avant, ou null. */
     setFilter,
     /** Son trouvé : l'étoile porte la pochette du titre (voir socle.js). */
