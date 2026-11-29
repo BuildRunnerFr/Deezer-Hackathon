@@ -118,3 +118,29 @@ test('createFiches : une fiche MusicBrainz d\'avant est refaite, une fiche Wikip
     assert.equal(f!.prepared, true);
   }
 });
+
+test('createFiches : les genres fixés d\'une fiche préparée remplacent ceux des albums Deezer, le reste des faits est gardé', async () => {
+  const reply = (data: unknown) => new Response(JSON.stringify(data), {status: 200, headers: {'Content-Type': 'application/json'}});
+  // Faux catalogue Deezer : un compositeur de samba dont l'album le plus suivi est rangé en « Pop » (cas d'Eduardo Gudin).
+  const fetcher = (async (input: any) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/artist/21') return reply({id: 21, name: 'Compositeur', nb_fan: 500});
+    if (path === '/artist/21/albums') return reply({data: [{id: 7, record_type: 'album', fans: 10, release_date: '1975-01-01'}]});
+    if (path === '/album/7') return reply({genres: {data: [{name: 'Pop'}]}});
+    if (path === '/artist/22') return reply({id: 22, name: 'Autre', nb_fan: 1});
+    if (path === '/artist/22/albums') return reply({data: [{id: 7, record_type: 'album', fans: 10, release_date: '1975-01-01'}]});
+    return reply({data: []});
+  }) as typeof fetch;
+  const base = {country: 'Brésil', human: true as const, sources: ['https://example.org']};
+  const prepared = {
+    '21': {...base, artistId: '21', name: 'Compositeur', bio20s: 'Compositeur est un compositeur de samba.', genres: ['Musique brésilienne']},
+    '22': {...base, artistId: '22', name: 'Autre', bio20s: 'Autre est une fiche sans genres fixés.'},
+  };
+  const {fiche} = createFiches({fetcher, prepared, retryMs: 0});
+  const fixed = (await fiche('21'))!;
+  assert.deepEqual(fixed.facts!.genres, ['Musique brésilienne']);
+  assert.equal(fixed.facts!.fans, 500);
+  assert.equal(fixed.facts!.firstRelease, '1975');
+  // Sans genres fixés, ceux des albums restent.
+  assert.deepEqual((await fiche('22'))!.facts!.genres, ['Pop']);
+});
