@@ -67,7 +67,9 @@ export type VoiceOptions = {
   /** Voix personnalisée du compte Gradium (GRADIUM_VOICE_ID) : elle devient la voix par défaut, sous le nom « maison ». */
   customVoiceId?: string;
   fiches?: {fiche(artistId: string, options?: {cachedOnly?: boolean}): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string, facts?: Facts | null): Promise<Fiche>; catalog?(artistId: string): Promise<Catalog | null>; rememberCatalog?(artistId: string, name: string, facts: Facts): Catalog};
-  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
+  /** La requête vient-elle de l'onglet du pitch (version de démo) ? Absent : jamais. */
+  demo?: (req: IncomingMessage) => boolean;
+  brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context; pitch?: boolean}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
   /** Le conseiller : des titres proposés d'après les goûts, chacun avec sa raison (conseil.ts). */
   advisor?: {suggest(input: {tastes: AdvisorTastes; envie?: string | null; count?: number}): Promise<Suggestion>};
   /** Playlists par thème, tirées des titres de playlists du dataset (themes.ts). Absent : la recherche Deezer seule. */
@@ -342,7 +344,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
         const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
         try {
-          const understood = await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined});
+          const understood = await options.brain.understand({text, tastes: object(body.tastes) as Tastes | undefined, context: object(body.context) as Context | undefined, ...(options.demo?.(req) ? {pitch: true} : {})});
           // Journal local (console du serveur seulement) : ce qui a été entendu et ce qui en a été compris, pour diagnostiquer un « je ne trouve pas ».
           const i = understood.intent as Record<string, unknown>;
           log(`entendu « ${text.slice(0, 120)} » → ${i.intent}${i.intent === 'plan' ? ` (${i.from} → ${i.to}${i.mood ? ', humeur' : ''})` : i.intent === 'question' ? ` (${i.artist}, ${i.artistId ? 'trouvé' : 'introuvable'})` : ''}`);
@@ -582,7 +584,9 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   const themesIndex: {keys?: object} | null = await themes.ready();
   const themesCount = themesIndex?.keys ? Object.keys(themesIndex.keys).length : 0;
   if (!themesCount) log('thèmes : index absent (data/voix/themes.json) ; les thèmes passeront par la recherche Deezer. Pour le construire : uv run --project track2 python -I track1/src/voice/themes.py');
+  const {isDemoRequest} = await import('../socle/demo.ts');
   return createVoice({
+    demo: req => isDemoRequest(env, req),
     // PORT=3001 pour la vraie appli lancée à côté de la démo du pitch (demo/PITCH.md) ; sans variable, 3000.
     port: Number(env.PORT) || undefined,
     gradium: key ? createGradium(key) : undefined,
