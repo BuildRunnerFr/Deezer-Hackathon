@@ -121,7 +121,11 @@ export function openRecapSheet(root, map, o = {}) {
   replay.addEventListener('click', () => { if (recap) play(); });
   sound.addEventListener('click', startSound);
 
-  { const key = JSON.stringify(urlVariant()); if (key !== recapKey) { recapKey = key; recapP = null; } } // variante de l'adresse (?ouverture=, ?textes=)
+  { // variante de l'adresse (?ouverture=, ?textes=, ?rythme=, ?trouvaille) ; avec ?trouvaille, le son gardé en session compte aussi
+    const v = urlVariant(); let found = '';
+    if (v.find === 'session') { try { found = sessionStorage.getItem('carte:etoile') || ''; } catch { /* pas de stockage */ } }
+    const key = JSON.stringify(v) + found; if (key !== recapKey) { recapKey = key; recapP = null; }
+  }
   recapP ||= map.persoModel().then(({ model, data }) => createRecap(model, data));
   recapP.then(async (r) => {
     if (gone) return;

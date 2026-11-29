@@ -323,11 +323,26 @@ const smooth01 = (x) => { const q = clamp01(x); return q * q * (3 - 2 * q); };
 
 /** Variante demandée dans l'adresse : #/galaxie?perso=R&ouverture=globe&textes=v7&rythme=mesure. Sans paramètre, la base (v6). */
 export function urlVariant() {
-  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined }; } catch { return {}; }
+  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
+}
+
+// Variante ?trouvaille : la carte finale rappelle le dernier son trouvé de la session (fredonné ou demandé à l'agent).
+// « session » (ou ?trouvaille sans valeur) lit le son que la carte garde en sessionStorage (map/socle.js, « carte:etoile ») ;
+// « demo » montre le son fredonné de la démo sans passer par le parcours (le même que ?arrivee=1, arrivee.js).
+const DEMO_FIND = { title: 'Menina de Vermelho', artist: { name: 'MC Menor JP' }, coverUrl: 'https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/500x500-000000-80-0-0.jpg' };
+async function resolveFind(v) {
+  if (!v) return null;
+  let t = null;
+  if (v === 'demo') t = DEMO_FIND;
+  else { try { t = JSON.parse(sessionStorage.getItem('carte:etoile') || 'null'); } catch { /* pas de stockage : pas de ligne */ } }
+  if (!t?.title) return null;
+  const md5 = t.album?.md5 || t.album?.md5_image, raw = t.coverUrl || t.cover || (md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : '');
+  const src = !raw ? '' : /^https?:/.test(raw) ? `/socle/img?u=${encodeURIComponent(raw)}` : raw; // même origine : le canevas reste exportable
+  return { title: String(t.title), artist: String(t.artist?.name || ''), img: src ? await loadImg(src) : null };
 }
 
 export async function createRecap(M, data, o = {}) {
-  const u = urlVariant(), opts = { opening: o.opening ?? u.opening, texts: o.texts ?? u.texts, rhythm: o.rhythm ?? u.rhythm };
+  const u = urlVariant(), opts = { opening: o.opening ?? u.opening, texts: o.texts ?? u.texts, rhythm: o.rhythm ?? u.rhythm, find: o.find ?? u.find };
   { const R = RHYTHMS[opts.rhythm] || RHYTHMS.base; BEATS = makeBeats(R.cuts); G_AT = R.genres; }
   const T = TEXTS[opts.texts] || TEXTS.v6;
   const scene = createScene(W, H);
@@ -361,6 +376,7 @@ export async function createRecap(M, data, o = {}) {
   const atlas = { img: atlasImg, tile: aj.tile, cols: aj.cols, index: at };
   const fh = { colors: { bg: BG, purple: PURPLE, purple300: LIGHT, white: '#FFFFFF', acid: '#FCFF60', orange: '#FF673D', teal: '#96F9F3' }, fonts: { title: '"Deezer Condensed"', ui: '"Deezer Normal"' }, cover: (i) => imgs.get(i) || null, atlas, logo, segments: 7, chrome: false };
   const FR = { model: M, data };
+  fh.find = await resolveFind(opts.find);
 
   /** Pochettes debout et projecteurs à t. */
   function actors(t) {
