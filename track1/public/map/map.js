@@ -86,7 +86,7 @@ export function createMap(container, options = {}) {
   Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' });
   const tip = document.createElement('div');
   Object.assign(tip.style, {
-    position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 140ms ease',
+    position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 160ms ease',
     // comme les menus de l'appli : Inter, fond --n190, rayon 8 px
     background: 'var(--n190, #141216)', color: '#FFFFFF', borderRadius: '8px', padding: '8px 12px 9px', whiteSpace: 'nowrap',
     boxShadow: '0 6px 24px rgba(0,0,0,0.5)', border: '1px solid var(--n170, #2e2c30)', maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis',
@@ -381,6 +381,7 @@ export function createMap(container, options = {}) {
       pendingMine = [];
       W = 0; resize();
       showStatus(null);
+      root.classList.add('is-loaded'); // la galaxie entre en fondu (map-ui.css)
       root.dispatchEvent(new CustomEvent('map:ready'));
       return true;
     } catch (error) {
@@ -792,7 +793,7 @@ export function createMap(container, options = {}) {
       refreshSets(); invalidate();
       return { kind: k, source: t.source, artists: model.idxs.length, title: mod.title(model, scene.perso) };
     }
-    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined };
+    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined, t0: performance.now() };
     if (k === 'B') persoClear(scene.perso, 0);
     refreshSets(); invalidate();
     if (!isRelief(k) && model.idxs.length) {
