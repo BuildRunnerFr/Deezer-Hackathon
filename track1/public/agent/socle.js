@@ -61,6 +61,12 @@ function traceProgress(map, now = () => performance.now()) {
 }
 
 const routeLine = (plan) => (plan?.stops ?? []).map((s) => s.label).filter(Boolean).join(' → ');
+// Le dernier son trouvé (fiche « son trouvé » du socle) : retenu dès que ce module est chargé, page ouverte ou non.
+// dz.agent.lastFound(), s'il existe (socle #10), le sait même quand on a fredonné avant d'ouvrir le voyage.
+let lastFound = null;
+const asFound = (t) => (t?.id != null ? { id: t.id, title: t.title, artist: t.artist?.name ?? t.artist, artistId: t.artist?.id ?? t.artistId } : null);
+window.addEventListener('dz:agent-found', (e) => { lastFound = asFound(e.detail?.track) ?? lastFound; });
+
 const voyageTitle = (plan) => {
   if (plan?.title) return plan.title; // un voyage d'humeur porte son arc (« triste → motivé »)
   const stops = plan?.stops ?? [];
@@ -382,13 +388,18 @@ export async function mount(root, dz) {
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
   const asCurrent = (t) => (t ? { id: t.id, title: t.title, artist: t.artist?.name, artistId: t.artist?.id } : null);
   // loaded : le titre posé dans le lecteur, même en pause (« la musique que je viens de mettre »).
-  const syncCurrent = () => { state.loaded = asCurrent(dz.current()); state.current = dz.isPlaying() ? state.loaded : null; };
+  const syncCurrent = () => {
+    state.loaded = asCurrent(dz.current());
+    state.current = dz.isPlaying() ? state.loaded : null;
+    state.found = asFound(dz.agent?.lastFound?.()) ?? lastFound;
+  };
   const offs = [
     dz.on('track', (t) => {
       if (dz.isPlaying()) state.current = asCurrent(t);
       window.dispatchEvent(new CustomEvent('track:change', { detail: { id: t?.id } }));
     }),
     dz.on('play', syncCurrent),
+    dz.agent?.on?.('choose', (t) => { lastFound = asFound(t) ?? lastFound; }),
     dz.on('ended', (t) => window.dispatchEvent(new CustomEvent('track:end', { detail: { id: t?.id } }))),
   ];
   const onSelect = (ev) => { if (ev?.detail) state.lastSelect = { ...ev.detail, at: Date.now() }; };
@@ -469,7 +480,7 @@ export async function mount(root, dz) {
     cancelVoyage();
     viewSeq++;
     clearTimeout(queueTimer);
-    for (const off of offs) off();
+    for (const off of offs) if (typeof off === "function") off();
     window.removeEventListener('map:select', onSelect);
     map?.destroy?.();
     delete window.agentVoyage;

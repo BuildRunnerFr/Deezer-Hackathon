@@ -2,14 +2,14 @@
    Surface de l'appli, aucun liseré violet, une seule action pleine (« Voir sur la galaxie »), la confiance en pastille.
    Logique : js/found.js. Aucune règle en ligne : CSP du kit. */
 
-.tr-overlay { position: fixed; z-index: 70; left: var(--sidebar-w); right: 0; top: 0; bottom: var(--player-h); display: grid; place-items: center; pointer-events: none; }
+.tr-overlay { position: fixed; z-index: 70; left: var(--sidebar-w); right: 0; top: 0; bottom: var(--player-h); display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; pointer-events: none; }
 .tr-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.72); opacity: 0; transition: opacity .5s; pointer-events: auto; cursor: pointer; }
 .tr-overlay.is-in .tr-backdrop { opacity: 1; }
 .tr { position: relative; color: var(--white); pointer-events: auto; opacity: 0; transform: translateY(24px) scale(.96); transition: opacity .45s, transform .6s cubic-bezier(.2,.9,.3,1.1); }
 .tr-overlay.is-in .tr { opacity: 1; transform: none; }
 
 /* La carte */
-.tr--carte { width: 820px; max-width: calc(100% - 48px); display: block; text-align: left; font-family: var(--font); background: var(--n190); border-radius: 24px; padding: 24px 24px 22px 32px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.6); transition: opacity .45s, transform .6s cubic-bezier(.2,.9,.3,1.1), background-color .3s, box-shadow .3s; }
+.tr--carte { width: min(820px, calc(100% - 48px)); display: block; text-align: left; font-family: var(--font); background: var(--n190); border-radius: 24px; padding: 24px 24px 22px 32px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.6); transition: opacity .45s, transform .6s cubic-bezier(.2,.9,.3,1.1), background-color .3s, box-shadow .3s; }
 /* La lueur douce tirée de la pochette, en haut à droite, derrière la pochette */
 .trc-tint { position: absolute; right: -80px; top: -60px; width: 420px; height: 420px; border-radius: 50%; background-size: cover; background-position: center; filter: blur(80px) saturate(1.2); opacity: .26; pointer-events: none; }
 .trc-head, .trc-main, .trc-foot { position: relative; width: 100%; box-sizing: border-box; }
