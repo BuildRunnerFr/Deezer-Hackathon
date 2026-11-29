@@ -1,0 +1,180 @@
+// « Partager en story » (étape 6) : une feuille de partage par-dessus la galaxie, comme celle des récaps annuels des
+// applis de musique. Au centre, un cadre de téléphone 9:16 où le récap de 30 s (recap.js de la session carte, appelé
+// tel quel) se joue en direct avec son ; sa barre des sept temps sert de barre de story. Dessous, une rangée de
+// cibles : « Enregistrer la vidéo » (data/map/recap.mp4, hors git ; bouton absent si le fichier manque) et « Partager ».
+// Partager : sur téléphone, la feuille du système avec le fichier (navigator.share), qui propose les stories ; sur
+// ordinateur, aucun site ne peut ouvrir un brouillon de story (le partage vers une story passe par l'appli native),
+// donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment ; la musique de
+// l'appli se met en pause pendant le récap et reprend après.
+import { createRecap, TOTAL_MS } from './recap.js';
+
+const VIDEO = '/map/data/recap.mp4';
+const FILE_NAME = 'mon-recap-deezer-2026.mp4';
+
+const ICONS = {
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  save: '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/>',
+  share: '<path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M7 11H5.5A1.5 1.5 0 0 0 4 12.5v6A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-6a1.5 1.5 0 0 0-1.5-1.5H17"/>',
+  replay: '<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+  sticker: '<circle cx="12" cy="12" r="8"/><path d="M9 14.5c.8.9 1.8 1.4 3 1.4s2.2-.5 3-1.4M9.5 10h.01M14.5 10h.01"/>',
+  music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+  draw: '<path d="M4 20l4-1 10-10-3-3L5 16l-1 4zM14 7l3 3"/>',
+  send: '<path d="M5 12h13m0 0-5-5m5 5-5 5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+};
+const svg = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
+
+let recapP = null; // le récap ne se prépare qu'une fois par page (scène WebGL, sol, pochettes)
+
+/** Le fichier vidéo est là ? (HEAD, sans le télécharger) */
+const videoExists = () => fetch(VIDEO, { method: 'HEAD' }).then((r) => r.ok).catch(() => false);
+
+/**
+ * Ouvre la feuille de partage du récap par-dessus la carte.
+ * @param {HTMLElement} root conteneur de la carte
+ * @param {{ persoModel: () => Promise<{ model: any, data: any }> }} map API de createMap
+ * @param {{ returnFocus?: HTMLElement }} [o]
+ */
+export function openRecapSheet(root, map, o = {}) {
+  root.querySelector('.map-recap')?.remove();
+  const sheet = document.createElement('div');
+  sheet.className = 'map-recap'; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true');
+  sheet.setAttribute('aria-label', 'Partager mon récap en story');
+  sheet.innerHTML = `
+    <button type="button" class="map-recap__close" aria-label="Fermer">${svg('close')}</button>
+    <div class="map-recap__col">
+      <div class="map-recap__phone">
+        <canvas class="map-recap__screen" width="1080" height="1920" aria-label="Mon récap 2026, vidéo de 30 secondes"></canvas>
+        <p class="map-recap__wait">Préparation du récap…</p>
+        <button type="button" class="map-recap__replay" hidden>${svg('replay')}<span>Revoir</span></button>
+      </div>
+      <div class="map-recap__targets" role="group" aria-label="Partager">
+        <a class="map-recap__target" data-cible="enregistrer" href="${VIDEO}" download="${FILE_NAME}" hidden><span class="map-recap__ico">${svg('save')}</span><span>Enregistrer la vidéo</span></a>
+        <button type="button" class="map-recap__target" data-cible="partager"><span class="map-recap__ico map-recap__ico--main">${svg('share')}</span><span>Partager</span></button>
+      </div>
+      <p class="map-recap__note" aria-live="polite"></p>
+    </div>`;
+  root.append(sheet);
+  const $ = (s) => sheet.querySelector(s);
+  const phone = $('.map-recap__phone'), screen = $('.map-recap__screen'), wait = $('.map-recap__wait'), replay = $('.map-recap__replay');
+  const save = $('[data-cible="enregistrer"]'), share = $('[data-cible="partager"]'), note = $('.map-recap__note');
+  const ctx = screen.getContext('2d');
+  ctx.fillStyle = '#0f0d13'; ctx.fillRect(0, 0, 1080, 1920);
+
+  // la musique de l'appli se tait pendant le récap
+  const dz = window.dz;
+  const wasPlaying = Boolean(dz?.isPlaying?.());
+  if (wasPlaying) dz.pause();
+
+  // son du récap : la piste audio de la vidéo exportée, lue depuis un blob (la politique de sécurité de l'appli
+  // n'autorise les médias que blob: et Deezer) ; absente, le récap se joue sans son, à l'horloge. Le même fichier est
+  // gardé pour la feuille de partage du téléphone (navigator.share doit partir dans la foulée du geste).
+  const audio = new Audio(); audio.preload = 'auto';
+  let hasAudio = false, file = null, blobUrl = '';
+  videoExists().then((ok) => {
+    if (!ok || gone) return;
+    save.hidden = false;
+    return fetch(VIDEO).then((r) => r.blob()).then((b) => {
+      if (gone) return;
+      file = new File([b], FILE_NAME, { type: 'video/mp4' });
+      blobUrl = URL.createObjectURL(b); audio.src = blobUrl; hasAudio = true;
+      if (playing) { audio.currentTime = Math.max(0, (performance.now() - t0) / 1000); audio.play().catch(() => { hasAudio = false; }); }
+    });
+  }).catch(() => {});
+
+  let gone = false, playing = false, raf = 0, t0 = 0, recap = null;
+  const now = () => (hasAudio && !audio.paused && audio.readyState >= 2 ? audio.currentTime * 1000 : performance.now() - t0);
+  const frame = () => {
+    if (gone || !recap) return;
+    const t = Math.min(TOTAL_MS - 1, now());
+    ctx.drawImage(recap.frame(t), 0, 0, 1080, 1920);
+    screen.dataset.t = String(Math.round(t)); screen.dataset.son = String(hasAudio && !audio.paused); // lus par les tests de parcours
+    if (t >= TOTAL_MS - 1) { playing = false; audio.pause(); replay.hidden = false; return; }
+    raf = requestAnimationFrame(frame);
+  };
+  const play = () => {
+    replay.hidden = true; playing = true; t0 = performance.now();
+    if (hasAudio) { audio.currentTime = 0; audio.play().catch(() => { hasAudio = false; }); }
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
+  };
+  replay.addEventListener('click', play);
+
+  recapP ||= map.persoModel().then(({ model, data }) => createRecap(model, data));
+  recapP.then(async (r) => {
+    if (gone) return;
+    // préchauffage : une image par temps, pour que shaders et pochettes soient prêts avant que l'horloge parte
+    if (!r.warm) { for (const t of [0, 3500, 8000, 15000, 20000, 24000, 27000]) { r.frame(t); await new Promise((ok) => setTimeout(ok, 0)); if (gone) return; } r.warm = true; }
+    recap = r; wait.remove(); play();
+  }, (e) => {
+    console.error('récap :', e); recapP = null;
+    if (!gone) wait.textContent = 'Le récap ne peut pas se jouer sur cet appareil.';
+  });
+
+  // ---------- Partager ----------
+  share.addEventListener('click', async () => {
+    if (file && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'Mon récap 2026' }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+    }
+    openEditor();
+  });
+  /** Maquette générique d'éditeur de story (ordinateur) : le récap continue derrière, comme fond de la story. */
+  function openEditor() {
+    if (phone.querySelector('.map-recap-ed')) return;
+    const ed = document.createElement('div');
+    ed.className = 'map-recap-ed';
+    ed.innerHTML = `
+      <div class="map-recap-ed__top">
+        <button type="button" class="map-recap-ed__btn" data-ed="retour" aria-label="Retour">${svg('back')}</button>
+        <div class="map-recap-ed__tools" aria-hidden="true">
+          <span class="map-recap-ed__btn">${svg('text')}</span><span class="map-recap-ed__btn">${svg('sticker')}</span>
+          <span class="map-recap-ed__btn">${svg('music')}</span><span class="map-recap-ed__btn">${svg('draw')}</span>
+        </div>
+      </div>
+      <div class="map-recap-ed__bottom">
+        <button type="button" class="map-recap-ed__pill" data-ed="publier"><span class="map-recap-ed__av" aria-hidden="true">U</span><span>Ta story</span></button>
+        <button type="button" class="map-recap-ed__pill" data-ed="publier"><span class="map-recap-ed__star" aria-hidden="true">★</span><span>Amis proches</span></button>
+        <button type="button" class="map-recap-ed__send" data-ed="publier" aria-label="Publier">${svg('send')}</button>
+      </div>`;
+    phone.append(ed);
+    note.textContent = 'Maquette : sur ordinateur, aucun site ne peut ouvrir un brouillon de story. Sur téléphone, « Partager » ouvre la feuille du système.';
+    const closeEd = () => { ed.remove(); note.textContent = ''; share.focus(); };
+    ed.querySelector('[data-ed="retour"]').addEventListener('click', closeEd);
+    for (const b of ed.querySelectorAll('[data-ed="publier"]')) b.addEventListener('click', () => {
+      ed.classList.add('is-sent');
+      ed.querySelector('.map-recap-ed__bottom').innerHTML = `<p class="map-recap-ed__done">${svg('check')}<span>Ajoutée à ta story</span></p>`;
+      setTimeout(() => { if (ed.isConnected) closeEd(); }, 1400);
+    });
+    ed.querySelector('[data-ed="retour"]').focus();
+  }
+
+  // ---------- fermeture ----------
+  const close = () => {
+    if (gone) return;
+    gone = true; cancelAnimationFrame(raf);
+    audio.pause(); audio.removeAttribute('src'); audio.load();
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    document.removeEventListener('keydown', onKey, true);
+    sheet.classList.add('is-leaving');
+    setTimeout(() => sheet.remove(), 180);
+    if (wasPlaying) dz?.resume?.();
+    o.returnFocus?.focus?.({ preventScroll: true });
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const ed = phone.querySelector('.map-recap-ed'); if (ed) ed.querySelector('[data-ed="retour"]').click(); else close(); return; }
+    if (e.key === 'Tab') { // le focus reste dans la feuille
+      const f = [...sheet.querySelectorAll('button:not([hidden]), a:not([hidden])')].filter((x) => x.offsetParent);
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    }
+    e.stopPropagation(); // la carte ne reçoit pas les touches pendant la feuille
+  };
+  document.addEventListener('keydown', onKey, true);
+  $('.map-recap__close').addEventListener('click', close);
+  sheet.addEventListener('pointerdown', (e) => { e.stopPropagation(); if (e.target === sheet) close(); });
+  sheet.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+  $('.map-recap__close').focus({ preventScroll: true });
+  return { close, get playing() { return playing; } };
+}

@@ -1,4 +1,5 @@
 import {fetchMedia, validMedia} from './media.ts';
+import {validStreamMedia} from './socle/media-host.ts';
 import {randomBytes, createHash, timingSafeEqual} from 'node:crypto';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {readFileSync, existsSync, readdirSync, statSync, realpathSync} from 'node:fs';
@@ -96,7 +97,7 @@ const MEDIA_MAX = 32 * 1024 * 1024;
  * mais chaque morceau reçu du CDN part aussitôt vers le navigateur. Aucun cookie ni jeton n'est transmis au CDN.
  */
 async function streamMedia(url: string, range: string, res: ServerResponse, valid: () => boolean): Promise<void> {
-  if (!validMedia(url, range)) throw new HttpError(400, 'invalid_media');
+  if (!validStreamMedia(url, range)) throw new HttpError(400, 'invalid_media');
   const upstream = await fetch(url, {redirect: 'error', signal: AbortSignal.timeout(30_000), headers: range ? {Range: range} : {}});
   const type = upstream.headers.get('content-type')?.split(';')[0] || '';
   if (![200, 206].includes(upstream.status) || !upstream.body || !['audio/mpeg', 'audio/mp3', 'application/octet-stream'].includes(type)) throw new Error(`media_failed (CDN ${upstream.status}, ${type || 'sans type'})`);
@@ -254,7 +255,8 @@ export function createApp(options: Options) {
       if (!['/api/token', '/api/refresh', '/api/pipe', '/api/media'].includes(path)) return send(404, {error: 'not_found'});
       const token = await access(session, path === '/api/refresh');
       if (path === '/api/media') {
-        if (!validMedia(body.url, body.range ?? '')) throw new HttpError(400, 'invalid_media');
+        // Hôtes de flux acceptés : cdnt-stream.dzcdn.net et ses variantes à préfixe court (f-cdnt-stream…), voir socle/media-host.ts.
+        if (!validStreamMedia(body.url, body.range ?? '')) throw new HttpError(400, 'invalid_media');
         // Sans transport injecté (tests), le son est transmis au fil de l'eau : la lecture démarre dès les premiers octets,
         // au lieu d'attendre que le serveur ait téléchargé tout le morceau.
         if (!options.mediaTransport) {

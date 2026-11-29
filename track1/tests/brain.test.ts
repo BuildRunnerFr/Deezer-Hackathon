@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer, request} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {createBrain, describe, factsOf, placesGuide, DEFAULT_MODELS} from '../src/voice/brain.ts';
+import {createBrain, describe, factsOf, placesGuide, summarizeLikes, checkReason, UNCLEAR, DEFAULT_MODELS} from '../src/voice/brain.ts';
 import {createVoice} from '../src/voice/voice.ts';
 import type {Fiche} from '../src/fiche/fiche.ts';
 
@@ -36,7 +36,7 @@ test('un voyage devient une intention plan, au format de l\'agent du lot trajet'
   const sent = seen[0].body.contents[0].parts[0].text;
   assert.match(sent, /Je pars de Paris/);
   assert.match(sent, /Nekfeu, PNL/);
-  assert.deepEqual(seen[0].body.tools[0].functionDeclarations.map((f: any) => f.name), ['trajet', 'fiche_courante', 'question_artiste', 'pourquoi_ce_titre', 'ouvrir', 'fredonner']);
+  assert.deepEqual(seen[0].body.tools[0].functionDeclarations.map((f: any) => f.name), ['trajet', 'fiche_courante', 'question_artiste', 'pourquoi_ce_titre', 'ouvrir', 'fredonner', 'conseiller']);
 });
 
 test('fiche, pourquoi, fredonner et phrase libre', async () => {
@@ -289,4 +289,145 @@ test("compte connecté : les styles aimés se déduisent des artistes favoris, p
   const out = await brain.understand({text: 'pars de quelque chose de triste et va vers quelque chose de tonique', tastes: {artists: ['Damso', 'Ninho', 'Stan Getz', 'Inconnu']}});
   assert.match(seen[0].body.contents[0].parts[0].text, /Ses styles préférés : Rap français, Jazz\./);
   assert.deepEqual(out.intent, {intent: 'plan', from: 'Jazz vocal', via: [], to: 'Rap français', avoid: [], mood: true});
+});
+
+// --- Goûts riches (titres aimés, playlists), raison du trajet, conseils « pour moi » ---
+
+const like = (artist: string, genre: string, n: number) => Array.from({length: n}, (_, i) => ({title: `${artist} ${i}`, artist, genre}));
+const RICH = {
+  artists: ['Damso', 'Ninho'],
+  likes: [...like('Damso', 'Rap français', 12), ...like('Ninho', 'Rap français', 9), ...like('MC Hariel', 'Funk brésilien', 6), ...like('Miles Davis', 'Jazz', 3)],
+  playlists: [{title: 'Sport : baile et trap'}, {title: 'Chill : jazz de fin de soirée'}],
+};
+
+test('describe résume les titres aimés en chiffres, sans la liste brute ; sans titres aimés, rien ne change', () => {
+  const text = describe('fais-moi un voyage', RICH);
+  assert.match(text, /Ses 30 titres aimés : les artistes qui reviennent le plus sont Damso \(12 titres aimés\), Ninho \(9\), MC Hariel \(6\), Miles Davis \(3\)\./);
+  assert.match(text, /Styles dominants de ses titres aimés : Rap français 70 %, Funk brésilien 20 %, Jazz 10 %\./);
+  assert.match(text, /Ses playlists : « Sport : baile et trap », « Chill : jazz de fin de soirée »\./);
+  assert.doesNotMatch(text, /Damso 3|goûts ne sont pas connus/);
+  // Bornes : 300 titres au plus, 8 artistes, 20 playlists ; la casse ne sépare pas un artiste ; l'objet Deezer {name} est lu.
+  const many = {likes: [...Array.from({length: 400}, (_, i) => ({title: 't', artist: `A${i % 20}`})), ...like('Hors borne', 'x', 50)], playlists: Array.from({length: 30}, (_, i) => ({title: `P${i}`}))};
+  const lines = summarizeLikes(many);
+  assert.match(lines[0], /^Ses 300 titres aimés/);
+  assert.equal(lines[0].split('),').length, 8);
+  assert.doesNotMatch(lines.join('\n'), /Hors borne|P20\b/);
+  assert.match(summarizeLikes({likes: [{title: 'a', artist: 'PEDRO SAMPAIO'}, {title: 'b', artist: 'Pedro Sampaio'}, {title: 'c', artist: {name: 'Anitta'} as any}]})[0], /PEDRO SAMPAIO \(2 titres aimés\), Anitta \(1\)/);
+  assert.equal(describe('x', {artists: ['Damso']}), describe('x', {artists: ['Damso'], likes: []}));
+  assert.deepEqual(summarizeLikes({artists: ['Damso']}), []);
+});
+
+test('les titres aimés pèsent dans les styles déduits de la carte', async () => {
+  const zoneOf: Record<string, string> = {damso: 'Rap français', 'mc hariel': 'Funk brésilien', 'miles davis': 'Jazz'};
+  const {fetcher, seen} = gemini(() => call('fredonner'));
+  await createBrain({apiKey: 'k', fetcher, zoneOfArtist: n => zoneOf[n.toLowerCase()] ?? null}).understand({text: 'x', tastes: {artists: ['Miles Davis'], likes: [...like('MC Hariel', 'Funk brésilien', 3), ...like('Damso', 'Rap français', 2)]}});
+  assert.match(seen[0].body.contents[0].parts[0].text, /Ses styles préférés : Funk brésilien, Rap français, Jazz\./);
+});
+
+test('trajet : la raison fondée sur ses goûts est gardée, une raison qui invente un artiste est retirée, sans goûts pas de raison', async () => {
+  const reason = "Je pars du rap français, que tu écoutes le plus avec Damso et Ninho, et je t'emmène vers le funk brésilien de MC Hariel.";
+  const plan = (raison: string, tastes?: any) => createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'Rap français', to: 'Funk brésilien', raison})).fetcher}).understand({text: 'emmène-moi du rap au funk brésilien', tastes});
+  assert.deepEqual((await plan(reason, RICH)).intent, {intent: 'plan', from: 'Rap français', via: [], to: 'Funk brésilien', avoid: [], why: reason});
+  // Artiste inventé (absent des goûts reçus) : on ne dit pas une raison fausse.
+  assert.deepEqual((await plan('Je pars de Damso et je file vers Aya Nakamura, que tu adores.', RICH)).intent, {intent: 'plan', from: 'Rap français', via: [], to: 'Funk brésilien', avoid: []});
+  // Goûts inconnus : la raison n'est fondée sur rien.
+  assert.equal('why' in (await plan('Je pars du rap français, ton style préféré.')).intent, false);
+  // Vide ou trop longue : pas de champ.
+  assert.equal('why' in (await plan('   ', RICH)).intent, false);
+  assert.equal('why' in (await plan(`Je pars de Damso ${'et encore '.repeat(20)}`, RICH)).intent, false);
+  // Les noms d'un artiste aimé passent en morceaux (« Jackson »), les styles et lieux aussi ; un nom dit par l'auditeur aussi.
+  const known = ['Michael Jackson', 'J. Cole', 'Kool & The Gang'];
+  assert.ok(checkReason('Tu écoutes Michael Jackson et J. Cole : cap sur le Funk-Pop, puis le Brésil avec Kool & The Gang.', known, ['Funk-Pop']));
+  assert.ok(checkReason('Jackson revient partout dans tes titres aimés.', known));
+  assert.ok(!checkReason('Comme Kendrick Lamar, que tu adores.', known));
+  assert.ok(checkReason('Tu veux finir sur Aya Nakamura, alors on y va.', known, ['de Damso à Aya Nakamura']));
+  const tools = (await (async () => { const g = gemini(() => call('fredonner')); await createBrain({apiKey: 'k', fetcher: g.fetcher}).understand({text: 'x'}); return g.seen[0].body; })());
+  assert.match(tools.tools[0].functionDeclarations[0].parameters.properties.raison.description, /160 caractères/);
+});
+
+test('conseiller : des propositions pour lui donnent un conseil ; une humeur dite reste un trajet sur la carte', async () => {
+  const advise = (args: unknown, text: string) => createBrain({apiKey: 'k', fetcher: gemini(() => call('conseiller', args)).fetcher, zones: ZONES}).understand({text, tastes: RICH});
+  assert.deepEqual(await advise({envie: ' des découvertes '}, 'fais-moi découvrir des trucs'), {intent: {intent: 'conseil', envie: 'des découvertes'}, say: '', model: DEFAULT_MODELS[0]});
+  assert.deepEqual((await advise({}, 'propose-moi des sons')).intent, {intent: 'conseil', envie: null});
+  assert.deepEqual((await advise({envie: 42}, 'un truc dans mon style')).intent, {intent: 'conseil', envie: null});
+  // « pour courir » a une arrivée dans la table des humeurs : la page garde sa route sur la galaxie.
+  const run = (await advise({envie: 'pour courir'}, 'fais-moi une playlist pour courir')).intent;
+  assert.equal(run.intent, 'plan');
+  assert.equal(run.intent === 'plan' && run.mood, true);
+  const {fetcher, seen} = gemini(() => call('fredonner'));
+  await createBrain({apiKey: 'k', fetcher}).understand({text: 'x'});
+  assert.match(seen[0].body.systemInstruction.parts[0].text, /Frontière "trajet" \/ "conseiller"/);
+});
+
+test('la raison doit parler de la route rendue : une arrivée remplacée par la table des humeurs fait taire la raison', async () => {
+  const {fetcher} = gemini(() => call('trajet', {from: 'quelque chose de badant', to: 'Rap français', raison: 'Je pars du rap français de Damso et je reste dans le rap français.'}));
+  const out = await createBrain({apiKey: 'k', fetcher, zones: ZONES}).understand({text: "j'ai le moral à zéro, emmène-moi vers le rap français", tastes: RICH});
+  assert.equal(out.intent.intent, 'plan');
+  assert.equal('why' in out.intent, false);
+  // Une raison qui parle d'une autre route que celle choisie (drill UK → samba) n'est pas dite.
+  const other = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'drill UK', to: 'samba', raison: 'Je pars du rap français que tu aimes et je t\'emmène vers le funk brésilien.'})).fetcher}).understand({text: 'de Londres au Brésil', tastes: RICH});
+  assert.equal('why' in other.intent, false);
+});
+
+test("une question précise rendue en fiche_courante (« il vient d'où lui ») reçoit quand même une réponse", async () => {
+  const {fetcher, seen} = gemini((_m, body) => (body.contents.length === 1 ? call('fiche_courante') : say('Il vient du Brésil.')));
+  const out = await createBrain({apiKey: 'k', fetcher, ficheById: async () => FICHE}).understand({text: "il vient d'où lui", context: {current: {artist: 'Moreira da Silva', artistId: 13726}}});
+  assert.deepEqual(out.intent, {intent: 'question', artistId: '13726', artist: 'Moreira da Silva', verified: true, answer: 'Il vient du Brésil.'});
+  assert.equal(seen[1].body.contents[2].parts[0].functionResponse.name, 'fiche_courante');
+  assert.deepEqual((await createBrain({apiKey: 'k', fetcher: gemini(() => call('fiche_courante')).fetcher}).understand({text: "c'est qui lui"})).intent, {intent: 'fiche'});
+});
+
+test('paroles chantées : fredonner avec les paroles, et un trajet sur des paroles redevient une recherche par les paroles', async () => {
+  const sung = "Au gré des saisons, des photomatons, je m'abandonne à ces lueurs d'autrefois";
+  const hum = (args: unknown, text: string) => createBrain({apiKey: 'k', fetcher: gemini(() => call('fredonner', args)).fetcher}).understand({text});
+  assert.deepEqual((await hum({paroles: sung}, sung)).intent, {intent: 'hum', lyrics: sung});
+  assert.deepEqual((await hum({paroles: 'au gré des saisons'}, "c'est quoi ce son, ça fait au gré des saisons")).intent, {intent: 'hum', lyrics: 'au gré des saisons'});
+  // Des « paroles » de moins de trois vrais mots (inventées, ou un air transcrit en syllabes) : c'est l'air qu'on cherche.
+  assert.deepEqual((await hum({paroles: 'texte inventé'}, 'c\'est quoi ce son')).intent, {intent: 'hum'});
+  assert.deepEqual((await hum({paroles: 'Pa pa pa pa pa'}, "Deezer, c'est quoi cette musique déjà ? Pa pa pa pa pa.")).intent, {intent: 'hum'});
+  assert.deepEqual((await hum({}, "j'ai un air dans la tête")).intent, {intent: 'hum'});
+  const long = 'au gré des saisons des photomatons '.repeat(20);
+  assert.equal(((await hum({paroles: long}, long)).intent as any).lyrics.length, 300);
+  const wrong = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'Années 80', to: 'Jazz'})).fetcher, zones: ZONES}).understand({text: sung});
+  assert.deepEqual(wrong.intent, {intent: 'hum', lyrics: sung});
+  const {fetcher, seen} = gemini(() => call('fredonner'));
+  await createBrain({apiKey: 'k', fetcher}).understand({text: 'x'});
+  assert.ok(seen[0].body.tools[0].functionDeclarations.find((f: any) => f.name === 'fredonner').parameters.properties.paroles);
+  assert.match(seen[0].body.systemInstruction.parts[0].text, /n'appelle AUCUN outil, demande-lui de préciser/);
+});
+
+test('un bout de phrase ne lance jamais un voyage ; les phrases de la démo restent des trajets', async () => {
+  const trip = (text: string) => createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'Rap français', to: 'Jazz'})).fetcher, zones: ZONES}).understand({text});
+  for (const text of ["Tout à l'heure", 'part de un son de', 'vas-y'])
+    assert.deepEqual(await trip(text), {intent: {intent: 'inconnu'}, say: UNCLEAR, model: DEFAULT_MODELS[0]}, text);
+  for (const text of ['Je pars de Paris et je rejoins mes potes à São Paulo.', 'Je pars de Paris, je finis en samba, en passant par la drill UK.', 'du rap au jazz', 'un truc pour courir'])
+    assert.equal((await trip(text)).intent.intent, 'plan', text);
+});
+
+test("sans outil, une promesse que rien ne tiendra devient une demande de précision", async () => {
+  const {UNCLEAR} = await import('../src/voice/brain.ts');
+  const promise = await createBrain({apiKey: 'k', fetcher: gemini(() => say("Tu veux une sélection pour cette fin de nuit ? J'ouvre tes playlists pour t'accompagner.")).fetcher}).understand({text: "Tout à l'heure"});
+  assert.deepEqual(promise.intent, {intent: 'inconnu'}); assert.equal(promise.say, UNCLEAR);
+  const chat = await createBrain({apiKey: 'k', fetcher: gemini(() => say('Je ne connais pas la météo, mais dis-moi ce que tu veux écouter.')).fetcher}).understand({text: 'il fait quel temps'});
+  assert.equal(chat.say, 'Je ne connais pas la météo, mais dis-moi ce que tu veux écouter.');
+});
+
+test('un voyage coupé avant la destination : on demande jusqu’où, on ne devine pas', async () => {
+  const {WHERE_TO} = await import('../src/voice/brain.ts');
+  const guess = gemini(() => call('trajet', {from: 'Paradono', to: 'rap français'})).fetcher;
+  const cut = await createBrain({apiKey: 'k', fetcher: guess}).understand({text: 'fais-moi une playlist qui part de Paradono by Lau, la musique que je viens de mettre, et qui aille'});
+  assert.deepEqual(cut.intent, {intent: 'inconnu'}); assert.equal(cut.say, WHERE_TO);
+  const until = await createBrain({apiKey: 'k', fetcher: guess}).understand({text: "je pars de Paris et je vais jusqu'à"});
+  assert.equal(until.say, WHERE_TO);
+  const whole = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'rap parisien', to: 'samba'})).fetcher}).understand({text: 'Je pars de Paris et je rejoins mes potes à São Paulo.'});
+  assert.equal(whole.intent.intent, 'plan');
+});
+
+test('un nom complété par le modèle reste un trajet ; un modèle lent est réessayé, un modèle saturé non', async () => {
+  const aya = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'rap français', to: 'Aya Nakamura'})).fetcher}).understand({text: 'mets Aya'});
+  assert.equal(aya.intent.intent, 'plan');
+  let calls = 0;
+  const slowThenOk = (async (url: string) => { calls++; if (calls === 1) throw Object.assign(new Error('The operation was aborted due to timeout'), {name: 'TimeoutError'}); return Response.json({candidates: [{content: {role: 'model', parts: [{functionCall: {name: 'fredonner', args: {}}}]}}]}); }) as unknown as typeof fetch;
+  const out = await createBrain({apiKey: 'k', fetcher: slowThenOk, models: ['rapide', 'solide']}).understand({text: 'c est quoi cette musique'});
+  assert.equal(out.model, 'rapide'); assert.equal(calls, 2);
 });
