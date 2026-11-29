@@ -13,13 +13,16 @@ import {execFile} from 'node:child_process';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {decodeWav} from './wav.ts';
+import {decodeWav, encodeWav} from './wav.ts';
+import {treat} from './prepare.ts';
 
 // startMs : où démarrer le morceau complet pour tomber sur le passage fredonné (début du passage reconnu moins 2 s).
 export type Candidate = {trackId: number; title: string; artist: string; artistId?: number; cover?: string; startMs?: number; confidence: number; source: 'acr' | 'local'};
 // Une empreinte par fenêtre : la prise entière, puis jusqu'à deux extraits plus courts (offsetMs, durationMs dans la prise nettoyée).
 export type Fingerprints = {sampleHum?: Buffer; sample?: Buffer; label?: string; offsetMs?: number; durationMs?: number};
-type Options = {transport?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number; fingerprint?: (wav: Buffer, env: NodeJS.ProcessEnv) => Promise<Fingerprints[] | Fingerprints | null>; qpsDelayMs?: number};
+/** Ce qu'on envoie à ACRCloud : l'empreinte calculée ici (défaut), la prise nettoyée telle quelle (data_type=audio), ou les deux. */
+export type Route = 'fingerprint' | 'audio' | 'both';
+type Options = {route?: Route; audioRate?: number; transport?: typeof fetch; env?: NodeJS.ProcessEnv; now?: () => number; fingerprint?: (wav: Buffer, env: NodeJS.ProcessEnv) => Promise<Fingerprints[] | Fingerprints | null>; qpsDelayMs?: number};
 type Raw = {title: string; artist: string; confidence: number; deezerId?: number; startMs?: number};
 
 const PATH = '/v1/identify';
@@ -174,6 +177,33 @@ export function mergeWindows(windows: Raw[][]): Raw[] {
     .sort((a, b) => b.confidence - a.confidence);
 }
 
+/** Rééchantillonne par moyenne glissante puis interpolation linéaire : suffisant pour descendre une voix à 8 ou 16 kHz. */
+export function resample(samples: Float32Array, from: number, to: number): Float32Array {
+  if (from === to || !samples.length) return samples;
+  const ratio = from / to, out = new Float32Array(Math.max(1, Math.floor(samples.length / ratio)));
+  const half = Math.max(0, Math.floor(ratio / 2));
+  for (let i = 0; i < out.length; i++) {
+    const center = i * ratio, lo = Math.floor(center), frac = center - lo;
+    if (half) { // descente : moyenne des échantillons autour du point, pour ne pas replier les aigus
+      let sum = 0, n = 0;
+      for (let k = Math.max(0, lo - half); k <= Math.min(samples.length - 1, lo + half); k++) {sum += samples[k]; n++;}
+      out[i] = n ? sum / n : 0;
+    } else out[i] = samples[lo] * (1 - frac) + (samples[Math.min(samples.length - 1, lo + 1)] ?? 0) * frac;
+  }
+  return out;
+}
+
+/**
+ * La prise telle qu'on l'envoie en data_type=audio : silences du début et de la fin coupés, bande voix, niveau ramené,
+ * puis WAV mono 16 bits à `rate` Hz (8 000 ou 16 000). Un enregistrement illisible part tel quel.
+ */
+export function audioSample(wav: Buffer, rate = 8000): Buffer {
+  try {
+    const pcm = decodeWav(treat(wav, {trim: true, band: true, normalize: true}));
+    return encodeWav(resample(pcm.samples, pcm.sampleRate, rate), rate);
+  } catch {return wav;}
+}
+
 // Une requête signée : empreinte(s) en data_type=fingerprint, ou WAV brut en data_type=audio si aucune empreinte.
 async function askAcr(transport: typeof fetch, host: string, accessKey: string, secret: string, now: (() => number) | undefined, prints: Fingerprints | null, wav?: Buffer): Promise<any> {
   const dataType = prints ? 'fingerprint' : 'audio';
@@ -212,7 +242,10 @@ export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<
   const env = opts.env ?? process.env;
   const {host, key, secret} = config(env);
   if (!wav.length) throw new Error('Enregistrement vide : rien à envoyer à ACRCloud.');
-  const got = await (opts.fingerprint ?? fingerprintWithSdk)(wav, env).catch(() => null);
+  const asked = opts.route ?? env.ACR_ROUTE;
+  const route: Route = asked === 'audio' || asked === 'both' ? asked : 'fingerprint';
+  const rate = [8000, 16000].includes(Number(opts.audioRate ?? env.ACR_AUDIO_RATE)) ? Number(opts.audioRate ?? env.ACR_AUDIO_RATE) : 8000;
+  const got = route === 'audio' ? null : await (opts.fingerprint ?? fingerprintWithSdk)(wav, env).catch(() => null);
   const prints = got === null ? [] : Array.isArray(got) ? got : [got];
   let sampleMs: number | undefined;
   try {const pcm = decodeWav(wav); sampleMs = (pcm.samples.length / pcm.sampleRate) * 1000;} catch {}
@@ -220,7 +253,9 @@ export async function identifyWithAcr(wav: Buffer, opts: Options = {}): Promise<
   // Une requête par fenêtre, au plus QPS à la fois, une seconde entre deux vagues.
   const jobs: (() => Promise<Raw[]>)[] = prints.length
     ? prints.map(p => () => askAcr(transport, host, key, secret, opts.now, p).then(body => parseAcrResponse(body, p.durationMs ?? sampleMs)))
-    : [() => askAcr(transport, host, key, secret, opts.now, null, wav).then(body => parseAcrResponse(body, sampleMs))];
+    : [() => askAcr(transport, host, key, secret, opts.now, null, route === 'audio' ? audioSample(wav, rate) : wav).then(body => parseAcrResponse(body, sampleMs))];
+  // Voie « both » : la prise nettoyée part aussi en audio ; un refus (code 2004) n'annule pas les empreintes.
+  if (route === 'both' && prints.length) jobs.push(() => askAcr(transport, host, key, secret, opts.now, null, audioSample(wav, rate)).then(body => parseAcrResponse(body, sampleMs)));
   const results: PromiseSettledResult<Raw[]>[] = [];
   for (let i = 0; i < jobs.length; i += QPS) {
     if (i) await new Promise(resolve => setTimeout(resolve, opts.qpsDelayMs ?? 1000));
