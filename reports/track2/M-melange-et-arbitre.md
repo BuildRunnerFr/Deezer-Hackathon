@@ -174,3 +174,22 @@ Le gain entre deux dépôts se lit à ±0,003 près sur le classement public (é
 - Les 0,003 qui manquent encore au dépôt de 16h53 après correction de la fuite ne sont pas expliqués (décalage des `m_`, ou bruit du classement public).
 - Pas de modèle par groupe de scénarios de mon côté : la session Titres mesure des reclasseurs séparés par catégorie sur mes tables.
 - Le modèle final (B + V) ne peut plus être noté sur V ; V2 a été regardé plusieurs fois au fil de la soirée pour choisir entre moyennes : son 0,2026 est un peu optimiste.
+
+## 10. La nuit du 28 au 29 nov. : empilement, capacité, encodeur séquentiel
+Toutes les mesures : sur V entier, modèle appris sur B entier (60 000 playlists, 10 % des négatifs), comparé au précédent avec les mêmes tables (mesure attribuable).
+
+| Étape | V | Écart [95 %] | Moitiés | Verdict |
+|---|---|---|---|---|
+| `g12b` (12 sources, 109 variables) | 0,2025 | | | base |
+| `h12` : 14 sources (+ `hf_copie`, `hf_cooc`) et empilement (`pile` : albums, époque, vecteurs top 3 / écart-type / fin, audio, rang dans l'artiste ; paires IDF et dérive ; titres `t_*`) | 0,2032 (V2 0,2028) | +0,0007 [+0,0003 ; +0,0011] | +0,0009 / +0,0005 | gardé |
+| + i12 (ratio au 50e par source, profondeur `voisins_1000`, rrf pondéré) | 0,2032 | +0,0000 [−0,0003 ; +0,0003] | +0,0002 / −0,0001 | fermé |
+| + `dot_deuxtours_b2` (Mac d'Ethan) | 0,2030 | −0,0002 [−0,0005 ; +0,0001] | | fermé |
+| **Capacité `h12c`** : 255 feuilles, min 300, taux 0,05, 800 arbres | **0,2051** | **+0,0019 [+0,0015 ; +0,0022]** | +0,0018 / +0,0019 | gardé |
+| 511 feuilles, min 500 (arrêté à 600 arbres) | 0,2048 | ≈ h12c | | fermé |
+| **`h12cs` : h12c + `seq4`** (encodeur séquentiel GPU3, 4 colonnes), 1 000 arbres | **0,2065** | **+0,0014 [+0,0009 ; +0,0018]** | +0,0013 / +0,0014 | gardé |
+
+Ce que la nuit apprend :
+- Les variables par couple venues d'ailleurs ne paient que si elles portent une information que les sources n'ont pas déjà. `dot_deuxtours_b2` (AUC 0,552 dans les rangs 1 à 50) ne rapporte rien ; `seq4` (AUC 0,587, appris sur l'ordre des playlists) rapporte +0,0014.
+- La capacité (feuilles × arbres à petit pas) rapporte +0,0019 à 60 000 playlists ; au-delà de 255 feuilles, rien.
+- Les variables de playlist calculées par jeu (quantiles, pentes) se trahissent à la validation adverse (0,645) : les grilles de valeurs diffèrent entre V et le test. Règle : une variable doit être la même fonction des deux côtés.
+- Greffe des colonnes extérieures : `banc/arbitre/greffe.py` (jointure par couple, contrôle de couverture, adverse colonne par colonne) ; un fichier encore en cours de téléchargement se lit comme corrompu : écrire dans un fichier provisoire puis renommer.
