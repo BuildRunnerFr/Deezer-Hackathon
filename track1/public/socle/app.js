@@ -1,4 +1,5 @@
 // Réplique de la web app Deezer : coque, routage par hash, lecteur, API window.dz.
+import { isDemo, demoReady } from './js/demo.js'; // en premier : ?pitch retiré de l'adresse, fetch enveloppé
 import * as D from './data.js';
 import * as P from './js/player.js';
 import * as V from './js/views.js';
@@ -431,17 +432,12 @@ document.addEventListener('keydown', (e) => {
 
 // ---------------- API pour nos fonctions ----------------
 function uiNode(html) { const d = document.createElement('div'); d.innerHTML = html; const n = d.firstElementChild; requestAnimationFrame(markCurrentRows); return n; }
-// Version de démo du pitch (DEMO_PITCH=1 côté serveur) : false tant que /socle/demo.json n'a pas répondu ou s'il échoue.
-// Rien d'affiché : les lots lisent dz.demo (ou attendent dz.demoReady) pour figer leurs étapes.
-let demo = false;
-const demoReady = fetch('/socle/demo.json', { cache: 'no-store', signal: AbortSignal.timeout?.(2000) })
-  .then((r) => (r.ok ? r.json() : null))
-  .then((j) => { demo = j?.demo === true; return demo; }, () => false);
 const withFx = (tracks, fx, result) => { if (fx && tracks) fxQueued(tracks, fx === true ? null : fx); return result; };
 window.dz = Object.freeze({
-  /** true seulement si le serveur a DEMO_PITCH=1 (connu avant le montage des pages de lots). */
-  get demo() { return demo; },
-  /** Promesse résolue avec dz.demo une fois la réponse du serveur reçue (false en cas d'échec, 2 s au plus). */
+  /** Version de démo du pitch (js/demo.js) : true seulement si le serveur a DEMO_PITCH=1 ET cet onglet a été ouvert
+   *  une fois avec ?pitch. Connu avant le montage des pages de lots. Rien ne s'affiche. */
+  get demo() { return isDemo(); },
+  /** Promesse résolue avec dz.demo final (false en cas d'échec, 2 s au plus). */
   demoReady,
   /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file.
    *  opts.startMs : démarre à cette position (morceau complet du SDK ; un extrait part du début). */

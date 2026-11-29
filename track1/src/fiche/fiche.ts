@@ -30,6 +30,10 @@ export type Fiche = {
   prepared?: true;
   /** Fiche préparée seulement : genres fixés à la main, qui remplacent ceux lus sur les albums Deezer quand ils trompent. */
   genres?: string[];
+  /** Version de démo (demo.ts) : ce que la voix dit à la place des premières phrases de `bio20s`, raison comprise. */
+  spoken?: string;
+  /** Version de démo (demo.ts) : le texte dit déjà pourquoi l'artiste est dans le voyage, la page n'ajoute pas sa raison. */
+  tailored?: true;
 };
 
 export type FicheOptions = {
