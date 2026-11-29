@@ -640,3 +640,16 @@ test('modèle du poste : quand plusieurs se relaient (Antigravity puis Claude), 
   const plain = await createBrain({apiKey: '', local: async () => answer, localName: 'claude sonnet'}).understand({text: 'fais-moi découvrir des choses'});
   assert.equal(plain.model, 'claude sonnet');
 });
+
+test('annonce d’un air prise pour une question sur l’artiste par le modèle : corrigée en air à fredonner', async () => {
+  const ficheBrain = createBrain({apiKey: '', local: async () => '{"outil": "fiche_courante", "arguments": {}}'});
+  const context = {current: {title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 286253401}};
+  for (const said of ['Ok c\'est quoi ce son et c\'est ça', 'ok je me souviens plus trop de ce son qu\'il fait et c\'est', 'Je ne me rappelle plus trop du son, le son', 'ok c\'est quoi déjà ce son qui fait']) {
+    const out = await ficheBrain.understand({text: said, context});
+    assert.deepEqual(out.intent, {intent: 'hum'}, said);
+  }
+  // Une vraie question sur l'artiste reste une fiche.
+  for (const said of ['c\'est qui ça je connais pas trop ce son', 'ouais je me demande c\'est qui cet artiste je le connais pas']) {
+    assert.deepEqual((await ficheBrain.understand({text: said, context})).intent, {intent: 'fiche'}, said);
+  }
+});
