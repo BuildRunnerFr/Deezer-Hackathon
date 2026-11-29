@@ -95,6 +95,14 @@ chacune vérifiée chez Deezer. Les demandes dites autour du chant sont retirée
 autre source s'accordent ; un indice faible ne passe pas devant la mélodie. Mesure sur 28 extraits de chansons
 françaises déformés : 1er 19/28 (16 avant), sans l'index 8/28 et 11 dans les 3 premiers (0 avant), aucun « trouvé » faux.
 
+### Paroles complètes par l'API GraphQL
+Le dataset ne donne qu'un début de paroles, pour une partie des titres. Quand le chant n'est pas reconnu avec certitude,
+la réponse de `/api/hum` porte `check` (jusqu'à 40 titres plausibles) ; le navigateur connecté lit leurs paroles
+complètes par `/api/pipe` (`Track.lyrics.text`, `public/hum/paroles-pipe.js`) et les renvoie à `/api/hum/lyrics`, qui les
+compare. Elles sont gardées dans `data/hum/paroles-deezer.jsonl` (jamais dans git) et cherchées ensuite avec l'index.
+Après connexion, les paroles des titres de la démo sont lues une fois en tâche de fond (100 au plus par chargement).
+Sans connexion, rien ne change. Contrôle en vrai : `http://localhost:3000/hum/essai-paroles.html`.
+
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
 la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde

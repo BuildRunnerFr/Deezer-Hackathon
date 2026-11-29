@@ -60,12 +60,14 @@ export function titleQueries(words: string[]): string[] {
 }
 
 export type TextHit = {track: TrackInfo; votes: number; sung: boolean};
-export async function searchDeezerText(lyrics: string, deezer: Deezer): Promise<TextHit[]> {
+// `seen` (facultatif) reçoit tous les titres rencontrés, retenus ou non : ce sont ceux dont on ira lire les paroles complètes.
+export async function searchDeezerText(lyrics: string, deezer: Deezer, seen?: Set<number>): Promise<TextHit[]> {
   const words = lyricWords(lyrics).slice(0, 40);
   if (words.length < 4) return [];
   const byWork = new Map<string, TextHit & {asked: Set<string>}>();
   const add = (t: TrackInfo, fragment?: string) => {
     if (!Number.isInteger(t.trackId) || t.trackId <= 0) return;
+    seen?.add(t.trackId);
     const key = `${titleCore(t.title)}|${lyricWords(t.artist).join(' ')}`;
     const hit = byWork.get(key) || {track: t, votes: 0, sung: titleSung(t.title, words), asked: new Set<string>()};
     if ((t.rank ?? 0) > (hit.track.rank ?? 0)) hit.track = t;

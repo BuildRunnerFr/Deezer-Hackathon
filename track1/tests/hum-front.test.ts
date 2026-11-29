@@ -127,8 +127,8 @@ test('openingEnd : seule la question d’ouverture est coupée, jamais les parol
   const question = words("Deezer, c'est quoi cette musique déjà ?");
   const end = question[5].stop; // « déjà »
   assert.equal(A.openingEnd(question), end);
-  assert.equal(A.openingEnd([...question, ...words('au gré des saisons des photomathons', end + 2)]), end);
-  assert.equal(A.openingEnd(words('au gré des saisons des photomathons je m’abandonne')), 0);
+  assert.equal(A.openingEnd([...question, ...words('sur le pont de bois les lanternes dansent', end + 2)]), end);
+  assert.equal(A.openingEnd(words('sur le pont de bois les lanternes dansent encore')), 0);
   assert.equal(A.openingEnd(words('je sais pas quoi te dire')), 0);
   assert.equal(A.openingEnd(words("Tout à l'heure,")), 0);
   assert.equal(A.openingEnd([]), 0); assert.equal(A.openingEnd(undefined), 0);
