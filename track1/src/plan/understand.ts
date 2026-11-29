@@ -6,7 +6,8 @@ import {mkdirSync, readFileSync, writeFileSync, accessSync, constants} from 'nod
 import {dirname, join, delimiter} from 'node:path';
 import {dataDir, type Graph} from './graph.ts';
 import {learn, lowerName, normalize} from './zones.ts';
-import {createReserve, NEUTRAL_PROMPT, RESERVE_SIZE, WARMUP_MS, WarmDied, wrapMessage, type Reserve} from './claude-reserve.ts';
+import {createReserve, NEUTRAL_PROMPT, RESERVE_SIZE, WARMUP_MS, WarmDied, wrapMessage, ClaudeNotLoggedIn, NOT_LOGGED_IN, type Reserve} from './claude-reserve.ts';
+export {ClaudeNotLoggedIn};
 
 export type Intent = {intent: 'plan'; from: string | null; via: string[]; to: string; minutes?: number; avoid: string[]} | {intent: 'fiche' | 'why' | 'inconnu'};
 export type Understand = (text: string) => Promise<Intent | null>;
@@ -127,7 +128,8 @@ function coldRun(l: Launch, timeoutMs: number, prompt: string, input: string, ca
     child.on('error', (e) => { clearTimeout(timer); settle(); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer); settle();
-      if (code === 0) resolve(out);
+      if (NOT_LOGGED_IN.test(out) || NOT_LOGGED_IN.test(err)) reject(new ClaudeNotLoggedIn());
+      else if (code === 0) resolve(out);
       else reject(new Error(`claude a rendu ${code} : ${err.slice(0, 200)}`));
     });
     child.stdin.end(input);
@@ -205,18 +207,49 @@ export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?:
         console.warn(`[secours] ${command[0]} sans réponse (${error instanceof Error ? error.message.slice(0, 60) : 'erreur'}), claude prend le relais`);
       }
     }
-    if (missing) throw new ClaudeAbsent();
-    // Un processus préchauffé s'il y en a un ; sinon, ou s'il meurt avant de répondre, le lancement à froid.
-    const call2 = {timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)), signal: call.signal};
-    const warm = pickReserve(l, prompt)?.ask(prompt, input, call2) ?? reserves.get(launchKey(l))?.ask(prompt, input, call2);
-    learnPrompt(l, prompt);
-    if (warm) {
-      try { return await warm; } catch (error) {
-        if (!(error instanceof WarmDied)) throw error;
+    if (missing || offline) throw new ClaudeAbsent();
+    try {
+      // Un processus préchauffé s'il y en a un ; sinon, ou s'il meurt avant de répondre, le lancement à froid.
+      const call2 = {timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)), signal: call.signal};
+      const warm = pickReserve(l, prompt)?.ask(prompt, input, call2) ?? reserves.get(launchKey(l))?.ask(prompt, input, call2);
+      learnPrompt(l, prompt);
+      if (warm) {
+        try { return await warm; } catch (error) {
+          if (!(error instanceof WarmDied)) throw error;
+        }
       }
+      return await coldRun(l, Math.max(1, timeoutMs - (Date.now() - started)), prompt, input, call);
+    } catch (error) {
+      if (error instanceof ClaudeNotLoggedIn) markOffline();
+      throw error;
     }
-    return coldRun(l, Math.max(1, timeoutMs - (Date.now() - started)), prompt, input, call);
   };
+}
+
+// Claude non connecté : le repli se coupe (claudeRunner rend ClaudeAbsent tout de suite, le filet Gemini laisse passer)
+// au lieu de consommer le délai de chaque appelant. Vu à l'essai du démarrage ou à n'importe quelle réponse.
+let offline = false;
+export const claudeOffline = () => offline;
+export function setClaudeOffline(value: boolean) { offline = value; } // tests
+function markOffline() {
+  if (offline) return;
+  offline = true;
+  closeClaudeReserves();
+  console.warn('[claude] repli Claude : NON CONNECTÉ (lancer claude puis /login) ; repli coupé jusqu’au redémarrage du serveur.');
+}
+
+// Au démarrage du serveur : une vraie question d'essai (à la réserve si elle est prête), et une ligne de journal franche.
+export async function probeClaude(run: Runner = claudeRunner({timeoutMs: 30_000, secoursCmd: ''})): Promise<boolean | null> { // claude seul, sans SECOURS_CMD
+  try {
+    await run('Réponds seulement par le mot OK.', 'essai');
+    console.info('[claude] repli Claude : connecté');
+    return true;
+  } catch (error) {
+    if (error instanceof ClaudeNotLoggedIn) { markOffline(); return false; }
+    if (error instanceof ClaudeAbsent) return offline ? false : null;
+    console.warn(`[claude] repli Claude : essai sans réponse (${error instanceof Error ? error.message.slice(0, 80) : 'erreur'}), le repli reste en place`);
+    return null;
+  }
 }
 
 const zone = (v: unknown) => (typeof v === 'string' && v.trim() && v.length <= MAX_ZONE ? v.trim() : null);
