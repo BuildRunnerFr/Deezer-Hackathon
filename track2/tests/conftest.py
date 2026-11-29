@@ -1,5 +1,7 @@
 """Données de synthèse : des groupes de titres qui vont ensemble, plus quelques tubes partout."""
 
+import os
+
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -10,15 +12,36 @@ from banc.donnees import Playlist
 # Sur un Mac sans `libomp` (pas de Homebrew), LightGBM ne se charge pas (OSError au dlopen) :
 # les tests du reclasseur sont alors écartés, avec la raison affichée, au lieu de rendre toute
 # la vérification rouge. Partout où LightGBM se charge (PC, Mac d'Ethan), ils tournent.
+# Les tests qui ne chargent LightGBM qu'à l'exécution (depot_final, signaux, titres) sont
+# marqués « sautés » par le crochet plus bas, avec la même raison.
+# BANC_SIMULER_SANS_LIGHTGBM=1 simule ce cas sur une machine où LightGBM marche (contrôle).
+
+RAISON_LIGHTGBM = "LightGBM indisponible (libomp absent ; sur Mac : brew install libomp)"
 collect_ignore = []
 try:
+    if os.environ.get("BANC_SIMULER_SANS_LIGHTGBM") == "1":
+        raise OSError("simulation : dlopen lib_lightgbm.dylib, libomp.dylib introuvable")
     import lightgbm  # noqa: F401
+
+    LIGHTGBM_OK = True
 except (ImportError, OSError) as erreur:
+    LIGHTGBM_OK = False
     collect_ignore = ["test_arbitre.py", "test_plis.py"]
-    print(
-        f"\n[conftest] LightGBM indisponible ici ({type(erreur).__name__}) : "
-        "test_arbitre.py et test_plis.py écartés."
-    )
+    print(f"\n[conftest] {RAISON_LIGHTGBM} ({type(erreur).__name__}) : 2 fichiers écartés.")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Sans LightGBM, un échec à son chargement (OSError lightgbm ou libomp) devient « sauté »."""
+    resultat = yield
+    rapport = resultat.get_result()
+    if LIGHTGBM_OK or call.excinfo is None or not call.excinfo.errisinstance(OSError):
+        return
+    message = str(call.excinfo.value).lower()
+    if "lightgbm" in message or "libomp" in message:
+        rapport.outcome = "skipped"
+        rapport.longrepr = (str(item.path), item.location[1] or 0, f"Skipped: {RAISON_LIGHTGBM}")
+
 
 NB_GROUPES = 10
 TITRES_PAR_GROUPE = 60

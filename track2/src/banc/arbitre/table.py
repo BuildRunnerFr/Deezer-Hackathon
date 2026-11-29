@@ -90,6 +90,7 @@ def ecrire(
     plafonds: dict | None = None,
     part_negatifs: float = 1.0,
     avant_tirage=(),
+    graine: int = 20261128,
 ) -> dict:
     """Écrit la table par lots dans `RACINE/arbitre/table/<decoupe>/<nom>/lot-XXXX.parquet`.
 
@@ -121,7 +122,7 @@ def ecrire(
             lot = lot.with_columns([pl.Series(n, v) for n, v in calcul(lot).items()])
         if part_negatifs < 1.0 and "etiquette" in lot.columns:
             # Tous les positifs, une part des négatifs, tirée au hasard (graine fixe par lot).
-            tirage = np.random.default_rng(20261128 + numero).random(len(lot)) < part_negatifs
+            tirage = np.random.default_rng(graine + numero).random(len(lot)) < part_negatifs
             lot = lot.filter(pl.Series((lot["etiquette"].to_numpy() == 1) | tirage))
         lot.write_parquet(sortie / f"lot-{numero:04d}.parquet", compression="zstd")
         lignes += len(lot)
