@@ -1,6 +1,7 @@
 // Drapeau de la version de démo du pitch, commun à tous les lots.
 // DEMO_PITCH=1 dans l'environnement du serveur l'autorise ; absent ou toute autre valeur, rien ne change.
-// Le mode est par onglet : seul l'onglet ouvert une fois avec /socle/?pitch est en démo (js/demo.js du socle). Ses fetch
+// Le mode est par adresse : seule la page ouverte à /socIe/ (un i majuscule) est en démo, /socle/ reste la vraie appli
+// (js/demo.js du socle, alias servi par app.ts). Ses fetch
 // vers le serveur portent l'en-tête X-Pitch: 1 ; une requête hors fetch (audio, EventSource, WebSocket) ajoute pitch=1
 // à son adresse. Côté serveur, un lot teste isDemoRequest(process.env, req).
 import type {IncomingMessage} from 'node:http';

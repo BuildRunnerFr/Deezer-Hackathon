@@ -293,6 +293,7 @@ function article(query, given) {
   const q = fold(query);
   if (PLACES.has(q)) return '';
   if (/^[A-ZÀ-Ý]/u.test(query) && !/^[A-Z]{2,}\b/.test(query)) return ''; // nom propre : Paris, Rio, Burna Boy
+  if (/^[A-Z]{2,4}\s+[A-ZÀ-Ý]/u.test(query)) return ''; // sigle suivi d'un nom : MC Menor JP, DJ Snake (un sigle seul, EDM, garde l'article)
   if (/^[aeiouy]/.test(q)) return "l'";
   const head = q.split(/\s+/)[0];
   return MASCULINE.has(q) || MASCULINE.has(head) ? 'le' : 'la';

@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {apiUrl, imageUrl, createSocleRoutes, type Upstream} from '../src/socle/routes.ts';
 import {isDemo, isDemoRequest} from '../src/socle/demo.ts';
+import {createServer} from 'node:http';
+import {createApp} from '../src/app.ts';
 
 function fakeRes() {
   const headers: Record<string, string> = {};
@@ -301,21 +303,31 @@ test('drapeau de démo par requête : DEMO_PITCH=1 ET (en-tête x-pitch: 1 ou pi
   assert.equal(isDemoRequest({}, new Request('http://localhost:3000/x', {headers: {'X-Pitch': '1'}})), false);
 });
 
-test('drapeau de démo, page : ?pitch met l’onglet en démo (sessionStorage) et quitte l’adresse, ?pitch=0 le retire', async () => {
+test('drapeau de démo, page : l’adresse /socIe/ est la démo, /socle/ la vraie appli ; ?pitch mène de l’une à l’autre', async () => {
   const M: any = await import(new URL('../public/socle/js/demo.js', import.meta.url).href);
-  const store = () => {const m = new Map<string, string>(); return {getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, v), removeItem: (k: string) => m.delete(k)};};
+  const store = (v?: string) => {const m = new Map<string, string>(v ? [['pitch', v]] : []); return {m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, x: string) => m.set(k, x), removeItem: (k: string) => m.delete(k)};};
   const hist = () => ({state: null, urls: [] as string[], replaceState(_s: unknown, _t: string, u: string) {this.urls.push(u);}});
-  const s = store(), h = hist();
-  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/#/galaxie'}, h, s), false);
-  assert.deepEqual(h.urls, []);
-  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?pitch#/galaxie'}, h, s), true);
-  assert.deepEqual(h.urls, ['/socle/#/galaxie']);
-  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/#/galaxie'}, h, s), true, 'rechargement : toujours en démo');
-  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?x=2&pitch=0'}, h, s), false);
-  assert.equal(h.urls.at(-1), '/socle/?x=2');
-  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?pitch=1'}, hist(), store()), true);
+  const h = hist(), at = (href: string, s = store()) => M.readTabPitch({href: 'http://localhost:3000' + href}, h, s);
+  assert.deepEqual(at('/socle/#/galaxie'), {pitch: false, go: null});
+  assert.deepEqual(at('/socIe/#/galaxie'), {pitch: true, go: null});
+  assert.deepEqual(at('/socIe/index.html?x=2#/a'), {pitch: true, go: null});
+  assert.deepEqual(h.urls, [], 'sans ?pitch, l’adresse ne bouge pas');
+  assert.deepEqual(at('/socle/?pitch#/galaxie'), {pitch: false, go: '/socIe/#/galaxie'});
+  assert.deepEqual(at('/socle/?x=2&pitch=1'), {pitch: false, go: '/socIe/?x=2'});
+  assert.deepEqual(at('/socIe/?pitch=0#/a'), {pitch: false, go: '/socle/#/a'});
+  assert.deepEqual(h.urls, [], 'un changement de mode passe par go, pas par replaceState');
+  assert.deepEqual(at('/socIe/?pitch#/a'), {pitch: true, go: null});
+  assert.deepEqual(at('/socle/?pitch=0'), {pitch: false, go: null});
+  assert.deepEqual(h.urls, ['/socIe/#/a', '/socle/'], '?pitch sans effet quitte l’adresse');
+  // L'ancien drapeau d'onglet (sessionStorage) mène une fois à /socIe/, puis disparaît.
+  const old = store('1');
+  assert.deepEqual(at('/socle/#/a', old), {pitch: false, go: '/socIe/#/a'});
+  assert.equal(old.m.has('pitch'), false);
+  assert.deepEqual(at('/socle/#/a', old), {pitch: false, go: null});
+  // Hors du socle (page statique, autre dossier) : jamais de démo, jamais de redirection.
+  assert.deepEqual(at('/map/?pitch'), {pitch: false, go: null});
   const broken = {getItem() {throw new Error('x');}, setItem() {throw new Error('x');}, removeItem() {}};
-  assert.equal(M.readTabPitch({href: 'http://localhost:3000/socle/?pitch'}, hist(), broken), false, 'sessionStorage bloqué : pas de démo, pas d’erreur');
+  assert.deepEqual(at('/socIe/', broken as any), {pitch: true, go: null}, 'sessionStorage bloqué : l’adresse suffit');
   // Sans fenêtre (Node), le module ne fait rien : démo fausse.
   assert.equal(M.isDemo(), false); assert.equal(await M.demoReady, false);
 });
@@ -352,4 +364,29 @@ test('drapeau de démo, page : app.js importe js/demo.js en premier et attend de
   assert.ok(src.indexOf("from './js/demo.js'") < src.indexOf('import * as D'), 'js/demo.js importé en premier');
   assert.match(src, /get demo\(\) \{ return isDemo\(\); \}/);
   assert.ok(src.indexOf('await demoReady;') < src.indexOf('await render();'), 'dz.demo connu avant render()');
+});
+
+test('/socIe/ sert la page du socle, ses fichiers et ses routes, et marque la requête comme celle du pitch', async (t) => {
+  const seen: Record<string, unknown> = {};
+  let app: ReturnType<typeof createApp>;
+  const server = createServer((req, res) => {res.on('finish', () => {seen[req.url || ''] = req.headers['x-pitch'];}); return app(req, res);});
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r)); t.after(() => new Promise<void>(r => server.close(() => r())));
+  const host = `127.0.0.1:${(server.address() as any).port}`, get = (p: string) => fetch(`http://${host}${p}`, {redirect: 'manual'});
+  app = createApp({clientId: 'test-client', hosts: [host]});
+  const dir = await get('/socIe'); assert.equal(dir.status, 303); assert.equal(dir.headers.get('location'), '/socIe/');
+  const page = await get('/socIe/'); assert.equal(page.status, 200);
+  const html = await page.text(), normal = await (await get('/socle/')).text();
+  assert.match(html, /<script type="module" src="\/socle\/app\.js">/);
+  assert.match(html, /href="\/socle\/app\.css"/);
+  assert.match(html, /href="#\/accueil"/, 'les liens de la page restent des ancres');
+  assert.match(html, /name="next" value="\/socIe\/"/);
+  assert.doesNotMatch(html, /\b(href|src)="(?![#/]|[a-z]+:)/, 'plus aucun chemin relatif : un seul exemplaire de chaque module');
+  assert.doesNotMatch(html, /d[ée]mo|pitch/i, 'rien ne distingue la page de démo');
+  assert.equal(html, normal.replace(/\b(href|src)="(?![#/]|[a-z]+:)/g, '$1="/socle/').replace('name="next" value="/socle/"', 'name="next" value="/socIe/"'), 'même page, aux chemins près');
+  const css = await get('/socIe/app.css'); assert.equal(css.status, 200); assert.match(css.headers.get('content-type') || '', /css/);
+  assert.equal((await get('/socIe/demo.json')).status, 200);
+  assert.equal(seen['/socle/demo.json'], '1', 'la requête arrive aux lots sous /socle/, avec x-pitch');
+  assert.equal((await get('/socle/demo.json')).status, 200);
+  assert.equal(seen['/socle/demo.json'], undefined, '/socle/ ne marque rien');
+  assert.equal((await get('/socIe/../.env')).status, 404);
 });

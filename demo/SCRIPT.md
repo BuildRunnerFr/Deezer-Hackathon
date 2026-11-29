@@ -13,7 +13,7 @@ Un seul serveur, lancé depuis `track1/` :
 DEMO_PITCH=1 npm start
 ```
 
-Puis, dans Chrome, l'onglet du pitch s'ouvre **une fois** par `http://localhost:3000/socle/?pitch` : le socle le retient pour cet onglet et efface `?pitch` de l'adresse. Les autres onglets, ouverts par `http://localhost:3000/socle/`, restent la vraie appli, pour les manipulations libres et le public. Micro autorisé pour `localhost:3000`. Rien à l'écran ne distingue les deux.
+Puis, dans Chrome, l'onglet du pitch s'ouvre à `http://localhost:3000/socIe/` (un i majuscule à la place du l). Les autres onglets, ouverts à `http://localhost:3000/socle/`, restent la vraie appli, pour les manipulations libres et le public. Micro autorisé pour `localhost:3000`. Rien à l'écran ne distingue les deux.
 Seul le fredonnement dépend de l'onglet du pitch (il rend toujours Menina de Vermelho). La fiche personnalisée, le trajet figé et le mix figé sont servis dans tous les onglets.
 
 ## Le fil
@@ -30,7 +30,7 @@ Seul le fredonnement dépend de l'onglet du pitch (il rend toujours Menina de Ve
 Le jeu (« Pourquoi ce son ? ») est hors pitch. Il reste accessible dans l'appli, par sa tuile « Pourquoi ce son ? » dans Blind Test (`#/blind-test`), si le jury pose la question.
 
 ## Plan B
-- La démo figée casse : on passe sur un onglet de la vraie appli (ouvert sans `?pitch`) et on joue le même fil, avec le chemin « Peut-être » de l'étape 1 si besoin.
+- La démo figée casse : on passe sur un onglet de la vraie appli (`/socle/`) et on joue le même fil, avec le chemin « Peut-être » de l'étape 1 si besoin.
 - Wifi invité instable : réponses en cache (fredonnement, trajet, fiche, voix déjà générée), titres déjà chargés. Géré par l'équipe, hors des lots.
 - Par défaut, la démo joue des extraits de 30 secondes (le lecteur affiche « Extrait »). Le morceau complet demande « Se connecter à Deezer », le compte Premium et le SDK ; s'ils manquent, on reste sur les extraits et on le dit.
 - Vidéo de secours : `demo/secours.mp4`, enregistrée dimanche matin sur une machine sans agents.
