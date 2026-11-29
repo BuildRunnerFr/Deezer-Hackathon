@@ -65,7 +65,12 @@
 
   .view { padding: 0 var(--page-x) 96px; }
   body:has(> .ag-button) .view:not([data-route="galaxie"]):not([data-route="voyage"]) { padding-right: var(--page-x); }
-  .view[data-route="galaxie"], .view[data-route="voyage"] { padding-bottom: 0; }
+  /* La galaxie annule elle-même les marges de la vue (map/socle.css : -24px -38px -48px -page-x) : on les lui laisse
+     telles quelles, elle remplit alors exactement la place entre la barre du haut et le mini-lecteur. Le voyage garde
+     8 px de chaque côté. */
+  .view[data-route="galaxie"] { padding: 0 38px 48px var(--page-x); }
+  .view[data-route="galaxie"] .lot-page { padding-top: 24px; }
+  .view[data-route="voyage"] { padding: 0 8px; }
 
   /* ---------- Mini-lecteur ---------- */
   .player { grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; padding: 0 6px 0 8px; height: var(--mini-h); }
@@ -74,6 +79,7 @@
   .player__text { flex: 1; margin-right: 0; }
   .player__title { font-size: 14px; }
   .player__artist { font-size: 12.5px; color: var(--n70); }
+  .player__artist:hover, .player__title:hover { text-decoration: none; }
   .player__track .icon-btn + .icon-btn { margin-left: 0; }
   .player__track [data-action="add-current"], .player__right,
   #pl-shuffle, #pl-prev, #pl-repeat, .player__time { display: none; }
@@ -237,7 +243,18 @@
   /* ---------- Agent : le bouton et la carte d'écoute, au-dessus du mini-lecteur ---------- */
   .ag-button { right: 14px; bottom: calc(var(--player-h) + 14px); width: 56px; height: 56px; }
   .ag-heart--glow { width: 30px; height: 30px; }
-  .ag-curtain { left: 10px; right: 10px; width: auto; bottom: calc(var(--player-h) + 10px) !important; }
+  .ag-curtain { left: 10px; right: 10px; width: auto; bottom: max(calc(var(--player-h) + 10px), calc(var(--ag-kb, 0px) + 10px)) !important; }
+  /* Sans micro (js/agent.js, showTyping) : la carte porte un champ de saisie et le fredonnement de démonstration */
+  .ag-curtain.is-typing .ag-wave, .ag-curtain.is-typing .ag-wavebox, .ag-curtain.is-typing .ag-say, .ag-curtain.is-typing .ag-done { display: none; }
+  .ag-curtain:not(.is-typing) .ag-type, .ag-curtain:not(.is-typing) .ag-type__hum { display: none; }
+  .ag-type { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .ag-type__input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 0; outline: 0; border-radius: 14px; background: var(--n180); font-size: 16px; font-weight: 450; color: var(--white); }
+  .ag-type__input::placeholder { color: var(--n70); }
+  .ag-type__input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+  .ag-type__send { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--white); display: grid; place-items: center; }
+  .ag-type__send svg { width: 22px; height: 22px; }
+  .ag-type__hum { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 12px; border-radius: 12px; border: 1px solid var(--n140); font-size: 14px; font-weight: 550; color: var(--white); }
+  .ag-type__hum svg { width: 20px; height: 20px; color: var(--accent-text); }
   .ag-x { width: 44px; height: 44px; margin: -6px -6px -6px auto; }
   .ag-done { height: 44px; padding: 0 20px; font-size: 15px; }
 
