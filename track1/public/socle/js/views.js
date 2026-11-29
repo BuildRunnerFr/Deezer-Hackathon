@@ -226,6 +226,7 @@ function localPlaylist(id) {
       <button class="icon-btn" type="button" aria-label="Ajouter aux favoris">${icon('heart')}</button>
       <button class="icon-btn" type="button" aria-label="Partager">${icon('share')}</button>
       <button class="icon-btn" type="button" aria-label="Plus d'options">${icon('more')}</button>
+      <button class="icon-btn" type="button" data-action="delete-playlist" data-id="${esc(p.id)}" aria-label="Supprimer la playlist" title="Supprimer la playlist">${icon('trash')}</button>
       <button class="pill-btn actions__galaxy" type="button" data-action="playlist-on-map" data-id="${esc(p.id)}">${icon('galaxy')}Voir sur la galaxie</button>
       ${inviteBtn(p.id, p.collaborative)}
       <label class="filter-box actions__search">${icon('search')}<input type="search" data-filter placeholder="Rechercher parmi les titres" aria-label="Rechercher parmi les titres"></label>

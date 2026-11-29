@@ -3,6 +3,7 @@
 // dz.fx.playlistCreated (fx.js) passe par ici : une seule entrée de barre latérale par playlist.
 import { createStore, membersLine, totalDuration } from './playlist-store.js';
 import { normalizeTrack, trackCover } from './player.js';
+import { img } from '../data.js';
 import { esc, icon } from './util.js';
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -14,18 +15,41 @@ function safeStorage() {
 const store = createStore({ storage: safeStorage() });
 
 // ---------------------------------------------------------------- Rendu commun
-/** Jusqu'à 4 pochettes distinctes (ou la pochette imposée par `cover`). */
+/** Jusqu'à 4 pochettes distinctes (ou la pochette imposée par `cover`, passée par le relais d'images : la CSP refuse le CDN direct). */
 export function coversOf(p, size = 250) {
   if (!p) return [];
-  if (p.cover) return [p.cover];
-  return [...new Set(p.tracks.map((t) => trackCover(normalizeTrack(t), size)).filter(Boolean))].slice(0, 4);
+  if (p.cover) return [img(p.cover)];
+  return [...new Set((p.tracks || []).map((t) => trackCover(normalizeTrack(t), size)).filter(Boolean))].slice(0, 4);
 }
-/** Pochette en mosaïque des 4 premières pochettes, comme Deezer pour une playlist sans visuel. */
+const EMPTY = '<span class="fx-mosaic__empty"></span>';
+const mosaicInner = (covers) => (covers.length ? (covers.length >= 4 ? covers : covers.slice(0, 1)).map((src) => `<img src="${esc(src)}" alt="">`).join('') : EMPTY);
+/**
+ * Pochette en mosaïque des 4 premières pochettes, comme Deezer pour une playlist sans visuel.
+ * Une playlist n'est jamais sans image : si la pochette imposée ne charge pas, la mosaïque des titres la remplace
+ * (data-spare, lu par l'écouteur d'erreur ci-dessous) ; à défaut, le fond gris de la mosaïque vide.
+ */
 export function mosaicHtml(p, cls = '', size = 250) {
   const covers = coversOf(p, size);
-  const four = covers.length >= 4;
-  const inner = covers.length ? (four ? covers : covers.slice(0, 1)).map((src) => `<img src="${esc(src)}" alt="">`).join('') : '<span class="fx-mosaic__empty"></span>';
-  return `<span class="${cls} fx-mosaic fx-mosaic--${four ? 4 : 1}">${inner}</span>`;
+  const spare = p?.cover ? coversOf({ ...p, cover: '' }, size) : [];
+  return `<span class="${cls} fx-mosaic fx-mosaic--${covers.length >= 4 ? 4 : 1}"${spare.length ? ` data-spare="${esc(JSON.stringify(spare))}"` : ''}>${mosaicInner(covers)}</span>`;
+}
+/** Ce que devient une mosaïque dont une image ne charge pas : { inner, four } à poser, ou null pour retirer la seule image fautive. */
+export function mosaicRescue(spareJson) {
+  let spare = [];
+  try { spare = JSON.parse(spareJson || '[]').filter((u) => typeof u === 'string' && u); } catch { /* attribut illisible */ }
+  return spare.length ? { inner: mosaicInner(spare), four: spare.length >= 4 } : null;
+}
+if (typeof document !== 'undefined') {
+  // Les erreurs d'image ne remontent pas : on les prend à la descente, pour toute mosaïque de la page.
+  document.addEventListener('error', (e) => {
+    const el = e.target, box = el?.tagName === 'IMG' ? el.closest('.fx-mosaic') : null;
+    if (!box) return;
+    const rescue = mosaicRescue(box.dataset.spare);
+    delete box.dataset.spare;
+    if (!rescue) { const empty = document.createElement('span'); empty.className = 'fx-mosaic__empty'; el.replaceWith(empty); return; }
+    box.classList.toggle('fx-mosaic--4', rescue.four); box.classList.toggle('fx-mosaic--1', !rescue.four);
+    box.innerHTML = rescue.inner;
+  }, true);
 }
 export const ownerLine = (p) => (p.collaborative ? membersLine(p.members) : 'par toi');
 
