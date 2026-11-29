@@ -103,6 +103,12 @@ compare. Elles sont gardées dans `data/hum/paroles-deezer.jsonl` (jamais dans g
 Après connexion, les paroles des titres de la démo sont lues une fois en tâche de fond (100 au plus par chargement).
 Sans connexion, rien ne change. Contrôle en vrai : `http://localhost:3000/hum/essai-paroles.html`.
 
+## Quota Gemini
+Offre gratuite : 15 requêtes par minute et 500 par jour en flash-lite. `src/hum/gemini-guard.ts` limite le fredonnement
+à 12 par minute (au-delà, ou après un refus 429, repli local sans attendre) et garde chaque réponse par texte normalisé
+dans `data/hum/gemini-cache.jsonl`. Les lots voix et ambiance appellent Gemini de leur côté, sans ce compte. Tests et
+bancs : Gemini toujours simulé.
+
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
 la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde

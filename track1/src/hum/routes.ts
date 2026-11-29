@@ -20,6 +20,7 @@ import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from '.
 import {refine, parseHints, modelsFromEnv, guessByLyrics, verifyGuesses, FOUND_THRESHOLD, type RefineDeps, type RefineResult} from './refine.ts';
 import {searchLyrics, lyricWords, rankLyrics, readLyricsCache, saveLyricsCache, type LyricHit, type FullLyrics} from './lyrics.ts';
 import {searchDeezerText, stripRequests, type TextHit} from './lyrics-search.ts';
+import {sharedLimiter, geminiCache} from './gemini-guard.ts';
 import {SURE_RUN} from './lyrics.ts';
 import {identifyWithHum2song, type Hum2songMatch} from './hum2song.ts';
 import * as contracts from './contracts.ts';
@@ -503,7 +504,9 @@ function parseCandidates(raw: unknown): Candidate[] {
 const header = (req: IncomingMessage, name: string) => {const v = req.headers[name]; return Array.isArray(v) ? v[0] : v;};
 
 // Gemini (GEMINI_API_KEY, GEMINI_MODELS) pour la précision ; jamais la clé dans un journal ou une réponse.
-const refineDepsOf = (deps: HumDeps): RefineDeps => ({
+const refineDepsOf = (deps: HumDeps, repoRoot: string): RefineDeps => ({
+  cache: geminiCache(join(repoRoot, 'data', 'hum', 'gemini-cache.jsonl')),
+  ...(deps.fetch ? {} : {limiter: sharedLimiter}), // un transport injecté (tests) n'entame pas le quota
   deezer: deps.deezer, geminiKey: (deps.env.GEMINI_API_KEY || '').trim() || undefined, models: modelsFromEnv(deps.env.GEMINI_MODELS), fetch: deps.fetch, now: deps.now,
 });
 // Après la précision aussi : version de référence plutôt qu'une reprise, et seulement des identifiants Deezer.
@@ -551,7 +554,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const {engine, found} = ranked;
         const top = found ? ranked.top : await atLeastThree(ranked.top, hummed, deps.deezer);
         const lyrics = isSpeech(transcript) ? transcript : '';
-        const words = isSung(lyrics) ? await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps)) : {list: [], why: ''};
+        const words = isSung(lyrics) ? await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps, repoRoot)) : {list: [], why: ''};
         let reply: Record<string, unknown>;
         // Une consigne (« plutôt un funk récent ») cite aussi des mots : seul un résultat sûr des paroles passe devant elle.
         if (words.list.length && (words.list[0].confidence >= FOUND_THRESHOLD || !isInstruction(lyrics))) {
@@ -564,7 +567,9 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         else if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
         else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: top, found: false};
         else if (lyrics) {
-          const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
+          // Des paroles déjà soumises à Gemini par findByLyrics sans résultat ne lui sont pas redemandées : règles seules.
+          const local = isSung(lyrics) ? {...refineDepsOf(deps, repoRoot), geminiKey: undefined} : refineDepsOf(deps, repoRoot);
+          const r = await refine('', top, local, lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
           reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, ...(r.ask ? {ask: r.ask} : {}), lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
         } else reply = {kind: 'hum', engine, candidates: top, found: false};
         writeCache(dir, key, withoutPreviews(reply as Reply));
@@ -579,7 +584,7 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const texts = parseTexts(json?.texts), before = parseCandidates(json?.candidates);
         if (!lyrics && !texts.length) throw new BadRequest('empty_transcript');
         if (!Array.isArray(json?.texts)) {
-          const words = await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps));
+          const words = await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps, repoRoot));
           const first = lyricsFirst(before, false, words);
           return send(200, await withPreviews({kind: 'hum', candidates: first.top, found: first.found, why: words.why, lyrics, check: lyricsCheck(lyrics, words, first.top)}, deps.deezer)), true;
         }
@@ -617,12 +622,12 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       if (!text && !lyrics) throw new BadRequest('empty_transcript');
       // La précision peut contenir des paroles (« à un moment ça fait… ») : un résultat sûr de l'index local suffit.
       const sung = (await deps.searchLyrics(lyrics || text, repoRoot).catch(() => [] as LyricHit[]))[0];
-      const byWords = sung?.sure ? await findByLyrics(lyrics || text, repoRoot, {searchLyrics: async () => [sung], guessByLyrics: deps.guessByLyrics, deezer: deps.deezer}, refineDepsOf(deps)) : null;
+      const byWords = sung?.sure ? await findByLyrics(lyrics || text, repoRoot, {searchLyrics: async () => [sung], guessByLyrics: deps.guessByLyrics, deezer: deps.deezer}, refineDepsOf(deps, repoRoot)) : null;
       let result: RefineResult;
       if (byWords?.list.length) {
         const first = lyricsFirst(candidates, false, byWords);
         result = {candidates: first.top.slice(0, SHOWN).map(c => ({...c, why: byWords.why})), found: first.found, why: byWords.why, engine: 'rules'};
-      } else result = await referenced(await refine(text, candidates, refineDepsOf(deps), lyrics), deps.deezer);
+      } else result = await referenced(await refine(text, candidates, refineDepsOf(deps, repoRoot), lyrics), deps.deezer);
       // Une précision qui ne mène à rien ne vide pas l'écran : les pistes d'avant restent proposées, sans être affirmées.
       const shown = result.candidates.length ? result.candidates
         : candidates.slice(0, SHOWN).map(c => ({...c, confidence: Math.min(c.confidence, 0.5)}));
