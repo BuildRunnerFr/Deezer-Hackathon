@@ -180,7 +180,21 @@ export function createApp(options: Options) {
     const setCookie = (id: string, age = 43200) => res.setHeader('Set-Cookie', `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}`);
     try {
       if (!hosts.includes(req.headers.host || '')) throw new HttpError(403, 'forbidden');
-      const url = new URL(req.url || '/', ORIGIN), path = url.pathname;
+      const url = new URL(req.url || '/', ORIGIN);
+      // /socIe/ (un i majuscule) est l'adresse de la version de démo du pitch : la même page que /socle/, dont les
+      // requêtes comptent comme celles de l'onglet du pitch (x-pitch, lu par isDemoRequest). Voir socle/js/demo.js.
+      if (url.pathname === '/socIe') return redirect('/socIe/');
+      if (url.pathname.startsWith('/socIe/')) {
+        url.pathname = '/socle/' + url.pathname.slice('/socIe/'.length);
+        req.url = url.pathname + url.search; req.headers['x-pitch'] = '1';
+        if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/socle/' || url.pathname === '/socle/index.html')) {
+          // Les fichiers de la page sont chargés depuis /socle/ : un seul exemplaire de chaque module, quelle que soit l'adresse.
+          const html = readFileSync(join(root, 'public', 'socle', 'index.html'), 'utf8')
+            .replace(/\b(href|src)="(?![#/]|[a-z]+:)/g, '$1="/socle/').replace('name="next" value="/socle/"', 'name="next" value="/socIe/"');
+          res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.setHeader('Cache-Control', 'no-store'); res.end(html); return;
+        }
+      }
+      const path = url.pathname;
       if (!builtin.has(path) && !assets[path]) {
         // routes des lots (src/<lot>/routes.ts), puis fichiers de public/<lot>/ et de brand/
         const write = req.method !== 'GET' && req.method !== 'HEAD';
@@ -246,7 +260,7 @@ export function createApp(options: Options) {
         if (!configured) throw new HttpError(503, 'configure_client_id');
         const verifier = randomBytes(48).toString('base64url'), state = random();
         // Connexion lancée depuis la réplique : on y revient après /callback. Seule cette adresse est acceptée (pas de redirection libre).
-        const next = body.next === '/socle/' ? '/socle/' : undefined;
+        const next = body.next === '/socle/' || body.next === '/socIe/' ? String(body.next) : undefined;
         session.generation++; session.pending = {verifier, state, expires: now() + 600_000, ...(next ? {next} : {})}; delete session.tokens;
         return redirect('https://oauth.deezer.com/authorize?' + new URLSearchParams({client_id: options.clientId, response_type: 'code', scope: 'all', redirect_uri: ORIGIN + '/callback', state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256'}));
       }
