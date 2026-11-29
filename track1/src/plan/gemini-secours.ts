@@ -10,7 +10,7 @@
 // La clé et l'en-tête x-goog-api-key ne sont jamais lus ni journalisés.
 // Modèle : celui de l'agent (sonnet). Mesuré le 29 nov. sur le K8 : claude -p haiku 2,4 à 3,0 s, sonnet 3,2 à 3,5 s ;
 // l'écart (0,7 s) ne fait entrer aucun appelant de plus dans son délai, donc pas de choix selon le temps restant.
-import {claudeBin, claudeMissing, claudeRunner, type Runner} from './understand.ts';
+import {claudeBin, claudeMissing, claudeOffline, claudeRunner, stripMarkdown, type Runner} from './understand.ts';
 
 const GEMINI = /^https:\/\/generativelanguage\.googleapis\.com\/[^?#]*:generateContent(?:[?#]|$)/;
 export const BREAKER_MS = 5 * 60_000;
@@ -47,7 +47,7 @@ export function toClaude(request: GeminiRequest): {system: string; input: string
 export function geminiReply(text: string, json: boolean): unknown {
   let out = text.trim();
   // Texte libre (un résumé à dire à voix haute) : sans la mise en forme markdown que claude -p ajoute parfois.
-  if (!json) out = out.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/`([^`]+)`/g, '$1').trim();
+  if (!json) out = stripMarkdown(out);
   if (json) {
     const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(out)?.[1];
     const body = (fenced ?? out).trim();
@@ -74,7 +74,7 @@ async function refusal(response: Response): Promise<{reason: string; trip: boole
 const failure = (status = 503) => new Response(JSON.stringify({error: {code: status, message: 'secours_indisponible', status: 'UNAVAILABLE'}}), {status, headers: {'Content-Type': 'application/json'}});
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
 
-export type SecoursOptions = {fetch: typeof fetch; run: Runner; mode?: 'auto' | 'claude'; breakerMs?: number; maxParallel?: number; now?: () => number; log?: (line: string) => void};
+export type SecoursOptions = {fetch: typeof fetch; run: Runner; offline?: () => boolean; mode?: 'auto' | 'claude'; breakerMs?: number; maxParallel?: number; now?: () => number; log?: (line: string) => void};
 
 export function wrapFetch(options: SecoursOptions): typeof fetch {
   const base = options.fetch;
@@ -89,7 +89,7 @@ export function wrapFetch(options: SecoursOptions): typeof fetch {
     if (!url || String(init?.method || 'GET').toUpperCase() !== 'POST' || !GEMINI.test(url) || typeof init?.body !== 'string') return base(input, init);
     let request: GeminiRequest;
     try { request = JSON.parse(init.body); } catch { return base(input, init); }
-    if (!request || typeof request !== 'object' || request.tools) return base(input, init);
+    if (!request || typeof request !== 'object' || request.tools || options.offline?.()) return base(input, init);
     const signal = init.signal ?? undefined;
     const start = now();
     let reason: string;
@@ -140,9 +140,9 @@ export function installGeminiSecours(env: NodeJS.ProcessEnv = process.env): bool
   const current = globalThis.fetch as typeof fetch & {[INSTALLED]?: true};
   if (current[INSTALLED]) return true;
   const mode = env.GEMINI_SECOURS === 'claude' ? 'claude' : 'auto';
-  const wrapped = wrapFetch({fetch: current.bind(globalThis), run: claudeRunner({bin, model: env.GEMINI_SECOURS_MODEL || undefined}), mode}) as typeof fetch & {[INSTALLED]?: true};
+  const wrapped = wrapFetch({fetch: current.bind(globalThis), run: claudeRunner({bin, model: env.GEMINI_SECOURS_MODEL || undefined}), mode, offline: () => claudeOffline() && !env.SECOURS_CMD}) as typeof fetch & {[INSTALLED]?: true};
   wrapped[INSTALLED] = true;
   globalThis.fetch = wrapped;
-  console.info(`[gemini] filet Claude local en place${mode === 'claude' ? ' (GEMINI_SECOURS=claude : Gemini n’est plus appelé)' : ''}.`);
+  console.info(`[gemini] filet Claude local posé (sa connexion est vérifiée par l’essai « repli Claude »)${mode === 'claude' ? ' (GEMINI_SECOURS=claude : Gemini n’est plus appelé)' : ''}.`);
   return true;
 }

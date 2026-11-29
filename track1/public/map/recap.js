@@ -144,7 +144,7 @@ function rawShot(k, u, A) {
         const bm = A.beam, wide = { x: bm.cx, z: bm.cz, dist: bm.dist * lerp(1.07, 1, easeOut(clamp01(bm.row ? u * 2 : u))), pitch: bm.pitch, yaw: tv.yaw, lookUp: bm.lookUp };
         if (!bm.row) return wide;
         // ?top5=faisceaux-rangee : après les faisceaux, la caméra descend vers la rangée et la parcourt du n°5 au n°1, en plus court
-        const len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, lt = u * len, a = A.top5[4], b = A.top5[0], m = easeInOut(clamp01((lt - 2700 * k5) / (1700 * k5)));
+        const len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, lt = u * len, a = A.top5[4], b = A.top5[0], m = easeInOut(clamp01((lt - 2500 * k5) / (1450 * k5)));
         return mixShot(wide, { x: lerp(a.px, b.px, m), z: lerp(a.pz, b.pz, m), dist: 1120, pitch: 0.32, yaw: tv.yaw, lookUp: 72 }, easeInOut(clamp01((lt - ROW_GLIDE * k5 + 150) / 1050)));
       }
       const a = A.top5[4], b = A.top5[0], len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, m = easeInOut(clamp01((u * len - 500 * k5) / (3700 * k5)));
@@ -226,8 +226,9 @@ function beamCard(A, p, lt, len) {
     const at = BEAM_AT(p.k, len), tIn = at + BEAM_CARD(len);
     return { x: p.bx, z: p.bz, size: p.bsize, at, tIn, tOut: len - BEAM_OUT, nameIn: tIn + 300, nameOut: len - BEAM_OUT - 60, beamOut: 1 - clamp01((lt - (len - BEAM_OUT)) / 320), row: false };
   }
+  // les fiches de la rangée se couchent 800 ms avant la coupe : la caméra traverserait la rangée en repartant
   const at = (150 + j * 360) * k5, tG = ROW_GLIDE * k5, g = easeInOut(clamp01((lt - tG - j * 40) / 900));
-  return { x: lerp(p.bx, p.px, g), z: lerp(p.bz, p.pz, g), size: lerp(p.bsize, TOP5[p.k], g), at, tIn: at + 150 * k5, tOut: len - 380, nameIn: tG + 550 + j * 50, nameOut: len - 300, beamOut: 1 - clamp01((lt - tG) / 450), row: true };
+  return { x: lerp(p.bx, p.px, g), z: lerp(p.bz, p.pz, g), size: lerp(p.bsize, TOP5[p.k], g), at, tIn: at + 150 * k5, tOut: len - 800, nameIn: tG + 550 + j * 50, nameOut: len - 860, beamOut: 1 - clamp01((lt - tG) / 450), row: true };
 }
 /**
  * Règle le plan large (distance, hauteur visée, décalage) pour que les cinq fiches tiennent entre le titre et la légende,
@@ -422,7 +423,7 @@ const smooth01 = (x) => { const q = clamp01(x); return q * q * (3 - 2 * q); };
 export const beatStarts = () => BEATS.map((b) => b.t0);
 
 export function urlVariant() {
-  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, curve: q.get('courbure') || undefined, top5: q.get('top5') || undefined, intro: q.get('intro') || undefined, look: q.get('rendu') || undefined, find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
+  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, curve: q.get('courbure') || undefined, top5: q.get('top5') || undefined, intro: q.get('intro') || undefined, look: q.get('rendu') || undefined, classic: q.has('classique'), find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
 }
 
 // Variante ?trouvaille : la carte finale rappelle le dernier son trouvé de la session (fredonné ou demandé à l'agent).
@@ -440,8 +441,22 @@ async function resolveFind(v) {
   return { title: String(t.title), artist: String(t.artist?.name || ''), img: src ? await loadImg(src) : null };
 }
 
+// Le récap joué sans paramètre depuis le 29 nov. 9 h (choix de Nicolas, cartes 24, 22 et 30 de la galerie) : globe de
+// trois quarts, planète aux couleurs des genres, courbure marquée gardée, top 5 en faisceaux puis en rangée, et la
+// carte 2D qui devient la planète avant le temps 1. Dès qu'un paramètre de variante est donné, on repart de la v6 et
+// seuls les paramètres donnés s'appliquent (les liens de la galerie restent ce qu'ils étaient) ; ?classique rend la v6.
+const DEFAULTS = { opening: 'globe-2', look: 'couleurs', curve: 'marquee', top5: 'faisceaux-rangee', intro: 'planete' };
+const KEYS = ['opening', 'texts', 'rhythm', 'find', 'curve', 'top5', 'intro', 'look'];
+/** Variante jouée : les options données, sinon l'adresse, sinon le récap par défaut. */
+export function variant(o = {}) {
+  const u = urlVariant(), v = Object.fromEntries(KEYS.map((k) => [k, o[k] ?? u[k]]));
+  return o.classic || u.classic || KEYS.some((k) => v[k] !== undefined) ? v : { ...v, ...DEFAULTS };
+}
+/** Durée de l'intro d'une variante, en ms (0 : pas d'intro). */
+export const introOf = (v) => INTROS[v?.intro] || 0;
+
 export async function createRecap(M, data, o = {}) {
-  const u = urlVariant(), opts = { opening: o.opening ?? u.opening, texts: o.texts ?? u.texts, rhythm: o.rhythm ?? u.rhythm, find: o.find ?? u.find, curve: o.curve ?? u.curve, top5: o.top5 ?? u.top5, intro: o.intro ?? u.intro, look: o.look ?? u.look };
+  const opts = variant(o);
   { const R = RHYTHMS[opts.rhythm] || RHYTHMS.base; BEATS = makeBeats(R.cuts); G_AT = R.genres; }
   const T = TEXTS[opts.texts] || TEXTS.v6;
   const scene = createScene(W, H);
@@ -464,7 +479,7 @@ export async function createRecap(M, data, o = {}) {
   }
   scene.setGround(gcv, [-R, -R, R, R]);
   const A = plan(M, data), N = data.nodes;
-  const introMs = INTROS[opts.intro] || 0;
+  const introMs = INTROS[opts.intro] || 0; let farCv = null, st = null;
   if (introMs && !GLOBES[opts.opening]) opts.opening = 'planete-2'; // l'intro finit sur une planète : il en faut une
   A.opening = opts.opening || null; A.curve = opts.curve || null; A.top5mode = opts.top5 || null; A.look = LOOKS[opts.look] || 0;
   if (A.look) {
@@ -477,7 +492,7 @@ export async function createRecap(M, data, o = {}) {
       if (!dots.has(col)) { const d = document.createElement('canvas'); d.width = d.height = 48; const dc = d.getContext('2d'), g = dc.createRadialGradient(24, 24, 0, 24, 24, 24); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); dc.fillStyle = g; dc.fillRect(0, 0, 48, 48); dots.set(col, d); }
       fc.globalAlpha = 0.3; fc.drawImage(dots.get(col), (n.x + R) * fk - 17, (n.y + R) * fk - 17, 34, 34);
     }
-    scene.setFar(fcv);
+    scene.setFar(fcv); farCv = fcv;
   }
   fitShots(A);
   const want = new Set([A.n1.i, ...A.gcards.map((c) => c.i), ...A.top5.map((c) => c.i), A.gem.i, ...A.top.slice(0, 3)]);
@@ -637,7 +652,8 @@ export async function createRecap(M, data, o = {}) {
     if (NB && T.titles[NB.k] && lt > len + T_IN) drawTitle(c, NB, (line) => anim(lt - len, T_IN, 1e9, line), T.titles);
   }
 
-  function chrome(c, t) {
+  function chrome(c, t, alpha = 1) {
+    c.globalAlpha = alpha;
     const bi = beatIndex(t), y = 168, gap = 10, n = BEATS.length, w = (W - 2 * MX - gap * (n - 1)) / n;
     for (let k = 0; k < n; k++) {
       const B = BEATS[k], x = MX + k * (w + gap), fill = k < bi ? 1 : k > bi ? 0 : clamp01((t - B.t0) / (B.t1 - B.t0));
@@ -645,11 +661,13 @@ export async function createRecap(M, data, o = {}) {
       if (fill > 0) { c.fillStyle = '#FFFFFF'; c.beginPath(); c.roundRect(x, y, w * fill, 6, 3); c.fill(); }
     }
     if (logo) { const lh = 52; c.drawImage(logo, MX, 262, (logo.width / logo.height) * lh, lh); }
+    c.globalAlpha = 1;
   }
 
   // position d'un point de la carte sur le sol courbé ou le globe : [x, y, z, visibilité 0..1], pour poser les lueurs dessus
   let warp = (x, z) => [x, 0, z, 1];
-  function frame(t) {
+  /** bare : les textes seuls sur fond transparent, sans la scène ni ses dégradés (la feuille pleine page les pose sur stage()). */
+  function frame(t, bare = false) {
     const im = introMs && t < 0 && t >= -introMs ? smooth01((t + introMs * 0.74) / (introMs * 0.4)) : -1; // intro : 0 = carte à plat, 1 = planète
     if (im < 0) t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
     const c = out.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
@@ -665,7 +683,7 @@ export async function createRecap(M, data, o = {}) {
       const g = fx.globe;
       for (const q of [...cards, ...(beams || [])]) { const dx = q.x - g.x, dz = q.z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d; q.p = [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s]; q.n = [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R]; }
     }
-    scene.render({ cam, bg: BG, fog: 1 / (p.dist * lerp(2.8, 6, fx?.globe?.on ?? 0)), blur: 2.0 / p.dist, base, spots, cards, beams, ...fx });
+    if (!bare) scene.render({ cam, bg: BG, fog: 1 / (p.dist * lerp(2.8, 6, fx?.globe?.on ?? 0)), blur: 2.0 / p.dist, base, spots, cards, beams, ...fx });
     // surf : le pied et la verticale d'un point de la carte sur le sol courbé ; gp : sa place à l'écran, à la hauteur h
     let surf = null, gp = (x, z, h = 0) => cam.project(x, h, z);
     if (fx?.globe) {
@@ -683,8 +701,8 @@ export async function createRecap(M, data, o = {}) {
       };
     } else if (fx?.curve) { const k = fx.curve; warp = (x, z) => [x, -0.5 * k.k * ((x - k.x) ** 2 + (z - k.z) ** 2), z, 1]; }
     else warp = (x, z) => [x, 0, z, 1];
-    c.drawImage(scene.canvas, 0, 0);
-    for (const [y0, y1, a] of [[0, 640, 0.9], [H, 1300, 0.82]]) {
+    if (bare) c.clearRect(0, 0, W, H); else c.drawImage(scene.canvas, 0, 0);
+    for (const [y0, y1, a] of bare ? [] : [[0, 640, 0.9], [H, 1300, 0.82]]) {
       const g = c.createLinearGradient(0, y0, 0, y1); g.addColorStop(0, `rgba(15,13,19,${a})`); g.addColorStop(1, 'rgba(15,13,19,0)');
       c.fillStyle = g; c.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
     }
@@ -696,8 +714,34 @@ export async function createRecap(M, data, o = {}) {
       if (t >= F.t0 + 150) { chrome(c, t); return out; }
     }
     overlay(c, t, cam, gp);
-    chrome(c, t);
+    chrome(c, t, bare && im >= 0 ? clamp01((t + introMs) / 1200) : 1); // pleine page : le logo et la barre entrent pendant l'intro
     return out;
   }
-  return { frame, plan: A, introMs };
+  /**
+   * Le récap en pleine page (recap-sheet.js), intro comprise : la même caméra que frame(t), mais dans une scène de ws × hs pixels dont le
+   * centre est celui du cadre 9:16, haut de rh pixels. Le cadre du récap est donc exactement le milieu de cette image.
+   * from : plan de départ, calé par la feuille sur la vue de la carte 2D de l'appli. Renvoie un canvas, ou null.
+   */
+  function stage(t, ws, hs, rh, from) {
+    if (!st || st.W !== ws || st.H !== hs) {
+      st = createScene(ws, hs); if (!st) return null;
+      st.setGround(gcv, [-R, -R, R, R]); if (farCv) st.setFar(farCv);
+      for (const [i, img] of imgs) st.setCover(N[i].c, img);
+    }
+    const intro = introMs > 0 && t < 0;
+    t = intro ? Math.max(t, -introMs) : ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
+    const im = intro ? smooth01((t + introMs * 0.74) / (introMs * 0.4)) : 1;
+    let { p, base } = camAt(t, A);
+    if (im < 1) p = mixShot(from || { x: A.all.cx, z: A.all.cz, dist: 2500, pitch: 1.5, yaw: 0, lookUp: 0 }, p, easeInOut(im));
+    const { cards, spots, beams } = actors(t), fx = openingFx(A.opening, t, p, A);
+    if (fx?.globe) {
+      const g = fx.globe;
+      g.R /= Math.max(im, 0.002); g.on *= im; g.look = A.look; g.far = smooth01((p.dist - 900) / 1300) * im;
+      if (A.curve) for (const q of [...cards, ...(beams || [])]) { const dx = q.x - g.x, dz = q.z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, k = (Math.sin(th) * g.R) / d; q.p = [g.x + dx * k, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * k]; q.n = [(dx * k) / g.R, Math.cos(th), (dz * k) / g.R]; }
+    }
+    const cam = orbitCamera({ ...p, fov: 2 * Math.atan((Math.tan(0.33) * hs) / rh) }, ws, hs);
+    st.render({ cam, bg: BG, fog: 1 / (p.dist * lerp(2.8, 6, fx?.globe?.on ?? 0)), blur: lerp(1, 2, im) / p.dist, base, spots, cards, beams, ...fx });
+    return st.canvas;
+  }
+  return { frame, plan: A, introMs, stage };
 }

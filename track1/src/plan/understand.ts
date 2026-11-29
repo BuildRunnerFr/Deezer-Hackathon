@@ -6,7 +6,8 @@ import {mkdirSync, readFileSync, writeFileSync, accessSync, constants} from 'nod
 import {dirname, join, delimiter} from 'node:path';
 import {dataDir, type Graph} from './graph.ts';
 import {learn, lowerName, normalize} from './zones.ts';
-import {createReserve, NEUTRAL_PROMPT, RESERVE_SIZE, WarmDied, type Reserve} from './claude-reserve.ts';
+import {createReserve, NEUTRAL_PROMPT, RESERVE_SIZE, WARMUP_MS, WarmDied, wrapMessage, ClaudeNotLoggedIn, NOT_LOGGED_IN, type Reserve} from './claude-reserve.ts';
+export {ClaudeNotLoggedIn};
 
 export type Intent = {intent: 'plan'; from: string | null; via: string[]; to: string; minutes?: number; avoid: string[]} | {intent: 'fiche' | 'why' | 'inconnu'};
 export type Understand = (text: string) => Promise<Intent | null>;
@@ -78,11 +79,12 @@ export function warmClaude(options: {bin?: string; model?: string; cwd?: string;
   const key = launchKey(l);
   if (reserves.has(key)) return true;
   try { mkdirSync(l.cwd, {recursive: true}); } catch { return false; }
+  const size = options.size ?? (Number(process.env.CLAUDE_RESERVE_SIZE) > 0 ? Math.min(8, Math.round(Number(process.env.CLAUDE_RESERVE_SIZE))) : RESERVE_SIZE);
   reserves.set(key, createReserve({
-    size: options.size,
+    size,
     start: () => spawn(l.bin, [...guardArgs(l.model), '--system-prompt', NEUTRAL_PROMPT, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], {cwd: l.cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe']}),
   }));
-  console.info(`[claude] réserve de ${options.size ?? RESERVE_SIZE} processus préchauffés (${l.model}).`);
+  console.info(`[claude] réserve de ${size} processus préchauffés (${l.model}).`);
   return true;
 }
 // Une réserve apprise par consigne : à chaud, une consigne passée dans le message est suivie moins fidèlement qu'en
@@ -97,6 +99,13 @@ function learnPrompt(l: Launch, prompt: string) {
     size: 1, wrap: false, refillOnRetire: false,
     start: () => spawn(l.bin, [...guardArgs(l.model), '--system-prompt', prompt, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], {cwd: l.cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe']}),
   }));
+}
+// La réserve apprise de cette consigne si son processus est chaud ; sinon celle dont le processus prêt est le plus ancien.
+function pickReserve(l: Launch, prompt: string): Reserve | undefined {
+  const mine = learned.get(`${launchKey(l)}\n${prompt}`), neutral = reserves.get(launchKey(l));
+  const a = mine?.oldestAge() ?? -1, b = neutral?.oldestAge() ?? -1;
+  if (a >= WARMUP_MS || (a >= 0 && a >= b)) return mine;
+  return b >= 0 ? neutral : mine; // mine vide : il lance son processus pour la prochaine fois
 }
 export function closeClaudeReserves() {
   for (const r of [...reserves.values(), ...learned.values()]) r.close();
@@ -119,31 +128,128 @@ function coldRun(l: Launch, timeoutMs: number, prompt: string, input: string, ca
     child.on('error', (e) => { clearTimeout(timer); settle(); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer); settle();
-      if (code === 0) resolve(out);
+      if (NOT_LOGGED_IN.test(out) || NOT_LOGGED_IN.test(err)) reject(new ClaudeNotLoggedIn());
+      else if (code === 0) resolve(out);
       else reject(new Error(`claude a rendu ${code} : ${err.slice(0, 200)}`));
     });
     child.stdin.end(input);
   });
 }
 
-export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?: number; cwd?: string} = {}): Runner {
+// Texte rendu par un modèle en ligne de commande : sans la mise en forme markdown (gras, titres, code), un bloc de code
+// qui entoure toute la réponse est ouvert (le JSON qu'il contient reste).
+export function stripMarkdown(text: string): string {
+  let out = text.trim();
+  const fenced = /^```[a-z]*\s*\n?([\s\S]*?)\n?```$/i.exec(out);
+  if (fenced) out = fenced[1].trim();
+  return out.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/`([^`]+)`/g, '$1').trim();
+}
+
+// Un autre modèle en ligne de commande, essayé avant claude (29 nov. : agy, l'outil Antigravity, sur le Mac de Titouan).
+// SECOURS_CMD = liste JSON d'arguments, par exemple ["agy","-p","{prompt}"], lancée sans shell. Un argument qui contient
+// {prompt} reçoit la consigne et la question ; sinon elles partent sur l'entrée standard. La sortie standard est la
+// réponse. Échec, sortie vide ou délai dépassé : claude répond comme avant. Variable absente : rien ne change.
+// SECOURS_TIMEOUT_MS : sa part du délai (par défaut la moitié), pour que claude ait encore le temps de répondre.
+export function parseSecoursCmd(raw: string | undefined): string[] | null {
+  if (!raw?.trim()) return null;
+  try {
+    const list = JSON.parse(raw);
+    if (Array.isArray(list) && list.length && list.every((a) => typeof a === 'string' && a.length > 0 && a.length < 500)) return list;
+  } catch { /* message ci-dessous */ }
+  console.warn('[secours] SECOURS_CMD ignorée : il faut une liste JSON de textes, par exemple ["agy","-p","{prompt}"].');
+  return null;
+}
+
+function commandRun(cmd: string[], cwd: string, timeoutMs: number, prompt: string, input: string, signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const text = wrapMessage(prompt, input);
+    const inline = cmd.some((a) => a.includes('{prompt}'));
+    let child: ReturnType<typeof spawn>;
+    try {
+      mkdirSync(cwd, {recursive: true});
+      child = spawn(cmd[0], cmd.slice(1).map((a) => a.split('{prompt}').join(text)), {cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'], shell: false});
+    } catch (error) { return reject(error); }
+    let out = '';
+    let done = false;
+    const finish = (settle: () => void) => {
+      if (done) return;
+      done = true; clearTimeout(timer); signal?.removeEventListener('abort', abort);
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      settle();
+    };
+    const timer = setTimeout(() => finish(() => reject(new Error('delai_depasse'))), timeoutMs);
+    const abort = () => finish(() => reject(signal!.reason));
+    signal?.addEventListener('abort', abort, {once: true});
+    child.stdout!.on('data', (d) => { out += d; });
+    child.stderr!.on('data', () => { /* jamais journalisé : il pourrait contenir un jeton */ });
+    child.stdin!.on('error', () => { /* commande sortie sans lire son entrée */ });
+    child.on('error', (e) => finish(() => reject(e)));
+    child.on('close', (code) => finish(() => {
+      const answer = stripMarkdown(out);
+      if (code === 0 && answer) resolve(answer); else reject(new Error(code === 0 ? 'reponse_vide' : `code_${code}`));
+    }));
+    child.stdin!.end(inline ? '' : text);
+  });
+}
+
+export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?: number; cwd?: string; secoursCmd?: string} = {}): Runner {
   const l = launchOf(options);
   const missing = claudeMissing(l.bin);
   const timeoutMs = options.timeoutMs ?? 25_000;
+  const command = parseSecoursCmd(options.secoursCmd ?? process.env.SECOURS_CMD);
+  const commandMs = Math.min(timeoutMs, Number(process.env.SECOURS_TIMEOUT_MS) > 0 ? Number(process.env.SECOURS_TIMEOUT_MS) : Math.round(timeoutMs / 2));
   return async (prompt, input, call = {}) => {
-    if (missing) throw new ClaudeAbsent();
     const started = Date.now();
-    // Un processus préchauffé s'il y en a un ; sinon, ou s'il meurt avant de répondre, le lancement à froid.
-    const call2 = {timeoutMs, signal: call.signal};
-    const warm = learned.get(`${launchKey(l)}\n${prompt}`)?.ask(prompt, input, call2) ?? reserves.get(launchKey(l))?.ask(prompt, input, call2);
-    learnPrompt(l, prompt);
-    if (warm) {
-      try { return await warm; } catch (error) {
-        if (!(error instanceof WarmDied)) throw error;
+    if (command) {
+      try { return await commandRun(command, l.cwd, commandMs, prompt, input, call.signal); } catch (error) {
+        if (call.signal?.aborted) throw call.signal.reason;
+        console.warn(`[secours] ${command[0]} sans réponse (${error instanceof Error ? error.message.slice(0, 60) : 'erreur'}), claude prend le relais`);
       }
     }
-    return coldRun(l, Math.max(1, timeoutMs - (Date.now() - started)), prompt, input, call);
+    if (missing || offline) throw new ClaudeAbsent();
+    try {
+      // Un processus préchauffé s'il y en a un ; sinon, ou s'il meurt avant de répondre, le lancement à froid.
+      const call2 = {timeoutMs: Math.max(1, timeoutMs - (Date.now() - started)), signal: call.signal};
+      const warm = pickReserve(l, prompt)?.ask(prompt, input, call2) ?? reserves.get(launchKey(l))?.ask(prompt, input, call2);
+      learnPrompt(l, prompt);
+      if (warm) {
+        try { return await warm; } catch (error) {
+          if (!(error instanceof WarmDied)) throw error;
+        }
+      }
+      return await coldRun(l, Math.max(1, timeoutMs - (Date.now() - started)), prompt, input, call);
+    } catch (error) {
+      if (error instanceof ClaudeNotLoggedIn) markOffline();
+      throw error;
+    }
   };
+}
+
+// Claude non connecté : le repli se coupe (claudeRunner rend ClaudeAbsent tout de suite, le filet Gemini laisse passer)
+// au lieu de consommer le délai de chaque appelant. Vu à l'essai du démarrage ou à n'importe quelle réponse.
+let offline = false;
+export const claudeOffline = () => offline;
+export function setClaudeOffline(value: boolean) { offline = value; } // tests
+function markOffline() {
+  if (offline) return;
+  offline = true;
+  closeClaudeReserves();
+  console.warn('[claude] repli Claude : NON CONNECTÉ (lancer claude puis /login) ; repli coupé jusqu’au redémarrage du serveur.');
+}
+
+// Au démarrage du serveur : une vraie question d'essai (à la réserve si elle est prête), et une ligne de journal franche.
+export async function probeClaude(run: Runner = claudeRunner({timeoutMs: 30_000, secoursCmd: ''})): Promise<boolean | null> { // claude seul, sans SECOURS_CMD
+  try {
+    await run('Réponds seulement par le mot OK.', 'essai');
+    console.info('[claude] repli Claude : connecté');
+    return true;
+  } catch (error) {
+    if (error instanceof ClaudeNotLoggedIn) { markOffline(); return false; }
+    if (error instanceof ClaudeAbsent) return offline ? false : null;
+    console.warn(`[claude] repli Claude : essai sans réponse (${error instanceof Error ? error.message.slice(0, 80) : 'erreur'}), le repli reste en place`);
+    return null;
+  }
 }
 
 const zone = (v: unknown) => (typeof v === 'string' && v.trim() && v.length <= MAX_ZONE ? v.trim() : null);
