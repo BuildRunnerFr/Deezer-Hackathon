@@ -492,7 +492,12 @@ export function mount(root, dz) {
   function renderShelf() {
     shelf.replaceChildren(...state.shelf.map((slot, i) => {
       const x = 150 + i * 140 - 58, y = 150 - 58 + shelfDy();
-      if (slot.taken || inPot(slot.track.id)) return place(h('div', {class: 'al-shelf-slot is-empty'}), x, y);
+      // Un son déjà dans le creuset garde sa pochette, grisée et inerte : une case vide se lisait comme une pochette
+      // absente (Nicolas, 29 nov., deux tuiles grises en tête de « Récemment écoutés »).
+      if (slot.taken || inPot(slot.track.id)) {
+        return place(h('div', {class: 'al-shelf-slot is-taken', title: `${slot.track.title} · ${slot.track.artist?.name || ''} (dans le mélange)`},
+          h('img', {class: 'al-shelf-img', src: img(slot.track.album?.cover), alt: '', draggable: false})), x, y);
+      }
       const owner = slot.memberId ? friendById(slot.memberId) : null;
       const cover = h('img', {class: 'al-shelf-img', src: img(slot.track.album?.cover), alt: '', draggable: false});
       const el = place(h('div', {class: 'al-shelf-slot', title: `${slot.track.title} · ${slot.track.artist?.name || ''}`},
@@ -1224,22 +1229,18 @@ export function mount(root, dz) {
       const data = await response.json().catch(() => ({}));
       if (version !== mixVersion || destroyed) return;
       if (response.ok && Array.isArray(data.items)) result = data;
-      else {
-        panel.classList.remove('is-mixing');
-        renderPanel(false);
-        summary.textContent = `${typeof data.error === 'string' ? data.error : 'Le mélange n’a pas abouti.'} Le mélange d’avant reste.`;
-        summary.dataset.kind = 'error';
-        return;
-      }
     } catch {
-      if (version !== mixVersion || destroyed) return;
-      panel.classList.remove('is-mixing');
-      renderPanel(false);
-      summary.textContent = 'Le mélange n’a pas répondu. Refais un geste pour relancer.';
-      summary.dataset.kind = 'error';
-      return;
+      result = null;
     }
     clearTimeout(timer);
+    if (version !== mixVersion || destroyed) return;
+    // Jamais de message d'erreur (Nicolas, 29 nov.) : le serveur rend un mélange en moins de 10 s, repli compris ; si
+    // même ce repli manque (réseau, serveur arrêté) ou arrive vide, la dernière liste affichée reste telle quelle.
+    if (!result?.items?.length) {
+      panel.classList.remove('is-mixing');
+      renderPanel(false);
+      return;
+    }
     panel.classList.remove('is-mixing');
     state.result = result;
     if (basePl) collect(result.items);

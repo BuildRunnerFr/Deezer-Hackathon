@@ -48,7 +48,9 @@ export const ALCHEMY = {
    * seuil plus bas viderait la part de Moi ; 0,75 n'écarte que les quasi-doublons, la pénalité fait reculer le reste.
    */
   minusMax: 0.75,
-  budgetMs: 25_000, // au-delà, on rend l'ordre du vivier plutôt que de bloquer
+  // Au-delà, on rend l'ordre du vivier plutôt que de bloquer. 9 s (Nicolas, 29 nov.) : bien avant les 20 s de la page,
+  // pour qu'un son jamais écouté (Tate McRae « Housewife ») donne quand même une liste.
+  budgetMs: 9_000,
   levelTwo: 1.5, // score z du mot au-dessus duquel le titre est « cuivres ++ »
   levelOne: 0.3,
   /**
@@ -102,6 +104,13 @@ export type Alchemy = {
 };
 
 export const mixKey = (ids: number[]) => [...new Set(ids)].sort((a, b) => a - b).join(',');
+
+/** La valeur de la promesse, ou null si elle tarde plus de ms (la promesse continue, ses erreurs sont avalées). */
+async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {timer = setTimeout(() => resolve(null), Math.max(0, ms)); timer.unref?.();});
+  try { return await Promise.race([p.catch(() => null), late]); } finally { clearTimeout(timer); }
+}
 
 export function createAlchemy(deps: AlchemyDeps): Alchemy {
   const {catalog, mixes, space, team} = deps;
@@ -184,18 +193,25 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     const frozen = frozenKey ? deps.frozen!.get(frozenKey) : null;
     if (frozen) return frozen;
     for (const s of [...input.seeds, ...input.minus]) warm(s.track); // le prochain geste profitera de ce vivier
-    const {pool, origin, ingredients, minus, minusNear, fromMix} = await buildPool(input);
+    // Le vivier lui-même a son délai (Deezer lent ou refusé sur un artiste jamais vu) : au-delà, une réponse vide, et la
+    // page garde la liste d'avant. Le calcul continue en fond et remplit les caches pour le geste suivant.
+    const built = await within(buildPool(input), Math.max(budgetMs - 1_000, budgetMs * 0.8));
+    if (!built) {
+      log('vivier trop lent : réponse vide, la page garde sa liste');
+      return {items: [], recipe, summary: '', source: 'deezer-order', tuning};
+    }
+    const {pool, origin, ingredients, minus, minusNear, fromMix} = built;
     const groups = groupsOf(input);
 
     // L'écoute : les vecteurs du vivier, dans le temps qui reste.
     let listening: Listening | null = null;
     const wordPriors = new Map<string, {mean: number; sd: number}>();
     if (space) {
-      const left = budgetMs - (now() - start);
+      const left = budgetMs - (now() - start) - Math.min(300, budgetMs / 10); // de quoi classer ensuite
       const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat(), ...(input.base ?? [])], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
       const wordVectors = new Map<string, number[]>();
       for (const d of wordIds) {
-        const v = await space.word(d).catch(() => null);
+        const v = await within(space.word(d).catch(() => null), Math.max(200, budgetMs - (now() - start)));
         if (v) wordVectors.set(d.id, v);
         const prior = v ? space.wordPrior?.(v) : null;
         if (prior && prior.sd > 1e-9) wordPriors.set(d.id, prior);
