@@ -185,8 +185,11 @@ test('fil rouge : Paris → São Paulo passe par la drill UK et la samba, et fin
   assert.equal(r.say, 'Paris, la drill UK, la samba, puis São Paulo.');
   // Le son qui joue (retrouvé par le fredonnement) devient l'arrivée.
   const played = handle({ text: FIL }, { current: { id: '1109731', title: 'Un autre son', artist: 'X' } });
-  assert.equal(played.calls[0].args.end, 1109731);
-  assert.equal(played.say, 'Paris, la drill UK, la samba, puis São Paulo.', 'la voix énumère le trajet, sans nommer l\'arrivée');
+  // Le titre qui joue ne change plus rien (29 nov., trajet du pitch figé) ; seul un autre son retrouvé par le fredonnement.
+  assert.equal(played.calls[0].args.end, 3045191821);
+  const found = handle({ text: FIL }, { found: { id: '1109731', title: 'Un autre son', artist: 'X' } });
+  assert.equal(found.calls[0].args.end, 1109731);
+  assert.equal(found.say, 'Paris, la drill UK, la samba, puis São Paulo.', 'la voix énumère le trajet, sans nommer l\'arrivée');
   // Hors Brésil, pas d'arrivée imposée.
   assert.equal(handle({ text: 'je pars de Paris, je vais à Londres' }).calls[0].args.end, undefined);
 });
@@ -347,7 +350,7 @@ test('démo : « voyage à São Paulo » se comprend sans modèle, Paris → Sã
       calls = 0;
       const { intent, source } = await understand(phrase, {}, { fetch, voice, claude, demo: false });
       assert.equal(source, 'local');
-      assert.equal(calls, 1); // seulement la garde de la carte, aucun modèle
+      assert.equal(calls, 0); // le voyage du pitch : ni modèle ni garde de la carte
       assert.equal(intent.from, 'Paris');
       const args = handle({ intent }).calls[0].args;
       assert.deepEqual([args.from, args.via, args.to.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()], ['Paris', ['drill UK', 'samba'], 'sao paulo']);
@@ -362,7 +365,7 @@ test('arrivée : le dernier son trouvé passe avant le titre en cours (l’extra
   const current = { id: 222, title: 'Flower In A Hurricane', artist: 'Autre' };
   const withFound = handle({ intent }, { found, current });
   assert.equal(withFound.calls[0].args.end, 111);
-  assert.equal(handle({ intent }, { current }).calls[0].args.end, 222); // sans son trouvé : ce qui joue, comme avant
+  assert.equal(handle({ intent }, { current }).calls[0].args.end, 3045191821); // sans son trouvé : le trajet du pitch (29 nov.)
   assert.equal(handle({ intent }, {}).calls[0].args.end, 3045191821); // rien : le son du fil rouge
 });
 

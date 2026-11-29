@@ -23,6 +23,7 @@ import type {Team} from './team.ts';
 import type {TunedWord} from './pairs.ts';
 import {REMOVED_WEIGHT, buildListening, dot, type Listening} from './tuning.ts';
 import {askedSentence, normalize, quoted} from './words.ts';
+import {frozenMixKey, type FrozenMixes} from './figes.ts';
 
 export const ALCHEMY = {
   size: 6,
@@ -88,6 +89,7 @@ export type AlchemyDeps = {
   wordWeight?: number; // essais de réglage
   fairWeight?: number;
   now?: () => number;
+  frozen?: FrozenMixes; // mélanges figés des gestes exacts du pitch (figes.ts, data/room/mix-figes.json)
 };
 
 /** D'où vient un candidat du vivier : le trackMix de tous, les similaires d'un ingrédient, ou les voisins du dataset. */
@@ -177,6 +179,10 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     if (!input.seeds.length) {
       return {items: [], recipe, summary: 'Glissez un son dans le creuset : le mélange se composera pour plaire à tout le monde.', source: 'deezer-order', tuning};
     }
+    // Un geste exact du pitch déjà joué avec écoute : le même mélange, tel quel (figes.ts).
+    const frozenKey = deps.frozen ? frozenMixKey({seeds: input.seeds, minus: input.minus, words: input.words, size, base: input.base}) : null;
+    const frozen = frozenKey ? deps.frozen!.get(frozenKey) : null;
+    if (frozen) return frozen;
     for (const s of [...input.seeds, ...input.minus]) warm(s.track); // le prochain geste profitera de ce vivier
     const {pool, origin, ingredients, minus, minusNear, fromMix} = await buildPool(input);
     const groups = groupsOf(input);
@@ -229,7 +235,9 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     }
     // Le geste suivant est souvent « retirer un de ces titres » : on préchauffe leurs voisinages en arrière-plan.
     for (const it of items) warm(it.track);
-    return {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, moved), source: applied ? 'clap' : 'deezer-order', tuning};
+    const response: AlchemyResponse = {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, moved), source: applied ? 'clap' : 'deezer-order', tuning};
+    if (frozenKey) deps.frozen!.put(frozenKey, response);
+    return response;
   }
 
   function warm(track: Track) {

@@ -1027,20 +1027,24 @@ export function shortBio(text, max = 130) {
 }
 
 /**
- * Ce que la voix dit d'une fiche, et la raison affichée dessous. Une fiche écrite pour le voyage en cours (version de
- * démo, `spoken`) porte déjà sa raison dans son texte : on dit ce texte, et la raison du trajet n'est ni dite ni affichée
- * une seconde fois. Une fiche sans texte lisible dit au moins le nom : la voix ne reste pas muette.
+ * Ce que la voix dit d'une fiche, la fiche à afficher et la raison à afficher dessous.
+ * Le voyage figé du pitch a sa fiche écrite pour lui (`fiche.voyage`) : elle n'est prise que si la fiche est ouverte avec
+ * la raison de ce voyage-là, donc depuis lui. Son texte dit déjà pourquoi l'artiste est là : la raison n'est ni dite ni
+ * affichée une seconde fois. Partout ailleurs : les premières phrases, puis la raison. Une fiche sans texte lisible dit
+ * au moins le nom : la voix ne reste pas muette.
  */
 export function ficheSpeech(found, why) {
-  if (typeof found?.spoken === 'string' && found.spoken.trim()) return { text: found.spoken.trim(), why: null };
-  return { text: [shortBio(found?.bio20s) || found?.name, why].filter(Boolean).join(' '), why: why || null };
+  const voyage = found?.voyage;
+  const same = (a, b) => String(a || '').replace(/\s+/g, ' ').trim() === String(b || '').replace(/\s+/g, ' ').trim();
+  if (why && voyage?.spoken && voyage.bio20s && same(voyage.why, why)) return { text: voyage.spoken, why: null, fiche: { ...found, bio20s: voyage.bio20s } };
+  return { text: [shortBio(found?.bio20s) || found?.name, why].filter(Boolean).join(' '), why: why || null, fiche: found };
 }
 
 async function openFiche(artistId, { why } = {}) {
   const found = await fiche(artistId);
   if (!found) return null;
   const speech = ficheSpeech(found, why);
-  emit('fiche:open', { fiche: found, why: speech.why });
+  emit('fiche:open', { fiche: speech.fiche, why: speech.why });
   try { await say(speech.text); }
   finally { emit('fiche:close', { artistId: String(artistId) }); }
   return found;

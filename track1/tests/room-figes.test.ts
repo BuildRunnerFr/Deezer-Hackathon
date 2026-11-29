@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAlchemy} from '../src/room/alchemy.ts';
+import {createFrozenMixes, frozenMixKey} from '../src/room/figes.ts';
+import {memoryStore} from '../src/room/store.ts';
+import {resolveWord} from '../src/room/words.ts';
+import type {AudioSpace, Catalog, Track} from '../src/room/types.ts';
+
+const MENINA = 3045191821, LUCKY = 66609426, IPANEMA = 70734536;
+const track = (id: number, artistId: number, preview = 'https://cdnt-preview.dzcdn.net/x.mp3'): Track =>
+  ({id, title: `T${id}`, artist: {id: artistId, name: `A${artistId}`}, album: {id: 1, title: '', cover: ''}, preview, duration: 30});
+const members = [{id: 'moi', name: 'Moi', color: '#f00'}, {id: 'bia', name: 'Bia', color: '#0f0'}, {id: 'caio', name: 'Caio', color: '#00f'}];
+const seed = (id: number, artistId: number, memberId: string) => ({track: track(id, artistId), memberId});
+const H2 = [seed(MENINA, 1, 'moi'), seed(LUCKY, 2, 'bia')];
+const piano = (memberId = 'caio') => ({def: resolveWord('piano')!, memberId});
+const key = (over: Partial<Parameters<typeof frozenMixKey>[0]> = {}) => frozenMixKey({seeds: H2, minus: [], words: [], size: 4, ...over});
+
+test('figés : seuls les gestes exacts du pitch ont une clé (sons dans l’ordre, avec qui les ajoute, mot de la liste)', () => {
+  assert.ok(key());
+  assert.ok(key({seeds: [...H2, seed(IPANEMA, 3, 'caio')], words: [piano('moi')]}), 'H complète avec « piano »');
+  assert.equal(key({seeds: H2.slice(0, 1)}), null, 'un seul son : pas de mélange');
+  assert.equal(key({seeds: [H2[1], H2[0]]}), null, 'autre ordre');
+  assert.equal(key({seeds: [H2[0], seed(LUCKY, 2, 'caio')]}), null, 'autre personne');
+  assert.equal(key({seeds: [H2[0], seed(123, 9, 'bia')]}), null, 'autre son');
+  assert.equal(key({minus: [seed(LUCKY, 2, 'bia')]}), null, 'un retrait');
+  assert.equal(key({words: [{def: resolveWord('guitare')!, memberId: 'caio'}]}), null, 'un mot hors liste');
+  assert.notEqual(key(), key({words: [piano()]}));
+  assert.notEqual(key({base: [{id: 1}, {id: 2}]}), key({base: [{id: 1}, {id: 3}]}), 'chaque voyage a ses mélanges');
+  assert.notEqual(key({size: 4}), key({size: 6}));
+});
+
+test('figés : seul un mélange classé à l’écoute est gardé, le premier ; un extrait expiré part sans adresse', () => {
+  const store = memoryStore();
+  const frozen = createFrozenMixes(store, {record: true, now: () => 2_000_000_000_000});
+  const item = (id: number, preview?: string) => ({track: track(id, 9, preview), tag: {kind: 'shares' as const, shares: []}, reason: ''});
+  const tuning = {words: [], removed: 0, applied: true};
+  frozen.put('k', {items: [item(1)], recipe: '', summary: '', source: 'deezer-order', tuning: {...tuning, applied: false}});
+  assert.equal(frozen.get('k'), null, 'un repli n’est jamais figé');
+  frozen.put('k', {items: [item(1, 'https://cdnt-preview.dzcdn.net/a.mp3?hdnea=exp=1000~acl=x~hmac=y'), item(2)], recipe: '', summary: '', source: 'clap', tuning});
+  frozen.put('k', {items: [item(3)], recipe: '', summary: '', source: 'clap', tuning});
+  const hit = frozen.get('k')!;
+  assert.deepEqual(hit.items.map((i) => i.track.id), [1, 2], 'le premier mélange gardé ne change plus');
+  assert.deepEqual([hit.items[0].track.preview, hit.items[0].track.stale], ['', true]);
+  assert.equal(hit.items[1].track.stale, undefined);
+});
+
+test('figés : le creuset ressert le mélange gardé même si Deezer et l’écoute changent ensuite', async () => {
+  const pool = (ids: number[]): Catalog => ({
+    search: async () => [], track: async () => null, relatedArtists: async () => [], topTracks: async () => [],
+    artistRadio: async () => ids.map((id) => track(id, id)),
+  });
+  const vectors: Record<number, number[]> = {[MENINA]: [1, 0, 0], [LUCKY]: [0, 1, 0], 11: [1, 0.2, 0], 12: [0.2, 1, 0], 13: [0.6, 0.6, 0], 21: [1, 1, 0.1], 22: [0.3, 0.9, 0.2], 23: [0.9, 0.1, 0.3]};
+  const space: AudioSpace = {tracks: async (ts) => new Map(ts.filter((t) => vectors[t.id]).map((t) => [t.id, vectors[t.id]])), word: async () => null};
+  const store = memoryStore();
+  const input = {members, seeds: H2, minus: [], words: [], size: 2};
+  // Sans ROOM_FIGER_MIX, rien n'est écrit : le serveur du pitch ne fait que lire le fichier.
+  await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(input);
+  assert.equal(store.keys!().length, 0);
+  const first = await createAlchemy({catalog: pool([11, 12, 13]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(input);
+  assert.equal(first.source, 'clap');
+  const later = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(input);
+  assert.deepEqual(later.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
+  // Une entrée existante n'est jamais remplacée, même en mode écriture.
+  const again = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(input);
+  assert.deepEqual(again.items.map((i) => i.track.id), first.items.map((i) => i.track.id));
+  // Hors des gestes du pitch, rien n'est gardé : le mélange reste calculé en direct.
+  const other = {...input, seeds: [H2[0], seed(LUCKY, 2, 'caio')]};
+  await createAlchemy({catalog: pool([11, 12, 13]), mixes: memoryStore(), space, frozen: createFrozenMixes(store, {record: true})}).run(other);
+  const live = await createAlchemy({catalog: pool([21, 22, 23]), mixes: memoryStore(), space, frozen: createFrozenMixes(store)}).run(other);
+  assert.ok(live.items.every((i) => [21, 22, 23].includes(i.track.id)));
+});

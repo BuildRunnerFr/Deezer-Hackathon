@@ -11,12 +11,12 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {loadGraph, type Graph} from './graph.ts';
 import {createVerifier, type Verifier} from './humans.ts';
-import {plan, why, PlanError} from './plan.ts';
+import {plan, why, rememberReasons, PlanError} from './plan.ts';
 import {resolve} from './zones.ts';
 import {isPlace, matchName} from './names.ts';
 import {createOwnTrack, createRelated, createTrackDetails, createTrackSearch, type OwnTrack, type Related, type TrackDetails, type TrackLookup, type TrackSearch} from './tracks.ts';
 import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, warmClaude, probeClaude, type Understand, type ZoneMapper} from './understand.ts';
-import {createFrozenPlans, frozenKey, isDemoTrip, createDemoTrip} from './figes.ts';
+import {createFrozenPlans, frozenKey, isDemoTrip, isPitchTrip, createDemoTrip} from './figes.ts';
 import {installGeminiSecours} from './gemini-secours.ts';
 
 export type RouteReply = {status: number; data: unknown};
@@ -66,9 +66,12 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     if (mapZone === undefined) mapZone = process.env.AGENT_CLAUDE === '0' ? null : createZoneMapper({graph});
     const input = {from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), start: Number(q.get('start')) || undefined, end: Number(q.get('end')) || undefined};
     // La phrase de démo : le trajet figé, sinon le plus court chemin sans composition, gardé au premier calcul complet.
-    if (isDemoTrip(input)) {
+    // Toute phrase vers São Paulo (isPitchTrip) rend aussi ce trajet gardé, sans réseau ni modèle.
+    if (isDemoTrip(input) || isPitchTrip(input)) {
       const kept = demo.get(g);
-      if (kept) return {status: 200, data: kept};
+      if (kept) { rememberReasons(kept); return {status: 200, data: kept}; }
+    }
+    if (isDemoTrip(input)) {
       const result = await plan(input, {graph: g, verify, own, related, tracks: options.tracks, compose: false});
       demo.put(result);
       return {status: 200, data: result};
@@ -76,7 +79,7 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     // Un voyage parti d'un titre n'est jamais figé : la clé ne dit pas le titre de départ.
     const key = input.start ? null : frozenKey(input);
     const kept = key ? frozen.get(key, g) : null;
-    if (kept) return {status: 200, data: kept};
+    if (kept) { rememberReasons(kept); return {status: 200, data: kept}; }
     for (let attempt = 0; ; attempt++) {
       try {
         const result = await plan(input, {graph: g, verify, own, related, tracks: options.tracks, compose: true});
