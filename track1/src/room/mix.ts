@@ -265,7 +265,7 @@ export function selectCandidates(candidates: Candidate[], seedItems: Item[], mem
 /** Le titre phare de l'artiste qui a un extrait (et qui est bien de lui), ou `null`. */
 async function pickTopTrack(artist: ArtistRef, catalog: Catalog, seedItems: Item[]): Promise<Track | null> {
   const tops = await catalog.topTracks(artist.id).catch(() => [] as Track[]);
-  const ok = (t: Track) => t.preview && !seedItems.some(i => i.track.id === t.id);
+  const ok = (t: Track) => (t.preview || t.stale) && !seedItems.some(i => i.track.id === t.id);
   return tops.find(t => ok(t) && t.artist.id === artist.id) ?? tops.find(ok) ?? null;
 }
 
