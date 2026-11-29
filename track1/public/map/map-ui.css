@@ -97,14 +97,14 @@
 /* Feuille de partage du récap (recap-sheet.js) : cadre de téléphone au centre, rangée de cibles dessous, croix en haut
    à droite. Inter et jetons --n de l'appli pour les commandes ; jamais « Deezer Normal » sur une commande HTML. */
 .map-root .map-recap {
-  position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
-  padding: 20px 16px; box-sizing: border-box; background: rgba(10, 9, 13, 0.74); backdrop-filter: blur(14px);
+  position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+  padding: 16px 16px 14px; box-sizing: border-box; background: rgba(10, 9, 13, 0.86); backdrop-filter: blur(14px);
   font-family: var(--font, Inter), Arial, sans-serif; animation: map-recap-in 220ms ease both;
 }
 .map-root .map-recap.is-leaving { animation: map-recap-out 180ms ease both; }
 @keyframes map-recap-in { from { opacity: 0; } }
 @keyframes map-recap-out { to { opacity: 0; } }
-.map-root .map-recap__col { display: flex; flex-direction: column; align-items: center; gap: 18px; height: 100%; max-height: 900px; min-height: 0; }
+.map-root .map-recap__col { display: flex; flex-direction: column; align-items: center; gap: 14px; height: 100%; max-height: 1000px; min-height: 0; }
 .map-root .map-recap__phone {
   position: relative; flex: 1 1 auto; min-height: 0; aspect-ratio: 9 / 16; max-width: 100%;
   border-radius: 34px; padding: 8px; background: #000; box-sizing: border-box;
@@ -143,7 +143,6 @@
 .map-root .map-recap__target:hover { color: #fff; }
 .map-root .map-recap__target:hover .map-recap__ico { background: var(--n170, #2e2c30); transform: translateY(-1px); }
 .map-root .map-recap__target:hover .map-recap__ico--main { background: #b960ff; }
-.map-root .map-recap__note { flex: none; min-height: 16px; max-width: 360px; margin: -6px 0 0; text-align: center; color: #706e73; font: 450 12px/1.35 var(--font, Inter), Arial, sans-serif; }
 .map-root .map-recap__close {
   position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border: 0; border-radius: 50%;
   display: grid; place-items: center; color: #fff; background: var(--n180, #242326); cursor: pointer;
