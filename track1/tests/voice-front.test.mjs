@@ -1,10 +1,20 @@
 // Fonctions pures du front de la voix (lot « voix », ticket #15), testées sous Node sans navigateur.
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 
-// voice.js touche window et document à l'import : on pose le strict nécessaire.
+// voice.js touche window et document à l'import : on pose le strict nécessaire, en notant les écouteurs posés (les
+// tests de la voix dans un vrai navigateur, en bas, déclenchent `pagehide` et `visibilitychange`).
 globalThis.window = globalThis;
-globalThis.document = { dispatchEvent() {}, addEventListener() {} };
+const docListeners = {}, winListeners = {};
+globalThis.document = {
+  visibilityState: 'visible',
+  events: [],
+  dispatchEvent(event) { this.events.push(event); for (const fn of docListeners[event.type] || []) fn(event); return true; },
+  addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
+  getElementById() { return null; },
+  querySelector() { return null; },
+};
+globalThis.addEventListener = (type, fn) => { (winListeners[type] ||= []).push(fn); };
 const { trimTail, spreadWords, shortcut, createEndpointer, normalizeTastes, tastesFromGraphql, tastesFromDemo, loadTastes, FAVORITE_ARTISTS_QUERY, voice } = await import('../public/voice/voice.js');
 const { readFile } = await import('node:fs/promises');
 
@@ -418,4 +428,470 @@ test('écoute en direct : rééchantillonnage vers 24 kHz et détection de fin d
   assert.equal(again.push({ text: "c est qui l artiste", quiet: 0.95, seq: 4 }, 1900), false); // le décompte repart de zéro
   assert.equal(again.push({ text: "c est qui l artiste", quiet: 0.95, seq: 5 }, 3250), true);
   assert.equal(createTurnDetector().push({ text: 'oui', quiet: 0.7, seq: 1 }, 5000), false);   // avis trop faible
+});
+
+// --- La voix dans un vrai navigateur : pannes simulées (Safari, son bloqué, flux coupé, micro mort) ---
+// Chaque groupe charge son propre exemplaire de voice.js (`?tag`) : contexte audio, élément audio et micro gardés
+// ne passent pas d'un test à l'autre. Les délais sont raccourcis (VOICE_LIMITS) pour que les tests restent rapides.
+
+const fresh = async (tag) => {
+  const mod = await import(`../public/voice/voice.js?${tag}`);
+  Object.assign(mod.VOICE_LIMITS, { resumeMs: 80, streamIdleMs: 250, outputStallMs: 250, playStallMs: 400, sayHeadersMs: 400, decodeMs: 300, recorderStopMs: 150, liveOpenMs: 300, liveSendMs: 300, liveEndMs: 300, transcribeMs: 400 });
+  return mod;
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Réglages des faux objets, remis à zéro par reset(). */
+const fake = {};
+function reset() {
+  Object.assign(fake, {
+    ctxState: 'running', resumeHangs: false, frozen: false, decodeFails: false, level: 0, procBlocks: 0,
+    audioRefuse: false, audioStall: false, audioDuration: 0.25, audioPlays: 0, audioSkip: [], sourcesStarted: 0,
+    recorderNoStop: false, gum: 0, streams: [],
+  });
+}
+reset();
+
+class FakeContext {
+  constructor() { this.state = fake.ctxState; this.sampleRate = 44100; this.t0 = performance.now(); this.destination = {}; }
+  get currentTime() { return fake.frozen ? 0.5 : (performance.now() - this.t0) / 1000; }
+  resume() { if (fake.resumeHangs) return new Promise(() => {}); this.state = 'running'; return Promise.resolve(); }
+  close() { this.state = 'closed'; return Promise.resolve(); }
+  createBuffer(channels, length, rate) { const data = new Float32Array(length); return { duration: length / rate, getChannelData: () => data }; }
+  createBufferSource() {
+    const ctx = this, source = {
+      buffer: null, onended: null, connect() {},
+      start(when = 0) { fake.sourcesStarted++; if (fake.frozen) return; source.timer = setTimeout(() => source.onended?.(), Math.max(0, (when - ctx.currentTime) * 1000) + (source.buffer?.duration || 0) * 1000); },
+      stop() { clearTimeout(source.timer); },
+    };
+    return source;
+  }
+  decodeAudioData(data, ok, ko) {
+    if (fake.decodeFails) { const error = new Error('format inconnu'); ko?.(error); return Promise.reject(error); }
+    const decoded = { duration: 0.25, getChannelData: () => new Float32Array(16) };
+    ok?.(decoded); return Promise.resolve(decoded);
+  }
+  createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+  createAnalyser() { return { fftSize: 256, connect() {}, getFloatTimeDomainData: (a) => a.fill(fake.level) }; }
+  createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
+  createScriptProcessor() {
+    const ctx = this, node = {
+      onaudioprocess: null,
+      connect() { clearInterval(node.timer); node.timer = setInterval(() => { if (ctx.state === 'running' && node.onaudioprocess) { fake.procBlocks++; node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4096).fill(0.2) } }); } }, 20); },
+      disconnect() { clearInterval(node.timer); },
+    };
+    return node;
+  }
+}
+class FakeOffline {
+  constructor(channels, frames) { this.frames = frames; this.destination = {}; }
+  createBufferSource() { return { connect() {}, start() {} }; }
+  startRendering() { return Promise.resolve({ getChannelData: () => new Float32Array(this.frames).fill(0.1) }); }
+}
+class FakeAudio {
+  constructor() { this.listeners = {}; this.currentTime = 0; this.duration = NaN; this.ended = false; }
+  addEventListener(type, fn) { (this.listeners[type] ||= new Set()).add(fn); }
+  removeEventListener(type, fn) { this.listeners[type]?.delete(fn); }
+  fire(type) { for (const fn of [...(this.listeners[type] || [])]) fn({}); }
+  set src(value) { this._src = value; this.currentTime = 0; this.ended = false; }
+  get src() { return this._src; }
+  play() {
+    fake.audioPlays++;
+    if (fake.audioRefuse) return Promise.reject(Object.assign(new Error('refusé hors d’un geste'), { name: 'NotAllowedError' }));
+    this.duration = fake.audioDuration;
+    setTimeout(() => {
+      this.fire('loadedmetadata'); fake.audioSkip.push(this.currentTime);
+      if (fake.audioStall) return;
+      const t0 = performance.now(), from = this.currentTime;
+      clearInterval(this.timer);
+      this.timer = setInterval(() => { this.currentTime = from + (performance.now() - t0) / 1000; if (this.currentTime >= this.duration) { clearInterval(this.timer); this.ended = true; this.fire('ended'); } }, 15);
+    }, 5);
+    return Promise.resolve();
+  }
+  pause() { clearInterval(this.timer); }
+}
+class FakeTrack {
+  constructor() { this.readyState = 'live'; this.muted = false; this.enabled = true; this.listeners = {}; }
+  stop() { this.readyState = 'ended'; this.stopped = true; }
+  addEventListener(type, fn) { (this.listeners[type] ||= new Set()).add(fn); }
+  removeEventListener(type, fn) { this.listeners[type]?.delete(fn); }
+}
+class FakeStream { constructor() { this.track = new FakeTrack(); } getAudioTracks() { return [this.track]; } getTracks() { return [this.track]; } }
+class FakeRecorder {
+  constructor() { this.state = 'inactive'; this.mimeType = 'audio/mp4'; this.listeners = {}; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  start() { this.state = 'recording'; }
+  stop() {
+    if (this.state === 'inactive') return;
+    this.state = 'inactive';
+    setTimeout(() => { for (const fn of this.listeners.dataavailable || []) fn({ data: new Blob([new Uint8Array(64)], { type: 'audio/mp4' }) }); if (!fake.recorderNoStop) for (const fn of this.listeners.stop || []) fn({}); }, 5);
+  }
+}
+const openMic = async () => { fake.gum++; const s = new FakeStream(); fake.streams.push(s); return s; };
+globalThis.AudioContext = FakeContext;
+globalThis.OfflineAudioContext = FakeOffline;
+globalThis.Audio = FakeAudio;
+Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { mediaDevices: { getUserMedia: openMic } } });
+
+/** Un WAV PCM 16 bits mono à 24 kHz de `seconds`, avec les tailles inconnues d'un envoi au fil de l'eau si `streamed`. */
+async function wavBytes(encodeWav, seconds, streamed = false) {
+  const bytes = new Uint8Array(await encodeWav(new Float32Array(Math.round(24000 * seconds)).fill(0.1), 24000).arrayBuffer());
+  if (streamed) { const view = new DataView(bytes.buffer); view.setUint32(4, 0xffffffff, true); view.setUint32(40, 0xffffffff, true); }
+  return bytes;
+}
+const fileResponse = (bytes) => new Response(bytes, { headers: { 'Content-Type': 'audio/wav' } });
+const streamResponse = (stream) => new Response(stream, { headers: { 'Content-Type': 'audio/wav', 'X-Voice-Stream': '1' } });
+const whole = (bytes) => new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } });
+/** Une requête qui ne répond jamais, sauf à être interrompue. */
+const never = (init, onAbort) => new Promise((resolve, reject) => init.signal?.addEventListener('abort', () => { onAbort?.(); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); }));
+/** Un faux serveur pour /api/voice/say : `replies[n]` (une fonction de l'appel) sert la n-ième demande. */
+function sayServer(replies) {
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => { calls.push({ url, init }); return replies[Math.min(calls.length - 1, replies.length - 1)](init); };
+  return calls;
+}
+const realFetch = globalThis.fetch;
+// À la fin : chaque exemplaire rend son micro (sinon le délai de deux minutes garderait le processus en vie).
+after(() => { for (const fn of winListeners.pagehide || []) fn({}); });
+
+test('repairWav remet des tailles justes dans l’en-tête d’un WAV envoyé au fil de l’eau, et laisse un WAV juste', async () => {
+  const { repairWav, encodeWav, wavInfo, wavFromPcm } = await fresh('repair');
+  const streamed = await wavBytes(encodeWav, 0.1, true), view = new DataView(streamed.buffer);
+  repairWav(streamed);
+  assert.equal(view.getUint32(4, true), streamed.length - 8);
+  assert.equal(view.getUint32(40, true), streamed.length - 44);
+  const right = await wavBytes(encodeWav, 0.1), copy = right.slice();
+  assert.deepEqual(repairWav(right), copy);
+  assert.deepEqual(repairWav(new Uint8Array([1, 2, 3])), new Uint8Array([1, 2, 3]), 'pas un WAV : inchangé');
+  // La copie PCM de secours du micro devient un WAV à 24 kHz lisible.
+  const wav = new Uint8Array(await wavFromPcm([Int16Array.from({ length: 2400 }, () => 8000), Int16Array.from({ length: 2400 }, () => -8000)]).arrayBuffer());
+  assert.equal(wavInfo(wav).rate, 24000);
+  assert.ok(wav.length > 44 + 2 * 4000);
+});
+
+test('say : un contexte audio dont resume() ne répond jamais ne bloque pas la voix, elle passe par le fichier entier', async () => {
+  reset(); Object.assign(fake, { ctxState: 'suspended', resumeHangs: true });
+  const { voice, encodeWav } = await fresh('resume');
+  const streamed = await wavBytes(encodeWav, 0.2, true);
+  sayServer([() => streamResponse(whole(streamed))]);
+  try {
+    const started = Date.now();
+    assert.deepEqual(await voice.say('Bonjour à toi'), { cancelled: false });
+    assert.ok(Date.now() - started < 1500, `trop long : ${Date.now() - started} ms`);
+    assert.equal(fake.audioPlays, 1, 'joué par l’élément audio');
+    assert.equal(fake.sourcesStarted, 0, 'rien par Web Audio');
+    assert.equal(voice.state, 'idle');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('say : un flux qui casse au milieu retombe sur le fichier entier, redemandé, en sautant ce qui a été entendu', async () => {
+  reset();
+  const { voice, encodeWav, VOICE_LIMITS } = await fresh('broken');
+  VOICE_LIMITS.streamIdleMs = 2000; // la coupure, pas le silence, doit être vue
+  const streamed = await wavBytes(encodeWav, 0.6, true);
+  let pulls = 0;
+  const broken = new ReadableStream({ async pull(c) { pulls++; if (pulls === 1) c.enqueue(streamed.slice(0, 44 + 24000 * 2 * 0.4)); else { await sleep(700); c.error(new Error('connexion coupée')); } } });
+  const calls = sayServer([() => streamResponse(broken), async () => fileResponse(await wavBytes(encodeWav, 0.6))]);
+  fake.audioDuration = 1.2;
+  const states = [];
+  const watch = (e) => states.push(e.detail.state);
+  (docListeners['voice:state'] ||= []).push(watch);
+  try {
+    assert.deepEqual(await voice.say('Une phrase assez longue pour la couper'), { cancelled: false });
+    assert.equal(calls.length, 2, 'la phrase est redemandée une fois');
+    assert.ok(fake.sourcesStarted >= 1, 'le début est passé par Web Audio');
+    assert.equal(fake.audioPlays, 1, 'la suite par l’élément audio');
+    assert.ok(fake.audioSkip[0] > 0, `le passage déjà entendu est sauté (${fake.audioSkip[0]})`);
+    assert.equal(states.at(-1), 'idle');
+  } finally {
+    docListeners['voice:state'].splice(docListeners['voice:state'].indexOf(watch), 1);
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('say : un flux qui se tait, ou une sortie dont l’horloge reste figée, retombe aussi sur le fichier entier', async () => {
+  reset();
+  const { voice, encodeWav } = await fresh('silent');
+  const streamed = await wavBytes(encodeWav, 0.4, true);
+  const mute = () => streamResponse(new ReadableStream({ pull() { return new Promise(() => {}); } })); // aucun octet, jamais
+  let calls = sayServer([mute, async () => fileResponse(await wavBytes(encodeWav, 0.25))]);
+  try {
+    assert.deepEqual(await voice.say('Rien ne vient'), { cancelled: false });
+    assert.equal(calls.length, 2); assert.equal(fake.audioPlays, 1);
+    // Contexte « running » qui ne rend rien : son horloge ne bouge pas.
+    reset(); fake.frozen = true;
+    calls = sayServer([() => streamResponse(whole(streamed)), async () => fileResponse(await wavBytes(encodeWav, 0.25))]);
+    const started = Date.now();
+    assert.deepEqual(await voice.say('Sortie bloquée'), { cancelled: false });
+    assert.equal(calls.length, 2); assert.equal(fake.audioPlays, 1);
+    assert.ok(Date.now() - started < 2000, `trop long : ${Date.now() - started} ms`);
+  } finally { fake.frozen = false; globalThis.fetch = realFetch; }
+});
+
+test('say : play() refusé hors d’un geste passe par Web Audio s’il est débloqué, sinon lève NotAllowedError', async () => {
+  reset(); fake.audioRefuse = true;
+  const { voice, encodeWav } = await fresh('refused');
+  sayServer([async () => fileResponse(await wavBytes(encodeWav, 0.25))]);
+  try {
+    assert.deepEqual(await voice.say('Je parle quand même'), { cancelled: false });
+    assert.equal(fake.audioPlays, 1);
+    assert.equal(fake.sourcesStarted, 1, 'le fichier est joué par Web Audio');
+    // Plus aucune sortie possible : l'appelant reçoit l'erreur nommée, qu'il affiche (« clique dans la page »).
+    reset(); Object.assign(fake, { audioRefuse: true, ctxState: 'suspended', resumeHangs: true });
+    const other = await fresh('refused-locked');
+    await assert.rejects(other.voice.say('Personne ne m’entend'), (error) => error.name === 'NotAllowedError');
+    assert.equal(other.voice.state, 'idle');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('say : un élément audio qui n’avance plus, ou un serveur qui ne répond pas, lèvent une erreur nommée', async () => {
+  reset(); fake.audioStall = true;
+  const { voice, encodeWav } = await fresh('stalled');
+  sayServer([async () => fileResponse(await wavBytes(encodeWav, 0.25))]);
+  try {
+    await assert.rejects(voice.say('Je reste bloqué'), (error) => error.message === 'voice_playback_stalled');
+    reset();
+    sayServer([(init) => never(init)]);
+    await assert.rejects(voice.say('Le serveur dort'), (error) => error.message === 'voice_timeout' && error.name === 'TimeoutError');
+    await assert.rejects(voice.say('   '), (error) => error.message === 'voice_empty_text');
+    assert.equal(voice.state, 'idle');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('say : stop() pendant que le serveur prépare la phrase l’annule, sans son ni erreur', async () => {
+  reset();
+  const { voice, VOICE_LIMITS, encodeWav } = await fresh('stop');
+  VOICE_LIMITS.sayHeadersMs = 10_000;
+  let aborted = false;
+  sayServer([(init) => never(init, () => { aborted = true; })]);
+  try {
+    const started = Date.now();
+    const pending = voice.say('Une phrase longue à préparer');
+    await sleep(50);
+    voice.stop();
+    assert.deepEqual(await pending, { cancelled: true });
+    assert.ok(aborted, 'la requête est interrompue');
+    assert.ok(Date.now() - started < 500);
+    assert.equal(fake.audioPlays, 0); assert.equal(fake.sourcesStarted, 0);
+    assert.equal(voice.state, 'idle');
+    // Une nouvelle phrase annule aussi celle qui se prépare.
+    const first = voice.say('Première');
+    await sleep(20);
+    sayServer([async () => fileResponse(await wavBytes(encodeWav, 0.1))]);
+    const second = voice.say('Seconde');
+    assert.deepEqual(await first, { cancelled: true });
+    assert.deepEqual(await second, { cancelled: false });
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('say : une exception dans onWord n’arrête pas la voix', async () => {
+  reset();
+  const { voice, encodeWav } = await fresh('onword');
+  sayServer([async () => streamResponse(whole(await wavBytes(encodeWav, 0.3, true)))]);
+  let calls = 0;
+  try {
+    assert.deepEqual(await voice.say('un deux trois', { onWord: () => { calls++; throw new Error('rappel cassé'); } }), { cancelled: false });
+    assert.ok(calls >= 1, 'le rappel a bien été appelé');
+  } finally { globalThis.fetch = realFetch; }
+});
+
+/** Un faux serveur pour l'écoute : session en direct, envois, conclusion, transcription d'un bloc. */
+function listenServer({ endDelay = 0 } = {}) {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    if (url.endsWith('/end') && endDelay) await sleep(endDelay);
+    if (url === '/api/voice/live') return json({ id: 'sess' });
+    if (url === '/api/voice/live/sess') return json({ text: 'bon', quiet: 0 });
+    if (url === '/api/voice/live/sess/end') return json({ text: 'bonjour', words: [{ text: 'bonjour', start: 0, stop: 0.4 }] });
+    if (url === '/api/voice/listen') return json({ text: 'repli', words: [] });
+    return json({}, 404);
+  };
+  return calls;
+}
+
+test('listen : micro gardé ouvert, désactivé entre deux écoutes, rouvert si la piste est morte, rendu à pagehide et page masquée', async () => {
+  reset();
+  const { voice, VOICE_LIMITS } = await fresh('mic');
+  listenServer();
+  try {
+    const first = await voice.listen({ maxMs: 120, transcribe: false });
+    assert.ok(first.wav.size > 44, 'la copie PCM fait un WAV (pas de MediaRecorder ici)');
+    assert.equal(fake.gum, 1);
+    assert.equal(fake.streams[0].track.enabled, false, 'désactivé entre deux écoutes');
+    await voice.listen({ maxMs: 80, transcribe: false });
+    assert.equal(fake.gum, 1, 'la même piste resert : pas de nouvelle demande d’autorisation');
+    fake.streams[0].track.muted = true; // coupée par le système : elle ne capte plus rien
+    await voice.listen({ maxMs: 80, transcribe: false });
+    assert.equal(fake.gum, 2, 'piste morte : rouverte');
+    assert.ok(fake.streams[0].track.stopped, 'l’ancienne est rendue');
+    for (const fn of winListeners.pagehide || []) fn({});
+    assert.ok(fake.streams[1].track.stopped, 'page fermée : le micro est rendu');
+    VOICE_LIMITS.micHiddenMs = 50;
+    await voice.listen({ maxMs: 60, transcribe: false });
+    document.visibilityState = 'hidden';
+    for (const fn of docListeners.visibilitychange || []) fn({});
+    await sleep(120);
+    assert.ok(fake.streams[2].track.stopped, 'page masquée : le micro est rendu');
+  } finally { document.visibilityState = 'visible'; globalThis.fetch = realFetch; }
+});
+
+test('listen : deux écoutes qui se suivent de près ne se coupent pas le micro', async () => {
+  reset();
+  const { voice } = await fresh('mic-overlap');
+  listenServer({ endDelay: 150 }); // la première écoute conclut lentement : elle finit pendant la seconde
+  try {
+    const first = voice.listen({ maxMs: 3000 });
+    await sleep(60);
+    const second = voice.listen({ maxMs: 600, transcribe: false }); // stop() de la première
+    await first;
+    assert.equal(fake.streams[0].track.enabled, true, 'la seconde écoute a toujours sa piste');
+    await second;
+    assert.equal(fake.streams[0].track.enabled, false);
+    assert.equal(fake.gum, 1);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('listen : transcription en direct sans AbortSignal.timeout (Safari 15), et repli si aucun son n’est parti', async () => {
+  reset();
+  const saved = AbortSignal.timeout;
+  AbortSignal.timeout = undefined;
+  const { voice } = await fresh('live');
+  let calls = listenServer();
+  try {
+    const heard = await voice.listen({ maxMs: 400 });
+    assert.equal(heard.text, 'bonjour', 'la voie directe a répondu');
+    assert.ok(calls.includes('/api/voice/live/sess'), 'le son est parti en direct');
+    assert.ok(!calls.includes('/api/voice/listen'));
+    assert.equal(heard.speechEnd, 0.4);
+    // Contexte audio endormi (créé hors d'un geste) : rien n'est capté en direct. Avant, la session vide rendait « »
+    // et la phrase était perdue ; maintenant l'enregistrement du navigateur est transcrit d'un bloc.
+    reset(); Object.assign(fake, { ctxState: 'suspended', resumeHangs: true });
+    globalThis.MediaRecorder = FakeRecorder;
+    const asleep = await fresh('live-asleep');
+    calls = listenServer();
+    const again = await asleep.voice.listen({ maxMs: 200 });
+    assert.equal(fake.procBlocks, 0);
+    assert.equal(again.text, 'repli');
+    assert.ok(calls.includes('/api/voice/listen') && !calls.includes('/api/voice/live/sess/end'));
+  } finally { AbortSignal.timeout = saved; delete globalThis.MediaRecorder; globalThis.fetch = realFetch; }
+});
+
+test('listen : enregistrement indécodable (mp4 de Safari) ou MediaRecorder muet : la copie PCM prend le relais', async () => {
+  reset(); fake.decodeFails = true;
+  globalThis.MediaRecorder = FakeRecorder;
+  const { voice } = await fresh('decode');
+  listenServer();
+  try {
+    const take = await voice.listen({ maxMs: 150, transcribe: false });
+    assert.ok(take.wav.size > 44 + 2000, `WAV de secours : ${take.wav.size} octets`);
+    reset(); fake.recorderNoStop = true;
+    const started = Date.now();
+    const other = await voice.listen({ maxMs: 100, transcribe: false });
+    assert.ok(other.wav.size > 44);
+    assert.ok(Date.now() - started < 1000, 'le dernier morceau jamais rendu ne bloque pas');
+  } finally { delete globalThis.MediaRecorder; globalThis.fetch = realFetch; }
+});
+
+test('listen : une exception dans onLevel n’empêche pas l’arrêt au silence ; stop() pendant l’ouverture du micro arrête tout', async () => {
+  reset();
+  const { voice } = await fresh('level');
+  listenServer();
+  let grant = null;
+  try {
+    let levels = 0;
+    fake.level = 0.1;
+    setTimeout(() => { fake.level = 0; }, 300);
+    const started = Date.now();
+    await voice.listen({ maxMs: 6000, autoStop: true, transcribe: false, onLevel: () => { levels++; throw new Error('rappel cassé'); } });
+    assert.ok(levels > 1, 'le niveau continue d’être donné');
+    assert.ok(Date.now() - started < 3000, `arrêt au silence : ${Date.now() - started} ms`);
+    // Fenêtre d'autorisation du micro ouverte, et l'utilisateur ferme l'agent : l'écoute rend la main tout de suite.
+    navigator.mediaDevices.getUserMedia = () => new Promise((resolve) => { grant = resolve; });
+    const other = await fresh('level-open');
+    const pending = other.voice.listen({ maxMs: 5000 });
+    await sleep(20);
+    other.voice.stop();
+    const heard = await pending;
+    assert.equal(heard.cancelled, true); assert.equal(heard.text, '');
+    assert.equal(other.voice.state, 'idle');
+  } finally {
+    grant?.(new FakeStream());
+    navigator.mediaDevices.getUserMedia = openMic;
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('goûts : likes et playlists facultatifs, bornés, types vérifiés ; rien ne change quand ils manquent', () => {
+  const likes = [
+    { title: '  Bruxelles  vie ', artist: 'Damso', genre: 'Rap' },
+    { title: 'bruxelles vie', artist: 'DAMSO' }, // doublon
+    { title: 'Sans artiste' }, { artist: 'Sans titre' }, null, 'texte', { title: 7, artist: 'X' },
+    { title: 'Long'.padEnd(300, 'g'), artist: 'Artiste', genre: 42 },
+    ...Array.from({ length: 400 }, (_, i) => ({ title: `Titre ${i}`, artist: `Artiste ${i % 7}` })),
+  ];
+  const playlists = [{ title: 'Sport' }, { title: 'sport' }, { name: 'pas de titre' }, ...Array.from({ length: 30 }, (_, i) => ({ title: `Liste ${i}`, tracks: [1, 2] }))];
+  const out = normalizeTastes({ artists: ['Damso'], genres: ['Rap'], likes, playlists });
+  assert.equal(out.likes.length, 300);
+  assert.deepEqual(out.likes[0], { title: 'Bruxelles vie', artist: 'Damso', genre: 'Rap' });
+  assert.equal(out.likes[1].title.length, 120); assert.ok(!('genre' in out.likes[1]), 'genre qui n’est pas du texte : écarté');
+  assert.ok(out.likes.every((l) => typeof l.title === 'string' && typeof l.artist === 'string' && l.title.length <= 120 && l.artist.length <= 120));
+  assert.equal(out.playlists.length, 20);
+  assert.deepEqual(out.playlists[0], { title: 'Sport' });
+  assert.ok(out.playlists.every((p) => Object.keys(p).length === 1));
+  assert.deepEqual(normalizeTastes({ artists: ['Damso'], likes: 'non', playlists: [null] }), { artists: ['Damso'], genres: [] });
+  assert.deepEqual(tastesFromDemo({ likes: [{ title: 'A', artist: 'B' }] }), { artists: [], genres: [], likes: [{ title: 'A', artist: 'B' }] });
+  assert.equal(tastesFromDemo({ likes: [], playlists: [] }), null);
+});
+
+test('goûts : likes et playlists vont jusqu’à voice.tastes() et au corps de voice.understand, en entier (le serveur accepte 128 Ko)', async () => {
+  const mod = await fresh('tastes-likes');
+  const likes = Array.from({ length: 300 }, (_, i) => ({ title: `Un titre assez long numéro ${i}`, artist: `Un artiste au nom long ${i}`, genre: 'Rap français' }));
+  const { fetcher, calls } = fakeFetch({ session: { authenticated: false }, demo: { artists: ['Damso'], genres: ['Rap'], likes, playlists: [{ title: 'Sport' }] } });
+  globalThis.fetch = fetcher;
+  try {
+    const found = await mod.voice.tastes();
+    assert.equal(found.source, 'demo'); assert.equal(found.likes.length, 300); assert.deepEqual(found.playlists, [{ title: 'Sport' }]);
+    found.likes.length = 0; // une copie : la page ne peut pas abîmer les goûts gardés
+    assert.equal((await mod.voice.tastes()).likes.length, 300);
+    await mod.voice.understand('mets-moi un truc', { context: { current: { artist: 'Damso' } } });
+    const raw = calls.filter((c) => c.url === '/api/voice/understand').at(-1).init.body;
+    assert.ok(new TextEncoder().encode(raw).length <= mod.UNDERSTAND_MAX_BYTES, `corps de ${raw.length} octets`);
+    const body = JSON.parse(raw);
+    assert.equal(body.tastes.likes.length, 300, `likes envoyés : ${body.tastes.likes.length}`); // le serveur accepte 128 Ko : tout passe
+    assert.deepEqual(body.tastes.likes[0], likes[0]);
+    assert.deepEqual(body.tastes.playlists, [{ title: 'Sport' }]);
+    assert.deepEqual(body.tastes.artists, ['Damso']); assert.ok(!('source' in body.tastes));
+    assert.deepEqual(body.context, { current: { artist: 'Damso' } });
+    // Peu de titres : tout part, tel quel.
+    assert.deepEqual(JSON.parse(mod.understandBody('x', { artists: [], genres: [], likes: likes.slice(0, 3) })).tastes.likes, likes.slice(0, 3));
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('une phrase inachevée se reconnaît à ses derniers mots', async () => {
+  const { looksUnfinished } = await import('../public/voice/voice.js');
+  for (const text of ['fais-moi une playlist qui part de Paradono by Lau, et qui aille', 'je pars de Paris et je vais jusqu’à', 'je pars de Paris,', 'emmène-moi vers', 'en passant par', 'un truc genre']) assert.ok(looksUnfinished(text), text);
+  for (const text of ['', 'c’est qui lui', 'Je pars de Paris et je rejoins mes potes à São Paulo.', 'je finis en samba', 'propose-moi des sons', 'c’est quoi cette musique déjà']) assert.ok(!looksUnfinished(text), text);
+});
+
+test('le décompte de silence repart quand la personne reprend la parole', async () => {
+  const { createEndpointer } = await import('../public/voice/voice.js');
+  const e = createEndpointer({ silenceMs: 1000, latch: false });
+  for (let t = 0; t <= 2000; t += 20) e.push(0.1, t);          // on parle 2 s
+  for (let t = 2020; t <= 3400; t += 20) e.push(0, t);         // 1,4 s de silence
+  assert.ok(e.quietFor(3400) > 1300 && e.quietFor(3400) < 1500, String(e.quietFor(3400)));
+  for (let t = 3420; t <= 4000; t += 20) e.push(0.1, t);       // on reprend
+  assert.equal(e.quietFor(4000), 0);
+  for (let t = 4020; t <= 4500; t += 20) e.push(0, t);
+  assert.ok(e.quietFor(4500) > 400 && e.quietFor(4500) < 600);
+  assert.equal(createEndpointer().quietFor(5000), 0);          // rien entendu : pas de silence « en cours »
+});
+
+test('raccourci : demander des infos sur celui qui chante ouvre la fiche, sans attendre le modèle', async () => {
+  const { shortcut } = await import('../public/voice/voice.js');
+  for (const text of ["donne-moi plus d'infos sur celui qui chante", 'Parle-moi de lui', "parle-moi juste de celui qui a fait ce son", "plus d'infos sur l'artiste", "j'aimerais des infos sur ce chanteur", 'dis-m’en plus sur elle'])
+    assert.equal(shortcut(text, true)?.intent.intent, 'fiche', text);
+  for (const text of ['parle-moi de Damso', "donne-moi des infos sur la météo", "plus d'infos sur Ninho", 'parle-moi de ta journée'])
+    assert.equal(shortcut(text, true), null, text);
+  assert.equal(shortcut("donne-moi plus d'infos sur celui qui chante", false), null); // rien ne joue : au modèle de répondre
 });

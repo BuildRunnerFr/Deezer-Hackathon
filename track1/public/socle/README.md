@@ -39,7 +39,7 @@ Un lot présent sur toutes les pages (micro, fredonnement) exporte en plus `setu
 
 ## L'agent Deezer : le bouton en bas à droite
 
-Une pastille violette avec le cœur du logo, dont les barres s'allument une à une (« lueur », aucune ne bouge). À l'appui, un rideau d'ellipses monte du bas et suit la voix. C'est l'entrée unique des tâches vocales : le fredonnement d'abord (étape 1), puis le voyage et « C'est qui ? ».
+Une pastille violette avec le cœur du logo, dont les barres s'allument une à une (« lueur », aucune ne bouge). À l'appui, la carte d'écoute s'ouvre dans le coin bas droit (variante 1, « la carte sobre ») : cadre gris, point violet et « À l'écoute », l'onde en barres blanches, la transcription en direct (mots confirmés en blanc, mot en cours en gris) et le bouton « Terminer ». C'est l'entrée unique des tâches vocales : le fredonnement d'abord (étape 1), puis le voyage et « C'est qui ? ».
 
 Icône de rechange, le **mémo vocal** (une onde d'ovales qui respire) : `http://localhost:3000/socle/?agent-icon=memo`, ou `dz.agent.icon('memo')`.
 
@@ -59,28 +59,28 @@ dz.agent.close();
 
 Le rideau a une hauteur fixe : d'un état à l'autre, seuls la vague et la phrase bougent. La phrase entre par le bas avec une légère déformation (motion de la marque) ; si elle prolonge la précédente (transcription mot à mot), seuls les mots ajoutés entrent. `cherche` a sa propre animation (une bande claire balaie la vague, la lueur du cœur de l'en-tête accélère). En mode `candidats`, la vague devient le « beat » (un ovale par colonne, comme un égaliseur).
 
-### La fiche « son trouvé » (proposition E)
+### La fiche « son trouvé » (variante 1, « la fiche calme »)
 
 `dz.agent.found(tracks)` ouvre la fiche au centre de la page (module `js/found.js`, styles `found.css`). L'apparition est un seul mouvement d'environ 1,4 s :
 
-1. rideau ouvert, la vague se resserre vers le centre et se condense en un carré lumineux (0,4 s) ; rideau fermé (fredonnement sur sa page, `dz.fx.reveal`), le carré éclot sur place ;
-2. le carré, où le cœur Deezer s'allume, glisse jusqu'à la place de la pochette pendant que le rideau s'efface sous le voile ;
+1. carte d'écoute ouverte, la vague se resserre vers le centre et se condense en un carré (0,4 s) ; carte fermée (fredonnement sur sa page, `dz.fx.reveal`), le carré éclot sur place ;
+2. le carré glisse jusqu'à la place de la pochette pendant que la carte d'écoute s'efface sous le voile ;
 3. la vraie pochette se révèle dans le carré, et la musique monte en fondu (0,9 s) ; ce qui jouait avant s'arrête ;
-4. la carte se déplie autour de la pochette : titre depuis la gauche, actions depuis la droite, beats qui naissent contre la pochette, en-tête et pied, puis la couleur de la pochette qui déborde.
+4. la fiche se déplie autour de la pochette : titre depuis la gauche, actions, en-tête et pied, puis la lueur de la pochette.
 
-Avec `prefers-reduced-motion`, la fiche apparaît en fondu de 0,2 s et la musique part tout de suite. Le fondu du son passe par `dz.audio.volume` et s'arrête dès qu'un autre lot change le volume. La fiche fait 860 px de large :
+Avec `prefers-reduced-motion`, la fiche apparaît en fondu de 0,2 s et la musique part tout de suite. Le fondu du son passe par `dz.audio.volume` et s'arrête dès qu'un autre lot change le volume. La fiche fait 820 px de large, sur la surface de l'appli (`--n190`), sans liseré violet :
 
-- à gauche, le titre, l'artiste, la progression du morceau et la ressemblance en violet (si `track.confidence` est fourni) ;
-- au centre, la pochette entre deux beats qui suivent le son réel (analyse Web Audio de `meter.js`, simulée si l'analyse est impossible) ;
-- la couleur de la pochette en flou sur le bord droit ;
-- une colonne d'actions (infobulle au survol, retour au clic) : coup de cœur (`dz.like`), file d'attente (`dz.addToQueue` + `dz.fx.queued`), « Placer sur la galaxie », micro « Préciser » ;
-- en pied, « Ou peut-être » (les autres candidats en pastilles : un clic le joue et met la fiche à jour) et « Pas ça » (ferme et met en pause).
+- en-tête : micro, « Trouvé en fredonnant », une petite onde grise qui suit le son tant que l'extrait joue (`meter.js`), la croix ;
+- le titre, l'artiste, la confiance en pastille (« Pile dessus », « Très proche »… si `track.confidence` est fourni) ;
+- une rangée d'actions : « Voir sur la galaxie » (seul bouton plein, `data-act="galaxy"`), coup de cœur (`dz.like`), file d'attente (`dz.addToQueue` + `dz.fx.queued`), re-fredonner (événement `refine`) ;
+- la pochette à droite, avec une lueur douce tirée d'elle en haut à droite ;
+- sous un filet, « Ou peut-être » (les candidats 2 et 3 en pastilles : un clic le joue et met la fiche à jour) et « Pas ça » (le candidat suivant prend la place ; plus aucun : la fiche se ferme).
 
 Rappeler `dz.agent.found()` pendant que la fiche est ouverte la met à jour sur place (après « Préciser », par exemple). `dz.agent.found` renvoie une promesse de la fiche : `{ update(tracks), choose(i), close(), done }`, où `done` se résout à la fermeture avec `'close'`, `'reject'` ou `'galaxy'`.
 
 ### Passation vers la galaxie (contrat avec le lot carte)
 
-« Placer sur la galaxie » ne fait pas le vol : le lot carte (`lot/carte-arrivee`) s'en charge. Le socle s'arrête ici :
+« Voir sur la galaxie » ne fait pas le vol : le lot carte (`lot/carte-arrivee`) s'en charge. Le socle s'arrête ici :
 
 1. la fiche se replie, la pochette reste en place sous forme de clone fixe (`img.trg-disc`, `position: fixed`, z-index 80, coins de 8 px) ;
 2. l'écran passe au noir et `#/galaxie` s'ouvre ;
@@ -177,7 +177,7 @@ dz.playlists.on('create', (p) => {});   // aussi 'update' et 'remove' ; renvoie 
 
 ### Enrichir une playlist à plusieurs : « Inviter des amis »
 
-La page d'une playlist créée ici porte le bouton « Inviter des amis », qui ouvre `#/soiree?playlist=<id>`. Le lot collectif (#7) y part des titres de cette playlist (`dz.playlists.get(id)`), laisse chacun ajouter ses sons, puis enregistre dans la MÊME playlist :
+La page de toute playlist porte le bouton « Inviter des amis », juste avant la recherche, qui ouvre `#/soiree?playlist=<id>` : une playlist créée ici (`local-<n>`), une playlist Deezer ouverte depuis l'accueil, la barre latérale, la bibliothèque ou la recherche (id numérique : la soirée la charge par `dz.data.api('playlist/<id>')` et en fait une copie collaborative à l'enregistrement), et « Coups de cœur » (`favorites`). Pas les pages album ni artiste. Pour une playlist créée ici : Le lot collectif (#7) y part des titres de cette playlist (`dz.playlists.get(id)`), laisse chacun ajouter ses sons, puis enregistre dans la MÊME playlist :
 
 ```js
 dz.playlists.update(id, { tracks, collaborative: true, members: ['Thiago', 'Inès', 'Sam'] }); // null si l'id est inconnu

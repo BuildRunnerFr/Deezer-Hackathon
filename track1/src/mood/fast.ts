@@ -8,7 +8,7 @@ import type {Library, Song} from './library.ts';
 import type {Trajectory} from './trajectory.ts';
 
 // Un peu plus court que la moyenne : le brouillon prévoit quelques créneaux de plus que nécessaire.
-const DRAFT_SECONDS = 195;
+const DRAFT_SECONDS = 180;
 
 // until en fonction : l'échéance est fixée après le brouillon, un calcul qui ne doit pas manger le temps donné à Deezer.
 export type FastOptions = {resolver: Resolver; seeds?: string[]; until: number | (() => number); onFound?: (song: Song, found: Resolved) => void};

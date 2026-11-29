@@ -6,8 +6,8 @@ import type {AddressInfo} from 'node:net';
 import {mkdtemp, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createVoice, cacheKey, normalizeText, VOICES, LIMITS} from '../src/voice/voice.ts';
-import {createGradium, parseTranscript, fixHeard, tightenPauses, type Gradium} from '../src/voice/gradium.ts';
+import {createVoice, cacheKey, normalizeText, VOICES, LIMITS, LIVE} from '../src/voice/voice.ts';
+import {createGradium, createTightener, parseTranscript, fixHeard, tightenPauses, type Gradium, type LiveAsr, type SocketOpener} from '../src/voice/gradium.ts';
 import {createFiches, spokenBio, spokenDigits, sameName, BIO_MAX, type Fiche} from '../src/fiche/fiche.ts';
 
 const WAV = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVEfmt '), Buffer.alloc(40)]);
@@ -558,4 +558,266 @@ test('route say : une phrase neuve part au fil de l’eau puis est gardée ; red
   assert.equal(streams, 1);
   assert.deepEqual(again.body.subarray(44), first.body.subarray(44));
   assert.equal(again.body.readUInt32LE(40), again.body.length - 44);
+});
+
+// --- Durcissement des deux voies rapides (29 nov.) ---
+
+test('raccourcir au fil de l’eau : la fin douce d’un mot n’est pas prise pour du silence sur une voix douce', () => {
+  const silence = (s: number) => Buffer.alloc(Math.round(s * 48000) * 2);
+  // Voix douce (pic 4 000) dont le mot finit en s'éteignant (0,2 s à 200) : l'ancien plancher fixe (250) avalait cette fin.
+  const wav = streamingWav(Buffer.concat([sine(0.5, 48000, 4000), sine(0.2, 48000, 200), silence(1.0), sine(0.3, 48000, 4000)]));
+  const t = createTightener(0.28); t.push(wav);
+  const seconds = (t.file()!.length - 44) / 96000;
+  assert.ok(Math.abs(seconds - 1.28) < 0.03, String(seconds)); // 0,5 + 0,2 (fin du mot gardée) + 0,28 + 0,3
+});
+
+function fakeSocket() {
+  const listeners: Record<string, ((event: any) => void)[]> = {};
+  const sent: any[] = [];
+  let closed = 0;
+  const socket = {
+    send(data: string) { sent.push(JSON.parse(data)); },
+    close() { closed++; },
+    addEventListener(type: string, listener: (event: any) => void) { (listeners[type] ||= []).push(listener); },
+  };
+  const emit = (type: string, data?: unknown) => { for (const listener of listeners[type] || []) listener(data === undefined ? {} : {data: JSON.stringify(data)}); };
+  return {opener: (() => socket) as SocketOpener, sent, emit, closed: () => closed};
+}
+const READY = {type: 'ready', sample_rate: 24000, frame_size: 1920, delay_in_frames: 10};
+const FRAME = 3840;
+
+test('écoute en direct : un dernier mot rendu après « flushed » n’est pas perdu (séquence relevée chez Gradium le 28 nov.)', async () => {
+  const fake = fakeSocket();
+  const live = createGradium('k', fetch, fake.opener).asrLive!('fr');
+  fake.emit('open');
+  assert.equal(fake.sent[0].type, 'setup');
+  live.send(Buffer.alloc(FRAME * 2)); // reçu avant « ready » : gardé, puis envoyé
+  assert.equal(fake.sent.length, 1);
+  fake.emit('message', READY); await live.ready;
+  assert.equal(fake.sent.filter(m => m.type === 'audio').length, 2);
+  live.send(Buffer.alloc(FRAME * 63)); // 5,2 s de son en tout
+  fake.emit('message', {type: 'text', text: 'la route en', start_s: 4}); fake.emit('message', {type: 'end_text', stop_s: 4.56});
+  const finishing = live.finish(2000);
+  assert.deepEqual(fake.sent.slice(-2).map(m => m.type), ['flush', 'end_of_stream']);
+  // Le dernier mot finit 0,64 s avant la fin du son : moins que le retard du modèle (0,8 s), il peut être en route.
+  fake.emit('message', {type: 'flushed', flush_id: 1});
+  fake.emit('message', {type: 'text', text: 'musique.', start_s: 4.56}); fake.emit('message', {type: 'end_text', stop_s: 5.12});
+  fake.emit('message', {type: 'end_of_stream'});
+  const heard = await finishing;
+  assert.equal(heard.text, 'la route en musique.');
+  assert.equal(heard.complete, true);
+  assert.equal(fake.closed(), 1);
+});
+
+test('écoute en direct : après un silence plus long que le retard du modèle, « flushed » suffit (0,3 s gagnées)', async () => {
+  const fake = fakeSocket();
+  const live = createGradium('k', fetch, fake.opener).asrLive!('fr');
+  fake.emit('open'); fake.emit('message', READY); await live.ready;
+  live.send(Buffer.alloc(FRAME * 40 + 100)); // 3,2 s et un bout : le dernier morceau est complété par du silence
+  fake.emit('message', {type: 'text', text: 'Mets du Damso', start_s: 0.2}); fake.emit('message', {type: 'end_text', stop_s: 1.6});
+  const finishing = live.finish(2000);
+  assert.equal(fake.sent.filter(m => m.type === 'audio').length, 41);
+  fake.emit('message', {type: 'flushed', flush_id: 1}); // sans end_of_stream : le délai de 2 s rendrait complete à false
+  assert.deepEqual(await finishing, {text: 'Mets du Damso', words: [{text: 'Mets du Damso', start: 0.2, stop: 1.6}], complete: true});
+});
+
+test('écoute en direct : une erreur ou une fermeture venue de Gradium est signalée, la conclusion est marquée incomplète', async () => {
+  const errored = fakeSocket();
+  const a = createGradium('k', fetch, errored.opener).asrLive!('fr');
+  errored.emit('open'); errored.emit('message', READY); await a.ready;
+  errored.emit('message', {type: 'text', text: 'je pars', start_s: 0});
+  assert.equal(a.state().failed, false);
+  errored.emit('message', {type: 'error', message: 'quota'});
+  assert.deepEqual(a.state(), {text: 'je pars', quiet: null, failed: true});
+  assert.equal((await a.finish(2000)).complete, false);
+  const dropped = fakeSocket();
+  const b = createGradium('k', fetch, dropped.opener).asrLive!('fr');
+  dropped.emit('open'); dropped.emit('message', READY); await b.ready;
+  b.send(Buffer.alloc(FRAME * 20));
+  const finishing = b.finish(2000);
+  dropped.emit('close'); // Gradium raccroche avant de conclure
+  assert.equal((await finishing).complete, false);
+  assert.equal(b.state().failed, true);
+  // Fermée par nous : ce n'est pas une panne.
+  const ours = fakeSocket();
+  const c = createGradium('k', fetch, ours.opener).asrLive!('fr');
+  ours.emit('open'); ours.emit('message', READY); await c.ready;
+  c.close(); ours.emit('close');
+  assert.equal(c.state().failed, false);
+  // Jamais ouverte : la promesse `ready` est rejetée, conclure ne bloque pas.
+  const never = fakeSocket();
+  const d = createGradium('k', fetch, never.opener).asrLive!('fr');
+  never.emit('error');
+  await assert.rejects(d.ready, /asr_failed/);
+  assert.equal((await d.finish(2000)).complete, false);
+});
+
+function fakeLiveGradium(readyMs = 0) {
+  type Session = LiveAsr & {closed: number; failed: boolean; complete: boolean; bytes: number};
+  const sessions: Session[] = [];
+  const gradium: Gradium = {
+    async tts() { return WAV; },
+    async asr() { return {text: '', words: []}; },
+    asrLive() {
+      const s: Session = {
+        closed: 0, failed: false, complete: true, bytes: 0,
+        ready: new Promise<void>(resolve => setTimeout(resolve, readyMs)),
+        send(pcm) { s.bytes += pcm.length; },
+        state() { return {text: 'bonjour', quiet: 0.4, failed: s.failed}; },
+        async finish() { return {text: 'bonjour', words: [{text: 'bonjour', start: 0, stop: 0.5}], complete: s.complete}; },
+        close() { s.closed++; },
+      };
+      sessions.push(s);
+      return s;
+    },
+  };
+  return {gradium, sessions};
+}
+
+test('route live : trois sessions au plus, même ouvertes en même temps ; la place revient à la conclusion', async t => {
+  const {gradium, sessions} = fakeLiveGradium(40);
+  const voice = createVoice({gradium});
+  t.after(() => voice.close());
+  const {json} = await serve(voice, t);
+  const opens = await Promise.all([1, 2, 3, 4].map(() => json('/api/voice/live', {})));
+  assert.deepEqual(opens.map(r => r.status).sort(), [200, 200, 200, 429]);
+  assert.deepEqual(JSON.parse(opens.find(r => r.status === 429)!.body.toString()), {error: 'too_many_live'});
+  assert.equal(sessions.length, 3, 'la quatrième n’a pas ouvert de session chez Gradium');
+  const id = JSON.parse(opens.find(r => r.status === 200)!.body.toString()).id;
+  const end = await json(`/api/voice/live/${id}/end`, {});
+  assert.deepEqual(JSON.parse(end.body.toString()), {text: 'bonjour', words: [{text: 'bonjour', start: 0, stop: 0.5}]});
+  assert.equal((await json('/api/voice/live', {})).status, 200);
+  assert.equal((await json(`/api/voice/live/${id}/end`, {})).status, 404);
+});
+
+test('route live : envoi rendu {text, quiet} ; Gradium en panne ou conclusion incomplète → live_failed, place rendue', async t => {
+  const {gradium, sessions} = fakeLiveGradium();
+  const voice = createVoice({gradium});
+  t.after(() => voice.close());
+  const {json, call} = await serve(voice, t);
+  const chunk = (id: string) => call('POST', `/api/voice/live/${id}`, {body: Buffer.alloc(FRAME), headers: {origin: ORIGIN, 'content-type': 'application/octet-stream'}});
+  const open = async () => JSON.parse((await json('/api/voice/live', {})).body.toString()).id as string;
+  const a = await open();
+  const sent = await chunk(a);
+  assert.deepEqual(JSON.parse(sent.body.toString()), {text: 'bonjour', quiet: 0.4}); // le contrat de la page ne change pas
+  assert.equal(sessions[0].bytes, FRAME);
+  sessions[0].failed = true;
+  const broken = await chunk(a);
+  assert.deepEqual([broken.status, JSON.parse(broken.body.toString())], [502, {error: 'live_failed'}]);
+  assert.equal(sessions[0].closed, 1);
+  assert.equal((await chunk(a)).status, 404);
+  const b = await open();
+  sessions[1].complete = false;
+  const end = await json(`/api/voice/live/${b}/end`, {});
+  assert.deepEqual([end.status, JSON.parse(end.body.toString())], [502, {error: 'live_failed'}]);
+  // Ni a ni b ne gardent de place : trois nouvelles sessions s'ouvrent.
+  for (let i = 0; i < 3; i++) assert.equal((await json('/api/voice/live', {})).status, 200);
+});
+
+test('route live : une écoute abandonnée (plus aucun envoi) est fermée vite, et close() ferme celles qui restent', async t => {
+  const {gradium, sessions} = fakeLiveGradium();
+  const voice = createVoice({gradium});
+  const {json, call} = await serve(voice, t);
+  const idle = LIVE.idleMs;
+  LIVE.idleMs = 400; // marges larges : la suite complète tourne en parallèle et ralentit les requêtes
+  t.after(() => { LIVE.idleMs = idle; voice.close(); });
+  const id = JSON.parse((await json('/api/voice/live', {})).body.toString()).id;
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const kept = await call('POST', `/api/voice/live/${id}`, {body: Buffer.alloc(FRAME), headers: {origin: ORIGIN, 'content-type': 'application/octet-stream'}});
+  assert.equal(kept.status, 200, 'un envoi repousse la fermeture');
+  await new Promise(resolve => setTimeout(resolve, 900));
+  assert.equal(sessions[0].closed, 1);
+  assert.equal((await json(`/api/voice/live/${id}/end`, {})).status, 404);
+  LIVE.idleMs = idle;
+  await json('/api/voice/live', {}); await json('/api/voice/live', {});
+  voice.close();
+  assert.deepEqual(sessions.map(s => s.closed), [1, 1, 1]);
+});
+
+function streamGradium(wav: Buffer, {failAfter = Infinity, delayMs = 0} = {}) {
+  const calls = {streams: 0};
+  const gradium: Gradium = {
+    async tts() { throw new Error('la synthèse d’un bloc ne doit pas servir ici'); },
+    async asr() { return {text: '', words: []}; },
+    async ttsStream() {
+      calls.streams++;
+      return (async function* () {
+        for (let at = 0; at < wav.length; at += 5000) {
+          if (at >= failAfter) throw new Error('tts_stream_broken');
+          if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+          yield new Uint8Array(wav.subarray(at, at + 5000));
+        }
+      })();
+    },
+  };
+  return {gradium, calls};
+}
+
+test('route say : deux demandes simultanées d’une même phrase neuve ne coûtent qu’une synthèse', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-double-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const wav = streamingWav(Buffer.concat([sine(0.3), Buffer.alloc(48000), sine(0.3)]));
+  const {gradium, calls} = streamGradium(wav, {delayMs: 2});
+  const {json} = await serve(createVoice({gradium, cacheDir, pace: {maxPause: 0.28}}), t);
+  const [a, b] = await Promise.all([json('/api/voice/say', {text: 'Deux fois la même.'}), json('/api/voice/say', {text: 'Deux fois la même.'})]);
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  assert.equal(calls.streams, 1);
+  assert.deepEqual(a.body.subarray(44), b.body.subarray(44));
+});
+
+test('route say : Gradium qui casse en plein flux coupe la réponse (la page le voit) et rien n’est gardé ; cassé avant le son, erreur JSON', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'voix-casse-'));
+  t.after(() => rm(cacheDir, {recursive: true, force: true}));
+  const wav = streamingWav(Buffer.concat([sine(0.5), sine(0.5)]));
+  const {gradium, calls} = streamGradium(wav, {failAfter: 20_000, delayMs: 5}); // un peu de délai, comme Gradium : les premiers octets partent
+  const logs: string[] = [];
+  const server = createServer((req, res) => { voice.handleRequest(req, res); });
+  const voice = createVoice({gradium, cacheDir, log: message => logs.push(message)});
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = (server.address() as AddressInfo).port;
+  const say = (text: string) => new Promise<{status: number; headers: Record<string, any>; complete: boolean; body: Buffer}>((resolve, reject) => {
+    const req = request({host: '127.0.0.1', port, method: 'POST', path: '/api/voice/say', headers: {host: 'localhost:3000', origin: ORIGIN, 'content-type': 'application/json'}}, res => {
+      const chunks: Buffer[] = [];
+      res.on('data', c => chunks.push(c));
+      res.on('error', () => {}); // réponse coupée : attendu
+      res.on('close', () => resolve({status: res.statusCode || 0, headers: res.headers, complete: res.complete, body: Buffer.concat(chunks)}));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify({text}));
+  });
+  const cut = await say('Une phrase qui casse.');
+  assert.equal(cut.headers['x-voice-stream'], '1');
+  assert.equal(cut.complete, false, 'la page voit une réponse inachevée, pas un son complet');
+  assert.ok(cut.body.length > 44);
+  assert.deepEqual(await readdir(cacheDir), [], 'aucun fichier tronqué en cache');
+  assert.ok(logs.some(l => l.includes('interrompue')));
+  // Redemandée : nouvelle synthèse (rien de tronqué n'est resservi).
+  await say('Une phrase qui casse.');
+  assert.equal(calls.streams, 2);
+  // Cassé avant le premier son : erreur JSON ordinaire, sans en-tête de flux.
+  const early = streamGradium(wav, {failAfter: 0});
+  const {json} = await serve(createVoice({gradium: early.gradium, cacheDir}), t);
+  const failed = await json('/api/voice/say', {text: 'Muette.'});
+  assert.deepEqual([failed.status, JSON.parse(failed.body.toString())], [502, {error: 'upstream_failed'}]);
+  assert.equal(failed.headers['x-voice-stream'], undefined);
+});
+
+test('ttsStream : une lecture arrêtée en route rend la connexion à Gradium', async () => {
+  let signal: AbortSignal | undefined;
+  const fetcher = (async (_url: any, init: any) => {
+    signal = init.signal;
+    return new Response(new ReadableStream({pull(controller) { controller.enqueue(new Uint8Array(1000)); }}));
+  }) as typeof fetch;
+  const stream = await createGradium('k', fetcher).ttsStream!('Salut', 'v');
+  for await (const chunk of stream) { assert.equal(chunk.length, 1000); break; }
+  assert.equal(signal?.aborted, true);
+  await assert.rejects(createGradium('k', (async () => new Response('', {status: 500})) as typeof fetch).ttsStream!('a', 'v'), /tts_failed/);
+});
+
+test('transcription : « mac menor » redevient MC Menor JP', async () => {
+  const {fixHeard} = await import('../src/voice/gradium.ts');
+  assert.equal(fixHeard('une playlist qui part de mac menor'), 'une playlist qui part de MC Menor JP');
+  assert.equal(fixHeard('mais que menor jp, tu connais'), 'MC Menor JP, tu connais');
+  assert.equal(fixHeard('Mac Miller, tu connais'), 'Mac Miller, tu connais');
 });

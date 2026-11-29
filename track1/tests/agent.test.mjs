@@ -287,3 +287,70 @@ test('une durée en tête de phrase n\'avale pas le départ', async () => {
   assert.equal(i.to, 'Londres');
   assert.equal(i.minutes, 30);
 });
+
+test('avec l\'avance du trait, chaque titre entre quand le trait atteint son étape', async () => {
+  const { animate } = await import('../public/agent/voyage.js');
+  const tracks = [{ id: 1, artistId: 1 }, { id: 2, artistId: 2 }, { id: 3, artistId: 3 }];
+  let p = null;
+  const seen = [];
+  const view = { start() {}, reveal: (i) => seen.push(i), done() {} };
+  const run = animate({ tracks }, { camera: 'B', stops: [0, 0.5, 1], progress: () => p, view, map: { showRoute() {} }, window: undefined, document: undefined });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(80); assert.deepEqual(seen, []);
+  p = 0.1; await wait(80); assert.deepEqual(seen, [0]);
+  p = 0.6; await wait(80); assert.deepEqual(seen, [0, 1]);
+  p = 1; assert.equal(await run, true);
+  assert.deepEqual(seen, [0, 1, 2]);
+});
+
+// Jeu d'essai du lot humeur (forme de POST /api/mood/plan, #28), identifiants inventés.
+const MOOD_REPLY = {
+  text: 'une playlist triste qui me motive', arc: { label: 'triste → motivé', points: [{ t: 0, v: 0.2, a: 0.3 }, { t: 1, v: 0.7, a: 0.8 }] },
+  tracks: [
+    { id: 101, title: 'Pluie', artist: 'Alpha', duration: 200, mood: { v: 0.2, a: 0.3 }, target: { v: 0.2, a: 0.3 }, at: 0 },
+    { id: 102, title: 'Éclaircie', artist: { name: 'Bravo' }, duration: 210, mood: { v: 0.45, a: 0.55 }, at: 200 },
+    { id: 103, title: 'Sprint', artist: 'Charlie', duration: 190, mood: { v: 0.7, a: 0.8 }, at: 410 },
+    { id: 'x', title: 'invalide' },
+  ],
+  engine: 'rules', source: 'live', duration_s: 600,
+};
+
+test('humeur : la réponse du lot humeur devient un plan, la route muette rend null (repli sur le voyage normal)', async () => {
+  const { askMood, toPlan } = await import('../public/agent/mood.js');
+  const plan = toPlan(MOOD_REPLY);
+  assert.equal(plan.title, 'triste → motivé');
+  assert.deepEqual(plan.tracks.map((t) => [t.id, t.artist]), [[101, 'Alpha'], [102, 'Bravo'], [103, 'Charlie']]);
+  assert.deepEqual(plan.tracks[2].mood, { v: 0.7, a: 0.8 });
+  assert.equal(plan.minutes, 10);
+  const ok = await askMood('triste', { fetch: async () => ({ ok: true, json: async () => MOOD_REPLY }) });
+  assert.equal(ok.arc.label, 'triste → motivé');
+  assert.equal(await askMood('triste', { fetch: async () => ({ ok: false, status: 503, json: async () => ({ error: 'mood_unavailable' }) }) }), null);
+  assert.equal(await askMood('triste', { fetch: async () => { throw new Error('réseau'); } }), null);
+  assert.equal(await askMood('triste', { fetch: () => new Promise(() => {}), timeoutMs: 30 }), null);
+  assert.equal(toPlan({ tracks: [{ id: 1 }] }), null);
+});
+
+test('humeur : la courbe d\'énergie n\'existe que si les titres portent leurs notes', async () => {
+  const { energyCurve, toPlan } = await import('../public/agent/mood.js');
+  const c = energyCurve(toPlan(MOOD_REPLY).tracks, { width: 100, height: 50, pad: 0 });
+  assert.match(c.energy, /^M0\.0 35\.0 L50\.0 22\.5 L100\.0 10\.0$/);
+  assert.equal(energyCurve([{ id: 1 }, { id: 2 }]), null);
+});
+
+test('démo : « voyage à São Paulo » se comprend sans modèle, Paris → São Paulo, avec ou sans Claude local', async () => {
+  const { understand, handle } = await import('../public/agent/agent.js');
+  let calls = 0;
+  const fetch = async (url) => { calls++; return { ok: true, json: async () => (String(url).includes('/known') ? { known: [true, true] } : { intent: { intent: 'plan', from: 'hits', to: 'São Paulo' } }) }; };
+  const voice = { understand: async () => { calls += 100; return { intent: { intent: 'plan', from: 'nuit', to: 'samba' } }; } };
+  for (const phrase of ['Fais-moi une playlist pour mon voyage à São Paulo', 'fais moi une playlist pour mon voyage a sao paulo stp', 'Je pars à São Paulo, fais-moi une playlist']) {
+    for (const claude of [true, false]) {
+      calls = 0;
+      const { intent, source } = await understand(phrase, {}, { fetch, voice, claude, demo: false });
+      assert.equal(source, 'local');
+      assert.equal(calls, 1); // seulement la garde de la carte, aucun modèle
+      assert.equal(intent.from, 'Paris');
+      const args = handle({ intent }).calls[0].args;
+      assert.deepEqual([args.from, args.via, args.to.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()], ['Paris', ['drill UK', 'samba'], 'sao paulo']);
+    }
+  }
+});

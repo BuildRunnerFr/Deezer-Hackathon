@@ -138,11 +138,11 @@ test('creuset sans écoute : l’ordre du vivier, applied false, et la phrase ne
 });
 
 test('creuset : CLAP trop lent → l’ordre du vivier, sans attendre plus que le délai', async () => {
-  const slow: AudioSpace = {tracks: async (_ts, o) => {await new Promise((r) => setTimeout(r, Math.min(o?.waitMs ?? 0, 30))); return new Map();}, word: async () => null};
-  const t0 = Date.now();
+  const waits: number[] = [];
+  const slow: AudioSpace = {tracks: async (_ts, o) => {waits.push(o?.waitMs ?? Infinity); return new Map();}, word: async () => null}; // CLAP rend le cache, vide
   const r = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: slow, budgetMs: 30}).run(input());
   assert.equal(r.source, 'deezer-order');
-  assert.ok(Date.now() - t0 < 1000);
+  assert.ok(waits.length && waits.every((w) => w <= 30), `attente demandée à CLAP : ${waits.join(', ')} ms`);
 });
 
 test('creuset sans session : radio pour l’artiste sans similaire, aucun trackMix inventé ; avec la page ou le jeton, trackMix entre au vivier', async () => {

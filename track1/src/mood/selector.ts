@@ -1,7 +1,7 @@
 // Le sélecteur : un point visé par créneau, le titre le plus proche de ce point. Déterministe : à trajectoire, bibliothèque
 // et réponses Deezer égales, la playlist est la même. Règles : jamais deux fois le même artiste ni la même œuvre ; entre
 // deux titres au BPM connu, pas plus de 10 % d'écart (un tempo double ou moitié compte comme le même).
-import {targetAt, type Target, type Trajectory, type Mood} from './trajectory.ts';
+import {targetAt, type Target, type Trajectory, type Mood, type Style, type Lang} from './trajectory.ts';
 import {nameKey, normalize, type Library, type Song} from './library.ts';
 
 /** La fiche Deezer d'un titre de la bibliothèque. bpm : 0 quand Deezer ne le connaît pas. */
@@ -47,10 +47,48 @@ export function tasteVector(lib: Library, artists: string[]): {vector: Float32Ar
 }
 
 // Jamais proposés, surtout à quelqu'un qui se dit triste : les titres qui parlent de suicide ou de se faire du mal.
-const SENSITIVE = /\b(suicid\w*|kill (yourself|myself|me|urself)|(let me|wanna|want to|ready to|time to) die|end my life|self ?harm|cut my wrists?|hang myself|me tuer|te tuer|mourir seul|envie de (mourir|crever))\b/;
+const SENSITIVE = /\b(suicid\w*|kill (yourself|myself|me|urself)|(let me|wanna|want to|ready to|time to) die|don t cut|stop cutting|cutting myself|end my life|self ?harm|cut my wrists?|hang myself|me tuer|te tuer|mourir seul|envie de (mourir|crever))\b/;
 export const isSensitive = (title: string) => SENSITIVE.test(nameKey(title));
 
-export type CostContext = {previous?: Float32Array | null; taste?: Float32Array | null; langue?: string};
+// Le style demandé pèse plus lourd que le goût de l'auditeur : « de la samba » doit donner de la samba.
+export const STYLE_WEIGHT = 0.7;
+// Une autre langue que la préférée, ou une langue qu'on n'a pas pu deviner (instrumentaux, extraits de paroles absents).
+export const LANG_PENALTY = {other: 0.3, unknown: 0.08};
+
+// En dessous de cette proximité, un titre n'est pas du style (mesuré : les titres sans rapport restent sous 0,45, ceux
+// du style dépassent 0,8). Il ne bouche alors jamais un trou : mieux vaut une playlist courte que le mauvais style.
+export const MIN_FIT = 0.5;
+
+/** Les vecteurs dont un titre doit être proche (au moins un) à ce créneau ; vide quand aucun style n'y domine. */
+export function requiredStyles(parts: {vector: Float32Array | null; weight: number}[]): Float32Array[] {
+  const heavy = parts.filter((x): x is {vector: Float32Array; weight: number} => Boolean(x.vector) && x.weight > 0.35);
+  return heavy.reduce((sum, x) => sum + x.weight, 0) >= 0.65 ? heavy.map(x => x.vector) : [];
+}
+
+export type CostContext = {
+  previous?: Float32Array | null; taste?: Float32Array | null;
+  style?: Float32Array | null; styled?: number; // le vecteur de style de ce créneau, et sa part (0 à 1)
+  langs?: {langue: Lang; weight: number}[];     // les langues préférées de ce créneau
+};
+
+/** Le vecteur de style d'un créneau : on glisse du style de départ vers celui d'arrivée dans l'espace des écoutes. */
+export function blendStyles(parts: {vector: Float32Array | null; weight: number}[]): Float32Array | null {
+  let sum: number[] | null = null;
+  for (const {vector, weight} of parts) {
+    if (!vector) continue;
+    sum = sum ? sum.map((x, i) => x + weight * vector[i]) : Array.from(vector, x => weight * x);
+  }
+  return sum ? normalize(sum) : null;
+}
+
+/** Les langues préférées à ce créneau : celle de chaque style, sinon la langue demandée pour toute la playlist. */
+export function slotLangs(target: Target, langue?: Lang): {langue: Lang; weight: number}[] {
+  const out: {langue: Lang; weight: number}[] = [];
+  let free = 1;
+  for (const {style, weight} of target.styles ?? []) if (style.langue) {out.push({langue: style.langue, weight}); free -= weight;}
+  if (langue && free > 0.001) out.push({langue, weight: free});
+  return out;
+}
 
 /** Tout ce que cost() peut retirer à la distance à l'arc ; ses autres termes ne font qu'ajouter. */
 export const maxBonus = (target: Target) => 0.12 * Object.values(target.moods).reduce((sum, w) => sum + w, 0) + 0.09 + 0.04;
@@ -64,14 +102,22 @@ export function cost(song: Song, target: Target, ctx: CostContext = {}): number 
     c -= 0.12 * weight * Math.min(1, share);
   }
   // Le fil : rester près du titre d'avant (même univers d'écoute), et du goût demandé quand il y en a un.
+  // Un style demandé prend la place du goût et desserre le fil, qui sinon retiendrait la playlist dans le premier style.
+  const styled = ctx.style ? ctx.styled ?? 1 : 0;
   if (song.emb) {
-    if (ctx.previous) c += 0.14 * (1 - dot(song.emb, ctx.previous));
-    if (ctx.taste) c += 0.22 * (1 - dot(song.emb, ctx.taste));
-  } else if (ctx.previous || ctx.taste) c += 0.16;
+    if (ctx.previous) c += 0.14 * (1 - 0.7 * styled) * (1 - dot(song.emb, ctx.previous));
+    if (ctx.taste) c += 0.22 * (1 - styled) * (1 - dot(song.emb, ctx.taste));
+    if (ctx.style) c += STYLE_WEIGHT * styled * (1 - dot(song.emb, ctx.style));
+  } else if (ctx.previous || ctx.taste || ctx.style) c += 0.16 + 0.3 * styled;
   c -= 0.09 * Math.min(1, Math.log10(1 + song.popularity) / 6); // des titres qu'on connaît
   c -= 0.04 * Math.min(1, song.n / 60);                          // des notes tirées de beaucoup de playlists
-  // Sans langue demandée, le public est francophone : français et anglais d'abord.
-  if (!ctx.langue && !['fr', 'en', ''].includes(song.lang) && !ctx.taste) c += 0.07;
+  let preferred = 0;
+  for (const {langue, weight} of ctx.langs ?? []) {
+    preferred += weight;
+    if (song.lang !== langue) c += weight * (song.lang ? LANG_PENALTY.other : LANG_PENALTY.unknown);
+  }
+  // Sans langue ni style demandés, le public est francophone : français et anglais d'abord.
+  if (!['fr', 'en', ''].includes(song.lang) && !ctx.taste) c += 0.07 * Math.max(0, 1 - Math.max(preferred, styled));
   return c;
 }
 
@@ -115,7 +161,9 @@ export async function select(t: Trajectory, lib: Library, opts: SelectOptions): 
   const {langue, artistes, sans_artistes} = t.contraintes;
   const banned = new Set(sans_artistes.map(nameKey));
   const taste = tasteVector(lib, [...artistes, ...(opts.seeds ?? [])]).vector;
-  const pool = (opts.only ? opts.only.filter(s => !isSensitive(s.title)) : proposableSongs(lib)).filter(s => !banned.has(s.artistKey) && (!langue || s.lang === langue));
+  const pool = (opts.only ? opts.only.filter(s => !isSensitive(s.title)) : proposableSongs(lib)).filter(s => !banned.has(s.artistKey));
+  const vectors = new Map<Style, Float32Array | null>();
+  for (const point of [t.start, ...t.via, t.end]) if (point.style) vectors.set(point.style, tasteVector(lib, point.style.artistes).vector);
   const usedArtists = new Set<string>(), usedTitles = new Set<string>(), usedIds = new Set<number>(), dead = new Set<string>();
   const tracks: Picked[] = [];
   let elapsed = 0, previous: Float32Array | null = null, tempo = 0, bpmJumps = 0;
@@ -123,9 +171,15 @@ export async function select(t: Trajectory, lib: Library, opts: SelectOptions): 
   while (tracks.length < MAX_TRACKS && elapsed < total - AVERAGE_SECONDS / 2) {
     const p = Math.min(1, elapsed / Math.max(1, total - AVERAGE_SECONDS));
     const target = targetAt(t, p);
+    const parts = (target.styles ?? []).map(s => ({vector: vectors.get(s.style) ?? null, weight: s.weight}));
+    const style = blendStyles(parts);
+    const styled = Math.min(1, parts.reduce((sum, x) => sum + (x.vector ? x.weight : 0), 0));
+    const ctx: CostContext = {previous, taste, style, styled, langs: slotLangs(target, langue)};
+    const needed = requiredStyles(parts);
+    const offStyle = (s: Song) => needed.length > 0 && !needed.some(v => s.emb && dot(s.emb, v) >= MIN_FIT);
     const bonus = maxBonus(target);
-    const ranked = cheapest(pool, s => usedArtists.has(s.artistKey) || usedTitles.has(s.titleKey) || dead.has(s.songId),
-      s => (s.v - target.v) ** 2 + (s.a - target.a) ** 2 - bonus, s => cost(s, target, {previous, taste, langue}), SHORTLIST);
+    const ranked = cheapest(pool, s => usedArtists.has(s.artistKey) || usedTitles.has(s.titleKey) || dead.has(s.songId) || offStyle(s),
+      s => (s.v - target.v) ** 2 + (s.a - target.a) ** 2 - bonus, s => cost(s, target, ctx), SHORTLIST);
     const shortlist = ranked.map(x => x.s);
     const costs = new Map(ranked.map(x => [x.s.songId, x.c]));
     const slack = opts.slack ?? Infinity;
