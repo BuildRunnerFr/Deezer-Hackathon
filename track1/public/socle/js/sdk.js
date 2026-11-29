@@ -52,6 +52,16 @@ function relayFetch() {
   };
 }
 
+// Les morceaux complets sont en option : la démo joue les extraits de 30 s, même connecté (décision du 29 nov.,
+// la lecture complète n'est pas fiable). `?complet=1` dans l'adresse l'active pour ce navigateur, `?complet=0` la retire.
+const EXTRAITS = 'Extraits de 30 s';
+export function fullWanted(href = location.href, store = safeStore()) {
+  const m = /[?&]complet=([01])\b/.exec(href);
+  if (m) { try { m[1] === '1' ? store?.setItem('dz.complet', '1') : store?.removeItem('dz.complet'); } catch { /* stockage refusé */ } return m[1] === '1'; }
+  try { return store?.getItem('dz.complet') === '1'; } catch { return false; }
+}
+function safeStore() { try { return globalThis.localStorage; } catch { return null; } }
+
 /** État de la session : { full, connected, canLogin, reason }. `full` = le SDK peut jouer les morceaux complets. */
 let status = { full: false, connected: false, canLogin: false, reason: REASONS.offline };
 export const getStatus = () => status;
@@ -66,7 +76,7 @@ export function boot() {
       session = await response.json();
     } catch { session = null; }
     const s = session;
-    const reason = !s ? REASONS.offline : !s.authenticated ? REASONS.login : !s.sdkAvailable ? REASONS.noSdk : !s.appId ? REASONS.noApp : '';
+    const reason = !s ? REASONS.offline : !s.authenticated ? REASONS.login : !fullWanted() ? EXTRAITS : !s.sdkAvailable ? REASONS.noSdk : !s.appId ? REASONS.noApp : '';
     status = { full: !reason, connected: !!s?.authenticated, canLogin: !!s?.configured && !s?.authenticated, reason };
     if (status.full) relayFetch();
     return status;
