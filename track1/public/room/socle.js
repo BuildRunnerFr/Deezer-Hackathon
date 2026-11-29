@@ -161,8 +161,10 @@ export function mount(root, dz) {
   const cleanups = [];
   let destroyed = false;
 
+  const styled = [];
   for (const href of ['/room/brand/kit/fonts.css', '/room/socle.css']) {
     const link = h('link', {rel: 'stylesheet', href});
+    styled.push(new Promise((done) => { link.addEventListener('load', done); link.addEventListener('error', done); }));
     document.head.append(link);
     cleanups.push(() => link.remove());
   }
@@ -170,7 +172,15 @@ export function mount(root, dz) {
   // ---- La toile ----
   const stage = h('div', {class: 'al-stage'});
   const page = h('div', {class: 'sx-page al-page'}, stage);
+  // La soirée reste invisible tant que sa feuille de style n'est pas là (1,5 s au plus) : sans elle, la page se
+  // dessinait sans style puis sautait en place (décalage mesuré à 0,56 sur la vitrine, revue du socle).
+  page.style.setProperty('visibility', 'hidden');
   root.replaceChildren(page);
+  Promise.race([Promise.all(styled), new Promise((done) => setTimeout(done, 1500))]).then(() => {
+    if (destroyed) return;
+    fit();
+    page.style.removeProperty('visibility');
+  });
 
   // Étagère « Récemment écoutés » et son en-tête discret : le tour, la recherche.
   const shelfLabel = place(h('div', {class: 'al-shelf-label'}, 'Récemment écoutés'), 90, 28);
