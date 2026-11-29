@@ -77,3 +77,5 @@
   .voyage-page__ask { top: 14px; bottom: auto; width: calc(100% - 28px); }
   .voyage-page__reply { top: 68px; bottom: auto; max-width: calc(100% - 28px); }
 }
+
+.voyage-page__ask[hidden] { display: none; }

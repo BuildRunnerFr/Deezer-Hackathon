@@ -895,3 +895,9 @@ test('raccourci : demander des infos sur celui qui chante ouvre la fiche, sans a
     assert.equal(shortcut(text, true), null, text);
   assert.equal(shortcut("donne-moi plus d'infos sur celui qui chante", false), null); // rien ne joue : au modèle de répondre
 });
+
+test('une phrase qui annonce un air se reconnaît, pour laisser le temps de le fredonner', async () => {
+  const { expectsHum } = await import('../public/voice/voice.js');
+  for (const text of ["c'est quoi ce son", 'Deezer, c’est quoi cette musique déjà ?', "j'ai un air dans la tête", 'attends, je te la fredonne']) assert.ok(expectsHum(text), text);
+  for (const text of ['', "c'est qui lui", 'je pars de Paris', "c'est quoi ce style", 'propose-moi des sons']) assert.ok(!expectsHum(text), text);
+});

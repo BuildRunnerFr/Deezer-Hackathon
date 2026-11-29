@@ -1,3 +1,5 @@
+// On ne stocke que de courts extraits (ceux du dataset, 500 caractères au plus), jamais de paroles complètes, et on
+// n'en affiche aucun : la recherche ne rend que des titres.
 // Paroles chantées : recherche dans l'index local des paroles du dataset (data/hum/paroles.db, SQLite à recherche plein
 // texte, fabriqué par scripts/hum/paroles_index.py). La transcription d'un chant est approximative : on compare des suites
 // de trois mots, sans accents ni « s » final, et on ne dit « sûr » que si un seul titre en partage nettement le plus.
@@ -9,11 +11,11 @@ export type LyricHit = {artist: string; title: string; popularity: number; match
 export const SURE_RUN = 3;        // 3 suites de trois mots qui s'enchaînent, soit 5 mots de suite…
 export const SURE_MATCHED = 4;    // …ou 4 suites dispersées…
 export const SURE_LEAD = 2;       // …et au moins 2 de plus que le meilleur autre titre
-export const SURE_WORDS = 6;      // …sur au moins 6 mots différents : un refrain répété (« où t'es papa où t'es ») ne suffit pas
+export const SURE_WORDS = 6;      // …sur au moins 6 mots différents : un refrain qui répète les mêmes mots ne suffit pas
 const MIN_MATCHED = 2;
 
 export const lyricWords = (text: string) => text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').match(/[\p{L}\p{N}]+/gu) || [];
-// Variantes que la transcription invente souvent : « photomathons » pour « photomatons », lettres doublées, pluriels.
+// Variantes que la transcription invente souvent : un « th » pour un « t », lettres doublées, pluriels.
 const stem = (w: string) => {const folded = w.replace(/th/g, 't').replace(/(.)\1/g, '$1'); return folded.length > 3 ? folded.replace(/[sx]$/, '') : folded;};
 const grams = (words: string[]) => words.slice(0, -2).map((_, i) => `${words[i]} ${words[i + 1]} ${words[i + 2]}`);
 const titleKey = (title: string) => lyricWords(title.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').split(/\s[-–—]\s/)[0]).join(' ');

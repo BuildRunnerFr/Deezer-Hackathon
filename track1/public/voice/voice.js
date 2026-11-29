@@ -3,7 +3,7 @@
 //   await voice.say(texte, { voice?, onWord? })   la voix lit le texte ; la musique baisse pendant la phrase (player.duck)
 //   await voice.listen({ maxMs?, onLevel?, autoStop? })  écoute le micro jusqu'à voice.stop(), ou jusqu'au silence si autoStop
 //                                                  → { text, words: [{text, start, stop}], wav (Blob), speechEnd (s) }
-//                                                  onWav(wav) est appelé dès que l'enregistrement est prêt, avant la transcription
+//                                                  onWav(wav, texteEnDirect) est appelé dès que l'enregistrement est prêt, avant la transcription
 //   voice.stop()                                   termine l'écoute en cours, coupe la phrase en cours, ou annule celle que
 //                                                  le serveur prépare encore (say rend alors { cancelled: true })
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
@@ -608,6 +608,12 @@ window.addEventListener?.('pagehide', () => { stop(); dropMicrophone(); });
 // destination manquait. Quand les derniers mots reconnus annoncent une suite, l'écoute attend 2,4 s de silence au lieu de 1 s.
 const UNFINISHED_SILENCE_MS = 2400, LIVE_LAG_MS = 300;
 const DANGLING = new Set(['et', 'ou', 'mais', 'puis', 'donc', 'qui', 'que', 'de', 'du', 'des', 'd', 'a', 'au', 'aux', 'vers', 'jusqu', 'jusqua', 'pour', 'par', 'avec', 'en', 'dans', 'sur', 'chez', 'sans', 'depuis', 'comme', 'le', 'la', 'les', 'l', 'un', 'une', 'mon', 'ma', 'mes', 'ton', 'ta', 'ce', 'cette', 'aille', 'va', 'vais', 'pars', 'part', 'finis', 'finit', 'arrive', 'passant', 'passe', 'genre', 'style']);
+/** Vrai si la phrase annonce un air à fredonner (« c'est quoi cette musique déjà ? », « j'ai un air dans la tête »). */
+export function expectsHum(text) {
+  const t = shortcutText(text);
+  return Boolean(t) && HUM.test(t);
+}
+
 /** Vrai si la phrase s'arrête sur un mot qui en appelle un autre, ou sur une virgule. Une phrase vide n'est pas « inachevée ». */
 export function looksUnfinished(text) {
   const raw = String(text || '').trim();
@@ -820,6 +826,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
   const floats = analyser ? new Float32Array(analyser.fftSize) : null, bytes = analyser ? new Uint8Array(analyser.fftSize) : null;
   // autoStop : on s'arrête seul après `silenceMs` de silence (1 s), une fois qu'on a entendu quelque chose (voix ou air fredonné).
   const endpointer = createEndpointer({ silenceMs, latch: false });
+  let lastSoFar = '', textChangedAt = 0;
   const meter = () => {
     if (ended) return;
     // Niveau = énergie du signal (RMS). Une moyenne du spectre sous-estime un son tenu : un air fredonné paraissait
@@ -838,8 +845,17 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
       // rattraper les derniers mots, puis on regarde si la phrase a l'air finie. Inachevée (« … et qui aille »,
       // « jusqu'à ») : on attend 2,4 s de silence, le temps de la reprendre. Sans texte en direct : le silence court seul.
       const following = Boolean(live?.active?.());
-      const unfinished = following && looksUnfinished(live.heardSoFar());
-      if (quiet > Math.max(silenceMs, UNFINISHED_SILENCE_MS) || (!unfinished && (quiet > silenceMs + (following ? LIVE_LAG_MS : 0) || live?.turnEnded(now)))) return end();
+      const soFar = following ? live.heardSoFar() : '';
+      // « C'est quoi ce son ? » annonce un air : on laisse le temps de le commencer (2,4 s), et on n'écoute plus l'avis de
+      // Gradium sur la fin de phrase, qui prend un fredonnement pour du silence. Retour d'Ethan : l'air fredonné dans
+      // la foulée était coupé, et l'agent le redemandait.
+      if (soFar !== lastSoFar) { lastSoFar = soFar; textChangedAt = now; }
+      // … mais seulement jusqu'à ce que l'air ait commencé : dès que du son continue plus d'une seconde et demie après
+      // les derniers mots reconnus, c'est l'air, et son silence de fin se compte comme celui d'une phrase.
+      const humStarted = now - quiet - textChangedAt > 1500;
+      const humNext = following && expectsHum(soFar);
+      const unfinished = following && ((humNext && !humStarted) || looksUnfinished(soFar));
+      if (quiet > Math.max(silenceMs, UNFINISHED_SILENCE_MS) || (!unfinished && (quiet > silenceMs + (following ? LIVE_LAG_MS : 0) || (!humNext && live?.turnEnded(now))))) return end();
     }
     frame = frameLater(meter);
   };
@@ -861,7 +877,8 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
     if (!wav && pcm.length) wav = wavFromPcm(pcm);
     if (!wav) { finishing?.catch(() => {}); throw voiceError('voice_nothing_recorded'); }
     // L'enregistrement est prêt avant sa transcription : l'appelant peut lancer autre chose en parallèle (reconnaissance d'un air).
-    try { onWav?.(wav); } catch { /* l'appelant gère ses erreurs */ }
+    // Second argument : le texte reconnu en direct jusque-là ('' pour un air sans paroles, ou sans voie directe).
+    try { onWav?.(wav, live?.heardSoFar?.() || ''); } catch { /* l'appelant gère ses erreurs */ }
     // Une prise faite pour un air n'a rien à transcrire : on rend le son seul, deux à trois secondes plus tôt.
     if (!transcribe) return { text: '', words: [], wav, speechEnd: 0 };
     const heard = (await finishing) || await (await post('/api/voice/listen', wav, { 'Content-Type': 'audio/wav' }, { timeoutMs: VOICE_LIMITS.transcribeMs })).json();

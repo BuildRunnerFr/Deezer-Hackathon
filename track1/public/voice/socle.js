@@ -8,7 +8,9 @@ import { voice, trimWav, shortcut, speaksOfMood, closeTo, shortBio } from '/voic
 const PARALLEL_HUM_SECONDS = 7; // au-delà, la prise part aussi tout de suite vers la reconnaissance d'air
 // Un air de moins de 7 s ne suffit pas à la reconnaissance (mesuré par Nicolas : 2,9 à 4,6 s reçus, titres au hasard ;
 // 13 s, trouvé à 0,97). L'arrêt automatique coupe à la première respiration : on redemande alors l'air, 11 s sans arrêt automatique.
-const HUM_MIN_SECONDS = 7, HUM_TAKE_MS = 11000, HUM_TIMEOUT_MS = 20000;
+// Retour d'Ethan : dire « c'est quoi ce son ? » puis fredonner d'un trait doit suffire. Dès 3,5 s d'air dans la première
+// prise, on cherche tout de suite ; la seconde prise ne sert plus que si la phrase a été dite seule.
+const HUM_MIN_SECONDS = 3.5, HUM_TAKE_MS = 11000, HUM_TIMEOUT_MS = 20000;
 const wavSeconds = (wav) => Math.max(0, ((wav?.size || 0) - 44) / (24000 * 2));
 // Volume de la musique pendant un échange avec la voix (0,25 laissait la musique trop présente) : elle glisse à 15 % en
 // 0,3 s, et remonte en 0,6 s, 450 ms après la fin du dernier échange.
@@ -488,7 +490,11 @@ export function wireAgent(dz) {
       // Une prise longue est sans doute un air fredonné : on l'envoie à la reconnaissance pendant la transcription, au lieu
       // d'attendre l'une puis l'autre (jusqu'à 13 s d'attente mesurées par Nicolas). Une phrase courte ne déclenche rien.
       let early = null;
-      const onWav = (wav) => { if (still() && wav.size > 44 + PARALLEL_HUM_SECONDS * 24000 * 2) early = recognise({ wav, speechEnd: 0 }, dz); early.catch(() => {}); };
+      // Seulement pour un air sans paroles : une longue phrase parlée ne doit pas coûter un appel au service de reconnaissance.
+      const onWav = (wav, soFar) => {
+        if (!still() || soFar || wav.size <= 44 + PARALLEL_HUM_SECONDS * 24000 * 2) return;
+        early = recognise({ wav, speechEnd: 0 }, dz); early.catch(() => {});
+      };
       const heard = await voice.listen({ autoStop: true, maxMs: LISTEN_MAX_MS, onWav, onLevel: (v) => dz.agent.level(Math.min(1, v * 2)) });
       heard.early = early;
       if (!still()) return;
