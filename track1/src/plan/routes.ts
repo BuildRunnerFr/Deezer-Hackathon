@@ -121,7 +121,7 @@ export async function understandRoute(req: IncomingMessage, run: Understand | un
   let text = '';
   try { text = String(JSON.parse(body).text ?? ''); } catch { return {status: 400, data: {error: 'json_invalide'}}; }
   const intent = await run(text);
-  return intent ? {status: 200, data: {intent, source: 'claude'}} : {status: 503, data: {error: 'claude_indisponible'}};
+  return intent ? {status: 200, data: {intent, source: 'claude'}} : {status: 503, data: {error: 'claude_indisponible', ...(run.lastFailure ? {cause: run.lastFailure} : {})}};
 }
 
 export async function serve({path, url, req, res}: {path: string; url: URL; req: IncomingMessage; res: ServerResponse; root?: string}): Promise<boolean> {

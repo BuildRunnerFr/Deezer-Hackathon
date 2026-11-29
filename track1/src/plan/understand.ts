@@ -10,7 +10,8 @@ import {createReserve, NEUTRAL_PROMPT, RESERVE_SIZE, WARMUP_MS, WarmDied, wrapMe
 export {ClaudeNotLoggedIn};
 
 export type Intent = {intent: 'plan'; from: string | null; via: string[]; to: string; minutes?: number; avoid: string[]} | {intent: 'fiche' | 'why' | 'inconnu'};
-export type Understand = (text: string) => Promise<Intent | null>;
+// lastFailure : pourquoi le dernier appel a rendu null (rendu dans le 503 de la route, pour diagnostiquer à distance).
+export type Understand = ((text: string) => Promise<Intent | null>) & {lastFailure?: string};
 // signal : l'appelant abandonne (son délai est passé) ; le processus est arrêté et la promesse rejetée avec sa raison.
 export type Runner = (prompt: string, input: string, call?: {signal?: AbortSignal}) => Promise<string>;
 
@@ -283,20 +284,26 @@ export function speakable(intent: Intent | null, graph: Graph): Intent | null {
 export function createUnderstand(options: {graph: () => Graph; run?: Runner}): Understand {
   const run = options.run || claudeRunner();
   let busy = 0;
-  return async (text) => {
+  const understand: Understand = async (text) => {
     const input = String(text ?? '').trim().slice(0, MAX_TEXT);
-    if (!input || busy >= 2) return null; // deux phrases à la fois au plus : chaque appel lance un processus
+    understand.lastFailure = undefined;
+    if (!input) { understand.lastFailure = 'phrase_vide'; return null; }
+    if (busy >= 2) { understand.lastFailure = 'occupe'; return null; } // deux phrases à la fois au plus : chaque appel lance un processus
     busy++;
     try {
       const g = options.graph();
-      return speakable(validate(await run(systemPrompt(g), input)), g);
+      const intent = speakable(validate(await run(systemPrompt(g), input)), g);
+      if (!intent) understand.lastFailure = 'reponse_refusee';
+      return intent;
     } catch (error) {
+      understand.lastFailure = error instanceof ClaudeAbsent ? 'claude_absent' : error instanceof ClaudeNotLoggedIn ? 'claude_non_connecte' : 'erreur';
       if (!(error instanceof ClaudeAbsent)) console.warn('[agent] Claude local indisponible', error instanceof Error ? error.message : error);
       return null;
     } finally {
       busy--;
     }
   };
+  return understand;
 }
 
 // Une zone que la carte ne connaît pas (« Berlin », un artiste absent, « musique de mariage ») : Claude choisit

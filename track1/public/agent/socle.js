@@ -135,8 +135,19 @@ function createTracks() {
   return { full: async (t) => (await all([t]))[0], all };
 }
 
+// Les playlists de voyage enregistrées avec l'ancienne pochette (la capture de la galaxie, une image data:) repassent
+// en mosaïque de 4 pochettes, dans la barre latérale, la page playlist et la soirée. Les autres pochettes restent.
+export function dropGalaxyCovers(api) {
+  let n = 0;
+  for (const p of api?.list?.() ?? []) {
+    if (p.kind === 'voyage' && /^data:image\//.test(p.cover || '')) { api.update(p.id, { cover: '' }); n++; }
+  }
+  return n;
+}
+
 export async function mount(root, dz) {
   loadStyles();
+  try { dropGalaxyCovers(dz.playlists); } catch { /* socle sans playlists */ }
   // Modules facultatifs chargés AVANT de poser #map : à son premier import, /map/map.js monte d'office
   // une carte dans tout élément #map présent, et on en aurait deux l'une sur l'autre.
   const [mapModule, voiceModule, mapCore] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js'), optional('/map/core.js')]);
@@ -373,11 +384,12 @@ export async function mount(root, dz) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        // La playlist garde le trajet en pochette (la route sur la galaxie) ; sa description est une ligne propre,
+        // Pochette : la mosaïque des 4 premiers titres du socle (Nicolas, 29 nov. : pas l'image de la galaxie) ;
+        // cover vide efface aussi l'image d'une playlist du même titre créée avant. Description : une ligne propre,
         // départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
-        const [list, cover] = await Promise.all([tracks.all(plan.tracks ?? []), routeCover()]);
+        const list = await tracks.all(plan.tracks ?? []);
         const sub = routeLine(plan);
-        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', ...(cover ? { cover } : {}) });
+        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', cover: '' });
         api.open(created.id);
       } catch (err) {
         console.warn('[voyage] playlist non créée', err);
@@ -420,25 +432,6 @@ export async function mount(root, dz) {
       button.setAttribute('aria-expanded', String(!panel.hidden));
     });
     return { button, panel };
-  }
-
-  // La photo du trajet sur la galaxie (carte #6, snapshot), en JPEG carré ; rien si la carte ne sait pas la prendre.
-  async function routeCover() {
-    if (typeof map?.snapshot !== 'function') return '';
-    try {
-      const shot = map.snapshot({ width: 500, height: 500, frame: 'content' });
-      const late = new Promise((r) => setTimeout(() => r(null), 4000));
-      const bitmap = await Promise.race([shot, late]);
-      if (!bitmap) return '';
-      const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      canvas.getContext('2d').drawImage(bitmap, 0, 0);
-      return canvas.toDataURL('image/jpeg', 0.82);
-    } catch (err) {
-      console.info('[voyage] pas de photo du trajet', err?.message);
-      return '';
-    }
   }
 
   // Ce qui joue : le son fredonné devient l'arrivée du voyage. Un titre en pause ne compte pas.
