@@ -204,6 +204,11 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
       return {items: [], recipe, summary: '', source: 'deezer-order', tuning};
     }
     const {pool, origin, ingredients, minus, minusNear, fromMix} = built;
+    // Titre de tête d'un mélange à figer (figes.ts). Hors du vivier (Deezer a pu changer depuis les titres phares d'un
+    // artiste), il est lu à part et écouté avec les autres : sa raison viendra de ses vrais vecteurs. Sans fiche ou sans
+    // vecteur, rien n'est inventé. Seulement en écriture (ROOM_FIGER_MIX=1) : le serveur du pitch n'y passe jamais.
+    const leadWanted = frozenKey ? deps.frozen!.lead(frozenKey) : undefined;
+    const leadExtra = leadWanted !== undefined && !pool.some((t) => t.id === leadWanted) ? await catalog.track(leadWanted).catch(() => null) : null;
     const groups = groupsOf(input);
 
     // L'écoute : les vecteurs du vivier, dans le temps qui reste.
@@ -211,7 +216,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     const wordPriors = new Map<string, {mean: number; sd: number}>();
     if (space) {
       const left = budgetMs - (now() - start) - Math.min(300, budgetMs / 10); // de quoi classer ensuite
-      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat(), ...(input.base ?? [])], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
+      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat(), ...(input.base ?? []), ...(leadExtra ? [leadExtra] : [])], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
       const wordVectors = new Map<string, number[]>();
       for (const d of wordIds) {
         const v = await within(space.word(d).catch(() => null), Math.max(200, budgetMs - (now() - start)));
@@ -243,13 +248,13 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     const ear = (inp: AlchemyInput) => byEar(vectored, l!, inp, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight, close);
     const chosen = applied ? ear(input) : byOrder(kept, origin, groups, size);
     // Titre de tête d'un mélange à figer (figes.ts) : pris dans le vivier écouté, sa raison calculée comme les autres.
-    const lead = applied && frozenKey ? deps.frozen!.lead(frozenKey) : undefined;
-    const leadTrack = lead !== undefined ? vectored.find((t) => t.id === lead) : undefined;
+    const lead = applied ? leadWanted : undefined;
+    const leadTrack = lead === undefined ? undefined : vectored.find((t) => t.id === lead) ?? (leadExtra && l?.vector(leadExtra.id) ? leadExtra : undefined);
     if (leadTrack) {
       const cos = memberCosines(l!, leadTrack.id, groups);
       const first = {track: leadTrack, ...tagOf(leadTrack.id, sharesOf(cos), l!, input, groups, close)};
       chosen.splice(0, chosen.length, first, ...chosen.filter((it) => it.track.id !== leadTrack.id && normalize(it.track.artist.name) !== normalize(leadTrack.artist.name)).slice(0, size - 1));
-    } else if (lead !== undefined) log(`titre de tête ${lead} absent du vivier écouté : mélange figé tel quel`);
+    } else if (lead !== undefined) log(`titre de tête ${lead} introuvable ou sans écoute : mélange figé tel quel`);
     const items = l && input.base?.length ? placeAfter(chosen, input.base, l) : chosen;
     // Un mot « a fait bouger » le mélange si, sans lui, la sélection serait autre, et qu'au moins un titre entré grâce
     // à lui penche vers lui (score z au-dessus de levelOne). Sinon la phrase le dit, sans prétendre.
