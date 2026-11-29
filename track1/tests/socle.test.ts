@@ -201,7 +201,7 @@ test('extraits : un lien signé périmé n’est jamais resservi comme bon', asy
   const renewed = body.replace(String(exp), String(exp + 3600));
   const calls: string[] = [];
   let reply: () => Promise<Upstream> = async () => json(body);
-  const serve = createSocleRoutes({cacheDir: dir, now: () => t, transport: async (u) => {calls.push(u); return reply();}});
+  const serve = createSocleRoutes({cacheDir: dir, keepPreviews: false, now: () => t, transport: async (u) => {calls.push(u); return reply();}});
   await call(serve, '/socle/api/track/5');
   t += 2 * 60_000; // moins de 5 min, lien encore bon : servi sans réseau
   await call(serve, '/socle/api/track/5');

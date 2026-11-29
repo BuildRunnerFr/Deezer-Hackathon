@@ -102,7 +102,7 @@ export function dropExpiredPreviews(body: Buffer, at: number): Buffer {
 type Kept = {at: number; value: Upstream};
 const good = (v: Upstream) => v.status === 200 && deezerError(v) === null;
 
-export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number; dataDir?: string; retryMs?: number; cacheDir?: string | null; mapPreviewDir?: string | null; patienceMs?: number; log?: (message: string, error?: unknown) => void} = {}) {
+export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number; dataDir?: string; retryMs?: number; cacheDir?: string | null; mapPreviewDir?: string | null; keepPreviews?: boolean; patienceMs?: number; log?: (message: string, error?: unknown) => void} = {}) {
   const transport = options.transport || fetchUpstream;
   const now = options.now || Date.now;
   const ttl = options.ttlMs ?? 5 * 60_000;
@@ -154,10 +154,11 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
       // Deezer répond « Quota limit exceeded » en 200 avec un corps {error} : on réessaie une fois après une pause.
       if (deezerError(value) === 4) { await wait(retryMs); value = await transport(url, maxBytes); }
       await store(url, value);
+      keepPreview(url, value);
       return value;
     }
     // Une réponse gardée existe : le réseau a 1,5 s pour faire mieux, sinon elle sert (une réponse tardive est gardée).
-    const network = transport(url, maxBytes).then(async (v) => (good(v) ? (await store(url, v), v) : null), () => null);
+    const network = transport(url, maxBytes).then(async (v) => (good(v) ? (await store(url, v), keepPreview(url, v), v) : null), () => null);
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<null>((done) => {timer = setTimeout(() => done(null), patience);});
     const fresh = await Promise.race([network, late]);
@@ -172,20 +173,32 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
     return {...kept.value, body};
   };
 
+  /** Fiche d'un titre reçue en ligne : son MP3 est gardé en tâche de fond s'il ne l'est pas déjà (première lecture). */
+  function keepPreview(url: string, value: Upstream) {
+    const id = /\/track\/(\d+)$/.exec(url)?.[1];
+    if (id && dir && good(value) && options.keepPreviews !== false) void localPreview(id).then((had) => (had ? null : preview(id))).catch(() => null);
+  }
+
   // ---------- Extraits gardés : GET /socle/preview/<id>.mp3 ----------
-  // Les liens d'extrait signés expirent en 15 min : la mise en chauffe garde le MP3 lui-même (data/socle/cache/previews/).
+  // Les liens d'extrait signés expirent en 15 min : le MP3 lui-même est gardé dans data/map/previews/ (le magasin du lot
+  // carte), à la première fiche du titre reçue en ligne et par la mise en chauffe.
   // Absent du disque, il est demandé une fois (fiche du titre par le relais, puis le MP3 sur le CDN) et gardé.
-  const previewFile = (id: string) => join(dir!, 'previews', `${id}.mp3`);
-  const mapPreviews = options.mapPreviewDir === undefined ? (dir ? join(dir, '..', '..', 'map', 'previews') : null) : options.mapPreviewDir;
-  /** Adresse locale d'un MP3 gardé pour ce titre (celui du lot carte d'abord, puis celui du socle), ou ''. */
+  // Un seul magasin de MP3 pour l'appli : data/map/previews/ du lot carte (servi par /map/data/previews/, Range géré).
+  const mapPreviews = options.mapPreviewDir || null;
+  const previewDir = () => mapPreviews || join(dir!, 'previews');
+  const previewFile = (id: string) => join(previewDir(), `${id}.mp3`);
+  const pending = new Map<string, Promise<Buffer | null>>();
+  /** Adresse locale du MP3 gardé pour ce titre, ou ''. */
   async function localPreview(id: string): Promise<string> {
     if (!dir) return '';
-    if (mapPreviews) { try {await access(join(mapPreviews, `${id}.mp3`)); return `/map/data/previews/${id}.mp3`;} catch { /* absent */ } }
-    try {await access(previewFile(id)); return `/socle/preview/${id}.mp3`;} catch {return '';}
+    try {await access(previewFile(id)); return mapPreviews ? `/map/data/previews/${id}.mp3` : `/socle/preview/${id}.mp3`;} catch {return '';}
   }
-  async function preview(id: string): Promise<Buffer | null> {
+  function preview(id: string): Promise<Buffer | null> {
+    if (!pending.has(id)) pending.set(id, fetchPreview(id).finally(() => pending.delete(id)));
+    return pending.get(id)!;
+  }
+  async function fetchPreview(id: string): Promise<Buffer | null> {
     if (!dir) return null;
-    if (mapPreviews) { try {return await readFile(join(mapPreviews, `${id}.mp3`));} catch { /* pas chez le lot carte */ } }
     try {return await readFile(previewFile(id));} catch { /* pas encore gardé */ }
     const track = await get(`https://api.deezer.com/track/${id}`, 512 * 1024);
     let link = '';
@@ -194,7 +207,7 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
     const mp3 = await transport(link, 2 * 1024 * 1024);
     if (mp3.status !== 200 || !/^audio\//.test(mp3.type) || mp3.body.length < 1000) return null;
     try {
-      await mkdir(join(dir, 'previews'), {recursive: true});
+      await mkdir(previewDir(), {recursive: true});
       await writeFile(`${previewFile(id)}.tmp`, mp3.body);
       await rename(`${previewFile(id)}.tmp`, previewFile(id));
     } catch (error) {options.log?.('extrait du socle non écrit', error);}
@@ -250,4 +263,4 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
   };
 }
 
-export const serve = createSocleRoutes({cacheDir: CACHE_DIR, log: (m, e) => console.warn(`[socle] ${m}`, e)});
+export const serve = createSocleRoutes({cacheDir: CACHE_DIR, mapPreviewDir: fileURLToPath(new URL('../../../data/map/previews/', import.meta.url)), log: (m, e) => console.warn(`[socle] ${m}`, e)});

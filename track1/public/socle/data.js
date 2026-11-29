@@ -301,5 +301,13 @@ export async function freshPreview(track, force = false) {
   } catch (e) {
     console.warn('[data] extrait non renouvelé', track.id, e.message);
   }
+  // API refusée (quota partagé au pitch) : l'extrait gardé sur le disque par le lot carte, s'il existe.
+  if (MODE === 'kit' && /^\d+$/.test(String(track.id))) {
+    try {
+      const r = await fetch(`/map/api/preview/${track.id}`, { signal: AbortSignal.timeout(3000) });
+      const p = r.ok ? (await r.json()).preview : '';
+      if (p && previewExpiry(p) - Date.now() > 60_000) { previewCache.set(track.id, p); return p; }
+    } catch { /* pas d'extrait gardé */ }
+  }
   return url;
 }
