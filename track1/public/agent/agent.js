@@ -334,6 +334,18 @@ export const EXAMPLE = 'Je pars de Paris, je finis en samba, en passant par la d
 export const ARRIVAL = { id: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP' };
 const BRAZIL = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro', 'samba', 'la samba', 'funk bresilien', 'baile funk']);
 const DETOURS = ['drill UK', 'samba'];
+// Le voyage du pitch, figé (29 nov., version de démo) : toute phrase comprise comme un voyage vers São Paulo, le Brésil
+// ou Rio rend le trajet gardé (data/trajet-demo.json), quels que soient le départ (style, artiste, titre qui joue),
+// la durée ou les « sans », dans les deux modes (démo et vraie appli). La voix dit les arrêts de ce trajet-là.
+// Seule exception : un autre son retrouvé par le fredonnement, sur lequel le voyage doit arriver (calcul en direct).
+const PITCH_TO = new Set(['sao paulo', 'bresil', 'le bresil', 'rio', 'rio de janeiro']);
+const PITCH_SAID = /\b(?:a|au|en|vers|pour|jusqu ?a|jusqu ?au|direction)\s+(?:le\s+)?(?:sao paulo|bresil|rio)\b/;
+export const PITCH_ARGS = Object.freeze({ from: 'Paris', via: DETOURS, to: 'São Paulo', end: ARRIVAL.id });
+function pitchTrip(to, context, endTrack) {
+  const found = context.found?.id != null && /^\d+$/.test(String(context.found.id)) ? Number(context.found.id) : ARRIVAL.id;
+  if (found !== ARRIVAL.id) return false;
+  return !endTrack && Boolean(to) && PITCH_TO.has(fold(to)); // un titre d'arrivée nommé : calcul en direct
+}
 
 // Le son d'arrivée : le dernier son trouvé (fiche « son trouvé » du fredonnement), sinon celui qui joue, sinon celui
 // du fil rouge. Le son trouvé passe avant le titre en cours : 30 s après la fiche, l'extrait est fini et le lecteur a
@@ -570,7 +582,10 @@ async function askClaude(text, env) {
 
 export async function understand(text, context = {}, env = {}) {
   const answer = answerTo(context.pending, text);
-  const local = await withTitles(answer ?? parse(text), context, env);
+  let local = await withTitles(answer ?? parse(text), context, env);
+  // « Emmène-moi à São Paulo » : le voyage du pitch, compris sans modèle (Gemini ou Claude peuvent refuser).
+  if (local.intent === 'inconnu' && PITCH_SAID.test(fold(text))) local = parse('jusqu’à São Paulo');
+  if (local.intent === 'plan' && !local.confirm && pitchTrip(local.to, context, local.endTrack)) return { intent: local, source: 'local' };
   // Un titre compris, ou une destination à demander : aucun modèle ne réécrit la phrase ni ne devine la destination.
   if (local.intent === 'plan' && (hasTitle(local) || local.asksTo || local.asksFrom || local.confirm || answer)) return { intent: local, source: 'local' };
   const demo = env.demo ?? /[?&]demo=1\b/.test(win()?.location?.search ?? '');
@@ -635,6 +650,11 @@ export function handle(input, context = {}) {
     let { from, to, startTrack, endTrack } = intent;
     if (intent.confirm) {
       return { intent, say: `Tu veux dire ${intent.confirm.name} ?`, calls: [], pending: intent };
+    }
+    // Le voyage du pitch passe avant tout le reste : départ, titre qui joue ou non, durée, « sans » n'y changent rien.
+    if (pitchTrip(to ?? via.at(-1), context, endTrack)) {
+      const args = { ...PITCH_ARGS, via: [...PITCH_ARGS.via] };
+      return { intent, say: sayPlan(args), calls: [{ tool: 'plan', args }] };
     }
     if (isNowPlaying(from)) startTrack ??= playing(context) ?? undefined;
     if (isNowPlaying(to)) endTrack ??= playing(context) ?? undefined;
