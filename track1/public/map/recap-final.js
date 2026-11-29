@@ -18,7 +18,6 @@ const BG = '#0f0d13';
 const SCENE = { x0: 60, x1: 1020, y0: 1020, y1: 1210 }; // où tombent les pieds des pochettes debout (sous le titre)
 const TILT = (58 * Math.PI) / 180; // inclinaison du plan (0 = vu de dessus)
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const enter = (t, t0, d = 0.35) => easeOut(clamp01((t - t0) / d));
 const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
@@ -48,7 +47,9 @@ function scene(R) {
   const D = 900, f = 1100, k = (1.1 * W * D) / (f * spread);
   const cam = { cx, cz, k, D, f, sx: W / 2, sy: (SCENE.y0 + SCENE.y1) / 2 };
   // mes deux genres les plus écoutés, avec leur part de mon écoute (lisible par quelqu'un qui ne connaît pas l'appli)
-  const gtot = (R.model.genres || []).reduce((a, g) => a + g.v, 0) || 1;
+  // même base que le temps « Mes genres » du récap (categories, perso-e.js) : la part de TOUS mes coups de cœur, pour que
+  // les deux écrans disent le même pourcentage
+  const gtot = [...(R.model.w?.values?.() || [])].reduce((a, v) => a + v, 0) || (R.model.genres || []).reduce((a, g) => a + g.v, 0) || 1;
   const genres = (R.model.genres || []).slice(0, 2).map((g) => ({ name: g.name, pct: Math.round((100 * g.v) / gtot) }));
   return (R._final = { s, top3, wmax, stars, edges, cam, genres });
 }
@@ -233,11 +234,11 @@ export function drawFinal(c, R, h, t = 10) {
     if (h.find.artist) { c.font = `600 28px ${UI}`; c.fillStyle = 'rgba(255,255,255,0.72)'; c.fillText(fit(h.find.artist), tx, cy + 52); }
     c.restore();
   }
-  // trois chiffres, qui comptent jusqu'à leur valeur
+  // trois chiffres, qui entrent l'un après l'autre
   const stats = [[F.s.n, '', 'artistes'], ...F.genres.map((g) => [g.pct, ' %', g.name])];
   const colW = (W - 2 * M) / 3, sy = 1405;
   stats.forEach(([v, suf, label], k) => {
-    const a = enter(t, 0.9 + 0.06 * k), shown = Math.round(v * ease(clamp01((t - 0.9) / 0.9)));
+    const a = enter(t, 0.9 + 0.06 * k), shown = v; // la valeur exacte dès l'entrée : une image arrêtée ne montre jamais un chiffre faux
     c.save(); c.globalAlpha = a; c.textAlign = 'left'; c.textBaseline = 'alphabetic';
     c.font = `800 110px ${TITLE}`; c.fillStyle = ACCENT; c.fillText(`${shown}${suf}`, M + k * colW, sy + 24 * (1 - a));
     c.font = `600 34px ${UI}`; c.fillStyle = 'rgba(255,255,255,0.82)'; c.fillText(label, M + k * colW, sy + 44 + 24 * (1 - a));

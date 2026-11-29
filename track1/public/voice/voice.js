@@ -609,7 +609,9 @@ window.addEventListener?.('pagehide', () => { stop(); dropMicrophone(); });
 // Retour de Titouan (essai réel) : « fais-moi une playlist qui part de…, et qui aille… » a été coupé à la pause, et la
 // destination manquait. Quand les derniers mots reconnus annoncent une suite, l'écoute attend 2,4 s de silence au lieu de 1 s.
 const UNFINISHED_SILENCE_MS = 2400, LIVE_LAG_MS = 300;
-const DANGLING = new Set(['et', 'ou', 'mais', 'puis', 'donc', 'qui', 'que', 'de', 'du', 'des', 'd', 'a', 'au', 'aux', 'vers', 'jusqu', 'jusqua', 'pour', 'par', 'avec', 'en', 'dans', 'sur', 'chez', 'sans', 'depuis', 'comme', 'le', 'la', 'les', 'l', 'un', 'une', 'mon', 'ma', 'mes', 'ton', 'ta', 'ce', 'cette', 'aille', 'va', 'vais', 'pars', 'part', 'finis', 'finit', 'arrive', 'passant', 'passe', 'genre', 'style']);
+// « playlist » en dernier mot appelle presque toujours une suite (« … pour mon voyage à São Paulo », « … Ghibli ») : au
+// pitch, une respiration à cet endroit ne doit pas envoyer « fais-moi une playlist » toute seule.
+const DANGLING = new Set(['playlist', 'et', 'ou', 'mais', 'puis', 'donc', 'qui', 'que', 'de', 'du', 'des', 'd', 'a', 'au', 'aux', 'vers', 'jusqu', 'jusqua', 'pour', 'par', 'avec', 'en', 'dans', 'sur', 'chez', 'sans', 'depuis', 'comme', 'le', 'la', 'les', 'l', 'un', 'une', 'mon', 'ma', 'mes', 'ton', 'ta', 'ce', 'cette', 'aille', 'va', 'vais', 'pars', 'part', 'finis', 'finit', 'arrive', 'passant', 'passe', 'genre', 'style']);
 /** Vrai si la phrase annonce un air à fredonner (« c'est quoi cette musique déjà ? », « j'ai un air dans la tête »). */
 export function expectsHum(text) {
   const t = shortcutText(text);

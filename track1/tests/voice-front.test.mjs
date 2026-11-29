@@ -919,3 +919,9 @@ test('un air transcrit en syllabes après « c’est quoi ce son ? » reste l’
   for (const text of ['na na na', 'dou dou', "c'est quoi ce style ? Dou dou", 'je pars de Paris tu tu']) { assert.ok(!expectsHum(text), text); assert.equal(shortcut(text, false), null, text); }
   assert.equal(shortcut("C'est qui ? Mmh", true)?.intent.intent, 'fiche');
 });
+
+test('une phrase qui s’arrête sur « playlist » attend sa suite', async () => {
+  const { looksUnfinished } = await import('../public/voice/voice.js');
+  for (const text of ['Fais-moi une playlist', 'fais moi une playlist,', 'je veux une playlist']) assert.ok(looksUnfinished(text), text);
+  for (const text of ['Fais-moi une playlist pour mon voyage à São Paulo.', 'Fais-moi une playlist Ghibli', 'Qui est l’artiste underground de ce trajet ?', 'C’est qui ?']) assert.ok(!looksUnfinished(text), text);
+});

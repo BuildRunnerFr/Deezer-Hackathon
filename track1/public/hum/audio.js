@@ -174,6 +174,40 @@ export function openingEnd(words = []) {
   return Number.isFinite(end) ? end : 0;
 }
 
+/**
+ * Ce qu'il faut couper et ce qui a été dit dans la prise envoyée. Quand la voix refait une prise pour l'air seul, elle
+ * garde le texte et les mots de la PREMIÈRE prise avec `speechEnd` à 0 : ils ne datent pas ce nouvel enregistrement,
+ * qu'il ne faut ni couper ni croire chanté.
+ */
+export function takeParts(heard) {
+  if (!(Number(heard?.speechEnd) > 0)) return { cut: 0, transcript: '' };
+  const cut = openingEnd(heard.words);
+  return { cut, transcript: sungText(heard, cut) };
+}
+
+/** Les mots transcrits après la question d'ouverture (coupée à `cut` secondes) : ce qui a été chanté, s'il y a des mots. */
+export function sungText(heard, cut = 0) {
+  if (!cut) return String(heard?.text || '');
+  return (heard?.words || []).filter((w) => Number(w.start) >= cut - 0.05).map((w) => w.text).join(' ');
+}
+
+/** En dessous de cette durée d'air, un titre trouvé par la mélodie est présenté comme incertain (règle du lot voix). */
+export const MIN_AIR_S = 7;
+
+/** Durée de l'air : celle du WAV (PCM 16 bits mono, en-tête de 44 octets) moins la phrase dite au début. */
+export function airSeconds(byteLength, sampleRate, speechEnd = 0) {
+  if (!(sampleRate > 0)) return 0;
+  return Math.max(0, (byteLength - 44) / 2 / sampleRate - (Number(speechEnd) || 0));
+}
+
+/**
+ * Peut-on dire « Je crois que c'est … » ? Le serveur dit « trouvé », et il y a au moins 7 s d'air. Un titre reconnu aux
+ * paroles ne dépend pas de la durée d'air (la phrase transcrite finit alors avec le chant).
+ */
+export function announceFound(found, top, air) {
+  return Boolean(found) && (top?.source === 'paroles' || air >= MIN_AIR_S);
+}
+
 /** Ce que demande la voix quand rien n'est sûr : les pistes restent à l'écran. */
 export const ASK_CHOICE = 'C\'est l\'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l\'artiste.';
 

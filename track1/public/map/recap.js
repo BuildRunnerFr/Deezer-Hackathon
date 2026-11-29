@@ -431,7 +431,7 @@ export async function createRecap(M, data, o = {}) {
             labelUnder(c, boxes, g.name.toUpperCase(), fx, fy + 62, TITLE(54), '#FFFFFF', a);
           }
           const na = anim(lt, tIn, segOut), la = anim(lt, tIn, segOut, 1);
-          text(c, `${Math.round(g.share * 100 * easeOut(clamp01((lt - tIn) / 800)))} %`, MX, NUM_Y, TITLE(220), acc, na);
+          text(c, `${Math.round(g.share * 100)} %`, MX, NUM_Y, TITLE(220), acc, na); // la valeur exacte dès l'entrée, la même que sur la carte finale
           text(c, T.genre(g.name), MX, LEG_Y, UI(44), '#FFFFFF', la);
         });
         break;

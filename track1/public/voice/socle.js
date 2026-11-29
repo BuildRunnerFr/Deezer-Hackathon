@@ -226,8 +226,10 @@ const DEEZER_BIO = /^https?:\/\/(?:www\.)?deezer\.com\/(?:[a-z]{2}\/)?artist\//;
 /** Surtitre de la fiche : d'où vient le texte quand c'est Deezer, puis le pays. Exporté pour les tests. */
 export function ficheEyebrow(fiche) {
   const byDeezer = !fiche.prepared && (fiche.sources || []).some((url) => DEEZER_BIO.test(url));
-  // « Humain vérifié » n'apprenait rien à l'auditeur.
-  return [fiche.catalog ? 'Catalogue Deezer' : byDeezer ? 'Biographie Deezer' : '', fiche.country].filter(Boolean).join(' · ') || 'Artiste';
+  // « Humain vérifié » : le pitch dit à cet instant « chaque artiste qu'on vous fait découvrir est un humain vérifié », et
+  // la fiche doit le montrer (contre-visite de Nicolas, 29 nov.). Vrai pour toute fiche tirée de Wikidata, de Wikipédia,
+  // de MusicBrainz ou préparée à la main ; pas pour une fiche bâtie sur le seul catalogue.
+  return [fiche.catalog ? 'Catalogue Deezer' : byDeezer ? 'Biographie Deezer' : fiche.human ? 'Humain vérifié' : '', fiche.country].filter(Boolean).join(' · ') || 'Artiste';
 }
 function fichePanel() {
   // Un panneau non modal : la page reste utilisable derrière. Il porte le nom de l'artiste comme titre, prend le focus à
@@ -271,9 +273,17 @@ function fichePanel() {
     name.textContent = fiche.name; bio.textContent = fiche.bio20s;
     why.textContent = reason || ''; why.hidden = !reason;
     const facts = fiche.facts || {};
-    chips.replaceChildren(...[...(facts.genres || []).slice(0, 2), facts.fans != null ? fans(facts.fans) : null, ...(facts.related || []).slice(0, 2).map((a) => closeTo(a.name))].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
+    // Un seul genre (« Latino » à côté de « Musique brésilienne » se contredisait à l'écran). Et quand le voyage donne sa
+    // raison (« Deezer rapproche sa musique de celle de Matheus Pessanha »), pas de pastilles « Proche de… » : elles
+    // viennent d'une autre source et citaient d'autres noms (contre-visite de Nicolas).
+    const related = reason ? [] : (facts.related || []).slice(0, 2).map((a) => closeTo(a.name));
+    chips.replaceChildren(...[...(facts.genres || []).slice(0, 1), facts.fans != null ? fans(facts.fans) : null, ...related].filter(Boolean).map((t) => el('span', 'vx-chip', t)));
     if (fiche.catalog || !links.length) sources.replaceChildren('Source : catalogue Deezer, pas de biographie vérifiée');
-    else sources.replaceChildren(...links.flatMap((url, i) => { const a = el('a', null, new URL(url).host.replace(/^www\./, '')); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; return i ? [' · ', a] : ['Sources : ', a]; }));
+    else {
+      // Un site une seule fois (deux pages de pt.wikipedia.org s'affichaient comme deux sources identiques).
+      const seen = new Set(), unique = links.filter((url) => { const host = new URL(url).host.replace(/^www\./, ''); return seen.has(host) ? false : seen.add(host); });
+      sources.replaceChildren(...unique.flatMap((url, i) => { const a = el('a', null, new URL(url).host.replace(/^www\./, '')); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; return i ? [' · ', a] : [unique.length > 1 ? 'Sources : ' : 'Source : ', a]; }));
+    }
     if (panel.hidden) before = document.activeElement;
     panel.hidden = false; panel.dataset.open = fiche.artistId; panel.dataset.speaking = 'true';
     if (!panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
@@ -584,7 +594,7 @@ export function wireAgent(dz) {
     const still = () => mine === run;
     // Dit la phrase en la laissant affichée, puis ferme le rideau ; voix en panne : la phrase reste affichée.
     const reply = async (text) => {
-      dz.agent.state('parle', text);
+      dz.agent.state('repond', text); // « Je réponds », et non « À l'écoute » (état ajouté au socle le 29 nov.)
       try { await voice.say(text); } catch { return; }
       if (still()) dz.agent.close();
     };
@@ -726,7 +736,7 @@ export function wireAgent(dz) {
       if (intent.intent !== 'question') showHeard(heard.text, onVoyage ? HINT_VOYAGE : HINT_HERE);
       await reply(answer);
     } catch (error) {
-      if (still()) dz.agent.state('parle', error?.name === 'NotAllowedError' ? 'Autorise le micro dans le navigateur, puis rappuie.' : 'La voix est indisponible pour le moment.');
+      if (still()) dz.agent.state('repond', error?.name === 'NotAllowedError' ? 'Autorise le micro dans le navigateur, puis rappuie.' : 'La voix est indisponible pour le moment.');
     } finally { if (still()) holdMusic('agent', false); }
   });
 }

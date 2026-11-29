@@ -162,7 +162,7 @@ function fakeDz({ current = null } = {}) {
   };
   const dz = { agent, current: () => current, navigate: (hash) => log.push(['navigate', hash]) };
   wireAgent(dz);
-  return { dz, agent, log, said: () => log.filter((e) => e[0] === 'state' && e[1] === 'parle').map((e) => e[2]) };
+  return { dz, agent, log, said: () => log.filter((e) => e[0] === 'state' && (e[1] === 'parle' || e[1] === 'repond')).map((e) => e[2]) };
 }
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const wav = (seconds) => ({ size: 44 + seconds * 24000 * 2 });
@@ -374,9 +374,10 @@ test('wireAgent : seconde prise impossible (micro coupé entre-temps) : l’erre
 });
 
 test('ficheEyebrow : « Biographie Deezer » seulement pour une vraie biographie Deezer, jamais pour une fiche préparée', () => {
-  const gina = { prepared: true, country: 'Brésil', sources: ['https://pt.wikipedia.org/wiki/Gloria_Groove', 'https://musicbrainz.org/artist/27744d27', 'https://api.deezer.com/artist/13191619/top'] };
-  assert.equal(ficheEyebrow(gina), 'Brésil');
-  assert.equal(ficheEyebrow({ ...gina, prepared: false }), 'Brésil', 'une adresse de l’API ne fait pas une biographie');
+  const gina = { prepared: true, human: true, country: 'Brésil', sources: ['https://pt.wikipedia.org/wiki/Gloria_Groove', 'https://musicbrainz.org/artist/27744d27', 'https://api.deezer.com/artist/13191619/top'] };
+  assert.equal(ficheEyebrow(gina), 'Humain vérifié · Brésil');
+  assert.equal(ficheEyebrow({ ...gina, prepared: false }), 'Humain vérifié · Brésil', 'une adresse de l’API ne fait pas une biographie');
+  assert.equal(ficheEyebrow({ ...gina, human: false }), 'Brésil');
   assert.equal(ficheEyebrow({ country: 'France', sources: ['https://www.deezer.com/artist/27'] }), 'Biographie Deezer · France');
   assert.equal(ficheEyebrow({ catalog: true, sources: [] }), 'Catalogue Deezer');
   assert.equal(ficheEyebrow({ sources: [] }), 'Artiste');

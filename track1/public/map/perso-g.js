@@ -1,7 +1,7 @@
 // Galaxie personnelle G « Ma constellation signée » (#/galaxie?perso=G, chargée par le sélecteur de perso.js).
 // Elle part de la galaxie 2D telle qu'elle est à l'écran : la carte s'assombrit, les pochettes de mes artistes préférés
 // grossissent en étoiles à leur place, la figure se trace d'étoile en étoile (arbre couvrant), mes quartiers gardent leurs
-// noms de la carte, et la figure reçoit un nom tiré de mes quartiers (« La Rap-Jazz ») avec trois chiffres.
+// noms de la carte, et la figure reçoit un nom tiré de mes quartiers (« Rap et jazz ») avec trois chiffres.
 // Contrat du sélecteur : name, covers, loop, title(model, P), stats(model, P), draw(c, P, view, now, h).
 
 export const name = 'G · Ma constellation signée';
@@ -18,11 +18,13 @@ const easeOut = (t) => 1 - (1 - t) ** 3;
 const SHORT = { 'Soul & Funk': 'Funk', 'Chanson française': 'Chanson', 'Musique classique': 'Classique' };
 const shortGenre = (g) => SHORT[g] || String(g || '').split(' ')[0];
 
-/** Nom de la figure : mes deux genres les plus écoutés (« La Rap-Jazz »). Ne demande que le modèle. */
+/** Nom de la figure : mes deux genres les plus écoutés (« Rap et jazz »). Ne demande que le modèle. */
 function figureName(model) {
   const genres = [];
   for (const g of (model.genres || []).map((x) => shortGenre(x.name))) { if (g && !genres.includes(g)) genres.push(g); if (genres.length === 2) break; }
-  return genres.length ? `La ${genres.join('-')}` : 'Ma constellation';
+  // « Rap et jazz » : le second genre en minuscules, sauf un sigle ou un nom composé à majuscules (R&B, K-Pop)
+  const low = (g) => ((g.match(/[A-ZÀ-Ý]/g) || []).length > 1 ? g : g.toLowerCase());
+  return genres.length === 2 ? `${genres[0]} et ${low(genres[1])}` : genres.length ? genres[0] : 'Ma constellation';
 }
 
 /** Étoiles, figure et chiffres, calculés une fois par modèle, avec la carte (h.data, connue au premier dessin). */
@@ -169,7 +171,7 @@ export function draw(c, P, view, now, h) {
 // ---------- story animée (gif 9:16 qui boucle) ----------
 // Une image de la boucle, dessinée dans un cadre de 1080 × 1920 (l'appelant met le contexte à l'échelle) : sur le fond de la
 // marque, la galaxie en poussière, ma constellation qui se trace trait par trait d'artiste en artiste (les pochettes
-// grossissent à leur tour, taille selon l'écoute), puis le nom « La Rap-Jazz » et un chiffre, et tout s'efface pour reboucler.
+// grossissent à leur tour, taille selon l'écoute), puis le nom « Rap et jazz » et un chiffre, et tout s'efface pour reboucler.
 
 export const STORY_LOOP_S = 5.5;
 const SW = 1080, SH = 1920, ZONE = { x0: 80, x1: 1000, y0: 360, y1: 1240 };
