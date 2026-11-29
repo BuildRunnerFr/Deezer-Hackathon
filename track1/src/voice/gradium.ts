@@ -73,6 +73,8 @@ const HEARD_FIXES: [RegExp, string][] = [
   [/\b[eé]li[sz]ett?h?e?\s+cardo[sz]o\b/gi, 'Elizeth Cardoso'],
   // Entendu en vrai (essai d'Ethan, 28 nov.) : « c'est quoi cet article » pour « c'est qui cet artiste ». Dans une appli de musique, on ne parle jamais d'article.
   [/\bcet(te)? article\b/gi, 'cet artiste'],
+  // Retour de Titouan (essai réel) : « MC Menor » entendu « mac menor », « mais que menor » ; le voyage partait sur Mac Miller.
+  [/\b(?:mac|mais que|mes que|m\.?\s?c\.?)\s+menor(?:\s+(?:jp|j\.?\s?p\.?))?(?![\p{L}])/giu, 'MC Menor JP'],
   [/\bc['’ ]?est quoi cet artiste\b/gi, "c'est qui cet artiste"],
 ];
 export const fixHeard = (text: string) => HEARD_FIXES.reduce((t, [pattern, right]) => t.replace(pattern, right), text);

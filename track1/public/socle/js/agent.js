@@ -172,6 +172,7 @@ function open() {
   duck(true);
   openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0; ui.condenseAt = 0; wave.squeeze = 0;
   sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
+  placeCard();
   setState('ecoute', ''); // pas de phrase d'attente : l'état « je t'écoute » et la vague suffisent, la transcription arrive ici
   // Le rideau se découvre de bas en haut (clip-path) en montant un peu : il ne passe jamais sur le lecteur.
   if (!reduced()) ui.panel.animate([{ opacity: 0, transform: 'scale(.35)' }, { opacity: 1, transform: 'scale(1.02)', offset: 0.75 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1)' }); // la carte s'ouvre depuis le cœur (transform-origin : coin bas droit)
@@ -179,7 +180,13 @@ function open() {
   else demo();
 }
 function close() {
-  if (!ui || ui.panel.hidden || ui.panel.classList.contains('is-closing')) return;
+  if (!ui || ui.panel.hidden) return;
+  // Une fermeture déjà en cours ne bloque jamais la suivante : si son animation a été annulée (la carte resterait à
+  // l'écran, croix et Échap sans effet), on la termine tout de suite.
+  if (ui.panel.classList.contains('is-closing')) {
+    if (!ui.panel.getAnimations().some((a) => a.playState === 'running')) { ui.panel.hidden = true; ui.panel.classList.remove('is-closing'); ui.panel.getAnimations().forEach((a) => a.cancel()); }
+    return;
+  }
   clearTimers();
   document.body.classList.remove('agent-open'); ui.button.setAttribute('aria-expanded', 'false');
   duck(false);
@@ -189,9 +196,34 @@ function close() {
     ui.panel.classList.add('is-closing');
     ui.panel.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.35)' }], { duration: 240, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' })
       .finished.then(() => { if (ui.panel.classList.contains('is-closing')) { done(); ui.panel.getAnimations().forEach((a) => a.cancel()); } }, () => {});
+    // Filet : l'animation annulée en route (rejet de .finished) ne laisse pas la carte affichée.
+    setTimeout(() => { if (ui.panel.classList.contains('is-closing') && !ui.panel.getAnimations().some((a) => a.playState === 'running')) { done(); ui.panel.getAnimations().forEach((a) => a.cancel()); } }, 400);
   }
   setState('repos', ''); listeners.close.forEach((fn) => fn());
 }
+
+// Petit écran (1024×768, 1280×720) : la carte ne recouvre jamais la rangée d'actions de la page (« Inviter des amis »,
+// lecture, recherche). Si elle la toucherait à sa place normale, elle remonte juste au-dessus ; sinon elle ne bouge pas.
+// Recalculée à l'ouverture, quand la carte change de taille (phrase sur plusieurs lignes), au défilement et au
+// redimensionnement. Le calcul se fait sur la mise en page (sans les transformations de l'animation d'ouverture).
+function placeCard() {
+  if (!ui || ui.panel.hidden) return;
+  const p = ui.panel;
+  p.style.removeProperty('bottom');
+  const row = document.querySelector('.actions');
+  if (!row) return;
+  const r = row.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const cs = getComputedStyle(p);
+  const bottom = innerHeight - parseFloat(cs.bottom), top = bottom - p.offsetHeight;
+  const right = innerWidth - parseFloat(cs.right), left = right - p.offsetWidth;
+  const hits = !(right <= r.left || left >= r.right || bottom <= r.top || top >= r.bottom);
+  if (!hits) return;
+  const topMin = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 80) + 12;
+  if (r.top - 12 - p.offsetHeight >= topMin) p.style.bottom = `${Math.round(innerHeight - r.top + 12)}px`; // CSSOM : autorisé sous CSP
+}
+let placeTimer = 0;
+const placeSoon = () => { cancelAnimationFrame(placeTimer); placeTimer = requestAnimationFrame(placeCard); };
 
 // La musique baisse pendant que l'agent écoute (dz.duck : morceau complet du SDK ou extrait).
 function duck(on) { if (ui.ducked !== on) { ui.ducked = on; dzRef.duck(on, 0.2, 'agent'); } }
@@ -285,6 +317,10 @@ function build() {
   panel.append(canvas, head, stage);
   document.body.append(button, panel);
   ui = { button, panel, state: stateEl, say: sayEl, canvas, waveBox, ducked: false, condenseAt: 0 };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(placeSoon).observe(panel);
+  addEventListener('resize', placeSoon);
+  addEventListener('hashchange', () => { placeSoon(); setTimeout(placeCard, 700); }); // la nouvelle page arrive après ses données
+  document.addEventListener('scroll', placeSoon, { capture: true, passive: true });
   setIcon(new URLSearchParams(location.search).get('agent-icon') || 'coeur');
 
   button.addEventListener('click', () => (panel.hidden || panel.classList.contains('is-closing') ? open() : close()));
