@@ -80,6 +80,8 @@ const HEARD_FIXES: [RegExp, string][] = [
   // pas et la demande de voyage échouait : l'espace devient facultative, « é » est accepté, « Jipé » aussi. Un autre
   // artiste garde son nom (MC Menor da VG, MC Menor MR).
   [/\b(?:mac|mais que|mes que|m\.?\s?c\.?)\s*m[eé]nor(?:\s+(?:jp|j\.?\s?p\.?|jip[eé]))?(?![\p{L}])(?!\s+(?:da|do|mr|mt|sp|vg)\b)/giu, 'MC Menor JP'],
+  // Autre transcription entendue sur le poste du pitch, dix minutes plus tard : « ce son de McMinorve ». Ce mot n'existe pas.
+  [/\bm\.?\s?c\.?\s*m[ie]nor(?:ve|v|veu)\b(?:\s+(?:jp|j\.?\s?p\.?|jip[eé]))?/gi, 'MC Menor JP'],
   [/\bc['’ ]?est quoi cet artiste\b/gi, "c'est qui cet artiste"],
 ];
 export const fixHeard = (text: string) => HEARD_FIXES.reduce((t, [pattern, right]) => t.replace(pattern, right), text);
