@@ -108,7 +108,9 @@ export const mixKey = (ids: number[]) => [...new Set(ids)].sort((a, b) => a - b)
 /** La valeur de la promesse, ou null si elle tarde plus de ms (la promesse continue, ses erreurs sont avalées). */
 async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((resolve) => {timer = setTimeout(() => resolve(null), Math.max(0, ms)); timer.unref?.();});
+  // Minuteur non détaché : borné par le délai et retiré dès que la course est gagnée (sinon un test isolé où tout
+  // le reste attend sans fin voit Node s'arrêter avant le délai, remarque d'Ethan, 29 nov.).
+  const late = new Promise<null>((resolve) => {timer = setTimeout(() => resolve(null), Math.max(0, ms));});
   try { return await Promise.race([p.catch(() => null), late]); } finally { clearTimeout(timer); }
 }
 
