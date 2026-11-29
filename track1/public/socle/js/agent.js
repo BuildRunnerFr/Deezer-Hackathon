@@ -19,7 +19,7 @@ const NS = 'http://www.w3.org/2000/svg';
 const HEART = [[8.5, 96, 9.5, 37], [38.5, 104, 15.9, 83], [72, 117.5, 26.2, 117.5], [113, 148, 23.4, 128], [158.5, 191, 32.2, 127], [204, 148, 23.4, 128], [245, 117.5, 26.2, 117.5], [278.5, 104, 15.9, 83], [309.5, 96, 9.5, 37]];
 const MEMO = [[4.5, 2.6], [8.7, 6], [12.9, 10.5], [17.1, 7.5], [21.3, 11.5], [25.5, 5.5], [29.5, 2.4]];
 // `parle` : la phrase de l'utilisateur, en direct. `repond` : la réponse de l'agent (dite par la voix, écrite ici).
-const STATES = { repos: '', ecoute: 'À l’écoute', parle: 'À l’écoute', repond: 'Je réponds', fredonne: 'Fredonne…', cherche: 'Je cherche', candidats: 'C’est lequel ?', trouve: 'Trouvé' };
+const STATES = { repos: '', saisie: 'Écris à Deezer', ecoute: 'À l’écoute', parle: 'À l’écoute', repond: 'Je réponds', fredonne: 'Fredonne…', cherche: 'Je cherche', candidats: 'C’est lequel ?', trouve: 'Trouvé' };
 // États où la phrase est une transcription en direct : le dernier mot arrivé reste gris le temps d'être confirmé.
 const LIVE = new Set(['ecoute', 'parle', 'fredonne']);
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -170,15 +170,59 @@ function open() {
   ui.panel.classList.remove('is-closing');
   ui.panel.hidden = false; document.body.classList.add('agent-open'); ui.button.setAttribute('aria-expanded', 'true');
   wire(); // le geste de l'appui autorise l'analyse du son : le beat de la révélation suivra l'extrait
-  duck(true);
+  const typing = noMic(); // téléphone sans micro : la carte s'ouvre en saisie au clavier (plus bas)
+  ui.panel.classList.toggle('is-typing', typing);
+  if (!typing) duck(true);
   openedAt = performance.now(); wave.intro = 0; wave.cut = 0; wave.scan = 0; ui.condenseAt = 0; wave.squeeze = 0;
   sayText = ''; ui.say.replaceChildren(); ui.state.textContent = '';
   placeCard();
-  setState('ecoute', ''); // pas de phrase d'attente : l'état « je t'écoute » et la vague suffisent, la transcription arrive ici
+  setState(typing ? 'saisie' : 'ecoute', ''); // pas de phrase d'attente : l'état « je t'écoute » et la vague suffisent, la transcription arrive ici
   // Le rideau se découvre de bas en haut (clip-path) en montant un peu : il ne passe jamais sur le lecteur.
   if (!reduced()) ui.panel.animate([{ opacity: 0, transform: 'scale(.35)' }, { opacity: 1, transform: 'scale(1.02)', offset: 0.75 }, { opacity: 1, transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.9,.3,1)' }); // la carte s'ouvre depuis le cœur (transform-origin : coin bas droit)
+  if (typing) { showTyping(); return; }
   if (listeners.open.size) listeners.open.forEach((fn) => fn());
   else demo();
+}
+
+// ---------------------------------------------------------------- sans micro (téléphone)
+// Sur un téléphone, la vitrine arrive en http : navigator.mediaDevices n'existe pas, aucun lot ne peut écouter. L'appui
+// ouvre alors la même carte en mode « saisie », sans message d'erreur : un champ pour écrire sa demande (elle part au
+// voyage par la porte que prend déjà la voix, window.agentVoyage.send, ou #/voyage?q= depuis une autre page) et le
+// fredonnement de démonstration du lot fredonnement (#/lot/hum?demo). Les lots ne reçoivent pas 'open'.
+// Sur ordinateur (plus de 760 px de large), rien ne change, micro ou pas. Styles : mobile.css.
+const noMic = () => !navigator.mediaDevices?.getUserMedia && !!window.matchMedia?.('(max-width: 760px)').matches;
+function showTyping() {
+  if (!ui.typing) {
+    const form = el('form', 'ag-type'); form.setAttribute('aria-label', 'Écrire à Deezer');
+    const input = el('input', 'ag-type__input'); input.type = 'text'; input.maxLength = 300; input.autocomplete = 'off';
+    input.setAttribute('enterkeyhint', 'send'); input.setAttribute('aria-label', 'Ta demande'); input.placeholder = 'De Paris à la samba…';
+    const send = el('button', 'ag-type__send'); send.type = 'submit'; send.setAttribute('aria-label', 'Envoyer');
+    send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    form.append(input, send);
+    const hum = el('button', 'ag-type__hum'); hum.type = 'button';
+    hum.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="16.5" cy="16" r="2.5" fill="currentColor"/></svg>';
+    hum.append('Fredonner un air (démo)');
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) { input.focus(); return; }
+      input.value = ''; input.blur(); close();
+      if (/^#\/voyage/.test(location.hash) && window.agentVoyage?.send) window.agentVoyage.send(text);
+      else dzRef.navigate(`#/voyage?q=${encodeURIComponent(text)}`);
+    });
+    hum.addEventListener('click', () => { close(); dzRef.navigate('#/lot/hum?demo'); });
+    ui.panel.querySelector('.ag-stage').append(form, hum);
+    ui.typing = { form, input, hum };
+    // Le clavier du téléphone ne redimensionne pas la page : la carte remonte juste au-dessus de lui (--ag-kb).
+    const vv = window.visualViewport;
+    const lift = () => {
+      const kb = vv && ui.panel.classList.contains('is-typing') && !ui.panel.hidden ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      ui.panel.style.setProperty('--ag-kb', `${Math.round(kb)}px`); // CSSOM : autorisé sous CSP
+    };
+    vv?.addEventListener('resize', lift); vv?.addEventListener('scroll', lift);
+    input.addEventListener('blur', () => setTimeout(lift, 60));
+  }
+  ui.typing.input.value = '';
 }
 function close() {
   if (!ui || ui.panel.hidden) return;

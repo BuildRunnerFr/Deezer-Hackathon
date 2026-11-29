@@ -191,3 +191,28 @@
 .map-root .map-recap__target { min-width: 84px; }
 @media (max-width: 600px) { .map-root .map-recap__targets { gap: 8px; } .map-root .map-recap__target { min-width: 72px; } }
 @media (prefers-reduced-motion: reduce) { .map-root .map-recap, .map-root .map-recap__phone, .map-root .map-recap-ed { animation: none; } }
+
+/* ---------- téléphone (sous 760 px) : rien ne change au-dessus ---------- */
+@media (max-width: 760px) {
+  /* les boutons de la carte : une rangée qui défile si elle ne tient pas, zones tactiles de 44 px */
+  .map-root .map-actions {
+    max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+    padding: 2px 0;
+  }
+  .map-root .map-actions::-webkit-scrollbar { display: none; }
+  .map-root .map-actions .pill-btn { position: relative; flex: 0 0 auto; height: 40px; white-space: nowrap; }
+  .map-root .map-actions .pill-btn::before { content: ""; position: absolute; inset: -2px 0; }
+  /* « Mon récap 2026 » en premier : l'action principale reste visible sans faire défiler la rangée */
+  .map-root .map-actions .map-story { order: -1; }
+  /* la fiche de l'artiste touché : une feuille basse pleine largeur, au-dessus du bouton de l'agent (56 px + 14 px) */
+  .map-root .map-tip {
+    left: 8px !important; right: 8px !important; top: auto !important; bottom: 82px !important; transform: none !important;
+    max-width: none !important; padding: 14px 72px 14px 16px !important; border-radius: 12px !important; z-index: 2;
+  }
+  .map-root .map-tip > div:first-child { font-size: 16px !important; }
+  .map-root .map-tip > div:last-child { font-size: 14px !important; }
+  /* le bouton lecture ou pause du son, dans la feuille, à droite */
+  .map-root .map-sound {
+    transform: none !important; left: auto; top: auto; right: 22px; bottom: 93px; width: 44px; height: 44px; z-index: 3;
+  }
+}

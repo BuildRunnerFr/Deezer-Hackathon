@@ -134,7 +134,9 @@ export async function mount(root, dz) {
   const [mapModule, voiceModule, mapCore] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js'), optional('/map/core.js')]);
   // Le champ d'écriture (lot trajet-titre, #31) sert aux essais sans micro : masqué par défaut (Nicolas avait fait
   // retirer ce bandeau de la démo), affiché avec #/voyage?saisie.
-  const typing = /[?&]saisie(?:[=&]|$)/.test(location.hash);
+  // Sur téléphone (moins de 760 px), pas de micro (vitrine en http) : le champ est la seule entrée, il s'affiche toujours.
+  const phone = typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches;
+  const typing = phone || /[?&]saisie(?:[=&]|$)/.test(location.hash);
   root.innerHTML = `
     <div class="voyage-page">
       <div class="voyage-page__stage">
@@ -268,7 +270,10 @@ export async function mount(root, dz) {
     const m = $('#map').getBoundingClientRect(), c = column.getBoundingClientRect();
     if (column.hidden || !c.width || !m.width) return map.setInsets(null);
     const below = c.width > m.width * 0.6;
-    map.setInsets(below ? { top: 0, right: 0, bottom: Math.max(0, m.bottom - c.top + 12), left: 0 } : { top: 0, right: Math.max(0, m.right - c.left + 12), bottom: 0, left: 0 });
+    // Sur téléphone, le champ couvre aussi le haut de la carte.
+    const ask = phone ? $('.voyage-page__ask') : null;
+    const top = ask && !ask.hidden ? Math.max(0, ask.getBoundingClientRect().bottom - m.top + 8) : 0;
+    map.setInsets(below ? { top, right: 0, bottom: Math.max(0, m.bottom - c.top + 12), left: 0 } : { top: 0, right: Math.max(0, m.right - c.left + 12), bottom: 0, left: 0 });
   };
   const insetsWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(syncInsets) : null;
   insetsWatch?.observe(column);
@@ -306,7 +311,7 @@ export async function mount(root, dz) {
     const mapBox = $('#map').getBoundingClientRect(), col = column.getBoundingClientRect();
     const below = col.width > mapBox.width * 0.6;
     const free = below
-      ? { x0: 0, x1: W, y0: 0, y1: Math.min(H, col.top - mapBox.top - 16) }
+      ? { x0: 0, x1: W, y0: phone && !$('.voyage-page__ask').hidden ? $('.voyage-page__ask').getBoundingClientRect().bottom - mapBox.top + 8 : 0, y1: Math.min(H, col.top - mapBox.top - 16) }
       : { x0: 0, x1: Math.min(W, col.left - mapBox.left - 16), y0: 0, y1: H };
     const fw = free.x1 - free.x0, fh = free.y1 - free.y0;
     if (!(W > 0 && H > 0 && fw > 200 && fh > 160)) return;

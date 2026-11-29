@@ -50,6 +50,10 @@ function s(tag, attrs = {}) {
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
   return el;
 }
+// Téléphone (sous 760 px, demande de Nicolas du 29 nov.) : une seule colonne qui défile. Décidé au montage ;
+// au-dessus, l'affichage ordinateur reste exactement le même.
+const isPhone = () => matchMedia('(max-width: 760px)').matches;
+const CROP = 80; // sur téléphone, le haut de la toile (où se posait l'en-tête) est coupé : l'en-tête passe au-dessus
 const place = (el, x, y) => { el.style.setProperty('left', `${x}px`); el.style.setProperty('top', `${y}px`); return el; };
 
 const emptyState = () => ({
@@ -162,6 +166,7 @@ export function mount(root, dz) {
   const save = () => { try { sessionStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
   const cleanups = [];
   let destroyed = false;
+  const PHONE = isPhone();
 
   const styled = [];
   for (const href of ['/room/brand/kit/fonts.css', '/room/socle.css']) {
@@ -193,7 +198,8 @@ export function mount(root, dz) {
   /** L'en-tête suit le titre de l'étagère, dont la taille a un plancher aux petites tailles. */
   function placeHead() {
     // Petit écran (vidéoprojecteur 1024) : le titre de l'étagère cède sa place au tour et à la recherche.
-    shelfLabel.hidden = INV > 2;
+    shelfLabel.hidden = PHONE || INV > 2;
+    if (PHONE) return; // l'en-tête est dans le flux de la page, au-dessus de la toile
     const left = shelfLabel.hidden ? 90 : 90 + shelfLabel.offsetWidth + 28;
     // Le cercle du tour (28 px à l'écran, agrandi de 12 %) ne doit pas passer sous la barre du haut.
     place(head, left, Math.max(28 + shelfLabel.offsetHeight / 2 - 20, Math.round(16 * INV - 12)));
@@ -248,6 +254,16 @@ export function mount(root, dz) {
 
   stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
   page.append(panel);
+  let stageBox = null;
+  if (PHONE) {
+    // Une colonne : l'en-tête (tour, recherche) en vraie taille, la toile à la largeur de l'écran, puis le panneau.
+    page.classList.add('is-phone');
+    head.style.removeProperty('left'); head.style.removeProperty('top');
+    stageBox = h('div', {class: 'al-stagebox'});
+    page.insertBefore(stageBox, stage);
+    stageBox.append(stage);
+    page.insertBefore(head, stageBox);
+  }
 
   /** Répartit la hauteur de la toile : l'étagère en haut, la rangée « moins / mot » calée en bas, le creuset et sa
    *  recette centrés entre les deux, avec une marge nette sous les libellés de l'étagère. */
@@ -278,14 +294,30 @@ export function mount(root, dz) {
     place(minusBox, MS[0] - 70, MS[1] - 70);
     place(minusItem, MS[0] - 66, MS[1] - 66);
     place(wordField, 330, MS[1] - 36);
-    place(wordMsg, 356, MS[1] + 36);
+    place(wordMsg, 356, PHONE ? MS[1] - 36 + (wordField.offsetHeight || 72) + 4 : MS[1] + 36);
   }
   layout(H_MIN);
 
   // La toile garde les proportions de la vidéo : un seul facteur d'échelle, calculé sur la zone de page
   // (entre la barre du haut et le lecteur du socle), collée en haut, centrée en largeur. Rien ne défile.
   let ready = false; // le premier rendu a eu lieu
+  function fitPhone() {
+    const parent = page.offsetParent;
+    if (!parent) return;
+    const top = Math.max(0, root.parentElement.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop);
+    page.style.setProperty('--sx-top', `${top}px`);
+    const w = stageBox.clientWidth;
+    if (w < 200) return;
+    const k = w / W;
+    const inv = 1 / k;
+    if (Math.abs(inv - INV) > 0.001) { INV = inv; stage.style.setProperty('--inv', inv.toFixed(4)); placeHead(); }
+    if (H_MIN !== HC || ready) { layout(H_MIN); if (ready) renderPot(); }
+    stageBox.style.setProperty('height', `${Math.round((HC - CROP) * k)}px`);
+    stage.style.setProperty('transform', `translate(${(-X0 * k).toFixed(1)}px, ${(-CROP * k).toFixed(1)}px) scale(${k.toFixed(4)})`);
+  }
+
   function fit() {
+    if (PHONE) return fitPhone();
     const parent = page.offsetParent;
     if (!parent) return;
     const top = Math.max(0, root.parentElement.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop);
@@ -921,7 +953,8 @@ export function mount(root, dz) {
     // Les titres ajoutés entrent en bas de la liste : elle descend jusqu'à eux, pour qu'on les voie arriver.
     const first = rowsBox.querySelector('.track.al-enter');
     const wrap = rowsBox.parentElement;
-    if (first && wrap && shownIds.size) requestAnimationFrame(() => wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - 8), behavior: 'smooth'}));
+    if (first && PHONE) requestAnimationFrame(() => first.scrollIntoView({block: 'center', behavior: 'smooth'}));
+    else if (first && wrap && shownIds.size) requestAnimationFrame(() => wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - 8), behavior: 'smooth'}));
     shownIds = new Set(items.map((it) => it.track.id));
   }
   function renderBasePanel(items) {

@@ -99,7 +99,9 @@ export function openCreateMenu(button) {
   menuEl.id = 'create-menu';
   menuEl.setAttribute('role', 'menu');
   menuEl.setAttribute('aria-label', 'Créer une playlist');
-  menuEl.innerHTML = CHOICES.map((c) => `<a class="menu__item menu__item--choice" role="menuitem" href="${c.href}"><span class="side-pl__create">${icon(c.icon)}</span><span class="menu__choice"><b>${esc(c.title)}</b><span>${esc(c.line)}</span></span></a>`).join('');
+  // Téléphone sans micro (vitrine en http) : le voyage s'ouvre avec son champ de saisie (#/voyage?saisie, lot trajet).
+  const typed = !navigator.mediaDevices?.getUserMedia && !!window.matchMedia?.('(max-width: 760px)').matches;
+  menuEl.innerHTML = CHOICES.map((c) => `<a class="menu__item menu__item--choice" role="menuitem" href="${typed && c.href === '#/voyage' ? '#/voyage?saisie' : c.href}"><span class="side-pl__create">${icon(c.icon)}</span><span class="menu__choice"><b>${esc(c.title)}</b><span>${esc(c.line)}</span></span></a>`).join('');
   document.body.append(menuEl);
   menuBtn = button;
   button.setAttribute('aria-expanded', 'true');

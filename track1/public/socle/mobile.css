@@ -14,7 +14,7 @@
     --page-x: 16px;
   }
   html, body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
-  body { -webkit-tap-highlight-color: transparent; }
+  body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; } /* pas de zoom au double toucher */
 
   /* ---------- Disposition : page, mini-lecteur, onglets ---------- */
   .app, .app.is-collapsed {
@@ -65,21 +65,27 @@
 
   .view { padding: 0 var(--page-x) 96px; }
   body:has(> .ag-button) .view:not([data-route="galaxie"]):not([data-route="voyage"]) { padding-right: var(--page-x); }
-  .view[data-route="galaxie"], .view[data-route="voyage"] { padding-bottom: 0; }
+  /* La galaxie annule elle-même les marges de la vue (map/socle.css : -24px -38px -48px -page-x) : on les lui laisse
+     telles quelles, elle remplit alors exactement la place entre la barre du haut et le mini-lecteur. Le voyage garde
+     8 px de chaque côté. */
+  .view[data-route="galaxie"] { padding: 0 38px 48px var(--page-x); }
+  .view[data-route="galaxie"] .lot-page { padding-top: 24px; }
+  .view[data-route="voyage"] { padding: 0 8px; }
 
   /* ---------- Mini-lecteur ---------- */
   .player { grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; padding: 0 6px 0 8px; height: var(--mini-h); }
   .player__track { gap: 10px; }
   .player__cover { width: 40px; height: 40px; }
-  .player__text { flex: 1; margin-right: 0; }
+  .player__text { flex: 1; margin-right: 0; min-height: 44px; display: flex; flex-direction: column; justify-content: center; } /* toucher : lecteur en grand (app.js) */
   .player__title { font-size: 14px; }
   .player__artist { font-size: 12.5px; color: var(--n70); }
+  .player__artist:hover, .player__title:hover { text-decoration: none; }
   .player__track .icon-btn + .icon-btn { margin-left: 0; }
   .player__track [data-action="add-current"], .player__right,
   #pl-shuffle, #pl-prev, #pl-repeat, .player__time { display: none; }
   .player__center { display: block; padding: 0; }
   .player__controls { margin: 0; gap: 0; }
-  .player__play { width: 40px; height: 40px; margin: 2px; }
+  .player__play { width: 44px; height: 44px; margin: 0; }
   .player__play svg { width: 20px; height: 20px; }
   /* La progression : un filet sur le bord haut du mini-lecteur, avec une zone de toucher de 12 px */
   .player__progress { position: absolute; left: 0; right: 0; top: -6px; width: auto; gap: 0; }
@@ -94,6 +100,7 @@
   .section__arrows { display: none; }
   .section__head .pill-btn { margin-left: auto; flex: none; }
   .pill-btn { height: 36px; }
+  .section__head .pill-btn, .best__btns .pill-btn { height: 44px; }
   .carousel { margin-right: calc(-1 * var(--page-x)); padding-right: var(--page-x); scroll-snap-type: x proximity; }
   .carousel__track { grid-auto-columns: 42%; gap: 12px; }
   .carousel--artists .carousel__track { grid-auto-columns: 30%; }
@@ -131,6 +138,8 @@
   .track__cover { width: 44px; height: 44px; }
   .tracks:not(.tracks--compact) .track__title { align-self: flex-start; margin-top: 10px; font-size: 15px; line-height: 20px; }
   .tracks:not(.tracks--compact) .track__artist { position: absolute; left: 60px; right: 96px; top: 31px; padding: 0; font-size: 13px; line-height: 18px; color: var(--n70); }
+  /* Toucher une ligne joue le titre : le nom de l'artiste, trop petit pour un doigt, n'est plus un lien ici. */
+  .tracks:not(.tracks--compact) .track__artist a { pointer-events: none; }
   .track__album, .track__added, .track__pop, .track__check, .tracks:not(.tracks--compact) .track__dur { display: none; }
   .track__btns, .tracks--noadded .track__btns { gap: 0; padding-right: 0; }
   .track__btns .icon-btn { width: 44px; height: 44px; }
@@ -149,7 +158,8 @@
   /* ---------- Artiste ---------- */
   .tabs, .search-tabs { gap: 24px; overflow-x: auto; scrollbar-width: none; margin-right: calc(-1 * var(--page-x)); padding-right: var(--page-x); }
   .tabs::-webkit-scrollbar { display: none; }
-  .tab { flex: none; white-space: nowrap; }
+  .tab { flex: none; white-space: nowrap; min-width: 44px; justify-content: center; }
+  .side-list__text { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
   .artist-cols { grid-template-columns: minmax(0, 1fr); gap: 28px; margin-top: 20px; }
   .toptracks { padding: 12px 4px 8px 8px; border-radius: 16px; }
   .toptrack { height: 60px; gap: 12px; padding: 0 0 0 4px; }
@@ -163,6 +173,7 @@
   .search-view > .search-section:nth-child(2), .search-view > .search-section:nth-child(3), .search-section { margin-top: 28px; }
   .best { width: 100%; height: auto; margin-left: 0; padding: 20px 16px; flex-direction: column; gap: 20px; border-radius: 16px; }
   .best__artist { width: 100%; border-right: 0; }
+  .best__name { margin-top: 7px; padding: 7px 12px; }
   .best__album { padding: 16px 0 0; border-top: 1px solid var(--n160); flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 14px; }
   .best__album img { width: 72px; height: 72px; grid-row: span 3; }
   .best__album b { margin-top: 0; flex: 1; min-width: 0; }
@@ -177,7 +188,8 @@
   .lib__head .pill-btn { height: 44px; }
   .chips { overflow-x: auto; scrollbar-width: none; margin-right: calc(-1 * var(--page-x)); padding-right: var(--page-x); }
   .chips::-webkit-scrollbar { display: none; }
-  .chip { flex: none; height: 36px; padding: 0 14px; }
+  .chip { flex: none; height: 36px; padding: 0 14px; position: relative; }
+  .chip::after { content: ""; position: absolute; inset: -5px 0; } /* zone de toucher de 44 px */
   .lib__tools { flex-wrap: wrap; gap: 8px; }
   .lib__tools .sort-btn { min-height: 44px; }
   .lib__tools .filter-box { flex: 1 1 100%; width: 100%; height: 44px; }
@@ -192,6 +204,7 @@
   .disc-card__title { font-size: 26px; line-height: 28px; }
   .disc-card__meta { font-size: 15px; }
   .numbered li { height: auto; min-height: 44px; flex-wrap: wrap; align-items: center; }
+  .numbered button { min-height: 44px; }
   .bt-banner { width: 100%; height: 190px; border-radius: 16px; }
   .bt-banner__tag { left: 16px; top: 16px; font-size: 15px; }
   .bt-banner__text { left: 16px; top: 56px; width: 150px; font-size: 27px; line-height: 26px; }
@@ -213,7 +226,8 @@
   .fullplayer__right { padding-top: 20px; }
   .qhead { height: auto; min-height: 49px; flex-wrap: wrap; row-gap: 4px; padding-bottom: 8px; }
   .qhead__reco { font-size: 13px; margin-left: 0; order: 3; flex: 1 1 100%; justify-content: space-between; }
-  .qhead__add { margin-left: auto; width: 40px; height: 40px; }
+  .qhead__add { margin-left: auto; width: 44px; height: 44px; }
+  .toggle::before { content: ""; position: absolute; inset: -11px -3px; } /* zone de toucher de 44 px */
   .qlist { overflow: visible; padding-right: 0; flex: none; }
   .qrow { grid-template-columns: minmax(0, 1fr) 44px; height: 60px; padding-left: 4px; }
   .qrow__artist, .qrow__dur { display: none; }
@@ -237,7 +251,18 @@
   /* ---------- Agent : le bouton et la carte d'écoute, au-dessus du mini-lecteur ---------- */
   .ag-button { right: 14px; bottom: calc(var(--player-h) + 14px); width: 56px; height: 56px; }
   .ag-heart--glow { width: 30px; height: 30px; }
-  .ag-curtain { left: 10px; right: 10px; width: auto; bottom: calc(var(--player-h) + 10px) !important; }
+  .ag-curtain { left: 10px; right: 10px; width: auto; bottom: max(calc(var(--player-h) + 10px), calc(var(--ag-kb, 0px) + 10px)) !important; }
+  /* Sans micro (js/agent.js, showTyping) : la carte porte un champ de saisie et le fredonnement de démonstration */
+  .ag-curtain.is-typing .ag-wave, .ag-curtain.is-typing .ag-wavebox, .ag-curtain.is-typing .ag-say, .ag-curtain.is-typing .ag-done { display: none; }
+  .ag-curtain:not(.is-typing) .ag-type, .ag-curtain:not(.is-typing) .ag-type__hum { display: none; }
+  .ag-type { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .ag-type__input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 0; outline: 0; border-radius: 14px; background: var(--n180); font-size: 16px; font-weight: 450; color: var(--white); }
+  .ag-type__input::placeholder { color: var(--n70); }
+  .ag-type__input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+  .ag-type__send { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--white); display: grid; place-items: center; }
+  .ag-type__send svg { width: 22px; height: 22px; }
+  .ag-type__hum { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 12px; border-radius: 12px; border: 1px solid var(--n140); font-size: 14px; font-weight: 550; color: var(--white); }
+  .ag-type__hum svg { width: 20px; height: 20px; color: var(--accent-text); }
   .ag-x { width: 44px; height: 44px; margin: -6px -6px -6px auto; }
   .ag-done { height: 44px; padding: 0 20px; font-size: 15px; }
 
@@ -265,6 +290,7 @@
 
   /* ---------- Petites animations ---------- */
   .fx-banner { bottom: calc(var(--player-h) + 12px); }
+  .fx-banner__action { min-height: 44px; }
   .fx-found { max-width: calc(100vw - 24px); }
   .fx-plc .fx-mosaic { width: 200px; height: 200px; }
   .fx-plc__title { font-size: 32px; max-width: 90%; }
