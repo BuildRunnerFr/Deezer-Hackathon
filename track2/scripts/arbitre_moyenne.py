@@ -53,6 +53,9 @@ EXTERNES = {  # classements venus d'une autre machine (colonnes playlist_idx, tr
     "b240g": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240g.parquet",
     "b240h": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240h.parquet",
     "b240c": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240c.parquet",
+    "moy789": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240pilelent_moy789.parquet",
+    "mini78": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_mini-{decoupe}-reclasseur_b240pilelent_moy78.parquet",
+    "cat": r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_ethan-{decoupe}-reclasseur_b240cat.parquet",
 }
 
 

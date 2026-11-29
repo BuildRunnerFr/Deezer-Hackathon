@@ -55,6 +55,8 @@ def main() -> None:
     p.add_argument("--taux", type=float, default=0.0, help="0 : réglage de base (0,08)")
     p.add_argument("--moyenne-avec", default=None)
     p.add_argument("--memoire", type=float, default=3.0)
+    p.add_argument("--graine", type=int, default=0, help="k : tirage de V et LightGBM décalés de k")
+    p.add_argument("--comparer", nargs="*", default=["arbitre-g12"], help="modèles notés sur V2")
     a = p.parse_args()
     d = suivi.dossier()
     infos = json.loads((d / "modeles" / f"{a.modele}.json").read_text(encoding="utf-8"))
@@ -64,7 +66,8 @@ def main() -> None:
         params |= {"num_leaves": a.feuilles, "min_data_in_leaf": a.min_feuille}
     if a.taux:
         params["learning_rate"] = a.taux
-    tmp = d / "table" / "_final_v"
+    params["seed"] = reclasseur.PARAMETRES["seed"] + a.graine
+    tmp = d / "table" / f"_final_v{a.graine or ''}"
     suivi.attendu(
         f"reclasseur_{a.nom}",
         "V2 : +0,0003 à +0,0010 contre le même modèle appris sans V (V ajouté = 14 000 playlists"
@@ -74,7 +77,7 @@ def main() -> None:
     with suivi.reserver(f"modèle final {a.nom}", a.memoire):
         lots = [c for cible in a.train for c in table.lots(*cible.split(":"))]
         lots_v = [c for cible in a.plus_v for c in table.lots(*cible.split(":"))]
-        lots += copie_sous_echantillonnee(lots_v, tmp, a.part_negatifs_v)
+        lots += copie_sous_echantillonnee(lots_v, tmp, a.part_negatifs_v, 20261129 + a.graine)
         print(f"apprentissage sur {len(lots)} lots ({len(lots_v)} de V)", flush=True)
         final = reclasseur.entrainer(
             lots, colonnes, params, a.tours, dire=lambda m: print(m, flush=True), poids=True
@@ -115,10 +118,10 @@ def main() -> None:
                 "  par scénario :",
                 {s: round(x["score"], 4) for s, x in notes.par_scenario(e.scenario).items()},
             )
-            bases = {"g12 seul": None, "moyenne g12 + f12": d / "pred_V2_moyenne_g12+f12.npy"}
+            bases = {m: m for m in a.comparer}
             for libelle, chemin in bases.items():
-                if chemin is None:
-                    cg = pl.read_parquet(d / "classement_V2_arbitre-g12.parquet")
+                if isinstance(chemin, str):
+                    cg = pl.read_parquet(d / f"classement_V2_{chemin}.parquet")
                     secours = [candidats.lire("voisins", decoupe)]
                     repli = candidats.vue(decoupe).populaires()
                     pb = reclasseur.propositions(cg, e, secours=secours, repli=repli)
