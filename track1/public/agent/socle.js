@@ -148,17 +148,22 @@ export function arrivalCover(list) {
   return /^[0-9a-f]{32}$/.test(md5) ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : '';
 }
 
-export function dropGalaxyCovers(api) {
+// Une image du CDN Deezer passe par le relais du socle (/socle/img?u=, dz.data.img) : la CSP de l'appli refuse le CDN direct.
+export const viaRelay = (dz, url) => (url && typeof dz?.data?.img === 'function' ? dz.data.img(url) : url);
+
+export function dropGalaxyCovers(api, relay = (u) => u) {
   let n = 0;
   for (const p of api?.list?.() ?? []) {
-    if (p.kind === 'voyage' && /^data:image\//.test(p.cover || '')) { api.update(p.id, { cover: '' }); n++; }
+    if (p.kind !== 'voyage') continue;
+    if (/^data:image\//.test(p.cover || '')) { api.update(p.id, { cover: '' }); n++; }
+    else if (/^https:\/\/cdn-images\.dzcdn\.net\//.test(p.cover || '') && relay(p.cover) !== p.cover) { api.update(p.id, { cover: relay(p.cover) }); n++; }
   }
   return n;
 }
 
 export async function mount(root, dz) {
   loadStyles();
-  try { dropGalaxyCovers(dz.playlists); } catch { /* socle sans playlists */ }
+  try { dropGalaxyCovers(dz.playlists, (u) => viaRelay(dz, u)); } catch { /* socle sans playlists */ }
   // Modules facultatifs chargés AVANT de poser #map : à son premier import, /map/map.js monte d'office
   // une carte dans tout élément #map présent, et on en aurait deux l'une sur l'autre.
   const [mapModule, voiceModule, mapCore] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js'), optional('/map/core.js')]);
@@ -400,7 +405,7 @@ export async function mount(root, dz) {
         // ligne propre, départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
         const list = await tracks.all(plan.tracks ?? []);
         const sub = routeLine(plan);
-        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', cover: arrivalCover(list) });
+        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', cover: viaRelay(dz, arrivalCover(list)) });
         api.open(created.id);
       } catch (err) {
         console.warn('[voyage] playlist non créée', err);
