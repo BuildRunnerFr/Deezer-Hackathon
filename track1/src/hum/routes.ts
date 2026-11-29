@@ -242,7 +242,7 @@ export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo:
 // hum2song est une similarité cosinus, pas une confiance. À partir de H2S_SURE, et avec H2S_MARGIN d'avance sur le titre
 // suivant, hum2song peut dire « trouvé » seul ; en dessous, sa confiance reste sous FOUND_THRESHOLD.
 export const H2S_SURE = 0.55;
-export const H2S_MARGIN = 0.12;
+export const H2S_MARGIN = 0.13;
 export const H2S_FLOOR = 0.3;      // en dessous : bruit, ni suggestion ni accord
 // Seul et pas sûr, un titre de hum2song ne dépasse pas 0,55 : sur un grand catalogue, des titres sans rapport atteignent
 // 0,56 de score à 0,02 les uns des autres, et passaient à 0,70 devant le bon titre d'ACRCloud (PARISIENNE, 0,59).
