@@ -80,6 +80,8 @@ export function createMap(container, options = {}) {
   Object.assign(root.style, { position: 'relative', width: '100%', height: '100%', overflow: 'hidden', background: colors.bg, touchAction: 'none', userSelect: 'none' });
   const canvas = document.createElement('canvas');
   canvas.setAttribute('data-map', '');
+  // tant que map-ui.css n'est pas arrivé, le fondu d'entrée n'existe pas : le canvas resterait visible puis s'effacerait
+  if (!uiLink.sheet) { canvas.style.opacity = '0'; const show = () => { canvas.style.opacity = ''; }; uiLink.addEventListener('load', show, { once: true }); uiLink.addEventListener('error', show, { once: true }); }
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'application');
   canvas.setAttribute('aria-roledescription', 'carte');
@@ -784,8 +786,11 @@ export function createMap(container, options = {}) {
     P.routeRef = scene.route; P.starRef = scene.star ? scene.star.idx : -1;
     P.explored = exploredShare(N, P.clear.map((p) => [p.x, p.y, p.r * 0.8]));
   }
-  /** Active une proposition ('A' | 'B' | 'C') ou rien (null) ; cadre mes artistes pour A et B. */
-  async function setPerso(kind) {
+  /**
+   * Active une proposition ('A' | 'B' | 'C') ou rien (null) ; cadre mes artistes pour A et B.
+   * instant : cadrage posé d'un coup et constellation déjà allumée (arrivée sur « Ma galaxie », carte encore cachée).
+   */
+  async function setPerso(kind, { instant = false } = {}) {
     if (!(await loading)) return null;
     const k = persoKind(kind);
     if (!k) { scene.perso = null; refreshSets(); invalidate(); return null; }
@@ -802,13 +807,14 @@ export function createMap(container, options = {}) {
       refreshSets(); invalidate();
       return { kind: k, source: t.source, artists: model.idxs.length, title: mod.title(model, scene.perso) };
     }
-    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined, t0: performance.now() };
+    scene.perso = { kind: k, model, source: t.source, clear: null, explored: 0, routeRef: undefined, starRef: undefined, t0: instant ? 0 : performance.now() };
     if (k === 'B') persoClear(scene.perso, 0);
     refreshSets(); invalidate();
     if (!isRelief(k) && model.idxs.length) {
       const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
       for (const i of model.idxs) { const n = data.nodes[i]; b.minX = Math.min(b.minX, n.x); b.maxX = Math.max(b.maxX, n.x); b.minY = Math.min(b.minY, n.y); b.maxY = Math.max(b.maxY, n.y); }
-      startFlight(fitIn(b, 0.18));
+      if (instant) { stopMotion(); cam = clampCamera(fitIn(b, 0.18), data.bounds, limits, W, H, insets); moved = true; refreshSets(); invalidate(); }
+      else startFlight(fitIn(b, 0.18));
     }
     return { kind: k, source: t.source, artists: model.idxs.length, title: persoTitle(k, model, scene.perso.explored) };
   }
@@ -1307,6 +1313,8 @@ export function createMap(container, options = {}) {
     story: (info) => openStoryNow(info),
     /** Galaxie personnelle à l'essai : 'A' constellation, 'B' territoires, 'C' relief ; null l'éteint. */
     setPerso,
+    /** Les pochettes du plan large sont là (avant, la carte montre des points de couleur). */
+    coversReady: () => Boolean(renderer?.coversReady()),
     persoFrame,
     get perso() { return scene.perso ? scene.perso.kind : null; },
     /** Bornes de la galaxie en coordonnées monde (banc). */

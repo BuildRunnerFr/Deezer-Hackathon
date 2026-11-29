@@ -8,6 +8,12 @@
   overflow: hidden;
 }
 .map-socle__box { position: absolute; inset: 0; }
+/* « Ma galaxie » : carte, boutons et onglets cachés tant que la constellation n'est pas posée (socle.js, is-holding),
+   puis tous dans le même fondu de 200 ms */
+.map-socle__box.is-holding .map-root.is-loaded > canvas,
+.map-socle__box.is-holding .map-actions,
+.map-socle__box.is-holding .map-filtres { opacity: 0; }
+.map-socle__box .map-actions { transition: opacity 200ms ease; }
 /* filtres de « Ma galaxie » (filtres.js) : onglets soulignés sur un voile noir en haut de la carte (variante B choisie
    par Nicolas, notes/revue-ui-canevas/Main.dc.html) ; les boutons de la carte (.map-actions) restent par-dessus à droite */
 .map-socle__box .map-filtres { position: absolute; inset: 0 0 auto 0; z-index: 1; pointer-events: none; transition: opacity 200ms ease; }
