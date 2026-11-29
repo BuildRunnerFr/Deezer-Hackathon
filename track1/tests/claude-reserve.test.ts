@@ -58,12 +58,13 @@ test('la donnée ne peut pas fermer sa balise ; la consigne neutre le dit', () =
 test('processus mort avant sa question : retiré, remplacé ; trois morts de suite : la réserve s’arrête', async () => {
   let n = 0;
   const {reserve, spawned, logs} = reserveOf(() => { const c = fakeClaude(); if (n++ < 2) setImmediate(() => c.die()); return c; });
-  await new Promise((r) => setTimeout(r, 20));
+  // Attente de la condition, pas d'un temps fixe : sous forte charge, 20 ms ne suffisent pas aux remplaçants.
+  for (const until = Date.now() + 1000; Date.now() < until && (spawned.length < 6 || reserve.ready() < 4);) await new Promise((r) => setTimeout(r, 5));
   assert.equal(reserve.ready(), 4, 'les deux morts sont remplacés');
   assert.ok(spawned.length >= 6);
   reserve.close();
   const broken = reserveOf(() => { const c = fakeClaude(); setImmediate(() => c.die()); return c; });
-  await new Promise((r) => setTimeout(r, 50));
+  for (const until = Date.now() + 1000; Date.now() < until && !/réserve arrêtée/.test(broken.logs.join('\n'));) await new Promise((r) => setTimeout(r, 5));
   assert.equal(broken.reserve.ready(), 0);
   assert.match(broken.logs.join('\n'), /réserve arrêtée/);
   assert.equal(broken.reserve.ask('C', 'x', {timeoutMs: 100}), null, 'réserve vide : l’appelant lance à froid');
@@ -72,7 +73,7 @@ test('processus mort avant sa question : retiré, remplacé ; trois morts de sui
 
 test('processus trop vieux : tué et remplacé, jamais servi', async () => {
   const {reserve, spawned} = reserveOf(undefined, {maxAgeMs: 10});
-  await new Promise((r) => setTimeout(r, 40));
+  for (const until = Date.now() + 1000; Date.now() < until && !spawned.slice(0, 4).every((c) => c.killed);) await new Promise((r) => setTimeout(r, 5));
   assert.ok(spawned.slice(0, 4).every((c) => c.killed));
   assert.equal(spawned[0].asked.length, 0);
   reserve.close();
