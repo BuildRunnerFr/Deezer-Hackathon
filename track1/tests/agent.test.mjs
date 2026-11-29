@@ -365,3 +365,72 @@ test('arrivée : le dernier son trouvé passe avant le titre en cours (l’extra
   assert.equal(handle({ intent }, { current }).calls[0].args.end, 222); // sans son trouvé : ce qui joue, comme avant
   assert.equal(handle({ intent }, {}).calls[0].args.end, 3045191821); // rien : le son du fil rouge
 });
+
+// Quota Gemini épuisé (29 nov., 7 h 35) : la voix met 8 s puis rend sa table d'humeur. Claude local part en même temps.
+test('voix et Claude local en parallèle : une voix en panne ou sa table ne passent jamais devant Claude', async () => {
+  const PHRASE = 'de la techno berlinoise vers quelque chose de plus calme';
+  const CLAUDE = { intent: 'plan', from: 'techno', via: [], to: 'pause acoustique', avoid: [] };
+  const TABLE = { intent: { intent: 'plan', from: 'Pause acoustique', to: 'Disco', mood: true }, say: '', model: 'table' };
+  const later = (ms, value) => new Promise((r) => setTimeout(() => r(value), ms));
+  const claudeIn = (ms, intent = CLAUDE) => { const log = []; return { log, fetch: async (url) => { if (String(url).startsWith('/plan/api/known')) return { ok: true, json: async () => ({ known: [false, false] }) }; log.push([String(url), Date.now()]); await later(ms); return { ok: true, json: async () => ({ intent }) }; } }; };
+
+  // Voix en panne (ne répond pas dans le délai) : Claude est lancé tout de suite, sans attendre la voix.
+  let c = claudeIn(30);
+  let t0 = Date.now();
+  const hung = { understand: () => later(1500, TABLE) };
+  let r = await understand(PHRASE, {}, { fetch: c.fetch, voice: hung, understandTimeoutMs: 120, demo: false });
+  assert.deepEqual([r.source, r.intent.from, r.intent.to], ['claude', 'techno', 'pause acoustique']);
+  assert.ok(c.log[0][1] - t0 < 20, 'Claude part en même temps que la voix');
+  assert.ok(Date.now() - t0 < 400);
+
+  // Table rendue dans le délai : Claude passe devant.
+  c = claudeIn(60);
+  r = await understand(PHRASE, {}, { fetch: c.fetch, voice: { understand: async () => TABLE }, understandTimeoutMs: 200, demo: false });
+  assert.equal(r.source, 'claude');
+
+  // Vrai modèle dans le délai : la voix garde la main.
+  c = claudeIn(10);
+  const gemini = { understand: () => later(40, { intent: { intent: 'plan', from: 'techno', to: 'ambient' }, say: 'On part de la techno.', model: 'gemini-3.5-flash-lite' }) };
+  r = await understand(PHRASE, {}, { fetch: c.fetch, voice: gemini, understandTimeoutMs: 200, demo: false });
+  assert.deepEqual([r.source, r.intent.to, r.say], ['model', 'ambient', 'On part de la techno.']);
+
+  // Claude rend « inconnu » : une question (que lui ne connaît pas) rendue par la voix, même hors délai, est gardée.
+  c = claudeIn(150, { intent: 'inconnu' });
+  const question = { understand: () => later(60, { intent: { intent: 'question', artistId: 121890, artist: 'Eduardo Gudin', answer: 'Un compositeur de São Paulo.' }, say: 'Un compositeur de São Paulo.', model: 'gemini-3.5-flash-lite' }) };
+  r = await understand('il vient d’où lui', {}, { fetch: c.fetch, voice: question, understandTimeoutMs: 20, demo: false });
+  assert.deepEqual([r.source, r.intent.intent], ['model', 'question']);
+  // … mais pas un voyage de la table : Claude a dit qu'il ne comprenait pas.
+  c = claudeIn(30, { intent: 'inconnu' });
+  r = await understand(PHRASE, {}, { fetch: c.fetch, voice: { understand: async () => TABLE }, understandTimeoutMs: 200, demo: false });
+  assert.deepEqual([r.source, r.intent.intent], ['claude', 'inconnu']);
+
+  // Claude absent (503) : la voix, même par sa table, plutôt que la grammaire.
+  const down = async (url) => (String(url).startsWith('/plan/api/known') ? { ok: true, json: async () => ({ known: [false, false] }) } : { ok: false, json: async () => ({ error: 'claude_indisponible' }) });
+  r = await understand(PHRASE, {}, { fetch: down, voice: { understand: async () => TABLE }, demo: false });
+  assert.equal(r.source, 'model');
+});
+
+test('les phrases du script sont comprises par la grammaire seule, sans aucun modèle', async () => {
+  const models = [];
+  const voice = { understand: async (text) => { models.push(['voix', text]); return null; } };
+  const fetch = async (url, init) => {
+    if (String(url).startsWith('/plan/api/known')) return { ok: true, json: async () => ({ known: [true, true] }) };
+    models.push([String(url), init?.body]);
+    return { ok: false, json: async () => ({}) };
+  };
+  const SCRIPT = {
+    'Deezer, c’est quoi cette musique déjà ?': 'hum', // étape 1
+    'Deezer, c\'est quoi cette musique déjà ?': 'hum',
+    'Fais-moi une playlist pour mon voyage à São Paulo.': 'plan', // étape 2
+    'Fais-moi une playlist pour mon voyage à São Paulo': 'plan',
+    'C\'est qui l\'artiste underground de ce trajet ?': 'fiche', // étape 3
+    'C\'est qui ?': 'fiche',
+    'Pourquoi ce son ?': 'why',
+  };
+  for (const [phrase, expected] of Object.entries(SCRIPT)) {
+    const { intent, source } = await understand(phrase, {}, { fetch, voice, demo: false });
+    assert.deepEqual([phrase, source, intent.intent], [phrase, 'local', expected]);
+  }
+  assert.deepEqual(models, []);
+  assert.deepEqual(handle({ text: 'Deezer, c’est quoi cette musique déjà ?' }).calls, [{ tool: 'hum', args: {} }]);
+});
