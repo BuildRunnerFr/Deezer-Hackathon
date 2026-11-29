@@ -1230,6 +1230,8 @@ const TAIL = / (?:deezer|deja|la|stp|s il te plait|s il vous plait|en fait|du co
 // « Qui » au sens de l'artiste qui joue. « Cet article » : la transcription entend souvent « cet artiste » ainsi.
 const WHO = '(?:lui|elle|ca|cet artiste|cet article|ce chanteur|cette chanteuse|ce rappeur|cette rappeuse|ce mec|ce gars|ce type|ce groupe|l artiste|le chanteur|la chanteuse|le rappeur|le groupe)';
 const SONG = '(?:ca|ce titre|cette chanson|ce morceau|ce son|cette musique)';
+// Celui dont on parle sans le nommer : l'artiste du titre en cours. Un nom propre fait sortir du raccourci (le modèle répond).
+const ABOUT = `(?:${WHO.slice(3, -1)}|celui qui chante|celle qui chante|celui qui a fait ${SONG}|celle qui a fait ${SONG}|ce qui passe|celui la|celle la)`;
 const FICHE = new RegExp(`^(?:${[
   `c est qui(?: ${WHO})?`, // c'est qui ? c'est qui lui ? c'est qui cet artiste ?
   'c est qui ca qui chante|(?:lui|elle) c est qui', // et elle, c'est qui ?
@@ -1240,6 +1242,10 @@ const FICHE = new RegExp(`^(?:${[
   'c est quoi (?:cet artiste|cet article|ce groupe|ce chanteur|cette chanteuse|ce rappeur)',
   `c est de qui(?: ${SONG})?|de qui c est(?: ${SONG})?`,
   `tu sais qui c est(?: ${WHO})?`,
+  // Retour de Titouan : « donne-moi plus d'infos sur celui qui chante » partait en voyage quand le modèle tardait.
+  `(?:donne moi|file moi|j aimerais|je veux|je voudrais|tu as|t as)(?: plus| un peu plus)?(?: d | des | de l )?(?:infos?|informations?)(?: sur ${ABOUT})?`,
+  `(?:parle moi|dis m en plus|dis moi en plus|m en plus|moi en plus|raconte moi)(?: un peu| juste)?(?: de| sur| d)? ?${ABOUT}`, // « dis » de tête est déjà retiré avec les mots d'appel
+  `(?:plus d infos?|des infos?|en savoir plus)(?: sur ${ABOUT})?`,
 ].join('|')})$`);
 const TUNE = '(?:cette musique|ce son|cette chanson|ce titre|ce morceau|cet air)';
 const HUM_PART = [

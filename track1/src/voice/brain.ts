@@ -99,14 +99,14 @@ const TOOLS = [{
       parameters: {
         type: 'object',
         properties: {
-          from: {type: 'string', description: 'Style musical ou artiste de départ (jamais une ville)'},
+          from: {type: 'string', description: "Style musical ou artiste de départ (jamais une ville). À laisser vide si la personne n'a dit ni départ, ni lieu, ni humeur de départ : ne l'invente pas."},
           via: {type: 'array', items: {type: 'string'}, description: "Styles ou artistes d'escale, dans l'ordre"},
           to: {type: 'string', description: "Style musical ou artiste d'arrivée (jamais une ville)"},
           avoid: {type: 'array', items: {type: 'string'}, description: 'Styles ou artistes à éviter'},
           minutes: {type: 'integer', description: 'Durée voulue en minutes, si elle est dite'},
           raison: {type: 'string', description: "Une phrase (160 caractères au plus, tutoiement) qui explique le départ et l'arrivée par SES goûts, en ne citant que ses artistes et ses styles ; vide si ses goûts sont inconnus"},
         },
-        required: ['from', 'to'],
+        required: ['to'], // le départ n'est pas exigé : obligé d'en donner un, le modèle l'inventait (retour de Titouan)
       },
     },
     {name: 'fiche_courante', description: "Présente l'artiste en cours d'écoute ou sélectionné sur la carte (qui c'est), quand aucune question précise n'est posée.", parameters: {type: 'object', properties: {}}},
@@ -282,7 +282,7 @@ export function createBrain(options: BrainOptions) {
       if (turn === 1 && !slow) continue; // saturé ou refusé : réessayer tout de suite ne sert à rien, on passe au suivant
       try {
         const response = await fetcher(`${API}${model}:generateContent`, {
-          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? 3500),
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs ?? (turn === 0 ? 4000 : 5000)), // premier essai court ; le second un peu plus long, pour un poste chargé
           headers: {'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json'},
           body: JSON.stringify({
             systemInstruction: {parts: [{text: system}]}, contents, tools: TOOLS,
