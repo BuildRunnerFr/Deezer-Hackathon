@@ -99,6 +99,22 @@ def ecrire_table_tiree(
     return resume
 
 
+def ecrire_table_parite(lots, sortie, parite: int = 0) -> dict:
+    """Recopie les `lots` dans `sortie` en ne gardant que les playlists de numéro pair
+    (`parite` 0) ou impair (1), dans le même ordre. Sert de témoin à l'arrêt anticipé : on
+    choisit le nombre d'arbres sur V pair, V impair et V2 restent des notes honnêtes."""
+    sortie.mkdir(parents=True, exist_ok=True)
+    for ancien in sortie.glob("lot-*.parquet"):
+        ancien.unlink()
+    lignes = playlists = 0
+    for chemin in lots:
+        lot = pl.read_parquet(chemin).filter(pl.col("playlist_idx") % 2 == parite)
+        lot.write_parquet(sortie / chemin.name, compression="zstd")
+        lignes += len(lot)
+        playlists += lot["playlist_idx"].n_unique()
+    return {"lignes": lignes, "playlists": playlists}
+
+
 def surveiller_memoire(plafond_go: float, dire=print, periode_s: float = 5.0) -> None:
     """Lance un fil qui arrête le processus (code 3) si sa mémoire résidente dépasse
     `plafond_go` : la règle du ticket est 80 % de la machine, jamais plus."""

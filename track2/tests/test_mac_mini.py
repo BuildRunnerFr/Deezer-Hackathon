@@ -1,6 +1,7 @@
 """Lot mac-mini : tirage des négatifs, score par moitiés."""
 
 import numpy as np
+import polars as pl
 
 from banc import mac_mini
 from banc.comparer import Notes
@@ -28,3 +29,14 @@ def test_tirer_est_rejouable_et_change_avec_la_graine_et_le_lot():
     assert (a == mac_mini.tirer(etiquettes, 0.1, graine=7, numero=0)).all()
     assert (a != mac_mini.tirer(etiquettes, 0.1, graine=8, numero=0)).any()
     assert (a != mac_mini.tirer(etiquettes, 0.1, graine=7, numero=1)).any()
+
+
+def test_table_parite_ne_garde_que_les_pairs(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    pl.DataFrame({"playlist_idx": [0, 0, 1, 2, 3, 3], "x": [1, 2, 3, 4, 5, 6]}).write_parquet(
+        source / "lot-0000.parquet"
+    )
+    r = mac_mini.ecrire_table_parite(sorted(source.glob("lot-*.parquet")), tmp_path / "pair")
+    assert r == {"lignes": 3, "playlists": 2}
+    assert pl.read_parquet(tmp_path / "pair" / "lot-0000.parquet")["x"].to_list() == [1, 2, 4]
