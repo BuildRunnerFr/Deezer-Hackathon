@@ -16,7 +16,8 @@ export function img(url) {
   if (!url) return '';
   if (/^(data:|blob:)/.test(url)) return url;
   if (!/^https?:/i.test(url)) return url; // fichier local (relatif)
-  if (MODE === 'kit') return `/socle/img?u=${encodeURIComponent(url)}`;
+  // v=2 : nouvelle adresse pour que les navigateurs lâchent les images gardées avant un remplacement de pochette (COVER_SWAPS).
+  if (MODE === 'kit') return `/socle/img?u=${encodeURIComponent(url)}&v=2`;
   return url;
 }
 const CDN = 'https://cdn-images.dzcdn.net/images';
