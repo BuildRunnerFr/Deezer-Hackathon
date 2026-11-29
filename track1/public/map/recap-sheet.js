@@ -89,7 +89,7 @@ export function openRecapSheet(root, map, o = {}) {
   let gone = false, playing = false, raf = 0, t0 = 0, recap = null;
   // l'image suit le son tant qu'il avance ; s'il prend plus de 400 ms de retard sur l'horloge (son qui tarde à partir
   // ou qui cale), l'image continue à l'horloge et le son est recalé dessus, au plus une fois par seconde
-  let resyncAt = 0;
+  let resyncAt = 0, soundDue = false;
   const now = () => {
     const c = performance.now() - t0;
     if (!hasAudio || audio.paused || audio.readyState < 2) return c;
@@ -101,6 +101,7 @@ export function openRecapSheet(root, map, o = {}) {
   const frame = () => {
     if (gone || !recap) return;
     const t = Math.min(TOTAL_MS - 1, now());
+    if (soundDue && t >= 0) { soundDue = false; startSound(); } // ?intro= : la musique part avec le temps 1
     ctx.drawImage(recap.frame(t), 0, 0, 1080, 1920);
     screen.dataset.t = String(Math.round(t)); screen.dataset.son = String(hasAudio && !audio.paused); // lus par les tests de parcours
     if (t >= TOTAL_MS - 1) { playing = false; audio.pause(); sound.hidden = true; sheet.classList.add('is-ended'); return; } // fin : la carte finale reste
@@ -110,11 +111,12 @@ export function openRecapSheet(root, map, o = {}) {
    *  récap continue à l'horloge et « Activer le son » apparaît dans le cadre. */
   function startSound() {
     if (!hasAudio || !playing) return;
+    if (performance.now() < t0) { soundDue = true; return; } // pendant l'intro (?intro=), pas encore de musique
     try { audio.currentTime = Math.max(0, (performance.now() - t0) / 1000); } catch { /* pas encore de durée connue */ }
     audio.play().then(() => { sound.hidden = true; }, () => { if (playing && !gone) sound.hidden = false; });
   }
   const play = () => {
-    sheet.classList.remove('is-ended'); sound.hidden = true; playing = true; t0 = performance.now(); resyncAt = 0;
+    sheet.classList.remove('is-ended'); sound.hidden = true; playing = true; t0 = performance.now() + (recap?.introMs || 0); resyncAt = 0; // avec ?intro=, l'horloge part avant zéro
     startSound();
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
   };
@@ -136,7 +138,7 @@ export function openRecapSheet(root, map, o = {}) {
   });
   sound.addEventListener('click', startSound);
 
-  { // variante de l'adresse (?ouverture=, ?textes=, ?rythme=, ?trouvaille) ; avec ?trouvaille, le son gardé en session compte aussi
+  { // variante de l'adresse (?ouverture=, ?textes=, ?rythme=, ?courbure=, ?top5=, ?intro=, ?rendu=, ?trouvaille) ; avec ?trouvaille, le son gardé en session compte aussi
     const v = urlVariant(); let found = '';
     if (v.find === 'session') { try { found = sessionStorage.getItem('carte:etoile') || ''; } catch { /* pas de stockage */ } }
     const key = JSON.stringify(v) + found; if (key !== recapKey) { recapKey = key; recapP = null; }

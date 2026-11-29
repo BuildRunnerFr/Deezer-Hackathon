@@ -125,6 +125,7 @@ function rawShot(k, u, A) {
       const e = easeInOut(clamp01(u));
       // essais d'ouverture (A, B, C) ; sans option, celle de la v6
       const G = GLOBES[A.opening];
+      if (G?.zoom) { const z = easeIn(clamp01(u)) * 0.85 + 0.15 * clamp01(u); return { x: al.cx, z: al.cz, dist: Math.exp(lerp(Math.log(G.dist[0]), Math.log(G.dist[1]), z)), pitch: lerp(G.pitch[0], G.pitch[1], z), yaw: G.yaw[0] + (G.yaw[1] - G.yaw[0]) * u, lookUp: lerp(G.lookUp[0], G.lookUp[1], z) }; }
       if (G) return { x: al.cx + G.drift[0] * u, z: al.cz + G.drift[1] * u, dist: Math.exp(lerp(Math.log(G.dist[0]), Math.log(G.dist[1]), G.ease ? e : u)), pitch: lerp(G.pitch[0], G.pitch[1], G.ease ? e : u), yaw: G.yaw[0] + (G.yaw[1] - G.yaw[0]) * u, lookUp: lerp(G.lookUp[0], G.lookUp[1], G.ease ? e : u) };
       if (A.opening === 'A') return { x: al.cx, z: al.cz, dist: lerp(1350, 1180, u), pitch: lerp(0.5, 0.42, u), yaw: 0.2 + 0.25 * u, lookUp: 130 };
       if (A.opening === 'B') return { x: al.cx, z: al.cz, dist: Math.exp(lerp(Math.log(5200), Math.log(1500), e)), pitch: lerp(1.56, 0.62, e), yaw: 0.1 + 0.5 * e, lookUp: 0 };
@@ -138,6 +139,14 @@ function rawShot(k, u, A) {
       return { x: lerp(prev.sx, cur.sx, m), z: lerp(prev.sz, cur.sz, m), dist: 1250 + 60 * Math.sin(u * 3), pitch: 0.36, yaw: g.yaw + lerp(-0.12, 0.12, u), lookUp: 78 };
     }
     case 'top5': {
+      // ?top5=faisceaux : plan large fixe sur les vraies positions, avec une légère poussée avant
+      if (A.beam) {
+        const bm = A.beam, wide = { x: bm.cx, z: bm.cz, dist: bm.dist * lerp(1.07, 1, easeOut(clamp01(bm.row ? u * 2 : u))), pitch: bm.pitch, yaw: tv.yaw, lookUp: bm.lookUp };
+        if (!bm.row) return wide;
+        // ?top5=faisceaux-rangee : après les faisceaux, la caméra descend vers la rangée et la parcourt du n°5 au n°1, en plus court
+        const len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, lt = u * len, a = A.top5[4], b = A.top5[0], m = easeInOut(clamp01((lt - 2700 * k5) / (1700 * k5)));
+        return mixShot(wide, { x: lerp(a.px, b.px, m), z: lerp(a.pz, b.pz, m), dist: 1120, pitch: 0.32, yaw: tv.yaw, lookUp: 72 }, easeInOut(clamp01((lt - ROW_GLIDE * k5 + 150) / 1050)));
+      }
       const a = A.top5[4], b = A.top5[0], len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, m = easeInOut(clamp01((u * len - 500 * k5) / (3700 * k5)));
       return { x: lerp(a.px, b.px, m), z: lerp(a.pz, b.pz, m), dist: 1056, pitch: 0.32, yaw: tv.yaw, lookUp: 72 };
     }
@@ -197,6 +206,75 @@ function fitShots(A) {
       f.dl += ((top + BAND.bottom) / 2 - (y0 + y1) / 2) / ppu * 0.7;
       f.off += ((x0 + x1) / 2 - W / 2) / ppu * 0.7;
     }
+  }
+  if (A.top5mode === 'faisceaux' || A.top5mode === 'faisceaux-rangee') beamLayout(A);
+}
+
+// --- ?top5=faisceaux : les cinq du top 5 à leur vraie place sur la carte, un faisceau puis la fiche, du n°5 au n°1 ---
+const BEAM_AT = (k, len) => (200 + (4 - k) * 480) * (len / 5000); // départ du faisceau du rang k (0 = n°1), en ms depuis le début du temps
+const BEAM_OUT = 900; // les fiches et les faisceaux se couchent avant que la caméra ne parte vers le temps suivant (elle passerait devant)
+const BEAM_CARD = (len) => 200 * (len / 5000);                    // la fiche se lève ce délai après son faisceau
+const ROW_GLIDE = 2150; // ?top5=faisceaux-rangee : départ des fiches vers la rangée (ms, pour un temps de 5 s)
+/**
+ * La fiche du rang p à lt ms du début du temps (qui dure len) : pied (x, z), côté, départ du faisceau (at), lever et
+ * coucher de la fiche (tIn, tOut), entrée et sortie du nom, part du faisceau encore visible (beamOut).
+ * Mode « rangée » : les faisceaux s'enchaînent plus vite, puis les fiches glissent vers leur rang et grandissent.
+ */
+function beamCard(A, p, lt, len) {
+  const k5 = len / 5000, j = 4 - p.k;
+  if (!A.beam.row) {
+    const at = BEAM_AT(p.k, len), tIn = at + BEAM_CARD(len);
+    return { x: p.bx, z: p.bz, size: p.bsize, at, tIn, tOut: len - BEAM_OUT, nameIn: tIn + 300, nameOut: len - BEAM_OUT - 60, beamOut: 1 - clamp01((lt - (len - BEAM_OUT)) / 320), row: false };
+  }
+  const at = (150 + j * 360) * k5, tG = ROW_GLIDE * k5, g = easeInOut(clamp01((lt - tG - j * 40) / 900));
+  return { x: lerp(p.bx, p.px, g), z: lerp(p.bz, p.pz, g), size: lerp(p.bsize, TOP5[p.k], g), at, tIn: at + 150 * k5, tOut: len - 380, nameIn: tG + 550 + j * 50, nameOut: len - 300, beamOut: 1 - clamp01((lt - tG) / 450), row: true };
+}
+/**
+ * Règle le plan large (distance, hauteur visée, décalage) pour que les cinq fiches tiennent entre le titre et la légende,
+ * et écarte de côté celles qui se toucheraient (deux artistes voisins sur la carte) : la fiche se décale, le faisceau
+ * reste à la vraie position. Résultat dans A.beam, et sur chaque p de A.top5 : bx, bz (pied de la fiche), bsize, bh.
+ */
+function beamLayout(A) {
+  const tv = A.tview, yaw = tv.yaw, pitch = 0.62, right = [Math.cos(yaw), -Math.sin(yaw)], fwd = [-Math.sin(yaw), -Math.cos(yaw)];
+  const pts = A.top5.map((p) => ({ p, lat: p.x * right[0] + p.z * right[1], dep: p.x * fwd[0] + p.z * fwd[1] }));
+  const B = (A.beam = { cx: tv.cx, cz: tv.cz, dist: 2000, pitch, lookUp: 0, top: 700, bottom: 1470, unit: 0, row: A.top5mode === 'faisceaux-rangee' });
+  const order = [...pts].sort((a, b) => a.lat - b.lat || a.p.k - b.p.k);
+  let cam = null, c = 0.062; // c : côté d'une fiche rapporté à la distance (0,062 : environ 175 px à l'écran à toute distance)
+  for (let it = 0; it < 80; it++) {
+    const unit = (B.unit = c * B.dist);
+    for (const q of pts) { q.size = unit * (q.p.k === 0 ? 1.32 : 1); q.dx = q.lat; }
+    // deux fiches se gênent si elles sont à peu près à la même profondeur : on les écarte le long de l'axe droit de la caméra
+    const near = (a, b) => Math.abs(a.dep - b.dep) * Math.sin(pitch) < Math.max(a.size, b.size) * Math.cos(pitch) + unit * 0.8;
+    for (let pass = 0; pass < 80; pass++) for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) {
+      const a = order[i], b = order[j]; if (!near(a, b)) continue;
+      const need = ((a.size + b.size) / 2) * 1.17, d = b.dx - a.dx;
+      if (d < need) { a.dx -= (need - d) / 2; b.dx += (need - d) / 2; }
+    }
+    for (const q of pts) { q.p.bx = q.p.x + right[0] * (q.dx - q.lat); q.p.bz = q.p.z + right[1] * (q.dx - q.lat); q.p.bsize = q.size; }
+    cam = orbitCamera({ x: B.cx, z: B.cz, dist: B.dist, pitch, yaw, lookUp: B.lookUp }, W, H);
+    const ppu = 1920 / (0.686 * B.dist);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const q of pts) {
+      for (const [dx, h] of [[-0.5, 0], [0.5, 0], [-0.5, 1.12], [0.5, 1.12]]) {
+        const v = cam.project(q.p.bx + right[0] * dx * q.size, h * q.size, q.p.bz + right[1] * dx * q.size);
+        x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]); y0 = Math.min(y0, v[1]); y1 = Math.max(y1, v[1]);
+      }
+      const v = cam.project(q.p.x, 0, q.p.z); x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]);
+    }
+    y1 += 100; x0 -= 34; x1 += 34; // la place des noms (deux lignes) et une marge de côté
+    // trop large : des fiches côte à côte gardent la même largeur à toute distance, on les rétrécit ; sinon on recule
+    const sw = (x1 - x0) / (W - 2 * 60), sh = (y1 - y0) / (B.bottom - B.top), sz = Math.max(sw, sh);
+    if (sw > 1 && c > 0.042) c *= Math.max(0.92, 1 / sw);
+    else if (sz > 1) B.dist *= 1 + Math.min(0.15, (sz - 1) * 0.6);
+    else if (sz < 0.94) B.dist *= 1 - Math.min(0.08, (0.94 - sz) * 0.4);
+    if (sw < 0.88 && c < 0.062) c = Math.min(0.062, c * 1.02);
+    B.lookUp += (((B.top + B.bottom) / 2 - (y0 + y1) / 2) / ppu) * 0.7;
+    const off = (((x0 + x1) / 2 - W / 2) / ppu) * 0.7; B.cx += right[0] * off; B.cz += right[1] * off;
+  }
+  // hauteur de chaque faisceau : il s'arrête sous le titre, et ne dépasse pas 380 px
+  for (const q of pts) {
+    const a = cam.project(q.p.x, 0, q.p.z), b = cam.project(q.p.x, 100, q.p.z), perUnit = Math.max(0.2, (a[1] - b[1]) / 100);
+    q.p.bh = Math.max(60, Math.min(380, a[1] - 560)) / perUnit;
   }
 }
 
@@ -258,7 +336,21 @@ const GLOBES = {
   globe: { R: 640, dist: [1750, 1600], pitch: [0.62, 0.56], yaw: [0.05, 0.4], lookUp: [60, 40], drift: [40, -30], flat: [1950, 2950], stars: 0.7 },
   'globe-doux': { R: 1250, dist: [2000, 1850], pitch: [0.8, 0.74], yaw: [0.15, 0.4], lookUp: [170, 150], drift: [30, -20], flat: [1950, 2950], stars: 0.5 },
   planete: { R: 430, dist: [3000, 2650], pitch: [1.15, 1.0], yaw: [-0.35, 0.25], lookUp: [-200, -180], drift: [0, 0], flat: [1900, 2950], stars: 0.9, ease: true },
+  // reprises du 29 nov. au matin (Nicolas : « continue d'itérer sur ces 3 idées ») : le globe tourne pour de bon
+  // (cap de la caméra autour de son axe, la lumière reste fixe à l'image) et la caméra avance pendant tout le temps 1
+  'globe-2': { R: 600, dist: [1900, 1500], pitch: [0.6, 0.52], yaw: [-0.35, 0.55], lookUp: [40, 30], drift: [60, -40], flat: [1950, 2950], stars: 0.8 },
+  'globe-doux-2': { R: 1100, dist: [2150, 1700], pitch: [0.86, 0.7], yaw: [-0.2, 0.5], lookUp: [150, 110], drift: [50, -30], flat: [1950, 2950], stars: 0.6 },
+  // la planète entière : la carte l'enveloppe presque jusqu'à l'antipode (R 330), elle tourne sur elle-même, puis zoom
+  'planete-2': { R: 330, dist: [2150, 1350], pitch: [0.78, 0.92], yaw: [-0.75, 0.3], lookUp: [-120, 10], drift: [0, 0], flat: [1900, 2950], stars: 1, ease: true, zoom: true },
 };
+// intro (?intro=planete) : avant le temps 1, la carte vue de dessus comme dans Ma galaxie se bombe et s'enroule en
+// planète, qui tourne sur elle-même ; le récap part ensuite par un zoom. Durée en ms, jouée de −durée à 0.
+const INTROS = { planete: 3400 };
+const LOOKS = { couleurs: 1, lueur: 2 }; // ?rendu= : la planète soignée (recap-gl.js, FS_GLOBE)
+// courbure gardée (?courbure=…) : après la plongée le sol ne redevient pas plat, il reste le haut d'une sphère dont le
+// rayon vaut k fois la distance de la caméra (l'horizon se voit donc autant de près que de loin). on : part de lumière
+// de côté et de liseré d'atmosphère gardée.
+const CURVES = { legere: { k: 5.5, on: 0.3, stars: 0.5 }, marquee: { k: 2.3, on: 0.55, stars: 0.7 } };
 const T_IN = -220;
 // les sujets se lèvent 250 ms avant la coupe, pendant le déplacement de la caméra : ils sont là en même temps que le titre
 const S_IN = -250; // un titre commence à entrer 220 ms avant la coupe, pendant la sortie du précédent
@@ -304,7 +396,11 @@ function labelUnder(c, boxes, s, x, y, font, color, a) {
  * Le centre de la courbure suit la cible de la caméra, pour que le sujet regardé reste à plat.
  */
 function openingFx(opening, t, p, A) {
-  const G = GLOBES[opening], d = BEATS[0].t1 - 3000; // le temps 1 peut durer plus de 3 s (?rythme=) : tout se décale d'autant
+  const G = GLOBES[opening], K = CURVES[A.curve], d = BEATS[0].t1 - 3000; // le temps 1 peut durer plus de 3 s (?rythme=) : tout se décale d'autant
+  if (K) {
+    const f = G ? 1 - smooth01((t - d - G.flat[0]) / (G.flat[1] - G.flat[0])) : 0;
+    return { globe: { x: p.x, z: p.z, R: 1 / ((G ? f / G.R : 0) + (1 - f) / (K.k * p.dist)), on: lerp(K.on, 1, smooth01(f * 1.6)), stars: lerp(K.stars, G ? G.stars : K.stars, f) } };
+  }
   if (G) {
     const f = 1 - smooth01((t - d - G.flat[0]) / (G.flat[1] - G.flat[0])); if (f < 0.004) return null;
     return { globe: { x: p.x, z: p.z, R: G.R / f, on: smooth01(f * 1.6), stars: G.stars } };
@@ -326,7 +422,7 @@ const smooth01 = (x) => { const q = clamp01(x); return q * q * (3 - 2 * q); };
 export const beatStarts = () => BEATS.map((b) => b.t0);
 
 export function urlVariant() {
-  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
+  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, curve: q.get('courbure') || undefined, top5: q.get('top5') || undefined, intro: q.get('intro') || undefined, look: q.get('rendu') || undefined, find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
 }
 
 // Variante ?trouvaille : la carte finale rappelle le dernier son trouvé de la session (fredonné ou demandé à l'agent).
@@ -345,7 +441,7 @@ async function resolveFind(v) {
 }
 
 export async function createRecap(M, data, o = {}) {
-  const u = urlVariant(), opts = { opening: o.opening ?? u.opening, texts: o.texts ?? u.texts, rhythm: o.rhythm ?? u.rhythm, find: o.find ?? u.find };
+  const u = urlVariant(), opts = { opening: o.opening ?? u.opening, texts: o.texts ?? u.texts, rhythm: o.rhythm ?? u.rhythm, find: o.find ?? u.find, curve: o.curve ?? u.curve, top5: o.top5 ?? u.top5, intro: o.intro ?? u.intro, look: o.look ?? u.look };
   { const R = RHYTHMS[opts.rhythm] || RHYTHMS.base; BEATS = makeBeats(R.cuts); G_AT = R.genres; }
   const T = TEXTS[opts.texts] || TEXTS.v6;
   const scene = createScene(W, H);
@@ -368,7 +464,21 @@ export async function createRecap(M, data, o = {}) {
   }
   scene.setGround(gcv, [-R, -R, R, R]);
   const A = plan(M, data), N = data.nodes;
-  A.opening = opts.opening || null;
+  const introMs = INTROS[opts.intro] || 0;
+  if (introMs && !GLOBES[opts.opening]) opts.opening = 'planete-2'; // l'intro finit sur une planète : il en faut une
+  A.opening = opts.opening || null; A.curve = opts.curve || null; A.top5mode = opts.top5 || null; A.look = LOOKS[opts.look] || 0;
+  if (A.look) {
+    // la carte vue de loin : une tache de la couleur du genre par artiste, qui se fondent en continents
+    const FS = 1024, fk = FS / (2 * R), fcv = document.createElement('canvas'); fcv.width = FS; fcv.height = FS;
+    const fc = fcv.getContext('2d'); fc.fillStyle = '#000'; fc.fillRect(0, 0, FS, FS);
+    const dots = new Map();
+    for (const n of data.nodes) {
+      const col = n.col || '#D09AFF';
+      if (!dots.has(col)) { const d = document.createElement('canvas'); d.width = d.height = 48; const dc = d.getContext('2d'), g = dc.createRadialGradient(24, 24, 0, 24, 24, 24); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)'); dc.fillStyle = g; dc.fillRect(0, 0, 48, 48); dots.set(col, d); }
+      fc.globalAlpha = 0.3; fc.drawImage(dots.get(col), (n.x + R) * fk - 17, (n.y + R) * fk - 17, 34, 34);
+    }
+    scene.setFar(fcv);
+  }
   fitShots(A);
   const want = new Set([A.n1.i, ...A.gcards.map((c) => c.i), ...A.top5.map((c) => c.i), A.gem.i, ...A.top.slice(0, 3)]);
   const imgs = new Map();
@@ -383,7 +493,7 @@ export async function createRecap(M, data, o = {}) {
 
   /** Pochettes debout et projecteurs à t. */
   function actors(t) {
-    const cards = [], spots = [];
+    const cards = [], spots = [], beams = [];
     const b = (k) => BEATS.find((x) => x.k === k);
     const sz = (r, lo, hi) => lerp(lo, hi, r);
     { const B = b('n1'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.n1.id, x: A.n1.x, z: A.n1.z, size: N1_SIZE, ...s, halo: 0.7 * s.alpha, haloCol: B.acc }); spots.push({ x: A.n1.x, z: A.n1.z, r: 90, a: 0.9 * s.alpha, col: B.acc }); }
@@ -391,16 +501,25 @@ export async function createRecap(M, data, o = {}) {
       const gOut = (gi) => (gi < A.cats.length - 1 ? B.t0 + G_AT[gi + 1] + 150 : B.t1 - 380);
       A.gcards.forEach((g) => { const s = standing(t, B.t0 + (g.gi ? G_AT[g.gi] - 150 : S_IN), gOut(g.gi)); cards.push({ id: g.id, x: g.x, z: g.z, size: sz(g.r, 70, 160), ...s, halo: 0.55 * s.alpha, haloCol: B.acc }); });
       A.cats.forEach((g, gi) => { const s = standing(t, B.t0 + (gi ? G_AT[gi] - 150 : S_IN), gOut(gi)); spots.push({ x: g.sx, z: g.sz, r: 130, a: 0.85 * Math.min(1, s.rise), col: B.acc }); }); }
-    { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
+    if (A.beam) { // ?top5=faisceaux : le faisceau part de la vraie position, la fiche se lève juste après (un peu décalée si elle gêne sa voisine)
+      const B = b('top5'), len = B.t1 - B.t0, lt = t - B.t0, u0 = A.beam.unit;
+      A.top5.forEach((p) => {
+        const k = beamCard(A, p, lt, len), a = lt - k.at, s = standing(t, B.t0 + k.tIn, B.t0 + k.tOut);
+        cards.push({ id: p.id, x: k.x, z: k.z, size: k.size, ...s, halo: (k.row ? 0.5 : 0.26) * s.alpha, haloCol: B.acc }); // sur la carte, quatre halos voisins s'additionnent : plus doux
+        if (a <= 0 || k.beamOut <= 0) return;
+        const burst = 1 - smooth01((a - 240) / 650); // l'éclat du départ, puis une colonne fine qui reste
+        beams.push({ x: p.x, z: p.z, h: p.bh * easeOut(clamp01(a / 160)), w: u0 * lerp(0.2, 0.46, burst), a: lerp(0.5, 1, burst) * k.beamOut, col: B.acc, flash: u0 * lerp(0.35, 1.5, burst) });
+      });
+    } else { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
     { const B = b('gem'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 0.65 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: 0.7 * s.alpha, col: B.acc }); }
-    return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4) };
+    return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4), beams };
   }
 
-  function overlay(c, t, cam) {
+  function overlay(c, t, cam, gp) {
     const bi = beatIndex(t), B = BEATS[bi], lt = t - B.t0, tOut = B.t1 - B.t0 - 300, acc = B.acc;
     const L = (tin, line = 0) => anim(lt, tin, tOut, line);
     const boxes = [];
-    const under = (p, size) => cam.project(p.x, 0, p.z);
+    const under = (p) => gp(p.x, p.z);
     switch (B.k) {
       case 'open': {
         drawTitle(c, B, (line) => L(-400, line), T.titles);
@@ -428,9 +547,9 @@ export async function createRecap(M, data, o = {}) {
           // fondu croisé : le chiffre du genre suivant entre 200 ms après la sortie du précédent
           const tIn = gi ? G_AT[gi] + 100 : G_AT[0] + 450, segOut = gi < A.cats.length - 1 ? G_AT[gi + 1] - 100 : tOut;
           const a = anim(lt, gi ? tIn : G_AT[0] + 350, segOut); if (a) {
-            const mine = A.gcards.filter((k) => k.gi === gi).map((k) => cam.project(k.x, 0, k.z));
-            const fx = mine.length ? mine.reduce((v, q) => v + q[0], 0) / mine.length : cam.project(g.sx, 0, g.sz)[0];
-            const fy = mine.length ? Math.max(...mine.map((q) => q[1])) : cam.project(g.sx, 0, g.sz)[1];
+            const mine = A.gcards.filter((k) => k.gi === gi).map((k) => gp(k.x, k.z));
+            const fx = mine.length ? mine.reduce((v, q) => v + q[0], 0) / mine.length : gp(g.sx, g.sz)[0];
+            const fy = mine.length ? Math.max(...mine.map((q) => q[1])) : gp(g.sx, g.sz)[1];
             labelUnder(c, boxes, g.name.toUpperCase(), fx, fy + 62, TITLE(54), '#FFFFFF', a);
           }
           const na = anim(lt, tIn, segOut), la = anim(lt, tIn, segOut, 1);
@@ -441,19 +560,21 @@ export async function createRecap(M, data, o = {}) {
       }
       case 'top5': {
         drawTitle(c, B, (line) => L(T_IN, line), T.titles);
+        const bm = A.beam, len5 = B.t1 - B.t0;
         for (const p of [...A.top5].reverse()) {
-          const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380); if (s.alpha < 0.2) continue;
-          const size = TOP5[p.k], rise = Math.min(1, s.rise);
-          const q = podium(p, t, B), topP = cam.project(q.x, size * rise + size * 0.05, q.z), bot = cam.project(q.x, size * 0.05, q.z);
+          const bk = bm ? beamCard(A, p, lt, len5) : null, onMap = bm && !bm.row; // onMap : les fiches restent sur la carte
+          const s = standing(t, B.t0 + (bk ? bk.tIn : S_IN + (4 - p.k) * 100), bk ? B.t0 + bk.tOut : B.t1 - 380); if (s.alpha < 0.2) continue;
+          const size = bk ? bk.size : TOP5[p.k], rise = Math.min(1, s.rise);
+          const q = bk || podium(p, t, B), topP = gp(q.x, q.z, size * rise + size * 0.05), bot = gp(q.x, q.z, size * 0.05);
           const r = Math.max(20, Math.min(36, (bot[1] - topP[1]) * 0.13));
           c.save(); c.globalAlpha = s.alpha; c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = 12;
           c.fillStyle = acc; c.beginPath(); c.arc(topP[0], topP[1], r, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
           c.fillStyle = BG; c.font = TITLE(Math.round(r * 1.5)); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${p.k + 1}`, topP[0], topP[1] + r * 0.06);
           c.restore();
-          const f = cam.project(q.x, 0, q.z), la = L(1100 * ((B.t1 - B.t0) / 5000) + (4 - p.k) * 80);
+          const f = gp(q.x, q.z), la = bk ? anim(lt, bk.nameIn, bk.nameOut) : L(1100 * ((B.t1 - B.t0) / 5000) + (4 - p.k) * 80);
           if (la) {
             // largeur permise : la pochette plus l'écart avec ses voisines (deux noms voisins ne se touchent jamais)
-            const cardPx = Math.abs(bot[1] - topP[1]) / Math.max(0.05, rise), maxW = cardPx * (1 + 36 / size);
+            const cardPx = Math.abs(bot[1] - topP[1]) / Math.max(0.05, rise), maxW = onMap ? cardPx * 1.12 : cardPx * (1 + 36 / size);
             let fs = 34, lines;
             for (;;) {
               c.font = UI(fs); lines = [''];
@@ -467,7 +588,7 @@ export async function createRecap(M, data, o = {}) {
             const lh = fs * 1.12;
             if (edge > 0) {
               c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14;
-              lines.forEach((ln, j) => text(c, ln, f[0], Math.min(BAND.bottom - (lines.length - 1 - j) * lh, f[1] + 50 + j * lh), UI(fs), '#FFFFFF', { ...la, alpha: la.alpha * edge }, 'center'));
+              lines.forEach((ln, j) => text(c, ln, f[0], Math.min((onMap ? bm.bottom : BAND.bottom) - (lines.length - 1 - j) * lh, f[1] + (onMap ? 44 : 50) + j * lh), UI(fs), '#FFFFFF', { ...la, alpha: la.alpha * edge }, 'center'));
               c.restore();
             }
           }
@@ -485,7 +606,7 @@ export async function createRecap(M, data, o = {}) {
       case 'trip': {
         // le tracé : de mon n°1 à ma pépite, à travers tous mes artistes
         // la figure de ma carte finale (mêmes 7 étoiles, mêmes traits), tracée trait par trait
-        const pj = (i) => cam.project(N[i].x, 0, N[i].y);
+        const pj = (i) => gp(N[i].x, N[i].y);
         const prog = easeInOut(clamp01((lt + 250) / 2300)) * A.edges.length;
         c.save(); c.beginPath(); c.rect(0, 700, W, H - 700); c.clip(); c.lineJoin = 'round'; c.lineCap = 'round';
         const reached = new Set([A.stars[0]]);
@@ -529,13 +650,31 @@ export async function createRecap(M, data, o = {}) {
   // position d'un point de la carte sur le sol courbé ou le globe : [x, y, z, visibilité 0..1], pour poser les lueurs dessus
   let warp = (x, z) => [x, 0, z, 1];
   function frame(t) {
-    t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
+    const im = introMs && t < 0 && t >= -introMs ? smooth01((t + introMs * 0.74) / (introMs * 0.4)) : -1; // intro : 0 = carte à plat, 1 = planète
+    if (im < 0) t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
     const c = out.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
-    const { p, base } = camAt(t, A), cam = orbitCamera(p, W, H);
-    const { cards, spots } = actors(t), fx = openingFx(A.opening, t, p, A);
-    scene.render({ cam, bg: BG, fog: 1 / (p.dist * lerp(2.8, 6, fx?.globe?.on ?? 0)), blur: 2.0 / p.dist, base, spots, cards, ...fx });
+    let { p, base } = camAt(t, A);
+    if (im >= 0) p = mixShot({ x: A.all.cx, z: A.all.cz, dist: 2500, pitch: 1.5, yaw: 0, lookUp: 0 }, p, easeInOut(im)); // de la vue de dessus de Ma galaxie au plan d'ouverture
+    const cam = orbitCamera(p, W, H);
+    const { cards, spots, beams } = actors(t), fx = openingFx(A.opening, t, p, A);
+    if (fx?.globe) {
+      if (im >= 0) { fx.globe.R /= Math.max(im, 0.002); fx.globe.on *= im; } // la carte se bombe puis s'enroule
+      fx.globe.look = A.look; fx.globe.far = smooth01((p.dist - 900) / 1300); // les continents teintés ne se voient que de loin
+    }
+    if (fx?.globe && A.curve) { // sol courbé pendant tout le récap : les pochettes et les faisceaux se posent sur la sphère
+      const g = fx.globe;
+      for (const q of [...cards, ...(beams || [])]) { const dx = q.x - g.x, dz = q.z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d; q.p = [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s]; q.n = [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R]; }
+    }
+    scene.render({ cam, bg: BG, fog: 1 / (p.dist * lerp(2.8, 6, fx?.globe?.on ?? 0)), blur: 2.0 / p.dist, base, spots, cards, beams, ...fx });
+    // surf : le pied et la verticale d'un point de la carte sur le sol courbé ; gp : sa place à l'écran, à la hauteur h
+    let surf = null, gp = (x, z, h = 0) => cam.project(x, h, z);
     if (fx?.globe) {
       const g = fx.globe;
+      surf = (x, z) => {
+        const dx = x - g.x, dz = z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d;
+        return { P: [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s], n: [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R] };
+      };
+      gp = (x, z, h = 0) => { const { P, n } = surf(x, z); return cam.project(P[0] + n[0] * h, P[1] + n[1] * h, P[2] + n[2] * h); };
       warp = (x, z, cm) => {
         const dx = x - g.x, dz = z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d;
         const P = [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s], n = [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R];
@@ -556,9 +695,9 @@ export async function createRecap(M, data, o = {}) {
       try { drawFinal(fc, FR, fh, Math.max(0, (t - F.t0 + 450) / 1000)); c.globalAlpha = easeInOut(clamp01((t - F.t0 + 450) / 600)); c.drawImage(fin, 0, 0); c.globalAlpha = 1; } catch (e) { console.error('carte finale :', e); }
       if (t >= F.t0 + 150) { chrome(c, t); return out; }
     }
-    overlay(c, t, cam);
+    overlay(c, t, cam, gp);
     chrome(c, t);
     return out;
   }
-  return { frame, plan: A };
+  return { frame, plan: A, introMs };
 }
