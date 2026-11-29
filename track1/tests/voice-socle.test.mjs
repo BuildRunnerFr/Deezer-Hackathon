@@ -566,3 +566,54 @@ test('wireAgent : la question sur le titre qui joue reçoit sa réponse ; sans t
     assert.ok(silent.log.some((e) => e[0] === 'state' && /fredonne/.test(e[2] || '')), 'elle demande l’air');
   } finally { restore(); }
 });
+
+// --- Onglet du pitch : le voyage figé pour toute demande de ce voyage dite avec ses propres mots ---
+test('pitchJourney : une demande du voyage du pitch, avec les seuls mots de ce voyage', async () => {
+  const { pitchJourney } = await import('../public/voice/socle.js');
+  for (const said of [
+    // Entendu en vrai sur le poste du pitch, fautes de transcription comprises (« parle » pour « parte », « MCMénor »).
+    'Ok, trop bien, là maintenant du coup je voudrais que tu me fasses une playlist qui parle de la variété française en passant par la drill UK et qui finisse par ce son de MCMénor, je veux qu’elle dure deux heures environ.',
+    'Fais-moi une playlist qui part du rap français, passe par la variété française, la drill et le funk, et finit sur Menina de Vermelho.',
+    'Je veux un trajet de Paris à São Paulo en passant par la drill UK et la samba.',
+    'Là, fais-moi un trajet de Paris en passant par UK jusqu’à São Paulo.',
+    'Fais-moi une playlist de Paris à São Paulo.',
+    'Emmène-moi de Paris jusqu’au Brésil, fais-moi un voyage.',
+    'Fais-moi une playlist pour mon voyage à São Paulo.',
+    'Une playlist qui part de la variété française et qui finit par ce son de MC Menor JP, 2 heures.',
+  ]) assert.equal(pitchJourney(said), true, said);
+  for (const said of [
+    'Fais-moi une playlist de variété française.', // pas d'arrivée du pitch
+    'Fais-moi un trajet de Tokyo à São Paulo.', // un lieu étranger à ce voyage
+    'Une playlist de jazz pour aller à São Paulo.', // un style étranger à ce voyage
+    'Fais-moi une playlist triste qui finit par ce son.', // une humeur : le lot humeur
+    'C’est quoi ce son ?', 'C’est qui ?', // ni playlist ni voyage
+    'Mets ce son dans ma playlist.', 'Ajoute ce titre à la playlist.', 'Fais-moi une playlist avec ce son.', // pas un voyage
+    'Une playlist de São Paulo.', // la musique d'une ville, pas un trajet
+    '', 'São Paulo',
+  ]) assert.equal(pitchJourney(said), false, said);
+});
+
+test('wireAgent : onglet du pitch, le voyage dit avec ses propres mots part comme la phrase du script ; hors pitch, rien ne change', async () => {
+  const heardText = 'Je voudrais que tu me fasses une playlist qui parle de la variété française en passant par la drill UK et qui finisse par ce son de MCMénor.';
+  const play = async (demo, hash) => {
+    let understood = 0;
+    const restore = stubVoice({ listen: async () => ({ text: heardText, words: [], wav: wav(4), speechEnd: 3.5 }), understand: async () => { understood++; return { intent: { intent: 'conseil', envie: 'MCMénor' }, say: '' }; } });
+    const sent = [];
+    window.agentVoyage = { send: async (text) => { sent.push(text); return {}; } };
+    location.hash = hash;
+    try {
+      const { dz, agent, log } = fakeDz();
+      dz.demo = demo;
+      await agent.open();
+      return { sent, understood, navigated: log.some((e) => e[0] === 'navigate' && e[1] === '#/voyage') };
+    } finally { delete window.agentVoyage; location.hash = '#/'; restore(); }
+  };
+  // Onglet du pitch, depuis l'accueil : la page du voyage s'ouvre et reçoit la phrase du script, sans attendre de modèle.
+  assert.deepEqual(await play(true, '#/'), { sent: ['Fais-moi une playlist pour mon voyage à São Paulo.'], understood: 0, navigated: true });
+  // Onglet du pitch, déjà sur le voyage : son agent reçoit la phrase du script.
+  assert.deepEqual(await play(true, '#/voyage'), { sent: ['Fais-moi une playlist pour mon voyage à São Paulo.'], understood: 0, navigated: false });
+  // Vraie appli (autre onglet) : la phrase suit le chemin habituel, le modèle est consulté.
+  const real = await play(false, '#/');
+  assert.equal(real.understood, 1);
+  assert.ok(!real.sent.includes('Fais-moi une playlist pour mon voyage à São Paulo.'));
+});
