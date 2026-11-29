@@ -178,11 +178,11 @@ test('le trajet animé ajoute un artiste à la fois, sans doublon consécutif', 
   assert.deepEqual(routePrefix(tracks, 3), [1, 2, 3]);
 });
 
-test('fil rouge : Paris → São Paulo passe par la drill UK et la samba, et finit sur le son retrouvé', () => {
+test('fil rouge : Paris → São Paulo passe par la drill UK (trajet figé du pitch), et finit sur le son retrouvé', () => {
   const FIL = 'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.';
   const r = handle({ text: FIL });
-  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: ['drill UK', 'samba'], to: 'São Paulo', end: 3045191821 });
-  assert.equal(r.say, 'Paris, la drill UK, la samba, puis São Paulo.');
+  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: ['drill UK'], to: 'São Paulo', end: 3045191821 });
+  assert.equal(r.say, 'Paris, la drill UK, puis São Paulo.');
   // Le son qui joue (retrouvé par le fredonnement) devient l'arrivée.
   const played = handle({ text: FIL }, { current: { id: '1109731', title: 'Un autre son', artist: 'X' } });
   // Le titre qui joue ne change plus rien (29 nov., trajet du pitch figé) ; seul un autre son retrouvé par le fredonnement.
@@ -353,7 +353,7 @@ test('démo : « voyage à São Paulo » se comprend sans modèle, Paris → Sã
       assert.equal(calls, 0); // le voyage du pitch : ni modèle ni garde de la carte
       assert.equal(intent.from, 'Paris');
       const args = handle({ intent }).calls[0].args;
-      assert.deepEqual([args.from, args.via, args.to.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()], ['Paris', ['drill UK', 'samba'], 'sao paulo']);
+      assert.deepEqual([args.from, args.via, args.to.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()], ['Paris', ['drill UK'], 'sao paulo']);
     }
   }
 });

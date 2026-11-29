@@ -25,6 +25,8 @@
 .al-shelf { left: 0; top: 0; width: 0; height: 0; }
 .al-shelf-slot { position: absolute; width: 116px; height: 116px; border-radius: 14px; cursor: grab; touch-action: none; }
 .al-shelf-slot.is-empty { background: var(--n180, #242326); border-radius: calc(8px * var(--inv, 1)); cursor: default; }
+.al-shelf-slot.is-taken { cursor: default; pointer-events: none; }
+.al-shelf-slot.is-taken .al-shelf-img { opacity: 0.32; filter: grayscale(0.6); }
 .al-shelf-slot.is-dragging { opacity: 0.25; }
 .al-shelf-img { width: 116px; height: 116px; border-radius: 14px; object-fit: cover; display: block; pointer-events: none; transition: transform 180ms; }
 .al-shelf-slot:hover .al-shelf-img { transform: translateY(-3px); }

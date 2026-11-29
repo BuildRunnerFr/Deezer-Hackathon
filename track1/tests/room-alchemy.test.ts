@@ -279,3 +279,18 @@ test('parseAlchemyRequest : la base est bornée et réduite aux champs utiles', 
   assert.equal(typeof parseAlchemyRequest({members: m, seeds: [{trackId: 1, memberId: 'moi'}], base: [{id: 'x'}]}), 'string');
   assert.equal(typeof parseAlchemyRequest({members: m, seeds: [{trackId: 1, memberId: 'moi'}], base: Array.from({length: 61}, (_, i) => ({id: i + 1}))}), 'string');
 });
+
+test('creuset : Deezer ou le mot trop lents → une réponse dans le délai, jamais d’attente sans fin (Nicolas, 29 nov.)', async () => {
+  const never = <T>() => new Promise<T>(() => {});
+  const stuck = {...fakeCatalog(), relatedArtists: () => never<never[]>(), artistRadio: () => never<never[]>(), topTracks: () => never<never[]>()};
+  let t0 = Date.now();
+  const r = await createAlchemy({catalog: stuck, mixes: memoryStore(), space: space(), budgetMs: 200}).run(input());
+  assert.ok(Date.now() - t0 < 1_000, `vivier bloqué : ${Date.now() - t0} ms`);
+  assert.deepEqual(r.items, [], 'réponse vide : la page garde sa liste');
+  const slowWord: AudioSpace = {...space(), word: () => never<number[] | null>()};
+  t0 = Date.now();
+  const w = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: slowWord, budgetMs: 200})
+    .run({...input(), words: [{def: resolveWord('piano')!, memberId: 'bia'}]});
+  assert.ok(Date.now() - t0 < 1_000, `mot bloqué : ${Date.now() - t0} ms`);
+  assert.ok(w.items.length > 0, 'le repli rend une liste');
+});

@@ -53,7 +53,7 @@ export function createFrozenPlans(options: {path?: string} = {}) {
 // clé ci-dessus ne l'efface pas. Il ne va pas dans git (positions et fans viennent du jeu de données) : il voyage
 // avec la carte, dans l'archive de la release donnees-demo.
 export const DEMO_ARRIVAL = 3045191821;
-const DEMO_VIA = ['drill uk', 'samba'];
+const DEMO_VIA = ['drill uk']; // 29 nov. 10 h 29 : variété française au départ de Paris, drill UK, São Paulo
 export function isDemoTrip(input: PlanKeyInput & {start?: number}): boolean {
   return FROM.has(normalize(input.from)) && TO.has(normalize(input.to)) && !input.start && !input.minutes && !input.avoid.length
     && input.via.map(normalize).join('|') === DEMO_VIA.join('|') && (input.end === undefined || input.end === DEMO_ARRIVAL);
