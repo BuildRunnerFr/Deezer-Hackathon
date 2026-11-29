@@ -8,7 +8,7 @@
 // ordinateur, aucun site ne peut ouvrir un brouillon de story (le partage vers une story passe par l'appli native),
 // donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment tout ; la musique de
 // l'appli se met en pause pendant le récap et reprend après.
-import { createRecap, urlVariant, TOTAL_MS } from './recap.js';
+import { createRecap, urlVariant, beatStarts, TOTAL_MS } from './recap.js';
 
 const VIDEO = '/map/data/recap.mp4';
 const FILE_NAME = 'mon-recap-deezer-2026.mp4';
@@ -119,6 +119,21 @@ export function openRecapSheet(root, map, o = {}) {
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
   };
   replay.addEventListener('click', () => { if (recap) play(); });
+  // téléphone (sous 760 px) : toucher la moitié droite de l'image passe au temps suivant, la moitié gauche revient au
+  // précédent. Après le dernier temps, « suivant » pose la carte finale. Rien de tout ça sur ordinateur.
+  const seek = (ms, withSound = true) => {
+    sheet.classList.remove('is-ended'); playing = true; t0 = performance.now() - ms; resyncAt = 0;
+    if (withSound) startSound(); else audio.pause();
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
+  };
+  screen.addEventListener('click', (e) => {
+    if (!recap || typeof matchMedia !== 'function' || !matchMedia('(max-width: 760px)').matches) return;
+    const r = screen.getBoundingClientRect(), starts = beatStarts(), t = playing ? Math.min(TOTAL_MS - 1, now()) : TOTAL_MS - 1;
+    let k = 0; for (let i = 1; i < starts.length; i++) if (t >= starts[i]) k = i;
+    if (e.clientX - r.left < r.width / 2) seek(starts[Math.max(0, k - 1)]);
+    else if (k < starts.length - 1) seek(starts[k + 1]);
+    else seek(TOTAL_MS - 1, false);
+  });
   sound.addEventListener('click', startSound);
 
   { // variante de l'adresse (?ouverture=, ?textes=, ?rythme=, ?trouvaille) ; avec ?trouvaille, le son gardé en session compte aussi
