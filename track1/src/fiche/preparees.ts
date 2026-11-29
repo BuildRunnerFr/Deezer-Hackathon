@@ -3,9 +3,11 @@
 // Chaque phrase doit être vraie et sourcée : on indique les pages d'où elle vient.
 // `name` est le nom affiché par Deezer ; la bio commence par ce nom, écrit comme il se prononce.
 // Identité vérifiée le 28 nov. : identifiant Deezer égal à la propriété P2722 de Wikidata, sauf mention contraire.
-// Pas de fiche, faute de source qui confirme l'identité : MC Menor JP (286253401), Saint DX (13641021), Goh Dedi (247285902),
-// Arruda (6131336, nom trop courant pour être sûr), Grupo Entre Elas (13306287, Wikidata trop maigre et sans lien Deezer),
-// DDJ" (220098665, aucune source).
+// Pas de fiche, faute de source qui confirme l'identité : Saint DX (13641021), Goh Dedi (247285902),
+// Arruda (6131336, nom trop courant pour être sûr), DDJ" (220098665, aucune source).
+// Fiche « catalogue » : sans page Wikipédia ni Wikidata sûre, la bio ne dit que ce que montre l'API publique Deezer
+// (genre de ses albums, titre en tête, artistes proches), sans pays ni accord de genre qu'aucune source n'atteste.
+// `genres` (facultatif) remplace les genres lus sur ses albums Deezer quand ils trompent (pastille « Pop » d'Eduardo Gudin).
 import type {Fiche} from './fiche.ts';
 
 export const PREPARED: Record<string, Fiche> = {
@@ -15,6 +17,8 @@ export const PREPARED: Record<string, Fiche> = {
     name: 'Eduardo Gudin',
     country: 'Brésil',
     bio20s: 'Eduardo Gudin, né à São Paulo le 14 octobre 1950, est un compositeur, guitariste, arrangeur et producteur brésilien. Il a composé plus de trois cents chansons.',
+    // Ses albums Deezer les plus suivis sont rangés en « Pop » : faux pour un compositeur de samba.
+    genres: ['Musique brésilienne'],
     human: true,
     sources: ['https://www.wikidata.org/wiki/Q10270691', 'https://fr.wikipedia.org/wiki/Eduardo_Gudin'],
   },
@@ -245,5 +249,218 @@ export const PREPARED: Record<string, Fiche> = {
     bio20s: 'Stevie Wonder, de son vrai nom Stevland Judkins, est un auteur-compositeur-interprète, producteur et multi-instrumentiste américain, aveugle depuis sa petite enfance.',
     human: true,
     sources: ['https://www.wikidata.org/wiki/Q714', 'https://fr.wikipedia.org/wiki/Stevie_Wonder'],
+  },
+
+  // Artistes du voyage du pitch (data/trajet-demo.json), préparés le 29 nov. : leur fiche en ligne était pauvre
+  // (« classée en musique brésilienne sur Deezer »), fausse (phrase coupée) ou absente (Wikimédia saturé, erreur 429).
+  // Identité : P2722 de Wikidata égal à l'identifiant Deezer (requête SPARQL du 29 nov.), sauf mention contraire.
+
+  // À l'écran au pitch. Aucun Wikidata. Identité : MusicBrainz relie sa fiche à Deezer 13191619 (femme, Brésil), et
+  // Wikipédia PT nomme « Gina Garcia, mãe do cantautor » parmi les invités de Serenata da GG, Vol. 1 de Gloria Groove,
+  // album d'où vient un de ses titres Deezer (Meu Anjo / Incondicional). Choriste de Raça Negra : page Gloria Groove.
+  '13191619': {
+    artistId: '13191619',
+    name: 'Gina García',
+    country: 'Brésil',
+    bio20s: "Gina García est une chanteuse brésilienne, mère de l'artiste Gloria Groove. Elle a été choriste du groupe Raça Negra et chante sur l'album Serenata da GG, sorti en 2024.",
+    human: true,
+    sources: ['https://pt.wikipedia.org/wiki/Gloria_Groove', 'https://pt.wikipedia.org/wiki/Serenata_da_GG,_Vol._1', 'https://musicbrainz.org/artist/27744d27-caef-4e91-b62b-c64f3595789f', 'https://api.deezer.com/artist/13191619/top'],
+  },
+  // Wikidata Q134378968 sans identifiant Deezer. Identité certaine : Menina de Vermelho, Mafu et Ma Bella avec Jul,
+  // cités par Wikipédia FR, sont ses titres Deezer.
+  '286253401': {
+    artistId: '286253401',
+    name: 'MC Menor JP',
+    country: 'Brésil',
+    bio20s: "MC Menor JP, de son vrai nom João Pedro Silva Coutinho, est un chanteur brésilien né à Igarapava. Il s'est fait connaître à seize ans, en 2024, avec Menina de Vermelho.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q134378968', 'https://fr.wikipedia.org/wiki/MC_Menor_JP', 'https://api.deezer.com/artist/286253401/top'],
+  },
+  // Fiche catalogue : ni Wikipédia, ni Wikidata, ni MusicBrainz. Genre des albums (Musique brésilienne), album en public
+  // Endereço do Samba (août 2026) et artistes proches lus sur l'API Deezer. Pas de genre grammatical attesté.
+  '9743952': {
+    artistId: '9743952',
+    name: 'Matheus Pessanha',
+    country: null,
+    bio20s: 'Matheus Pessanha est une voix de la samba sur Deezer, proche de Gina García et de Thiaguinho. Son album en public, Endereço do Samba, est sorti en août 2026.',
+    human: true,
+    sources: ['https://api.deezer.com/artist/9743952/albums', 'https://api.deezer.com/artist/9743952/related'],
+  },
+  // Wikidata Q116698236 (groupe brésilien de samba, pagode et MPB) sans identifiant Deezer : identité par le seul nom,
+  // le pays et le style, d'où une bio limitée à ce que Deezer confirme aussi (albums en public au Cacique de Ramos).
+  '13306287': {
+    artistId: '13306287',
+    name: 'Grupo Entre Elas',
+    country: 'Brésil',
+    bio20s: 'Grupo Entre Elas est un groupe brésilien de samba et de pagode. Il a enregistré deux albums en public au Cacique de Ramos, en 2020 et en 2022.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q116698236', 'https://api.deezer.com/artist/13306287/albums'],
+  },
+  // Wikidata n'a pas son identifiant Deezer. Identité certaine : l'EP Balanço do TG (2017) et le DVD 7550 Dias,
+  // cités par Wikipédia PT, sont dans sa discographie Deezer.
+  '4904544': {
+    artistId: '4904544',
+    name: 'Thiago Martins',
+    country: 'Brésil',
+    bio20s: 'Thiago Martins, né à Rio de Janeiro en 1988, est un acteur, chanteur et compositeur brésilien. En 2002, il a joué dans le film La Cité de Dieu.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q9087341', 'https://pt.wikipedia.org/wiki/Thiago_Martins_(artista)', 'https://api.deezer.com/artist/4904544/albums'],
+  },
+  // Fiche catalogue : ni Wikipédia, ni Wikidata, ni MusicBrainz. Genres de ses albums (Pop, Musique brésilienne),
+  // titre en tête et artistes proches lus sur l'API Deezer. Pas de genre grammatical attesté.
+  '4601927': {
+    artistId: '4601927',
+    name: 'Lary',
+    country: null,
+    bio20s: 'Lary est une voix de la musique brésilienne sur Deezer, proche de Lucas e Orelha. Son titre le plus populaire est Desculpa te amar demais.',
+    human: true,
+    sources: ['https://api.deezer.com/artist/4601927/top', 'https://api.deezer.com/artist/4601927/related', 'https://api.deezer.com/artist/4601927/albums'],
+  },
+  // Pas de Wikidata. MusicBrainz relie sa fiche à Deezer 144952352 : femme, France, Val-de-Marne, « French singer ».
+  // Album Mésaventures (20 nov. 2026) et genre Rap/Hip Hop lus sur l'API Deezer.
+  '144952352': {
+    artistId: '144952352',
+    name: 'mademoiselle lou',
+    country: 'France',
+    bio20s: 'Mademoiselle Lou est une chanteuse française du Val-de-Marne, classée en rap sur Deezer. Son nouvel album, Mésaventures, est sorti en novembre 2026.',
+    human: true,
+    sources: ['https://musicbrainz.org/artist/55e0ac5c-6ba1-4fa7-b5a1-2a3cb1d93eef', 'https://api.deezer.com/artist/144952352/albums'],
+  },
+  // Fiche catalogue : ni Wikipédia, ni Wikidata, ni MusicBrainz. Genres de ses albums (R&B, Rap/Hip Hop), titre en tête
+  // et artistes proches lus sur l'API Deezer. Ni pays ni genre grammatical attestés.
+  '162338597': {
+    artistId: '162338597',
+    name: 'Angie',
+    country: null,
+    bio20s: 'Angie est une voix du R&B et du rap sur Deezer, proche de Le Juiice et de Ruthee. Son titre le plus populaire est Le genre de truc.',
+    human: true,
+    sources: ['https://api.deezer.com/artist/162338597/top', 'https://api.deezer.com/artist/162338597/related', 'https://api.deezer.com/artist/162338597/albums'],
+  },
+  // Pas de Wikidata. MusicBrainz relie sa fiche à Deezer 118844612 : femme, France, « French R&B artist ».
+  // Titre en tête et album de 2026 lus sur l'API Deezer.
+  '118844612': {
+    artistId: '118844612',
+    name: 'Ruthee',
+    country: 'France',
+    bio20s: "Ruthee est une artiste française de R&B. Son titre le plus populaire sur Deezer est Zoblazo, et son dernier album s'appelle Juste avant l'étincelle.",
+    human: true,
+    sources: ['https://musicbrainz.org/artist/c298d519-1a34-457a-a93b-b81f161fec87', 'https://api.deezer.com/artist/118844612/top'],
+  },
+  // MusicBrainz (lié à Deezer 12224728) et Wikidata Q135909319 le disent né en Allemagne ; Wikipédia EN, britannique d'origine nigériane.
+  '12224728': {
+    artistId: '12224728',
+    name: 'Odeal',
+    country: 'Royaume-Uni',
+    bio20s: "Odeal est un chanteur et auteur-compositeur britannique d'origine nigériane, né en 1999. Il s'est fait connaître avec le titre Soh-Soh.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q135909319', 'https://en.wikipedia.org/wiki/Odeal', 'https://musicbrainz.org/artist/47e10b14-4b74-4650-bc2b-34424c1c6bcb'],
+  },
+  '5516666': {
+    artistId: '5516666',
+    name: 'Naïka',
+    country: 'États-Unis',
+    bio20s: 'Naïka est une chanteuse franco-haïtienne née à Miami, en Floride, en 1995.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q109933089', 'https://fr.wikipedia.org/wiki/Na%C3%AFka'],
+  },
+  // Remplace une fiche MusicBrainz d'avant (« référencé en United States »).
+  '4344192': {
+    artistId: '4344192',
+    name: 'Gunna',
+    country: 'États-Unis',
+    bio20s: "Gunna, de son vrai nom Sergio Kitchens, est un rappeur et chanteur américain originaire d'Atlanta, né en 1993.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q55613105', 'https://fr.wikipedia.org/wiki/Gunna_(rappeur)'],
+  },
+  '11256100': {
+    artistId: '11256100',
+    name: 'Dave',
+    country: 'Royaume-Uni',
+    bio20s: 'Dave, de son vrai nom David Omoregie, est un rappeur, chanteur et acteur britannique né à Londres en 1998.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q27909736', 'https://fr.wikipedia.org/wiki/Dave_(rappeur)'],
+  },
+  // Le résumé Wikipédia FR se termine par un morceau de phrase cassé (« Loading., 23, est sortie… ») : on le récrit court.
+  // Lieu de naissance omis : Wikipédia FR dit Ladbroke Grove, Wikidata Shepherd's Bush.
+  '12096038': {
+    artistId: '12096038',
+    name: 'Central Cee',
+    country: 'Royaume-Uni',
+    bio20s: "Central Cee, de son vrai nom Oakley Neil Caesar-Su, est un rappeur britannique né en 1998. Il s'est fait connaître en 2021 avec les singles Day in the Life et Loading.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q106078330', 'https://fr.wikipedia.org/wiki/Central_Cee'],
+  },
+  // Le résumé Wikipédia FR, coupé par la mise en forme, finissait sur « un chanteur, rappeur. ».
+  '10375188': {
+    artistId: '10375188',
+    name: '6LACK',
+    country: 'États-Unis',
+    bio20s: "6lack, prononcé black, de son vrai nom Ricardo Valdez Valentine, est un chanteur et rappeur américain originaire d'Atlanta. Il s'est fait connaître en 2016 avec Prblms.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q27886640', 'https://fr.wikipedia.org/wiki/6lack'],
+  },
+  '245438': {
+    artistId: '245438',
+    name: 'Fally Ipupa',
+    country: 'République démocratique du Congo',
+    bio20s: "Fally Ipupa, né à Kinshasa en 1977, est un auteur-compositeur-interprète, danseur et producteur congolais. Il est ambassadeur de l'Unicef.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q3064804', 'https://fr.wikipedia.org/wiki/Fally_Ipupa'],
+  },
+  // Wikidata n'a pas son identifiant Deezer. Identité : Wikipédia PT raconte ses années Parangolé (2001-2013), et
+  // Parangolé est le premier artiste proche de Deezer 4456001. Lieu et année de naissance : Wikipédia PT.
+  '4456001': {
+    artistId: '4456001',
+    name: 'Léo Santana',
+    country: 'Brésil',
+    bio20s: 'Léo Santana, né à Salvador en 1988, est un chanteur, compositeur et percussionniste brésilien. Il a coécrit Rebolation, le tube de son ancien groupe Parangolé.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q10321962', 'https://pt.wikipedia.org/wiki/Leo_Santana', 'https://api.deezer.com/artist/4456001/related'],
+  },
+  // Lieu de naissance : Wikidata (P19) ; le reste, Wikipédia FR.
+  '73396': {
+    artistId: '73396',
+    name: 'LUDMILLA',
+    country: 'Brésil',
+    bio20s: "Ludmilla, de son vrai nom Ludmila Oliveira da Silva, est une chanteuse et compositrice brésilienne née à Rio de Janeiro en 1995. Elle s'est fait connaître en 2012 avec Fala Mal de Mim.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q16337938', 'https://fr.wikipedia.org/wiki/Ludmilla_(chanteuse)'],
+  },
+  '423066': {
+    artistId: '423066',
+    name: 'Péricles',
+    country: 'Brésil',
+    bio20s: "Péricles, né à Santo André en 1969, est un chanteur et compositeur brésilien de samba et de pagode. Il a été le chanteur du groupe Exaltasamba jusqu'en 2012.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q10355696', 'https://pt.wikipedia.org/wiki/P%C3%A9ricles_(cantor)'],
+  },
+  // Wikidata n'a pas son identifiant Deezer. Identité certaine : les albums Perseverança et Xande Canta Caetano, cités par
+  // Wikipédia PT, sont dans sa discographie Deezer, et Grupo Revelação est parmi ses artistes proches.
+  '1646314': {
+    artistId: '1646314',
+    name: 'Xande De Pilares',
+    country: 'Brésil',
+    bio20s: "Xande de Pilares, de son vrai nom Alexandre Silva de Assis, est un chanteur, compositeur et acteur brésilien né à Rio de Janeiro en 1969. Il s'est fait connaître avec le Grupo Revelação.",
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q23905439', 'https://pt.wikipedia.org/wiki/Xande_de_Pilares', 'https://api.deezer.com/artist/1646314/albums'],
+  },
+  // Wikidata n'a pas son identifiant Deezer. Identité certaine : Pé na Areia et le Sambabook João Nogueira, cités par
+  // Wikipédia PT, sont parmi ses titres Deezer les plus écoutés.
+  '242126': {
+    artistId: '242126',
+    name: 'Diogo Nogueira',
+    country: 'Brésil',
+    bio20s: 'Diogo Nogueira, né à Rio de Janeiro en 1981, est un chanteur, compositeur et présentateur brésilien de samba. Il est le fils du musicien João Nogueira.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q5279213', 'https://pt.wikipedia.org/wiki/Diogo_Nogueira', 'https://api.deezer.com/artist/242126/top'],
+  },
+  // Lieu et année de naissance : Wikidata (P19, P569) ; surnom : Wikipédia FR.
+  '4390053': {
+    artistId: '4390053',
+    name: 'Anitta',
+    country: 'Brésil',
+    bio20s: 'Anitta, de son vrai nom Larissa de Macedo Machado, est une chanteuse brésilienne née à Rio de Janeiro en 1993. On la surnomme la reine de la pop brésilienne.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q13476301', 'https://fr.wikipedia.org/wiki/Anitta_(chanteuse)'],
   },
 };

@@ -61,7 +61,9 @@ async function readCapped(response: Response, max: number): Promise<Buffer> {
 // Noms propres que la transcription française écorche, relevés sur les phrases de la démo : on les remet d'aplomb,
 // sinon le planificateur du lot trajet reçoit un lieu qu'il ne connaît pas (« San Paolo »).
 const HEARD_FIXES: [RegExp, string][] = [
-  [/\bs[aã][on]\s+pa[ou]l[oa]\b/gi, 'São Paulo'],
+  // La destination du pitch (« Fais-moi une playlist pour mon voyage à São Paulo ») : toutes les écritures plausibles d'une
+  // transcription française (« San Paolo », « Sao Polo », « Saint-Paulo », « Saopaulo »).
+  [/\b(?:s[aã][on]|saint|sant?o?)[\s-]*p(?:a[ou]|o)l[oa]\b/gi, 'São Paulo'],
   // Entendus par la boucle voix → transcription (28 nov.) : « Ménina de Vermelio », « Menina de Vermello ».
   [/\bm[eé]nina\s+d[eé]\s+verm[eé]ll?[hiy]?[ao]\b/gi, 'Menina de Vermelho'],
   // « Mets du Damso » → « Mets du damseau » ; aucun de ces mots n'existe en français.

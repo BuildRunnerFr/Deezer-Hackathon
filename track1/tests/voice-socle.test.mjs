@@ -7,8 +7,10 @@ import { register } from 'node:module';
 
 // socle.js importe '/voice/voice.js' (chemin du serveur) : on le fait pointer vers public/.
 const publicDir = new URL('../public/', import.meta.url).href;
+const brandDir = new URL('../../brand/', import.meta.url).href; // /brand/ est servi depuis le kit de marque du dépôt
 register(`data:text/javascript,${encodeURIComponent(`
   export async function resolve(specifier, context, next) {
+    if (specifier.startsWith('/brand/')) return { url: ${JSON.stringify(brandDir)} + specifier.slice(7), shortCircuit: true };
     if (/^\\/(voice|hum)\\//.test(specifier)) return { url: ${JSON.stringify(publicDir)} + specifier.slice(1), shortCircuit: true };
     return next(specifier, context);
   }`)}`);
@@ -34,7 +36,7 @@ globalThis.document = {
 };
 
 const { voice } = await import('/voice/voice.js');
-const { makeDucker, wireAgent, music } = await import('../public/voice/socle.js');
+const { makeDucker, wireAgent, music, createHumCap, ficheEyebrow } = await import('../public/voice/socle.js');
 
 // --- Une horloge factice : le temps n'avance que par advance(ms) ---
 function fakeClock() {
@@ -160,7 +162,7 @@ function fakeDz({ current = null } = {}) {
   };
   const dz = { agent, current: () => current, navigate: (hash) => log.push(['navigate', hash]) };
   wireAgent(dz);
-  return { dz, agent, log, said: () => log.filter((e) => e[0] === 'state' && e[1] === 'parle').map((e) => e[2]) };
+  return { dz, agent, log, said: () => log.filter((e) => e[0] === 'state' && (e[1] === 'parle' || e[1] === 'repond')).map((e) => e[2]) };
 }
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const wav = (seconds) => ({ size: 44 + seconds * 24000 * 2 });
@@ -369,4 +371,173 @@ test('wireAgent : seconde prise impossible (micro coupé entre-temps) : l’erre
     assert.match(said().at(-1), /indisponible/);
     assert.deepEqual(music.reasons, []);
   } finally { restore(); }
+});
+
+test('ficheEyebrow : « Biographie Deezer » seulement pour une vraie biographie Deezer, jamais pour une fiche préparée', () => {
+  const gina = { prepared: true, human: true, country: 'Brésil', sources: ['https://pt.wikipedia.org/wiki/Gloria_Groove', 'https://musicbrainz.org/artist/27744d27', 'https://api.deezer.com/artist/13191619/top'] };
+  assert.equal(ficheEyebrow(gina), 'Humain vérifié · Brésil');
+  assert.equal(ficheEyebrow({ ...gina, prepared: false }), 'Humain vérifié · Brésil', 'une adresse de l’API ne fait pas une biographie');
+  assert.equal(ficheEyebrow({ ...gina, human: false }), 'Brésil');
+  assert.equal(ficheEyebrow({ country: 'France', sources: ['https://www.deezer.com/artist/27'] }), 'Biographie Deezer · France');
+  assert.equal(ficheEyebrow({ catalog: true, sources: [] }), 'Catalogue Deezer');
+  assert.equal(ficheEyebrow({ sources: [] }), 'Artiste');
+});
+
+// --- Revue du fil de démo : fredonnement coupé seul vers 10 s d'air ---
+test('createHumCap : un air sans paroles est annoncé à 3 s, « Terminer » rappelé à 8 s, l’écoute coupée à 10 s', () => {
+  const cap = createHumCap({ isHumCue: () => false });
+  const steps = [];
+  for (let t = 0; t <= 12000; t += 100) { const step = cap.push(0.3, t, { text: '', at: t }); if (step) steps.push([step, t]); }
+  assert.deepEqual(steps, [['hum', 3000], ['hint', 8000], ['stop', 10000]]);
+});
+
+test('createHumCap : une phrase parlée, ou pas de transcription en direct, n’est jamais coupée', () => {
+  const spoken = createHumCap({ isHumCue: () => false }), blind = createHumCap();
+  for (let t = 0; t <= 30000; t += 100) {
+    assert.equal(spoken.push(0.3, t, { text: 'je pars de Paris et je vais', at: t }), null);
+    assert.equal(blind.push(0.3, t, null), null);
+    assert.equal(blind.push(0.3, t, { text: '', at: t - 5000 }), null, 'texte en direct trop vieux');
+  }
+});
+
+test('createHumCap : après « c’est quoi cette musique ? », l’air se compte depuis la fin de la phrase', () => {
+  const cap = createHumCap({ isHumCue: (text) => /musique/.test(text) });
+  let stop = null;
+  for (let t = 0; t <= 20000 && !stop; t += 100) {
+    const text = t < 1000 ? '' : t < 3000 ? 'c’est quoi' : 'c’est quoi cette musique ?'; // texte complet reçu à 3 s
+    if (cap.push(0.3, t, { text, at: t }) === 'stop') stop = t;
+  }
+  assert.equal(stop, 3000 - 1200 + 10000); // 1,2 s de retard du texte en direct sur la voix
+});
+
+test('createHumCap : silence pendant l’air : rien (l’arrêt au silence de voice.js s’en charge)', () => {
+  const cap = createHumCap({ isHumCue: () => false });
+  for (let t = 0; t <= 2000; t += 100) cap.push(0.3, t, { text: '', at: t });
+  for (let t = 2100; t <= 30000; t += 100) assert.notEqual(cap.push(0, t, { text: '', at: t }), 'stop');
+});
+
+// --- Page du voyage : la fiche et les pannes du serveur (pitch, étapes 2 et 3) ---
+async function onVoyagePage(heardText, understood, run) {
+  const sent = [];
+  let understandCalls = 0;
+  const restore = stubVoice({
+    listen: async () => ({ text: heardText, words: [], wav: wav(2), speechEnd: 1.5 }),
+    understand: async () => { understandCalls++; return understood; },
+  });
+  window.agentVoyage = { send: async (text) => { sent.push(text); return {}; } };
+  location.hash = '#/voyage';
+  try { const env = fakeDz(); await env.agent.open(); return run({ ...env, sent, understandCalls }); }
+  finally { delete window.agentVoyage; location.hash = '#/'; restore(); }
+}
+
+test('wireAgent : page du voyage, intention fiche du serveur : l’agent du voyage reçoit « C’est qui ? », pas la phrase abîmée', async () => {
+  await onVoyagePage('ce qui l’artiste peut tourner du trajet', { intent: { intent: 'fiche' }, say: '', model: 'local' }, ({ sent, agent }) => {
+    assert.deepEqual(sent, ['C’est qui ?']);
+    assert.equal(agent.isOpen, false);
+  });
+});
+
+test('wireAgent : serveur en panne, page du voyage : une question sur l’artiste du trajet ouvre quand même la fiche', async () => {
+  await onVoyagePage('qui est l’artiste underground de ce trajet', null, ({ sent }) => assert.deepEqual(sent, ['C’est qui ?']));
+});
+
+test('wireAgent : serveur en panne, ailleurs : une phrase de voyage ouvre la page du voyage avec la phrase', async () => {
+  const restore = stubVoice({ listen: async () => ({ text: 'Fais-moi une playlist pour mon voyage à São Paulo.', words: [], wav: wav(3), speechEnd: 2.5 }), understand: async () => null });
+  const sent = [];
+  window.agentVoyage = { send: async (text) => { sent.push(text); return {}; } };
+  try {
+    const { agent, log } = fakeDz();
+    await agent.open();
+    assert.ok(log.some((e) => e[0] === 'navigate' && e[1] === '#/voyage'));
+    assert.deepEqual(sent, ['Fais-moi une playlist pour mon voyage à São Paulo.']);
+  } finally { delete window.agentVoyage; restore(); }
+});
+
+test('wireAgent : serveur en panne, ailleurs, phrase sans voyage : la phrase entendue et quoi faire s’affichent', async () => {
+  const restore = stubVoice({ listen: async () => ({ text: 'Fais-moi une playlist Ghibli.', words: [], wav: wav(2), speechEnd: 1.5 }), understand: async () => null });
+  toastNode = null;
+  try {
+    const { agent } = fakeDz();
+    await agent.open();
+    assert.ok(toastNode?.dataset.show);
+    assert.match(toastNode.textContent, /« Fais-moi une playlist Ghibli\. »/);
+    assert.match(toastNode.textContent, /redis ta phrase/);
+  } finally { restore(); }
+});
+
+test('wireAgent : phrase mal comprise hors du voyage : la phrase entendue et un exemple s’affichent pendant la réponse', async () => {
+  const restore = stubVoice({ listen: async () => ({ text: 'Blablabla', words: [], wav: wav(2), speechEnd: 1 }), understand: async () => ({ intent: { intent: 'inconnu' }, say: 'Je n’ai pas compris.' }) });
+  toastNode = null;
+  try {
+    const { agent, said } = fakeDz();
+    await agent.open();
+    assert.match(said().at(-1), /pas compris/);
+    assert.match(toastNode?.textContent || '', /« Blablabla » Essaie « C’est qui \? »/);
+  } finally { restore(); }
+});
+
+test('wireAgent : page du voyage, humeur : la phrase part à l’agent du voyage par l’intention plan, sans speaksOfMood', async () => {
+  await onVoyagePage('J’ai le moral à zéro ce soir', { intent: { intent: 'plan', mood: true }, say: '' }, ({ sent, understandCalls }) => {
+    assert.equal(understandCalls, 1, 'la phrase passe par le serveur');
+    assert.deepEqual(sent, ['J’ai le moral à zéro ce soir']);
+  });
+  // « une playlist de Noël pour ce soir » ne part plus telle quelle au voyage : c'est le serveur qui décide.
+  await onVoyagePage('Une playlist de Noël pour ce soir', { intent: { intent: 'question', answer: 'Voici.' }, say: '' }, ({ sent, understandCalls }) => {
+    assert.equal(understandCalls, 1);
+    assert.deepEqual(sent, []);
+  });
+});
+
+test('wireAgent : un air de moins de 7 s n’est jamais annoncé comme sûr', async () => {
+  const spoken = [];
+  const restore = stubVoice({ listen: async () => ({ text: '', words: [], wav: new Blob([new Uint8Array(wav(5).size)]), speechEnd: 0 }), say: async (text) => { spoken.push(text); return {}; } }); // un vrai Blob : il part dans un FormData
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => ({ ok: true, json: async () => (String(url).includes('/api/session') ? { csrf: '' } : { found: true, candidates: [{ trackId: '1', title: 'Menina', artist: 'Gina', confidence: 0.97 }] }) });
+  try {
+    const { dz, agent, log } = fakeDz();
+    dz.data = { api: async () => { throw new Error('hors ligne'); } };
+    await agent.open();
+    assert.ok(log.some((e) => e[0] === 'found'), JSON.stringify(log.map((e) => e.slice(0, 3))));
+    assert.equal(spoken.length, 1);
+    assert.match(spoken[0], /pas sûre/);
+  } finally { globalThis.fetch = savedFetch; restore(); }
+});
+
+// Revue à froid de Nicolas (#15, point 3) : sur la page du voyage, le rideau se ferme avant la réponse de son agent,
+// qui n'est que dite. Ce qu'il dit doit s'afficher avec la phrase entendue, assez longtemps pour être lu.
+const realSay = voice.say;
+test('voice.say annonce la phrase qu’il va dire (voice:say), même si la voix tombe en panne ensuite', async () => {
+  const seen = [];
+  const listen = (event) => seen.push(event.detail.text);
+  document.addEventListener('voice:say', listen);
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('hors ligne'); };
+  try {
+    await realSay('Je n’ai pas compris.').catch(() => {});
+    assert.deepEqual(seen, ['Je n’ai pas compris.']);
+  } finally { globalThis.fetch = savedFetch; document.removeEventListener('voice:say', listen); }
+});
+
+test('wireAgent : page du voyage, phrase mal comprise : la phrase entendue et la réponse de son agent s’affichent', async () => {
+  const restore = stubVoice({
+    listen: async () => ({ text: 'ce qui l’artiste peut tourner du trajet', words: [], wav: wav(2), speechEnd: 1.5 }),
+    understand: async () => null,
+  });
+  const sent = [];
+  // Le faux agent du voyage répond comme le vrai : par voice.say, qui annonce la phrase (voice:say) avant de la dire.
+  window.agentVoyage = { send: async (text) => { sent.push(text); document.dispatchEvent(new CustomEvent('voice:say', { detail: { text: 'Je n’ai pas compris. Dis-moi d’où on part ?' } })); return {}; } };
+  location.hash = '#/voyage';
+  toastNode = null;
+  try {
+    const { agent } = fakeDz();
+    await agent.open();
+    assert.deepEqual(sent, ['C’est qui ?']); // 62e3101 attendait la phrase brute ; une question sur l'artiste remet « C’est qui ? »
+    assert.equal(agent.isOpen, false, 'le rideau laisse la galaxie à son agent');
+    assert.ok(toastNode?.dataset.show, 'la phrase entendue est affichée');
+    assert.match(toastNode.textContent, /ce qui l’artiste peut tourner du trajet/);
+    assert.doesNotMatch(toastNode.textContent, /Dis-moi d’où on part/, 'la réponse est écrite par la page du voyage (c8d87e2), pas en double ici');
+    // Une phrase dite après la fin de l'échange (une autre page, un autre lot) ne s'affiche pas sous la sienne.
+    document.dispatchEvent(new CustomEvent('voice:say', { detail: { text: 'Autre chose' } }));
+    assert.doesNotMatch(toastNode.textContent, /Autre chose/);
+  } finally { delete window.agentVoyage; location.hash = '#/'; restore(); }
 });

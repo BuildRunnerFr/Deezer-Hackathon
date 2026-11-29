@@ -57,7 +57,7 @@ function explain(graph: Graph, steps: Step[], k: number): string {
   }
   if (step.underground) {
     const [a, b] = step.underground.between.map((i) => graph.nodes[i].n);
-    return `${node.n} n'a que ${fans(node.f)} fans, et Deezer le rapproche de ${a}${b ? ` et de ${b}` : ''}.`;
+    return `${node.n} n'a que ${fans(node.f)} fans, et Deezer rapproche sa musique de celle de ${a}${b ? ` et de ${b}` : ''}.`;
   }
   if (step.stop) {
     const {role, label, kind} = step.stop;

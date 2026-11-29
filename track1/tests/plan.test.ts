@@ -62,7 +62,7 @@ test('plan passe par les escales, glisse un underground vérifié et explique ch
   const under = result.tracks.filter((t) => t.underground);
   assert.deepEqual(under.map((t) => t.artist), ['Hotel']);
   assert.match(under[0].why, /12 000 fans/);
-  assert.match(under[0].why, /rapproche de Echo et de Foxtrot/);
+  assert.match(under[0].why, /rapproche sa musique de celle de Echo et de Foxtrot/);
   assert.equal(under[0].verified?.source, 'Wikidata'); // la source reste dans le titre, plus dans la phrase dite
   assert.deepEqual(result.artistIds, result.tracks.map((t) => t.artistId));
   assert.equal(new Set(result.artistIds).size, result.artistIds.length, 'aucun artiste deux fois');
@@ -164,7 +164,7 @@ test('un artiste de la liste du lot voix entre par un pont et reste entre deux �
   const names = bridged.tracks.map((t) => t.artist);
   const k = names.indexOf('Lima');
   assert.deepEqual(names.slice(k - 1, k + 3), ['Foxtrot', 'Lima', 'Kilo', 'Juliet']);
-  assert.match(bridged.tracks[k].why, /rapproche de Foxtrot et de Kilo/);
+  assert.match(bridged.tracks[k].why, /rapproche sa musique de celle de Foxtrot et de Kilo/);
   assert.equal(bridged.tracks[k].underground, true);
 });
 
@@ -246,7 +246,7 @@ test('sans underground dans le dernier tiers, un voisin peu suivi de la destinat
   const k = result.tracks.findIndex((t) => t.artist === 'Mike');
   assert.equal(result.tracks[k + 1].artist, 'Golf', 'juste avant la destination');
   assert.ok(k >= Math.floor((result.tracks.length * 2) / 3), 'dans le dernier tiers');
-  assert.match(result.tracks[k].why, /rapproche de .*Golf/);
+  assert.match(result.tracks[k].why, /rapproche sa musique de celle de .*Golf/);
   const unverified = await plan({from: 'Rap US', to: 'Bossa Nova'}, {graph: withMike, verify: humans([8]), preferred: []});
   assert.ok(!unverified.tracks.some((t) => t.artist === 'Mike'), 'jamais sans confirmation humaine');
 });

@@ -306,13 +306,19 @@ function phrase(prepWord, rawQuery, given) {
 
 const joinList = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} et ${items.at(-1)}`);
 
+// Un lieu du trajet nommé seul, avec son article : « la drill UK », « l'afro », « Paris ».
+function named(rawQuery, given) {
+  const art = article(rawQuery, given);
+  const query = display(rawQuery);
+  if (art === "l'") return `l'${query}`;
+  return art ? `${art} ${query}` : query;
+}
+
+// La voix du voyage énumère le trajet : « Paris, la drill UK, la samba, puis São Paulo. » (revue à froid, textes).
 export function sayPlan(args, articles = {}) {
-  let s = `Je trace ton voyage ${phrase('de', args.from, articles[args.from])} ${phrase('à', args.to, articles[args.to])}`;
-  if (args.via?.length) {
-    const stops = args.via.map((v) => phrase('par', v, articles[v]).replace(/^par /, ''));
-    s += args.via.length === 1 ? `, avec une escale par ${stops[0]}` : `, avec des escales par ${joinList(stops)}`;
-  }
-  s += '.';
+  const stops = [args.from, ...(args.via ?? [])].map((v) => named(v, articles[v]));
+  let s = `${stops.join(', ')}, puis ${named(args.to, articles[args.to])}.`;
+  s = s.charAt(0).toUpperCase() + s.slice(1);
   if (args.minutes) s += ` Environ ${args.minutes} minutes de musique.`;
   if (args.avoid?.length) s += ` Et pas de ${joinList(args.avoid)}.`;
   return s;
@@ -651,7 +657,7 @@ export function handle(input, context = {}) {
     if (end) args.end = end.id;
     const spoken = { ...args, ...(startTrack ? { from: startTrack.title } : {}) };
     if (startTrack) articles[startTrack.title] = '';
-    const say = sayPlan(spoken, endTrack ? { ...articles, [to]: '' } : articles) + (end && !endTrack ? ` On arrive sur ${end.title}.` : '');
+    const say = sayPlan(spoken, endTrack ? { ...articles, [to]: '' } : articles);
     return { intent, say, calls: [{ tool: 'plan', args }] };
   }
 
@@ -804,6 +810,8 @@ export function ask(text, env = {}) {
     const result = { ...handle({ text, intent, say }, state), source };
     if (stale()) return { ...result, outputs: [] };
     if (result.intent.intent === 'plan') state.pending = result.pending ? { intent: result.pending, at: Date.now() } : null;
+    // La page apprend la réponse avant que la voix la dise (une réponse sans action s'écrit pendant qu'on l'entend).
+    try { env.onResult?.(result); } catch { /* l'affichage ne bloque jamais la réponse */ }
     return run(result, { state, stale, ...env }).then((outputs) => ({ ...result, outputs }));
   });
 }

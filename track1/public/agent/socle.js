@@ -143,7 +143,7 @@ export async function mount(root, dz) {
         <p class="voyage-page__reply" role="status" hidden></p>
         <form class="voyage-page__ask" aria-label="Écrire son voyage"${typing ? '' : ' hidden'}>
           <button type="button" class="pill-btn voyage-page__scenario" data-phrase="${SCENARIO}">Paris → samba</button>
-          <input class="voyage-page__input" type="text" maxlength="300" autocomplete="off" aria-label="Ta phrase de voyage" placeholder="Écris ton voyage : de Paris à la samba…">
+          <input class="voyage-page__input" type="text" maxlength="300" autocomplete="off" aria-label="Ta phrase de voyage" placeholder="De Paris à la samba…">
           <button type="submit" class="pill-btn">Tracer</button>
         </form>
       </div>
@@ -164,11 +164,14 @@ export async function mount(root, dz) {
   const voice = voiceModule?.voice ?? window.voice;
   // Une phrase écrite : la réponse de l'agent (« jusqu'où ? », « d'où on part ? ») s'affiche au-dessus du champ.
   let written = false;
-  const answer = (text) => {
+  let answerTimer = 0;
+  const answer = (text, holdMs = 0) => {
     const line = $('.voyage-page__reply');
     if (!line) return;
+    clearTimeout(answerTimer);
     line.textContent = text;
     line.hidden = !text;
+    if (text && holdMs) answerTimer = setTimeout(() => { if (line.textContent === text) answer(''); }, holdMs);
   };
   const speak = (text) => {
     if (written) answer(text);
@@ -457,10 +460,22 @@ export async function mount(root, dz) {
     if (isVoyagePhrase(clean)) delete column.dataset.voyage;
     root.dataset.agentBusy = 'true';
     const ui = { error: (msg) => { speak(msg); } };
-    const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
+    // Une réponse sans action (phrase mal entendue, « jusqu'où ? ») : la voix a déjà fermé son rideau, la phrase
+    // s'écrit donc sur la page dès que la réponse est connue, pendant qu'on l'entend (revue à froid, point 5).
+    const silent = (result) => {
+      const say = String(result?.say ?? '').trim();
+      return say && !result.calls?.length && lastPhrase === clean ? say : '';
+    };
+    const onResult = (result) => { const say = silent(result); if (say) answer(say); };
+    const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onResult, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
     // Une phrase qui parle d'humeur (détecteur du lot voix) part d'abord au lot humeur ; sans réponse, voyage normal.
     const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean) && !staysOnVoyage(clean);
     const pending = mood ? moodVoyage(clean).then((done) => done || normal()) : normal();
+    // La voix a fini (ask se résout après elle) : la phrase reste encore 5 s, puis s'efface.
+    pending.then((result) => {
+      const say = typeof result === 'object' ? silent(result) : '';
+      if (say && $('.voyage-page__reply')?.textContent === say) answer(say, 5000);
+    }, () => {});
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
   }

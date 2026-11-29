@@ -133,3 +133,25 @@ test('openingEnd : seule la question d’ouverture est coupée, jamais les parol
   assert.equal(A.openingEnd(words("Tout à l'heure,")), 0);
   assert.equal(A.openingEnd([]), 0); assert.equal(A.openingEnd(undefined), 0);
 });
+
+test('moins de 7 s d’air : un titre trouvé par la mélodie reste incertain ; reconnu aux paroles, il est annoncé', () => {
+  const rate = 24000, wavBytes = (s: number) => 44 + s * rate * 2;
+  assert.equal(A.airSeconds(wavBytes(14), rate, 4), 10);
+  assert.equal(A.airSeconds(wavBytes(3), rate, 5), 0);
+  assert.equal(A.airSeconds(wavBytes(9), 0), 0);
+  const melody = {source: 'acr'}, words = {source: 'paroles'};
+  assert.equal(A.MIN_AIR_S, 7);
+  assert.equal(A.announceFound(true, melody, 6.9), false);
+  assert.equal(A.announceFound(true, melody, 7), true);
+  assert.equal(A.announceFound(false, melody, 20), false);
+  assert.equal(A.announceFound(true, words, 0), true);
+});
+
+test('takeParts : la prise refaite pour l’air seul n’est ni coupée ni tenue pour chantée', () => {
+  const words = "Deezer, c'est quoi cette musique déjà ?".split(' ').map((text, i) => ({text, start: i * 0.4, stop: i * 0.4 + 0.3}));
+  const first = {text: "Deezer, c'est quoi cette musique déjà ?", words, speechEnd: words.at(-1)!.stop};
+  assert.equal(A.takeParts(first).cut, words[5].stop); assert.equal(A.takeParts(first).transcript.replace(/[ ?]/g, ''), '');
+  assert.deepEqual(A.takeParts({...first, speechEnd: 0}), {cut: 0, transcript: ''});
+  const sung = {text: 'des mots chantés ici', words: [{text: 'des mots chantés ici', start: 0.2, stop: 3}], speechEnd: 3};
+  assert.deepEqual(A.takeParts(sung), {cut: 0, transcript: 'des mots chantés ici'});
+});

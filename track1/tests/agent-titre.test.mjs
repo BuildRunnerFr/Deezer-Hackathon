@@ -34,7 +34,7 @@ test('titre → titre : « de Bolide allemand de SDM jusqu’à Mas que nada »'
     assert.deepEqual([p.from, p.to], ['Bolide allemand de SDM', 'Mas que nada'], text);
     const r = await say(text);
     assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'SDM', via: [], to: 'Mas que nada', start: 111, end: 222 } }], text);
-    assert.equal(r.say, 'Je trace ton voyage de Bolide allemand à Mas que nada.');
+    assert.equal(r.say, 'Bolide allemand, puis Mas que nada.');
   }
 });
 
@@ -42,7 +42,7 @@ test('titre en cours → genre : « de la musique qui joue jusqu’à de la samb
   const text = 'de la musique qui joue jusqu\'à de la samba';
   const r = await say(text, { current: JOUE });
   assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'Tiakola', via: [], to: 'samba', start: 333 } }]);
-  assert.equal(r.say, "Je trace ton voyage d'Un son à la samba.");
+  assert.equal(r.say, 'Un son, puis la samba.');
   // En pause : « la musique que je viens de mettre » reste lue dans le lecteur.
   const paused = await say('de la musique que je viens de mettre jusqu\'à de la samba', { current: null, loaded: JOUE });
   assert.equal(paused.calls[0].args.start, 333);
