@@ -2,10 +2,11 @@
 // applis de musique. Au centre, un cadre de téléphone 9:16 où le récap de 30 s (recap.js de la session carte, appelé
 // tel quel) se joue en direct avec son ; sa barre des sept temps sert de barre de story. Dessous, une rangée de
 // cibles : « Revoir », « Enregistrer la vidéo » (data/map/recap.mp4, hors git ; bouton absent si le fichier manque),
-// « Partager en story » et « Fermer ». À la fin du récap la carte finale reste et ces quatre actions passent en clair.
+// et « Partager en story ». À la fin du récap la carte finale reste et ces trois actions passent en clair. La feuille
+// couvre tout l'écran (barre du haut et lecteur compris) pour que le téléphone soit le plus grand possible.
 // Partager : sur téléphone, la feuille du système avec le fichier (navigator.share), qui propose les stories ; sur
 // ordinateur, aucun site ne peut ouvrir un brouillon de story (le partage vers une story passe par l'appli native),
-// donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment ; la musique de
+// donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment tout ; la musique de
 // l'appli se met en pause pendant le récap et reprend après.
 import { createRecap, urlVariant, TOTAL_MS } from './recap.js';
 
@@ -55,14 +56,12 @@ export function openRecapSheet(root, map, o = {}) {
         <button type="button" class="map-recap__target" data-cible="revoir"><span class="map-recap__ico">${svg('replay')}</span><span>Revoir</span></button>
         <a class="map-recap__target" data-cible="enregistrer" href="${VIDEO}" download="${FILE_NAME}" hidden><span class="map-recap__ico">${svg('save')}</span><span>Enregistrer la vidéo</span></a>
         <button type="button" class="map-recap__target" data-cible="partager"><span class="map-recap__ico map-recap__ico--main">${svg('share')}</span><span>Partager en story</span></button>
-        <button type="button" class="map-recap__target" data-cible="fermer"><span class="map-recap__ico">${svg('close')}</span><span>Fermer</span></button>
       </div>
-      <p class="map-recap__note" aria-live="polite"></p>
     </div>`;
   root.append(sheet);
   const $ = (s) => sheet.querySelector(s);
   const phone = $('.map-recap__phone'), screen = $('.map-recap__screen'), wait = $('.map-recap__wait'), sound = $('.map-recap__replay'), replay = $('[data-cible="revoir"]');
-  const save = $('[data-cible="enregistrer"]'), share = $('[data-cible="partager"]'), note = $('.map-recap__note');
+  const save = $('[data-cible="enregistrer"]'), share = $('[data-cible="partager"]');
   const ctx = screen.getContext('2d');
   ctx.fillStyle = '#0f0d13'; ctx.fillRect(0, 0, 1080, 1920);
 
@@ -122,7 +121,11 @@ export function openRecapSheet(root, map, o = {}) {
   replay.addEventListener('click', () => { if (recap) play(); });
   sound.addEventListener('click', startSound);
 
-  { const key = JSON.stringify(urlVariant()); if (key !== recapKey) { recapKey = key; recapP = null; } } // variante de l'adresse (?ouverture=, ?textes=)
+  { // variante de l'adresse (?ouverture=, ?textes=, ?rythme=, ?trouvaille) ; avec ?trouvaille, le son gardé en session compte aussi
+    const v = urlVariant(); let found = '';
+    if (v.find === 'session') { try { found = sessionStorage.getItem('carte:etoile') || ''; } catch { /* pas de stockage */ } }
+    const key = JSON.stringify(v) + found; if (key !== recapKey) { recapKey = key; recapP = null; }
+  }
   recapP ||= map.persoModel().then(({ model, data }) => createRecap(model, data));
   recapP.then(async (r) => {
     if (gone) return;
@@ -136,7 +139,11 @@ export function openRecapSheet(root, map, o = {}) {
 
   // ---------- Partager ----------
   share.addEventListener('click', async () => {
-    if (file && navigator.canShare?.({ files: [file] })) {
+    // téléphone ou tablette : la feuille du système avec le fichier, où se trouve la cible « story ». Ordinateur : la
+    // feuille du système (macOS, Windows) n'a pas de cible « story » et aucun site ne peut ouvrir un brouillon de story
+    // (le partage vers une story passe par une appli native), donc toujours la maquette.
+    const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    if (touch && file && navigator.canShare?.({ files: [file] })) {
       try { await navigator.share({ files: [file], title: 'Mon récap 2026' }); return; } catch (e) { if (e?.name === 'AbortError') return; }
     }
     openEditor();
@@ -160,8 +167,7 @@ export function openRecapSheet(root, map, o = {}) {
         <button type="button" class="map-recap-ed__send" data-ed="publier" aria-label="Publier">${svg('send')}</button>
       </div>`;
     phone.append(ed);
-    note.textContent = 'Maquette : sur ordinateur, aucun site ne peut ouvrir un brouillon de story. Sur téléphone, « Partager » ouvre la feuille du système.';
-    const closeEd = () => { ed.remove(); note.textContent = ''; share.focus(); };
+    const closeEd = () => { ed.remove(); share.focus(); };
     ed.querySelector('[data-ed="retour"]').addEventListener('click', closeEd);
     for (const b of ed.querySelectorAll('[data-ed="publier"]')) b.addEventListener('click', () => {
       ed.classList.add('is-sent');
@@ -184,7 +190,7 @@ export function openRecapSheet(root, map, o = {}) {
     o.returnFocus?.focus?.({ preventScroll: true });
   };
   const onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const ed = phone.querySelector('.map-recap-ed'); if (ed) ed.querySelector('[data-ed="retour"]').click(); else close(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; } // Échap ferme tout, éditeur de story ouvert ou non
     if (e.key === 'Tab') { // le focus reste dans la feuille
       const f = [...sheet.querySelectorAll('button:not([hidden]), a:not([hidden])')].filter((x) => x.offsetParent);
       if (!f.length) return;
@@ -195,7 +201,6 @@ export function openRecapSheet(root, map, o = {}) {
   };
   document.addEventListener('keydown', onKey, true);
   $('.map-recap__close').addEventListener('click', close);
-  $('[data-cible="fermer"]').addEventListener('click', close);
   sheet.addEventListener('pointerdown', (e) => { e.stopPropagation(); if (e.target === sheet) close(); });
   sheet.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
   $('.map-recap__close').focus({ preventScroll: true });
