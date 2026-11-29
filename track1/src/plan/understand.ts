@@ -9,7 +9,8 @@ import {learn, lowerName, normalize} from './zones.ts';
 
 export type Intent = {intent: 'plan'; from: string | null; via: string[]; to: string; minutes?: number; avoid: string[]} | {intent: 'fiche' | 'why' | 'inconnu'};
 export type Understand = (text: string) => Promise<Intent | null>;
-export type Runner = (prompt: string, input: string) => Promise<string>;
+// signal : l'appelant abandonne (son délai est passé) ; le processus est arrêté et la promesse rejetée avec sa raison.
+export type Runner = (prompt: string, input: string, call?: {signal?: AbortSignal}) => Promise<string>;
 
 const MAX_TEXT = 400;
 const MAX_ZONE = 80;
@@ -59,8 +60,9 @@ export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?:
   const model = options.model || process.env.AGENT_CLAUDE_MODEL || 'sonnet';
   const timeoutMs = options.timeoutMs ?? 25_000;
   const cwd = options.cwd || join(dataDir(), 'agent-claude');
-  return (prompt, input) => new Promise((resolve, reject) => {
+  return (prompt, input, call = {}) => new Promise((resolve, reject) => {
     if (missing) return reject(new ClaudeAbsent());
+    if (call.signal?.aborted) return reject(call.signal.reason);
     try { mkdirSync(cwd, {recursive: true}); } catch { /* le spawn échouera proprement */ }
     const env = {...process.env};
     for (const key of ['TMUX', 'TMUX_PANE', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']) delete env[key];
@@ -72,11 +74,14 @@ export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?:
     let out = '';
     let err = '';
     const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('claude_trop_lent')); }, timeoutMs);
+    const abort = () => { clearTimeout(timer); child.kill('SIGTERM'); reject(call.signal!.reason); };
+    call.signal?.addEventListener('abort', abort, {once: true});
+    const settle = () => call.signal?.removeEventListener('abort', abort);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('error', (e) => { clearTimeout(timer); settle(); reject(e); });
     child.on('close', (code) => {
-      clearTimeout(timer);
+      clearTimeout(timer); settle();
       if (code === 0) resolve(out);
       else reject(new Error(`claude a rendu ${code} : ${err.slice(0, 200)}`));
     });
