@@ -388,6 +388,13 @@ document.addEventListener('click', async (e) => {
     }
     case 'create-playlist': e.preventDefault(); PL.openCreateMenu(el); break;
     case 'playlist-on-map': showOnMap(el.dataset.id); break;
+    case 'delete-playlist': {
+      // Supprime une playlist créée ici (voyage, soirée) : elle quitte la barre latérale et la bibliothèque.
+      const gone = PL.playlistsApi.remove(el.dataset.id);
+      location.hash = '#/bibliotheque/playlists';
+      if (gone) toast('Playlist supprimée');
+      break;
+    }
     default: break;
   }
 });

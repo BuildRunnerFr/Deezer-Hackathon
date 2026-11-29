@@ -396,7 +396,8 @@ function glowSprite() {
 export function fakeHandoff(box) {
   const r = box.getBoundingClientRect();
   const el = new Image();
-  el.src = '/socle/img?u=' + encodeURIComponent('https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/1000x1000-000000-80-0-0.jpg');
+  // &v=2 : même clé de cache que dz.data.img du socle ; certains navigateurs gardaient l'ancienne image rouge.
+  el.src = '/socle/img?u=' + encodeURIComponent('https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/1000x1000-000000-80-0-0.jpg') + '&v=2';
   el.className = 'trg-disc';
   const size = 230; // là où la fiche laisse sa pochette (relevé sur le vrai parcours, 1512 × 949)
   Object.assign(el.style, { position: 'fixed', zIndex: '80', objectFit: 'cover', pointerEvents: 'none', left: `${r.left + r.width / 2 - size / 2 + 155}px`, top: `${r.top + r.height / 2 - size / 2 - 46}px`, width: `${size}px`, height: `${size}px`, borderRadius: '8px' });
