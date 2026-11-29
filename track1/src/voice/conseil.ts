@@ -15,8 +15,13 @@ import {buildGraph, loadGraph, type Graph, type MapData, type MapNode} from '../
 export type TasteLike = {id?: number; title: string; artist: string; genre?: string};
 export type AdvisorTastes = {artists?: string[]; genres?: string[]; likes?: TasteLike[]; playlists?: {title: string}[]};
 export type SuggestedTrack = {id: number; title: string; duration?: number; artist: {id: number; name: string}; album?: {id?: number; title?: string; cover_medium?: string}; why: string};
-/** `source` dit d'où viennent les titres quand ce ne sont pas ses goûts : 'playlists' (titres de playlists du dataset) ou 'recherche' (recherche Deezer). */
-export type Suggestion = {title: string; why: string; tracks: SuggestedTrack[]; source?: 'playlists' | 'recherche'};
+/**
+ * `source` dit d'où viennent les titres quand ce ne sont pas ses goûts : 'playlists' (titres de playlists du dataset),
+ * 'galaxie' (titres phares d'un quartier de la carte), 'artiste' (ses titres les plus écoutés) ou 'recherche' (recherche Deezer).
+ */
+export type Suggestion = {title: string; why: string; tracks: SuggestedTrack[]; source?: 'playlists' | 'galaxie' | 'artiste' | 'recherche'};
+/** Un artiste de la carte et son titre phare, pour les playlists par quartier. */
+export type ZoneArtist = {id: number; name: string; fans: number; trackId: number; track: string};
 
 const API = 'https://api.deezer.com';
 const DISCOVERY_FANS = 50_000; // en dessous, un artiste est une « découverte »
@@ -96,35 +101,64 @@ const EMPTY: Graph = buildGraph({genres: [], continents: [], districts: [], node
  * activité (la table des humeurs s'en charge), ou une envie de découverte dans ses goûts.
  */
 export function themeOf(envie: string | null | undefined): string {
-  let t = String(envie || '').replace(/[«»"“”]/g, ' ').replace(/\s+/g, ' ').trim();
+  let t = String(envie || '').replace(/[«»"“”]/g, ' ').replace(/’/g, "'").replace(FILLERS, ' ').replace(/\s+/g, ' ').trim();
   if (!t || findMoods(t).length) return '';
-  const plain = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (/\b(?:decouv\w*|nouveau\w*|recent\w*|mon style|mes gouts|pour moi|que je ne connais\w*|comme d habitude|des sons|de la musique|une playlist|un truc|quelque chose)\b/.test(plain.replace(/'/g, ' '))) return '';
-  for (let before = ''; before !== t;) { before = t; t = t.replace(/^(?:avec|sur|de|du|des|d'|d’|les|le|la|l'|l’|un peu de|plutot|plutôt|genre|style|que du|que des|uniquement|seulement)\s+/i, '').trim(); }
+  const plain = fold(t.replace(/'/g, ' '));
+  if (/\b(?:decouv\w*|nouveau\w*|recent\w*|mon style|mes gouts|pour moi|que je ne connais\w*|que je connais\w*|comme d habitude|des sons|de la musique|une playlist|un truc|quelque chose|ce que|ce qui|j aime|je ressens|mon humeur|mon mood|sentiment|preferes?|preferees?|favoris|favorites?)\b/.test(plain)) return '';
+  for (let before = ''; before !== t;) {
+    before = t;
+    t = t.replace(/^(?:avec|sur|dans|de|du|des|les|le|la|un peu de|plutot|plutôt|genre|style|que du|que des|uniquement|seulement|sur le th[èe]me|le th[èe]me|th[èe]me|(?:dans|de) l'(?:univers|ambiance|esprit)|l'univers|l'ambiance|l'esprit|univers|esprit)\s+/i, '').replace(/^(?:d'|l')/i, '').trim();
+  }
+  // Ce qui touche à la personne (« mon voyage », « mes titres ») : selon ses goûts, pas un thème de playlists.
+  if (/^(?:mon|ma|mes|ton|ta|tes|notre|nos)\b/.test(fold(t))) return '';
+  // Rien que des mots vagues (« musique », « des sons », « un truc ») : pas de thème.
+  if (!fold(t).split(' ').some(w => w.length >= 2 && !VAGUE_WORDS.has(w))) return '';
   return t.length >= 2 && t.length <= 60 ? t : '';
 }
 
-const JOURNEY_WORDS = /\b(?:pars|part|partir|partant|jusqu|vers|en passant|rejoins|rejoindre|finis|finir|voyage|trajet|qui va|qui part|emmene|amene)\b/;
+// Les mots qui ne font pas un thème à eux seuls (même esprit que VAGUE dans themes.ts).
+const VAGUE_WORDS = new Set('musique musiques music son sons song songs chanson chansons titre titres morceau morceaux tube tubes hit hits truc trucs chose choses playlist playlists artiste artistes ce ca moi toi nous un une des du de la le les l d theme univers ambiance style genre'.split(' '));
+const JOURNEY_WORDS = /\b(?:pars|part|partir|partant|jusqu|vers|en passant|rejoins|rejoindre|rejoint|finis|finir|voyage|voyager|trajet|qui va|qui part|emmene|emmener|amene)\b/;
+// Les mots d'hésitation et de politesse de l'oral, retirés avant de lire la phrase (« euh », « genre », « tu vois », « stp »).
+const FILLERS = /(?:^|\s|,)(?:euh+|heu+|bah|ben|hein|genre|tu vois|tu sais|en fait|du coup|vas[- ]y|allez|steupl[ée]|s'te pla[iî]t|s'il te pla[iî]t|s'il vous pla[iî]t|stp|svp|merci|please)(?=$|[\s,.!?…])[,.…]*/gi;
+// Une question sur ce qui passe (« c'est qui ? », « c'est quoi cette musique ? ») n'est jamais une demande de thème.
+const QUESTION = /\b(?:c est qui|c est quoi|qui est|qui chante|quel est|quelle est|tu connais|comment s appelle)\b/;
+// « Une playlist pour Halloween » : après « pour », seules les fêtes sont des thèmes (pas « pour courir », « pour ce soir »).
+const OCCASION = /^pour\s+(?:la |le |l'|les )?(halloween|no[eë]l|nouvel an|r[ée]veillon|p[âa]ques|mariage|kermesse|boum|eurovision|carnaval)\b/i;
+const LANGUAGE = /^en\s+(anglais|espagnol|italien|portugais|allemand|japonais|cor[ée]en|arabe|br[ée]silien|fran[çc]ais|cr[ée]ole|kabyle|turc|grec|russe|wolof|lingala)\b/i;
 
 /**
  * Le thème d'une demande dite en clair, sans le modèle : « fais-moi une playlist Ghibli » → « Ghibli », « mets-moi du
  * Disney » → « Disney », « les musiques de Star Wars » → « Star Wars ». Rend '' dès que la phrase parle d'un trajet,
- * d'une humeur, d'un moment (« pour courir ») ou qu'elle est trop longue pour être un simple thème : le modèle décide.
+ * d'une humeur, d'un moment (« pour courir »), pose une question, demande selon ses goûts, ou qu'elle est trop longue
+ * pour être un simple thème : le modèle décide. Mesuré sur 151 phrases d'oral (tests/voice-conseil.test.ts en garde une partie).
  */
 export function themeRequest(text: string | null | undefined): string {
-  const plain = String(text || '').replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
-  const flat = plain.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/'/g, ' ');
-  if (!plain || JOURNEY_WORDS.test(flat) || / de .+ (?:a|au|aux) /.test(` ${flat} `)) return '';
-  const found = plain.match(/\bplaylists?\b\s*(.*)$/i)
-    || plain.match(/\b(?:mets|met|joue|lance|passe)[- ](?:moi|nous)\s+(?:du|de la|de l'|des|un peu de|que du|que des)\s*(.+)$/i)
-    || plain.match(/\b(?:l'univers|l'ambiance|les musiques?|la musique|les sons?|les chansons|la bande originale|les bandes originales|la bo|les bo|les génériques)\s+(?:de|du|des|d')\s*(.+)$/i);
+  // L'oral transcrit : « playliste », « play list », points de suspension, hésitations.
+  let plain = String(text || '').replace(/[’]/g, "'").replace(/…/g, ' ').replace(/\bplay[- ]?lists?e?s?\b/gi, 'playlist').replace(/\s+/g, ' ').trim();
+  for (let before = ''; before !== plain;) { before = plain; plain = plain.replace(FILLERS, ' ').replace(/\s+quoi\s*([.!?]*)$/i, '$1').replace(/\s+/g, ' ').trim(); }
+  const flat = fold(plain.replace(/'/g, ' '));
+  if (!plain || QUESTION.test(flat) || findMoods(plain).length) return '';
+  // Un trajet (« de Paris à Rio », « du rap au jazz », « d'Oslo à Rome », « jusqu'à », « vers ») : un voyage, pas un thème.
+  if (JOURNEY_WORDS.test(flat) || / (?:de|du|des|d) .+ (?:a|au|aux) /.test(` ${flat} `)) return '';
+  const found = plain.match(/\bplaylist\b\s*(.*)$/i)
+    || plain.match(/\b(?:mets|met|mettre|joue|jouer|lance|lancer|passe|passer|balance|balancer|envoie|envoyer)(?:[- ](?:moi|nous))?\s+(?:du|de la|de l'|des|un peu de|un peu d'|que du|que des)\s*(.+)$/i)
+    || plain.match(/\b(?:l'univers|l'ambiance|l'esprit|(?:les |des |la |de la |du |le |un |une )?(?:musiques?|sons?|chansons?|morceaux|bandes? originales?|bo|ost|g[ée]n[ée]riques?|soundtracks?|th[èe]mes?|tubes?|hits?|classiques?))\s+(?:des|du|de|d')\s*(.+)$/i);
   if (!found) return '';
-  let rest = found[1].replace(/[.!?…]+$/, '').replace(/[,;:].*$/, '').replace(/\s+(?:s'il te pla[iî]t|stp|merci)\b.*$/i, '').trim();
+  let rest = found[1].replace(/[,;:.!?…].*$/, '').trim();
+  const occasion = rest.match(OCCASION) || rest.match(LANGUAGE);
+  if (occasion) return occasion[1];
   for (let before = ''; before !== rest;) {
     before = rest;
-    rest = rest.replace(/^(?:uniquement|seulement|sp[ée]ciale?|th[èe]me|autour|dans l'univers|de l'univers|l'univers|inspir[ée]e?|façon|ambiance|genre|style|par|de|du|des|d')\s+/i, '').replace(/^d'/i, '').trim();
+    rest = rest.replace(/^(?:uniquement|seulement|juste|que|sp[ée]ciale?|sur le th[èe]me|le th[èe]me|th[èe]me|autour|sur|avec|dans|(?:dans|de) l'(?:univers|ambiance|esprit)|l'univers|l'ambiance|univers|esprit|inspir[ée]e?s?|façon|ambiance|style|par|le|la|les|un peu|un|une|de|du|des)\s+/i, '')
+      .replace(/^(?:musiques?|chansons?|sons?|morceaux|g[ée]n[ée]riques?|bandes? originales?|bo|ost|tubes?|hits?|classiques?)\s+(?:des|du|de|d')\s*/i, '')
+      // « des sons comme Damso », « un truc à la Ghibli » : le thème est ce qui suit.
+      .replace(/^(?:musiques?|chansons?|sons?|morceaux|trucs?|titres?)\s+(?:comme|façon|style|genre|à la|a la|du style|dans le style)\s+(?:de |du |d')?/i, '')
+      .replace(/^(?:d'|l')/i, '').trim();
   }
   if (/^(?:pour|qui|que|qu'|ou|où|comme|a|à|quand|et|mais|parce|sans|en)\b/i.test(rest)) return '';
+  // Ce qui suit le thème (« Disney pour les enfants », « des sons que je connais pas ») ne fait pas partie du thème.
+  rest = rest.replace(/\s+(?:pour|qui|que|qu')(?:\s.*)?$/i, '').trim();
   const theme = themeOf(rest);
   return theme && theme.split(' ').length <= 5 ? theme : '';
 }
@@ -134,32 +168,114 @@ export function themeRequest(text: string | null | undefined): string {
  * artiste. La raison dit d'où viennent les titres et ce que le thème a (ou non) à voir avec ses goûts. Rend null si la
  * recherche ne donne pas au moins quatre titres (quota, thème inconnu) : l'appelant propose alors selon les goûts.
  */
+const plain = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const spaced = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ' ');
+
+/**
+ * « Une playlist rap parisien », « de la pause acoustique » : un quartier ou un genre de la galaxie. Les titres viennent
+ * de la carte elle-même : le titre phare des artistes les plus suivis du quartier, ceux qu'il écoute déjà d'abord, et
+ * deux découvertes (moins de 50 000 fans) pour finir. Aucun appel réseau. null sous quatre titres.
+ */
+export function zonePlaylist(zone: string, artists: ZoneArtist[], tastes: AdvisorTastes, count = 10): Suggestion | null {
+  const mine = new Set([...(tastes.artists || []), ...(tastes.likes || []).map(like => like.artist)].map(plain));
+  const pool = artists.filter(a => Number.isInteger(a.trackId) && a.track && a.name).sort((x, y) => y.fans - x.fans);
+  const picked: {artist: ZoneArtist; kind: 'aimé' | 'suivi' | 'découverte'}[] = [];
+  const has = (a: ZoneArtist) => picked.some(p => p.artist.id === a.id);
+  for (const a of pool) if (mine.has(plain(a.name)) && picked.length < Math.min(3, count)) picked.push({artist: a, kind: 'aimé'});
+  const discoveries = pool.filter(a => a.fans < DISCOVERY_FANS && !has(a)).slice(0, count >= 6 ? 2 : 0);
+  for (const a of pool) if (!has(a) && !discoveries.includes(a) && picked.length < count - discoveries.length) picked.push({artist: a, kind: 'suivi'});
+  for (const a of discoveries) picked.push({artist: a, kind: 'découverte'});
+  if (picked.length < 4) return null;
+  const tracks: SuggestedTrack[] = picked.map(({artist, kind}) => ({
+    id: artist.trackId, title: artist.track.slice(0, 160), artist: {id: artist.id, name: artist.name.slice(0, 120)},
+    why: kind === 'aimé' ? `tu écoutes déjà ${artist.name}` : kind === 'découverte' ? `une découverte du quartier : ${spaced(artist.fans)} fans` : `parmi les plus suivis du quartier : ${spaced(artist.fans)} fans`,
+  }));
+  const liked = picked.filter(p => p.kind === 'aimé').length, found = picked.filter(p => p.kind === 'découverte').length;
+  const extras = [liked ? `${liked} que tu écoutes déjà` : '', found ? `${found} découverte${found > 1 ? 's' : ''}` : ''].filter(Boolean).join(' et ');
+  return {
+    source: 'galaxie', title: `Playlist ${zone}`,
+    why: `Sur la galaxie, le quartier ${zone} réunit ${spaced(pool.length)} artistes : voici les titres phares des plus suivis${extras ? `, avec ${extras}` : ''}.`,
+    tracks,
+  };
+}
+
+/**
+ * « Mets-moi du Daft Punk », « une playlist Hans Zimmer » : ses titres les plus écoutés sur Deezer. Seulement si Deezer
+ * a un artiste de ce nom exact, connu (10 000 fans au moins, ou présent sur la carte : `known`) : un petit homonyme
+ * d'un film ou d'une série ne doit pas prendre sa place. Deux appels. null sinon, ou sous quatre titres.
+ */
+export async function byArtist(theme: string, tastes: AdvisorTastes, count = 10, fetcher: typeof fetch = fetch, known: (name: string) => boolean = () => false): Promise<Suggestion | null> {
+  const get = async (url: string): Promise<any> => {
+    try {
+      const response = await fetcher(url, {signal: AbortSignal.timeout(6000), headers: {Accept: 'application/json'}});
+      const body = response.ok ? await response.json() : null;
+      return body && !body.error ? body : null;
+    } catch { return null; }
+  };
+  const wanted = plain(theme);
+  const found = await get(`${API}/search/artist?limit=5&q=${encodeURIComponent(theme)}`);
+  const artist = (Array.isArray(found?.data) ? found.data : []).find((a: any) => Number.isInteger(a?.id) && plain(String(a?.name || '')) === wanted);
+  if (!artist || !((Number(artist.nb_fan) || 0) >= 10_000 || known(String(artist.name)))) return null;
+  const top = await get(`${API}/artist/${artist.id}/top?limit=${Math.min(25, count + 8)}`);
+  const likedIds = new Set((tastes.likes || []).map(like => like.id).filter(Boolean));
+  const titles = new Set<string>(), tracks: SuggestedTrack[] = [];
+  for (const row of Array.isArray(top?.data) ? top.data : []) {
+    const title = String(row?.title || ''), short = plain(String(row?.title_short || title));
+    if (!Number.isInteger(row?.id) || !title || titles.has(short)) continue;
+    titles.add(short);
+    tracks.push({
+      id: row.id, title: title.slice(0, 160), duration: Number(row.duration) || undefined,
+      artist: {id: artist.id, name: String(artist.name).slice(0, 120)},
+      album: {id: Number(row?.album?.id) || undefined, title: String(row?.album?.title || '').slice(0, 160), cover_medium: typeof row?.album?.cover_medium === 'string' ? row.album.cover_medium : undefined},
+      why: likedIds.has(row.id) ? 'un de ses titres les plus écoutés, et tu l’as déjà aimé' : 'un de ses titres les plus écoutés sur Deezer',
+    });
+    if (tracks.length >= count) break;
+  }
+  if (tracks.length < 4) return null;
+  const mine = (tastes.likes || []).filter(like => plain(like.artist) === wanted).length;
+  return {
+    source: 'artiste', title: `Playlist ${artist.name}`,
+    why: `Tu m'as demandé ${artist.name} : voici ses ${tracks.length} titres les plus écoutés sur Deezer.${mine ? ` Tu en as déjà aimé ${mine}.` : ''}`,
+    tracks,
+  };
+}
+
 export async function themed(theme: string, tastes: AdvisorTastes, count = 10, fetcher: typeof fetch = fetch): Promise<Suggestion | null> {
   let found: any = null;
   try {
     const response = await fetcher('https://api.deezer.com/search?limit=50&q=' + encodeURIComponent(theme), {signal: AbortSignal.timeout(6000), headers: {Accept: 'application/json'}});
     found = response.ok ? await response.json() : null;
   } catch { return null; }
-  const rows: any[] = Array.isArray(found?.data) ? found.data : [];
+  const all: any[] = Array.isArray(found?.data) ? found.data : [];
   const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const liked = new Map<string, number>();
   for (const like of tastes.likes || []) liked.set(fold(like.artist), (liked.get(fold(like.artist)) || 0) + 1);
-  const perArtist = new Map<string, number>(), titles = new Set<string>(), tracks: SuggestedTrack[] = [];
-  for (const row of rows.sort((x, y) => (Number(y?.rank) || 0) - (Number(x?.rank) || 0))) {
-    const name = String(row?.artist?.name || ''), title = String(row?.title || '');
-    if (!Number.isInteger(row?.id) || !name || !title) continue;
-    const key = fold(name), short = fold(String(row?.title_short || title));
-    if (titles.has(short) || (perArtist.get(key) || 0) >= 2) continue;
-    titles.add(short); perArtist.set(key, (perArtist.get(key) || 0) + 1);
-    const mine = liked.get(key);
-    tracks.push({
-      id: row.id, title: title.slice(0, 160), duration: Number(row.duration) || undefined,
-      artist: {id: Number(row.artist.id) || 0, name: name.slice(0, 120)},
-      album: {id: Number(row?.album?.id) || undefined, title: String(row?.album?.title || '').slice(0, 160), cover_medium: typeof row?.album?.cover_medium === 'string' ? row.album.cover_medium : undefined},
-      why: mine ? `dans les résultats « ${theme} » les plus écoutés sur Deezer, et tu as déjà aimé ${mine} titre${mine > 1 ? 's' : ''} de ${name}` : `parmi les titres « ${theme} » les plus écoutés sur Deezer`,
-    });
-    if (tracks.length >= count) break;
-  }
+  /** Les mieux classés d'abord, une chanson une fois, deux titres au plus par artiste. */
+  const pick = (rows: any[]): SuggestedTrack[] => {
+    const perArtist = new Map<string, number>(), titles = new Set<string>(), out: SuggestedTrack[] = [];
+    for (const row of [...rows].sort((x, y) => (Number(y?.rank) || 0) - (Number(x?.rank) || 0))) {
+      const name = String(row?.artist?.name || ''), title = String(row?.title || '');
+      if (!Number.isInteger(row?.id) || !name || !title) continue;
+      const key = fold(name), short = fold(String(row?.title_short || title));
+      if (titles.has(short) || (perArtist.get(key) || 0) >= 2) continue;
+      titles.add(short); perArtist.set(key, (perArtist.get(key) || 0) + 1);
+      const mine = liked.get(key);
+      out.push({
+        id: row.id, title: title.slice(0, 160), duration: Number(row.duration) || undefined,
+        artist: {id: Number(row.artist.id) || 0, name: name.slice(0, 120)},
+        album: {id: Number(row?.album?.id) || undefined, title: String(row?.album?.title || '').slice(0, 160), cover_medium: typeof row?.album?.cover_medium === 'string' ? row.album.cover_medium : undefined},
+        why: mine ? `dans les résultats « ${theme} » les plus écoutés sur Deezer, et tu as déjà aimé ${mine} titre${mine > 1 ? 's' : ''} de ${name}` : `parmi les titres « ${theme} » les plus écoutés sur Deezer`,
+      });
+      if (out.length >= count) break;
+    }
+    return out;
+  };
+  // La recherche Deezer est tolérante (« Pixar » rend aussi « Pilar », « Picard ») : d'abord les titres dont le titre,
+  // l'album ou l'artiste porte vraiment tous les mots du thème ; s'ils ne font pas quatre titres, tout ce qu'elle rend.
+  const words = fold(theme).split(' ').filter(Boolean);
+  const exact = all.filter(row => { const text = ` ${fold(`${row?.title || ''} ${row?.album?.title || ''} ${row?.artist?.name || ''}`)} `; return words.every(w => text.includes(` ${w} `)); });
+  let tracks = pick(exact);
+  if (tracks.length < 4) tracks = pick(all);
   if (tracks.length < 4) return null;
   const known = tracks.filter(t => liked.has(fold(t.artist.name))).length;
   const top = [...liked].sort((x, y) => y[1] - x[1])[0];

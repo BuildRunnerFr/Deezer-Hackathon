@@ -9,7 +9,7 @@
 //         conclusion incomplète : la page transcrit alors l'enregistrement entier)
 //   POST /api/voice/suggest {text?, envie?, tastes, count?} → {title, why, tracks} : des titres selon les goûts, chacun avec sa raison (conseil.ts)
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
-//   GET  /api/voice/status                   → {configured, brain, voice, voices}
+//   GET  /api/voice/status                   → {configured, brain, voice, voices, themes} (themes : nombre de thèmes de l'index, 0 s'il n'est pas installé sur ce poste)
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
 //        (cached=1 : seulement une fiche déjà gardée, sans interroger Wikidata ; sert à donner la priorité à la bio Deezer)
 //        (catalog=1 : sans fiche vérifiée, rend une fiche bâtie sur le catalogue Deezer, marquée catalog: true, human: false)
@@ -18,14 +18,14 @@
 //   GET  /voice/…                            → fichiers de public/voice/
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {createHash, randomBytes} from 'node:crypto';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {forSpeech, fixHeard, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
-import {themeOf, themed, type AdvisorTastes, type Suggestion} from './conseil.ts';
-import {createThemes, type Themes} from './themes.ts';
+import {themeOf, themed, byArtist, zonePlaylist, type AdvisorTastes, type Suggestion, type ZoneArtist} from './conseil.ts';
+import {createThemes, foldTheme, type Themes} from './themes.ts';
 // La carte du lot trajet, en lecture seule : sert à savoir si un terme y existe (sinon c'est un thème, pas un voyage).
 import {loadGraph} from '../plan/graph.ts';
 import {resolve as onTheMap} from '../plan/zones.ts';
@@ -62,6 +62,12 @@ export type VoiceOptions = {
   advisor?: {suggest(input: {tastes: AdvisorTastes; envie?: string | null; count?: number}): Promise<Suggestion>};
   /** Playlists par thème, tirées des titres de playlists du dataset (themes.ts). Absent : la recherche Deezer seule. */
   themes?: Pick<Themes, 'suggest'>;
+  /** Nombre de thèmes de l'index chargé, pour que l'équipe voie d'un coup d'œil s'il est installé sur le poste du pitch. */
+  themesCount?: number;
+  /** Le quartier ou le genre de la carte que ce thème nomme, avec ses artistes et leur titre phare. null sinon. */
+  zoneArtists?: (theme: string) => {name: string; artists: ZoneArtist[]} | null;
+  /** Cet artiste est-il sur la carte ? (un artiste peu suivi mais présent sur la galaxie a droit à sa playlist) */
+  artistOnMap?: (name: string) => boolean;
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -226,7 +232,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           res.setHeader('Permissions-Policy', 'microphone=(self)');
           return res.end(await readFile(join(root, page[0])));
         }
-        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: defaultVoice, voices: Object.keys(voices)});
+        if (path === '/api/voice/status') return send(200, {configured: Boolean(options.gradium), brain: Boolean(options.brain), voice: defaultVoice, voices: Object.keys(voices), themes: options.themesCount ?? 0});
         const match = /^\/api\/fiche\/(\d{1,12})$/.exec(path);
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
@@ -333,8 +339,24 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
         // Un thème (« Disney », « années 80 », un artiste) : la recherche Deezer d'abord. Sinon, ou si elle ne donne rien, les goûts.
         const theme = themeOf(text(body?.envie, 200));
-        // D'abord ce que les auditeurs Deezer ont eux-mêmes rangé sous ce thème (index tiré du dataset), puis la recherche Deezer.
-        const suggestion = (theme ? (await options.themes?.suggest(theme, tastes, count).catch(() => null)) || await themed(theme, tastes, count).catch(() => null) : null) || await options.advisor.suggest({tastes, envie, count});
+        // Dans l'ordre : ce que les auditeurs Deezer ont eux-mêmes rangé sous ce thème (index tiré du dataset) ; un quartier
+        // ou un genre de la galaxie (ses titres phares, sans réseau) ; un artiste nommé (ses titres les plus écoutés) ; à
+        // défaut la recherche Deezer. « rap parisien » y donnait des titres au hasard, « Daft Punk » deux titres de lui.
+        let suggestion: Suggestion | null = null;
+        if (theme) {
+          const zone = options.zoneArtists?.(theme);
+          const onMap = (name: string) => Boolean(options.artistOnMap?.(name));
+          suggestion = await options.themes?.suggest(theme, tastes, count).catch(() => null) ?? null;
+          // Le thème est le nom d'un artiste (ses playlists ne contiennent que lui) : ses titres les plus écoutés valent
+          // mieux que ceux « propres au thème », qui écartent justement ses tubes (« Michael Jackson » sans Billie Jean).
+          const byName = suggestion ? suggestion.tracks.filter(t => foldTheme(t.artist.name) === foldTheme(theme)).length : 0;
+          if (suggestion && byName >= Math.ceil(suggestion.tracks.length * 0.6)) suggestion = await byArtist(theme, tastes, count, undefined, onMap).catch(() => null) || suggestion;
+          suggestion = suggestion
+            || (zone ? zonePlaylist(zone.name, zone.artists, tastes, count) : null)
+            || await byArtist(theme, tastes, count, undefined, onMap).catch(() => null)
+            || await themed(theme, tastes, count).catch(() => null);
+        }
+        suggestion ||= await options.advisor.suggest({tastes, envie, count});
         log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
         return send(200, suggestion);
       }
@@ -424,7 +446,8 @@ export async function answersCache(file: string, log: (message: string, error?: 
   let writing: Promise<void> = Promise.resolve();
   const save = () => {
     writing = writing.then(async () => {
-      try { await mkdir(join(file, '..'), {recursive: true}); await writeFile(file, JSON.stringify(Object.fromEntries(entries))); } catch (error) { log('cache du modèle non écrit', error); }
+      // Fichier temporaire puis renommage : un serveur arrêté en pleine écriture ne laisse pas un JSON tronqué.
+      try { await mkdir(join(file, '..'), {recursive: true}); await writeFile(`${file}.tmp`, JSON.stringify(Object.fromEntries(entries))); await rename(`${file}.tmp`, file); } catch (error) { log('cache du modèle non écrit', error); }
     });
   };
   return {
@@ -464,15 +487,30 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   let zones: string[] = [];
   // Le quartier de chaque artiste de la carte, par nom : sert à déduire les styles aimés des artistes favoris d'un compte.
   const artistZones = new Map<string, string>();
+  const zoneArtists = new Map<string, {name: string; artists: ZoneArtist[]}>();
   const foldName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   try {
     const map = JSON.parse(await readFile(join(data, 'map', 'map.json'), 'utf8'));
     const names = [...(Array.isArray(map?.genres) ? map.genres : []), ...(Array.isArray(map?.districts) ? map.districts.map((d: any) => d?.name) : [])];
     zones = [...new Set(names.filter((n: unknown): n is string => typeof n === 'string' && n.length > 0 && n.length <= 60))].slice(0, 300);
-    for (const node of Array.isArray(map?.nodes) ? map.nodes : []) if (typeof node?.n === 'string' && typeof node?.s === 'string') artistZones.set(foldName(node.n), node.s);
+    for (const node of Array.isArray(map?.nodes) ? map.nodes : []) {
+      if (typeof node?.n !== 'string' || typeof node?.s !== 'string') continue;
+      artistZones.set(foldName(node.n), node.s);
+      // Titre phare de chaque artiste, rangé sous son quartier et sous son genre : de quoi faire une playlist par zone.
+      if (!Number.isInteger(node.id) || !Number.isInteger(node.tid) || typeof node.t !== 'string' || !node.t) continue;
+      const artist: ZoneArtist = {id: node.id, name: node.n, fans: Number(node.f) || 0, trackId: node.tid, track: node.t};
+      for (const name of [node.s, Array.isArray(map.genres) ? map.genres[node.g] : null]) {
+        if (typeof name !== 'string' || !name) continue;
+        const entry = zoneArtists.get(foldName(name)) || {name, artists: []};
+        if (!entry.artists.includes(artist)) entry.artists.push(artist);
+        zoneArtists.set(foldName(name), entry);
+      }
+    }
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
   const themes = createThemes({file: join(data, 'voix', 'themes.json'), idsFile: join(data, 'voix', 'themes-ids.json'), log});
-  await themes.ready();
+  const themesIndex: {keys?: object} | null = await themes.ready();
+  const themesCount = themesIndex?.keys ? Object.keys(themesIndex.keys).length : 0;
+  if (!themesCount) log('thèmes : index absent (data/voix/themes.json) ; les thèmes passeront par la recherche Deezer. Pour le construire : uv run --project track2 python -I track1/src/voice/themes.py');
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
     customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
@@ -481,6 +519,9 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     fiches,
     advisor: createAdvisor({}),
     themes,
+    themesCount,
+    zoneArtists: theme => zoneArtists.get(foldName(theme)) ?? null,
+    artistOnMap: name => artistZones.has(foldName(name)),
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Carte absente ou illisible : on ne conclut rien (tout terme est supposé connu, comme avant).

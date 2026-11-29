@@ -46,6 +46,7 @@ Icône de rechange, le **mémo vocal** (une onde d'ovales qui respire) : `http:/
 ```js
 dz.agent.on('open', () => { /* l'utilisateur a appuyé : écoute le micro */ });
 dz.agent.state('parle', 'Deezer, c’est quoi cette musique déjà ?');   // ecoute, parle, fredonne, cherche, candidats, trouve
+dz.agent.state('repond', 'Je ne trouve pas cet artiste.');             // la réponse de l'agent : libellé « Je réponds », pas « À l'écoute »
 dz.agent.level(0.6);                 // niveau du micro à chaque image (sinon l'onde est simulée)
 dz.agent.found([t1, t2, t3]);        // la fiche « son trouvé » : t1 joue, t2 et t3 en « Ou peut-être »
 dz.agent.found(track);               // un seul titre (track.confidence, 0 à 1, donne « 93 % de ressemblance »)
