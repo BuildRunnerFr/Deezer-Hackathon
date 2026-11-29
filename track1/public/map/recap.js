@@ -322,6 +322,9 @@ function openingFx(opening, t, p, A) {
 const smooth01 = (x) => { const q = clamp01(x); return q * q * (3 - 2 * q); };
 
 /** Variante demandée dans l'adresse : #/galaxie?perso=R&ouverture=globe&textes=v7&rythme=mesure. Sans paramètre, la base (v6). */
+/** Début de chaque temps, en ms, pour la cadence en cours (le toucher du récap sur téléphone saute d'un temps à l'autre). */
+export const beatStarts = () => BEATS.map((b) => b.t0);
+
 export function urlVariant() {
   try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
 }
