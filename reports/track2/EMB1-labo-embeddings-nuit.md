@@ -27,6 +27,7 @@ Le modèle à deux tours passe la barre large mais ne sépare plus rien à rang 
 
 | Signal | Pair 1-50 | Impair 1-50 | Impair 51-200 | Pair t5 | Impair t5 | Couverture | Script |
 |---|---|---|---|---|---|---|---|
+| `ctr_c2`, trieur contrastif sans centrage (à prendre) | 0,569 | **0,562** | 0,530 | 0,514 | 0,506 | 73 % | `CTR_CENTRE=0 s7_contrastif.py c2 3000` → `s7_c2.txt` |
 | `ctr_c1`, trieur contrastif (mesure sur les 200 de h12) | 0,570 | **0,561** | 0,531 | 0,516 | 0,508 | 73 % | `s7_contrastif.py c1 3000` → `s7_c1.txt` |
 | `ctr_c1`, relu depuis le fichier écrit (calculé sur l'union) | 0,559 | **0,550** | 0,523 | 0,514 | 0,508 | 73 % | `s14_controle.py` |
 | `knn_emb_vote`, 30 voisines | 0,553 | **0,552** | 0,530 | 0,512 | 0,510 | 88 % | `s9_knn_emb.py` (KNN_K=30) |
@@ -39,8 +40,8 @@ Couverture : part des couples qui ont une valeur. Les playlists « titre seul »
 - **Apprentissage** : 259 279 playlists de A (jamais de playlist de B, V ou V2 ; la vue est sans fuite), découpées comme nos scénarios (1, 5, 10 premiers visibles, ou 25 au hasard), 3 000 pas de 256 playlists, carte graphique, environ 3 minutes. Perte : softmax sur les 200 candidats (la suite doit sortir en tête).
 - **Ce que voit le réseau** (fusion apprise audio + collaboratif) : pour le candidat, ses vecteurs Deezer, audio et item2vec, multipliés terme à terme par le résumé de la playlist (moyenne des visibles, moyenne des 3 derniers) ; 7 similarités, le log du nombre de playlists de la vue qui contiennent le morceau, le nombre de visibles, l'ordre. Réseau à deux couches cachées (256, 64).
 - **Choix sur les paires** : pas 1 000, 2 000, 3 000 → 0,569, 0,570, 0,570 ; gardé 3 000.
-- **Défaut trouvé au contrôle** : la version c1 centre ses similarités sur la moyenne des candidats de la playlist. Le score dépend donc de la liste de candidats : 0,561 sur les 200 de h12, 0,550 une fois calculé sur l'union (1 470 candidats par playlist). La version c2, sans ce centrage, ne dépend que du couple : `[résultat c2 plus bas]`.
-- **Par scénario** (impair, 1-50) : titre + 1 0,577 ; 5 morceaux 0,565 ; 10 morceaux 0,569 ; titre + 10 0,558 ; 25 au hasard 0,553.
+- **Défaut trouvé au contrôle** : la version c1 centre ses similarités sur la moyenne des candidats de la playlist. Le score dépend donc de la liste de candidats : 0,561 sur les 200 de h12, 0,550 une fois calculé sur l'union (1 470 candidats par playlist). La version c2, sans ce centrage, ne dépend que du couple et garde 0,562 (pas choisi sur les paires : 2 000, 0,569 contre 0,567 à 1 000 et 0,569 à 3 000). **c2 est la version à prendre.**
+- **Par scénario** (c2, impair, 1-50 / tranches de 5) : titre + 1 0,583 / 0,514 ; 5 morceaux 0,573 / 0,512 ; 10 morceaux 0,568 / 0,507 ; titre + 10 0,556 / 0,505 ; 25 au hasard 0,558 / 0,501.
 
 ### B. Playlists voisines par les vecteurs (`knn_emb_*`) [vérifié]
 - **Idée** : notre source `voisins` trouve les playlists qui partagent des morceaux. Ici, chaque playlist de la vue (999 999) est résumée par la moyenne des vecteurs Deezer de ses morceaux, et on prend les K playlists dont le résumé est le plus proche de celui des visibles. Deux playlists de même ambiance sans aucun morceau commun deviennent voisines. Score : somme des similarités (au carré) des voisines qui contiennent le candidat (`knn_emb_vote`), ou part des voisines qui le contiennent (`knn_emb_part`).
