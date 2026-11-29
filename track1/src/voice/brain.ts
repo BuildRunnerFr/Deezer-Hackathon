@@ -465,7 +465,9 @@ export function createBrain(options: BrainOptions) {
     const trip = spokeOfMood || asking ? null : localTrip(fold(text));
     if (trip?.to && trip.sure) return {intent: {intent: 'plan', from: trip.from && asSaid(trip.from, text), via: [], to: asSaid(trip.to, text), avoid: []}, say: '', model: 'local'};
     const theme = spokeOfMood ? '' : themeRequest(text);
-    if (theme && (options.isTheme?.(theme) || zones.some(z => fold(z) === fold(theme)))) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
+    // … ou un quartier de la carte (« une playlist rap parisien »), ou un artiste de la carte (« mets-moi du Stromae ») :
+    // la demande la plus courante n'a pas à attendre le modèle ni à dépendre de son quota.
+    if (theme && (options.isTheme?.(theme) || zones.some(z => fold(z) === fold(theme)) || Boolean(options.zoneOfArtist?.(theme)))) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
     // Un univers cité au milieu d'une phrase d'humeur (« des sons posés, un peu comme le studio Ghibli ») : le modèle n'en
     // gardait que l'humeur. S'il est un thème de playlists connu, absent de la carte, et que la phrase ne nomme aucun
     // lieu, c'est lui la demande.
@@ -477,7 +479,7 @@ export function createBrain(options: BrainOptions) {
         for (let n = words.length; n >= 1; n--) {
           const universe = words.slice(0, n).join(' ');
           if (n === 1 && (universe.length < 4 || UNIVERSE_NOT.has(universe))) continue;
-          if (options.isTheme(universe) && offMap(universe) && !findMoods(universe).length) return {intent: {intent: 'conseil', envie: universe}, say: '', model: 'local'};
+          if (options.isTheme(universe) && offMap(universe) && !findMoods(universe).length) return {intent: {intent: 'conseil', envie: asSaid(universe, text)}, say: '', model: 'local'};
         }
       }
     }

@@ -26,7 +26,6 @@ const artistsOf = (idx: Index) => (idx.artistSet ??= new Set(idx.artists || []))
 const variants = (words: string[]) => [words.join(' '), words.map(w => (w.length > 3 ? w.replace(/s$/, '') : w)).join(' ')];
 const grouped = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ' ');
 const spokenCount = (n: number) => (n === 1_000_000 ? 'un million de' : grouped(n));
-const of = (theme: string) => (/^[aeiouyhàâéèêîôûAEIOUYHÀÂÉÈÊÎÔÛ]/.test(theme) ? `d'${theme}` : `de ${theme}`);
 
 export type Themes = ReturnType<typeof createThemes>;
 
@@ -264,7 +263,7 @@ export function createThemes(options: {file: string; idsFile?: string; fetcher?:
       // Phrase dite à voix haute : courte (retour d'Ethan). Le lien avec ses goûts n'est dit que s'il existe.
       const about = mine ? ` ${mine} ${mine > 1 ? 'viennent' : 'vient'} d'artistes que tu écoutes déjà.` : '';
       log(`thèmes : « ${theme} » → « ${key} » (${size} playlists), ${tracks.length} titres`);
-      return {source: 'playlists', title: `Playlist ${label}`, why: `Sur ${spokenCount(idx.playlists)} playlists Deezer, ${grouped(size)} parlent ${of(label)} : voici les titres qui y reviennent le plus.${about}`, tracks};
+      return {source: 'playlists', title: `Playlist ${label}`, why: `Sur ${spokenCount(idx.playlists)} playlists Deezer, ${grouped(size)} ont ${label} dans leur titre : voici les titres qui y reviennent le plus.${about}`, tracks};
     },
     /**
      * Pré-remplissage (themes-prefill.ts) : retrouve sur Deezer les `rows` premiers titres de ce thème et les garde dans
