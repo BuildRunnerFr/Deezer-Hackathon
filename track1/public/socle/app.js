@@ -431,8 +431,18 @@ document.addEventListener('keydown', (e) => {
 
 // ---------------- API pour nos fonctions ----------------
 function uiNode(html) { const d = document.createElement('div'); d.innerHTML = html; const n = d.firstElementChild; requestAnimationFrame(markCurrentRows); return n; }
+// Version de démo du pitch (DEMO_PITCH=1 côté serveur) : false tant que /socle/demo.json n'a pas répondu ou s'il échoue.
+// Rien d'affiché : les lots lisent dz.demo (ou attendent dz.demoReady) pour figer leurs étapes.
+let demo = false;
+const demoReady = fetch('/socle/demo.json', { cache: 'no-store', signal: AbortSignal.timeout?.(2000) })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((j) => { demo = j?.demo === true; return demo; }, () => false);
 const withFx = (tracks, fx, result) => { if (fx && tracks) fxQueued(tracks, fx === true ? null : fx); return result; };
 window.dz = Object.freeze({
+  /** true seulement si le serveur a DEMO_PITCH=1 (connu avant le montage des pages de lots). */
+  get demo() { return demo; },
+  /** Promesse résolue avec dz.demo une fois la réponse du serveur reçue (false en cas d'échec, 2 s au plus). */
+  demoReady,
   /** Joue un titre ({ id, title, artist, preview, album:{md5} | coverUrl, duration }). `list` facultatif devient la file.
    *  opts.startMs : démarre à cette position (morceau complet du SDK ; un extrait part du début). */
   play: (track, list, index, opts) => P.play(track, list, index, opts),
@@ -494,6 +504,7 @@ initFullPlayer();
     paintTrack(P.current());
   } catch (e) { console.error('[replique] démarrage', e); }
   await renderSidebar();
+  await demoReady; // dz.demo connu avant que les pages des lots (render) et les setup ne démarrent
   await render();
   initAgent(window.dz);
   window.dispatchEvent(new CustomEvent('dz:ready'));
