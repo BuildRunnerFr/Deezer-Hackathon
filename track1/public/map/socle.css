@@ -1,0 +1,32 @@
+/* La galaxie dans la réplique Deezer (#/galaxie) : toute la place entre la barre du haut et le lecteur du bas.
+   #lot-root est dans .view (marges 0 38px 48px var(--page-x)) et .lot-page (24px en haut) : on les annule. */
+#lot-root.map-socle {
+  position: relative;
+  height: calc(100vh - var(--topbar-h, 80px) - var(--player-h, 81px));
+  min-height: 320px;
+  margin: -24px -38px -48px calc(-1 * var(--page-x, 40px));
+  overflow: hidden;
+}
+.map-socle__box { position: absolute; inset: 0; }
+/* filtres de « Ma galaxie » (filtres.js) : onglets soulignés sur un voile noir en haut de la carte (variante B choisie
+   par Nicolas, notes/revue-ui-canevas/Main.dc.html) ; les boutons de la carte (.map-actions) restent par-dessus à droite */
+.map-socle__box .map-filtres { position: absolute; inset: 0 0 auto 0; z-index: 1; pointer-events: none; transition: opacity 250ms ease; }
+.map-socle__box .map-filtres__voile { position: absolute; inset: 0 0 auto 0; height: 84px; background: linear-gradient(#000 35%, rgba(0, 0, 0, 0)); }
+.map-socle__box .map-filtres__onglets {
+  position: relative; margin: 0 24px; display: flex; gap: 28px; height: 48px; border-bottom: 1px solid var(--n160, #38373b);
+}
+.map-socle__box .map-filtre {
+  position: relative; display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none;
+  color: var(--n70, #a19fa4); font: 550 15px/1 var(--font, Inter), Arial, sans-serif; cursor: pointer; pointer-events: auto;
+  transition: color .15s ease;
+}
+.map-socle__box .map-filtre__n { font-size: 12px; font-weight: 450; color: #706e73; font-variant-numeric: tabular-nums; }
+.map-socle__box .map-filtre:hover, .map-socle__box .map-filtre.is-on { color: #fff; }
+.map-socle__box .map-filtre.is-on::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; border-radius: 2px; background: var(--accent, #ad47ff);
+}
+.map-socle__box .map-filtre:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 4px; border-radius: 4px; }
+/* pendant l'arrivée d'une étoile : pas de filtres */
+.map-socle__box.is-arriving .map-filtres { opacity: 0 !important; pointer-events: none; }
+/* récap (?perso=R) : le sélecteur des essais n'apparaît qu'en mode essai (&essai-perso=1) */
+.map-socle__box.is-recap [data-essai-perso] { display: none !important; }

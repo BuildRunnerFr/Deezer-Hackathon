@@ -1,0 +1,221 @@
+// Scène 3D du récap en WebGL2 natif (aucune dépendance) : le sol est la vraie galaxie de pochettes (même positions que
+// la carte 2D), vue par une caméra en perspective libre ; le lointain s'assombrit et se floute (brouillard + mipmaps),
+// mes artistes sont des pochettes debout face caméra, avec une ombre au sol, un halo et un reflet discret.
+// Repère : la carte (x, y) devient le sol (X, Z), Y vers le haut. Les textes du récap sont dessinés en canvas 2D par-dessus.
+
+const VS_GROUND = `#version 300 es
+in vec2 a; uniform mat4 uVP; uniform vec4 uRect; uniform vec3 uCurve; out vec2 vUv; out vec3 vW;
+// uCurve = (centre x, centre z, k) : sol courbé en calotte, y = −k·d²/2 autour du centre (k = 0 : sol plat)
+void main() { vec2 p = mix(uRect.xy, uRect.zw, a); vec2 dd = p - uCurve.xy; vUv = a; vW = vec3(p.x, -0.5 * uCurve.z * dot(dd, dd), p.y); gl_Position = uVP * vec4(vW, 1.0); }`;
+const FS_GROUND = `#version 300 es
+precision highp float;
+in vec2 vUv; in vec3 vW; out vec4 o;
+uniform sampler2D uTex; uniform vec3 uEye, uBg; uniform float uFog, uBase, uBlur;
+uniform vec4 uSpot[4]; uniform vec3 uSpotCol[4];
+uniform vec4 uReveal; // (centre x, centre z, rayon, actif) : la galaxie s'allume en anneau depuis le centre
+uniform vec3 uDisk;   // (centre x, centre z, rayon) : bord rond du sol, rayon 0 = sans bord
+void main() {
+  float d = distance(vW, uEye);
+  vec3 c = texture(uTex, vUv, clamp(d * uBlur - 1.0, 0.0, 4.0)).rgb;
+  float lit = uBase; vec3 add = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec2 q = (vW.xz - uSpot[i].xy) / max(uSpot[i].z, 1e-3);
+    float g = exp(-dot(q, q)) * uSpot[i].w;
+    lit += g * (1.0 - uBase); add += uSpotCol[i] * g * 0.16;
+  }
+  c = c * lit + add;
+  if (uReveal.w > 0.0) { float r = distance(vW.xz, uReveal.xy); c = mix(c, uBg, uReveal.w * smoothstep(uReveal.z - 140.0, uReveal.z, r)); c += vec3(0.64, 0.22, 1.0) * 0.35 * uReveal.w * smoothstep(0.0, 120.0, uReveal.z) * exp(-pow((r - uReveal.z) / 30.0, 2.0)); }
+  if (uDisk.z > 0.0) c = mix(c, uBg, smoothstep(uDisk.z * 0.82, uDisk.z, distance(vW.xz, uDisk.xy)));
+  float f = 1.0 - exp(-pow(d * uFog, 2.0));
+  o = vec4(mix(c, uBg, clamp(f, 0.0, 1.0)), 1.0);
+}`;
+const VS_BLOB = `#version 300 es
+in vec2 a; uniform mat4 uVP; uniform vec3 uC; uniform vec2 uR; out vec2 vQ;
+void main() { vQ = a * 2.0 - 1.0; gl_Position = uVP * vec4(uC + vec3(vQ.x * uR.x, 0.05, vQ.y * uR.y), 1.0); }`;
+const FS_BLOB = `#version 300 es
+precision highp float; in vec2 vQ; out vec4 o; uniform vec4 uCol;
+void main() { float r = dot(vQ, vQ); float g = exp(-r * 2.6) * (1.0 - smoothstep(0.75, 1.0, r)) * uCol.a; o = vec4(uCol.rgb * g, g); }`;
+const VS_CARD = `#version 300 es
+in vec2 a; uniform mat4 uVP; uniform vec3 uC, uRight, uToCam; uniform float uSize, uRise, uMirror, uLift;
+out vec2 vUv; out vec3 vW; out float vV;
+void main() {
+  float th = (1.0 - uRise) * 1.5708;
+  vec3 up = vec3(0.0, cos(th), 0.0) + uToCam * sin(th);
+  vec3 p = uC + uRight * (a.x - 0.5) * uSize + up * (a.y * uSize) * uMirror + vec3(0.0, uLift * uMirror, 0.0);
+  vUv = vec2(a.x, 1.0 - a.y); vW = p; vV = a.y; gl_Position = uVP * vec4(p, 1.0);
+}`;
+const FS_CARD = `#version 300 es
+precision highp float; in vec2 vUv; in vec3 vW; in float vV; out vec4 o;
+uniform sampler2D uTex; uniform vec3 uEye, uBg, uEdge; uniform float uFog, uAlpha, uMirror;
+void main() {
+  vec2 q = abs(vUv - 0.5) - (0.5 - 0.035);
+  float rd = length(max(q, 0.0)) - 0.035;
+  float aa = max(fwidth(rd) * 1.2, 1e-4);
+  float inside = 1.0 - smoothstep(-aa, aa, rd);
+  vec3 c = texture(uTex, vUv).rgb;
+  float edge = smoothstep(-0.014 - aa, -0.014, rd);
+  c = mix(c, uEdge, edge * 0.55);
+  c *= 0.86 + 0.22 * vV;
+  float a = inside * uAlpha;
+  if (uMirror < 0.0) a *= 0.2 * pow(1.0 - vV, 2.5);
+  float d = distance(vW, uEye);
+  float f = 1.0 - exp(-pow(d * uFog, 2.0));
+  c = mix(c, uBg, clamp(f, 0.0, 1.0));
+  o = vec4(c * a, a);
+}`;
+
+// --- matrices 4 × 4 en colonnes ---
+function perspective(fovY, aspect, near, far) {
+  const f = 1 / Math.tan(fovY / 2), nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function lookAt(eye, target) {
+  const z = norm(sub(eye, target)), x = norm(cross([0, 1, 0], z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
+}
+function mul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s;
+  }
+  return o;
+}
+const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+
+/**
+ * Caméra en orbite : cible au sol (x, z), distance, élévation (radians au-dessus du sol), cap (radians).
+ * Renvoie la matrice vue-projection, l'œil et project(x, y, z) → [px, py, profondeur] en pixels du cadre.
+ */
+export function orbitCamera({ x, z, dist, pitch, yaw, fov = 0.66, lookUp = 0 }, W, H) {
+  const target = [x, lookUp, z];
+  const eye = [x + dist * Math.cos(pitch) * Math.sin(yaw), dist * Math.sin(pitch), z + dist * Math.cos(pitch) * Math.cos(yaw)];
+  const VP = mul(perspective(fov, W / H, Math.max(1, dist * 0.05), dist * 12), lookAt(eye, target));
+  const project = (px, py, pz) => {
+    const v = [px, py, pz, 1], o = [0, 0, 0, 0];
+    for (let r = 0; r < 4; r++) o[r] = VP[r] * v[0] + VP[4 + r] * v[1] + VP[8 + r] * v[2] + VP[12 + r];
+    return [(o[0] / o[3] * 0.5 + 0.5) * W, (1 - (o[1] / o[3] * 0.5 + 0.5)) * H, o[3]];
+  };
+  return { VP, eye, project };
+}
+
+/** Crée la scène dans un canvas de W × H pixels (hors document). null si WebGL2 manque. */
+export function createScene(W, H) {
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+  const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+  if (!gl) return null;
+  const prog = (vs, fs) => {
+    const p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, ''); u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  };
+  const P = { ground: prog(VS_GROUND, FS_GROUND), blob: prog(VS_BLOB, FS_BLOB), card: prog(VS_CARD, FS_CARD) };
+  const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  // grille du sol courbé (le sol plat garde son quadrilatère)
+  const GN = 160, grid = gl.createBuffer(), gridIdx = gl.createBuffer();
+  { const v = new Float32Array((GN + 1) * (GN + 1) * 2), ix = new Uint32Array(GN * GN * 6);
+    for (let j = 0; j <= GN; j++) for (let i = 0; i <= GN; i++) v.set([i / GN, j / GN], (j * (GN + 1) + i) * 2);
+    let k = 0; for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) { const a0 = j * (GN + 1) + i, a1 = a0 + 1, b0 = a0 + GN + 1, b1 = b0 + 1; ix.set([a0, a1, b0, a1, b1, b0], k); k += 6; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, grid); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad); }
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  const texture = (img) => {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    return t;
+  };
+  let ground = null; // { tex, rect: [x0, z0, x1, z1] }
+  const covers = new Map();
+
+  /**
+   * Une image : frame = { cam (orbitCamera), bg, fog, blur, base (lumière du sol hors projecteurs),
+   * spots: [{ x, z, r, a, col }], cards: [{ id, x, z, size, rise, alpha, halo, haloCol }],
+   * en option curve { x, z, k } (sol en calotte), reveal { x, z, r, on } (allumage en anneau), disk { x, z, r } (bord rond) }.
+   */
+  function render(f) {
+    const bg = hexRgb(f.bg);
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(bg[0], bg[1], bg[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+    const { VP, eye } = f.cam;
+    if (ground) {
+      const g = P.ground; gl.useProgram(g.p); gl.disable(gl.BLEND);
+      gl.uniformMatrix4fv(g.u.uVP, false, VP); gl.uniform4fv(g.u.uRect, ground.rect);
+      gl.uniform3fv(g.u.uEye, eye); gl.uniform3fv(g.u.uBg, bg);
+      gl.uniform1f(g.u.uFog, f.fog); gl.uniform1f(g.u.uBase, f.base); gl.uniform1f(g.u.uBlur, f.blur);
+      const spots = new Float32Array(16), cols = new Float32Array(12);
+      (f.spots || []).slice(0, 4).forEach((s, i) => { spots.set([s.x, s.z, s.r, s.a], i * 4); cols.set(hexRgb(s.col || '#A238FF'), i * 3); });
+      gl.uniform4fv(g.u.uSpot, spots); gl.uniform3fv(g.u.uSpotCol, cols);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ground.tex); gl.uniform1i(g.u.uTex, 0);
+      const cv = f.curve, rv = f.reveal, dk = f.disk;
+      gl.uniform3fv(g.u.uCurve, cv ? [cv.x, cv.z, cv.k] : [0, 0, 0]);
+      gl.uniform4fv(g.u.uReveal, rv ? [rv.x, rv.z, rv.r, rv.on] : [0, 0, 0, 0]);
+      gl.uniform3fv(g.u.uDisk, dk ? [dk.x, dk.z, dk.r] : [0, 0, 0]);
+      if (cv && cv.k > 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, grid); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.drawElements(gl.TRIANGLES, GN * GN * 6, gl.UNSIGNED_INT, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      } else gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    const cards = (f.cards || []).filter((c) => c.alpha > 0.005 && covers.has(c.id))
+      .map((c) => ({ ...c, d: Math.hypot(c.x - eye[0], c.z - eye[2]) })).sort((a, b) => b.d - a.d);
+    gl.enable(gl.BLEND);
+    // ombres puis halos au sol
+    const b = P.blob; gl.useProgram(b.p); gl.uniformMatrix4fv(b.u.uVP, false, VP);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    for (const c of cards) {
+      gl.uniform3fv(b.u.uC, [c.x, 0, c.z]); gl.uniform2fv(b.u.uR, [c.size * 0.75, c.size * 0.42]);
+      gl.uniform4fv(b.u.uCol, [0, 0, 0, 0.75 * c.alpha * c.rise]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.blendFunc(gl.ONE, gl.ONE);
+    for (const c of cards) {
+      if (!c.halo) continue;
+      gl.uniform3fv(b.u.uC, [c.x, 0, c.z]); gl.uniform2fv(b.u.uR, [c.size * 1.5, c.size * 1.0]);
+      gl.uniform4fv(b.u.uCol, [...hexRgb(c.haloCol || '#A238FF'), c.halo * c.alpha]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    // reflets puis pochettes, du fond vers l'avant
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const k = P.card; gl.useProgram(k.p);
+    gl.uniformMatrix4fv(k.u.uVP, false, VP); gl.uniform3fv(k.u.uEye, eye); gl.uniform3fv(k.u.uBg, bg);
+    gl.uniform1f(k.u.uFog, f.fog); gl.uniform3fv(k.u.uEdge, [1, 1, 1]); gl.uniform1i(k.u.uTex, 0);
+    for (const mirror of [-1, 1]) {
+      for (const c of cards) {
+        const toCam = norm([eye[0] - c.x, 0, eye[2] - c.z]), right = norm(cross([0, 1, 0], toCam));
+        gl.uniform3fv(k.u.uC, [c.x, 0, c.z]); gl.uniform3fv(k.u.uRight, right); gl.uniform3fv(k.u.uToCam, toCam);
+        gl.uniform1f(k.u.uSize, c.size); gl.uniform1f(k.u.uRise, Math.min(1.08, c.rise)); gl.uniform1f(k.u.uLift, c.size * 0.05);
+        gl.uniform1f(k.u.uMirror, mirror); gl.uniform1f(k.u.uAlpha, c.alpha * (mirror < 0 ? Math.min(1, c.rise) : 1));
+        gl.bindTexture(gl.TEXTURE_2D, covers.get(c.id)); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    }
+    return canvas;
+  }
+
+  return {
+    canvas, W, H,
+    /** Sol : une image (canvas) qui couvre le rectangle de carte [x0, y0, x1, y1]. */
+    setGround(img, rect) { ground = { tex: texture(img), rect: new Float32Array(rect) }; },
+    hasCover: (id) => covers.has(id),
+    setCover(id, img) { if (!covers.has(id)) covers.set(id, texture(img)); },
+    render,
+  };
+}

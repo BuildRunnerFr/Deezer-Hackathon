@@ -1,0 +1,10 @@
+/* Message d'erreur du voyage (zone inconnue, planificateur muet) dans #playlist, et l'apparition des éléments du
+   voyage. Couleurs et polices : jetons de brand/kit/tokens.css. La liste des titres est celle du socle. */
+.voyage { display: flex; flex-direction: column; gap: 12px; color: var(--dz-white); font-family: var(--dz-font-ui); }
+.voyage-error { margin: 0; padding: 10px 14px; border-radius: 14px; background: rgba(255, 103, 61, 0.12); border: 1px solid var(--dz-orange); color: var(--dz-white); font-size: 0.9rem; }
+
+@keyframes voyage-pop { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes voyage-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .voyage-page__open, .voyage-in { animation: none !important; }
+}

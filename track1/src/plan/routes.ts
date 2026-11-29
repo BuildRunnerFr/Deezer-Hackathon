@@ -1,0 +1,96 @@
+// Routes du lot trajet, montées par le chargeur générique de src/app.ts (lot carte #6) via serve() en bas du fichier :
+//   GET /plan/api/plan?from=&via=&via=&to=&minutes=&avoid=&end=  → le trajet (voir plan.ts ; end = titre d'arrivée)
+//   GET /plan/api/why?id=<trackId>                         → { id, why }
+//   GET /plan/api/known?q=<zone>&q=…                        → { known: [vrai/faux par zone] } (la carte la reconnaît-elle ?)
+//   POST /plan/api/understand {text}                        → { intent } compris par Claude Code en local (understand.ts), 503 sinon
+// Préfixe /plan/ : convention du chargeur (un préfixe par lot, le dossier du lot étant src/plan/).
+//   Les fichiers de public/agent/ sont servis à /agent/ par la route statique générique de src/app.ts.
+import type {IncomingMessage, ServerResponse} from 'node:http';
+import {loadGraph, type Graph} from './graph.ts';
+import {createVerifier, type Verifier} from './humans.ts';
+import {plan, why, PlanError} from './plan.ts';
+import {resolve} from './zones.ts';
+import {createOwnTrack, type OwnTrack} from './tracks.ts';
+import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, type Understand, type ZoneMapper} from './understand.ts';
+import {createFrozenPlans, frozenKey} from './figes.ts';
+
+export type RouteReply = {status: number; data: unknown};
+
+// mapZone : une zone inconnue est traduite par Claude en local puis le calcul reprend (trois fois au plus).
+export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; frozen?: ReturnType<typeof createFrozenPlans>} = {}) {
+  const graph = options.graph || (() => loadGraph());
+  const frozen = options.frozen || createFrozenPlans(); // le voyage du pitch, identique sur toutes les machines (figes.ts)
+  let verify = options.verify;
+  let mapZone = options.mapZone;
+  const own = options.own === undefined ? createOwnTrack() : options.own ?? undefined;
+  return async (path: string, url: URL): Promise<RouteReply | null> => {
+    if (path !== '/plan/api/plan' && path !== '/plan/api/why' && path !== '/plan/api/known') return null;
+    let g: Graph;
+    try { g = graph(); } catch { return {status: 503, data: {error: 'carte_absente'}}; }
+    const q = url.searchParams;
+    if (path === '/plan/api/known') {
+      const zones = q.getAll('q').map((v) => v.trim().slice(0, 80)).slice(0, 6);
+      return {status: 200, data: {known: zones.map((z) => Boolean(z && resolve(g, z)))}};
+    }
+    if (path === '/plan/api/why') {
+      const id = Number(q.get('id'));
+      const text = Number.isSafeInteger(id) ? why(id, g) : '';
+      return text ? {status: 200, data: {id, why: text}} : {status: 404, data: {error: 'titre_inconnu'}};
+    }
+    const list = (name: string) => q.getAll(name).map((v) => v.trim()).filter(Boolean).slice(0, 6);
+    verify ||= createVerifier();
+    if (mapZone === undefined) mapZone = process.env.AGENT_CLAUDE === '0' ? null : createZoneMapper({graph});
+    const input = {from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), end: Number(q.get('end')) || undefined};
+    const key = frozenKey(input);
+    const kept = key ? frozen.get(key, g) : null;
+    if (kept) return {status: 200, data: kept};
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await plan(input, {graph: g, verify, own});
+        if (key) frozen.put(key, result);
+        return {status: 200, data: result};
+      } catch (error) {
+        if (!(error instanceof PlanError)) throw error;
+        const learned = error.message === 'zone_inconnue' && error.query && attempt < 3 && mapZone ? await mapZone(error.query) : null;
+        if (!learned) return {status: 400, data: {error: error.message, ...(error.query ? {query: error.query} : {})}};
+      }
+    }
+  };
+}
+
+// Point d'entrée du chargeur générique du lot carte (#6) : il importe chaque src/*/routes.ts et appelle serve().
+// Renvoie true quand la requête a reçu sa réponse ici.
+// Au démarrage du serveur : une ligne si Claude local manque (pas pendant les tests).
+if (process.env.AGENT_CLAUDE !== '0' && !process.env.NODE_TEST_CONTEXT) claudeMissing(claudeBin());
+let handle: ReturnType<typeof createPlanRoutes> | undefined;
+let understand: Understand | undefined;
+
+// POST /plan/api/understand : réservé à la page de l'appli (même origine, JSON). AGENT_CLAUDE=0 le coupe.
+export async function understandRoute(req: IncomingMessage, run: Understand | undefined): Promise<RouteReply> {
+  const origin = req.headers.origin;
+  if (origin && origin !== `http://${req.headers.host}`) return {status: 403, data: {error: 'origine_refusee'}};
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) return {status: 415, data: {error: 'json_attendu'}};
+  if (!run || process.env.AGENT_CLAUDE === '0') return {status: 503, data: {error: 'claude_coupe'}};
+  let body = '';
+  for await (const chunk of req) { body += chunk; if (body.length > 4000) return {status: 413, data: {error: 'trop_long'}}; }
+  let text = '';
+  try { text = String(JSON.parse(body).text ?? ''); } catch { return {status: 400, data: {error: 'json_invalide'}}; }
+  const intent = await run(text);
+  return intent ? {status: 200, data: {intent, source: 'claude'}} : {status: 503, data: {error: 'claude_indisponible'}};
+}
+
+export async function serve({path, url, req, res}: {path: string; url: URL; req: IncomingMessage; res: ServerResponse; root?: string}): Promise<boolean> {
+  let reply: RouteReply | null;
+  if (req.method === 'POST' && path === '/plan/api/understand') {
+    understand ||= createUnderstand({graph: () => loadGraph()});
+    reply = await understandRoute(req, understand);
+  } else if (req.method === 'GET') {
+    handle ||= createPlanRoutes();
+    reply = await handle(path, url);
+  } else return false;
+  if (!reply) return false;
+  res.statusCode = reply.status;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(reply.data));
+  return true;
+}

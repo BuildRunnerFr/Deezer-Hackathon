@@ -1,0 +1,34 @@
+{
+  "kind": "hum",
+  "found": true,
+  "candidates": [
+    {
+      "trackId": "3045191821",
+      "title": "Menina de Vermelho",
+      "artist": "MC Menor JP",
+      "artistId": "286253401",
+      "cover": "https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/1000x1000-000000-80-0-0.jpg",
+      "confidence": 0.93,
+      "source": "demo",
+      "preview": "https://cdnt-preview.dzcdn.net/api/1/1/f/7/f/0/f7f08663969396fce89338bf08e8e063.mp3?hdnea=exp=1795877828~acl=/api/1/1/f/7/f/0/f7f08663969396fce89338bf08e8e063.mp3*~data=user_id=0,application_id=42~hmac=eed3e46123c3ea18d097206e1dad5ca7abc749410b1485b557e8693c063c3800"
+    },
+    {
+      "trackId": "2254883767",
+      "title": "Tá OK",
+      "artist": "DENNIS",
+      "artistId": "4448284",
+      "cover": "https://cdn-images.dzcdn.net/images/cover/a04d34a44ad875a1715baa5d2857d331/1000x1000-000000-80-0-0.jpg",
+      "confidence": 0.41,
+      "source": "demo"
+    },
+    {
+      "trackId": "2533530141",
+      "title": "Automotivo Bibi Fogosa",
+      "artist": "Bibi Babydoll",
+      "artistId": "112988802",
+      "cover": "https://cdn-images.dzcdn.net/images/cover/c120675276b34e4c981f0bb9d11efbf7/1000x1000-000000-80-0-0.jpg",
+      "confidence": 0.27,
+      "source": "demo"
+    }
+  ]
+}

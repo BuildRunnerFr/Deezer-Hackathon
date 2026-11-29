@@ -1,0 +1,106 @@
+/* Fiche « son trouvé », variante 1 « la fiche calme » (décision de Nicolas du 29 nov., notes/revue-ui-canevas/FicheSon.dc.html).
+   Surface de l'appli, aucun liseré violet, une seule action pleine (« Voir sur la galaxie »), la confiance en pastille.
+   Logique : js/found.js. Aucune règle en ligne : CSP du kit. */
+
+.tr-overlay { position: fixed; z-index: 70; left: var(--sidebar-w); right: 0; top: 0; bottom: var(--player-h); display: grid; place-items: center; pointer-events: none; }
+.tr-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.72); opacity: 0; transition: opacity .5s; pointer-events: auto; cursor: pointer; }
+.tr-overlay.is-in .tr-backdrop { opacity: 1; }
+.tr { position: relative; color: var(--white); pointer-events: auto; opacity: 0; transform: translateY(24px) scale(.96); transition: opacity .45s, transform .6s cubic-bezier(.2,.9,.3,1.1); }
+.tr-overlay.is-in .tr { opacity: 1; transform: none; }
+
+/* La carte */
+.tr--carte { width: 820px; max-width: calc(100% - 48px); display: block; text-align: left; font-family: var(--font); background: var(--n190); border-radius: 24px; padding: 24px 24px 22px 32px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.6); transition: opacity .45s, transform .6s cubic-bezier(.2,.9,.3,1.1), background-color .3s, box-shadow .3s; }
+/* La lueur douce tirée de la pochette, en haut à droite, derrière la pochette */
+.trc-tint { position: absolute; right: -80px; top: -60px; width: 420px; height: 420px; border-radius: 50%; background-size: cover; background-position: center; filter: blur(80px) saturate(1.2); opacity: .26; pointer-events: none; }
+.trc-head, .trc-main, .trc-foot { position: relative; width: 100%; box-sizing: border-box; }
+
+/* En-tête : micro, « Trouvé en fredonnant », l'onde discrète pendant que l'extrait joue, la croix */
+.trc-head { display: flex; align-items: center; justify-content: space-between; }
+.trc-kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 550; line-height: 1; color: var(--n70); }
+.trc-kicker > svg { width: 18px; height: 18px; }
+.trc-wave { display: inline-flex; align-items: center; gap: 2px; height: 14px; margin-left: 4px; opacity: 0; transition: opacity .3s; }
+.trc-wave.is-on { opacity: 1; }
+.trc-wave i { width: 2px; border-radius: 1px; background: var(--n70); height: calc(20% + var(--h, .2) * 80%); transition: height 90ms linear; }
+.trc-close { width: 40px; height: 40px; border-radius: 50%; color: var(--white); display: grid; place-items: center; transition: background-color .15s var(--ease); }
+.trc-close:hover { background: var(--n180); }
+.trc-close svg { width: 22px; height: 22px; }
+
+/* Titre, artiste, confiance, actions ; pochette à droite */
+.trc-main { display: flex; align-items: center; gap: 32px; margin-top: 8px; }
+.trc-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.trc-text { display: flex; flex-direction: column; gap: 6px; transform-origin: 0 100%; }
+.trc-info h2 { margin: 0; font-size: 44px; line-height: 1.05; font-weight: 700; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.tr-artist { margin: 0; font-size: 17px; font-weight: 450; line-height: 1.3; color: var(--n20); }
+.trc-score { align-self: flex-start; margin-top: 10px; display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--n180); font-size: 13px; font-weight: 550; line-height: 1; }
+.trc-score[hidden] { display: none; }
+.trc-cover { width: 220px; height: 220px; flex: none; border-radius: 8px; object-fit: cover; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+.trc-cover.is-empty { background: var(--n180); }
+
+/* La rangée d'actions : « Voir sur la galaxie » (seul bouton plein), puis cœur, file, re-fredonner */
+.trc-tools { display: flex; align-items: center; gap: 4px; margin-top: 22px; }
+.trc-tools .trc-go { height: 40px; padding: 0 16px 0 12px; gap: 8px; font-size: 14px; margin-right: 8px; }
+.trc-tools .trc-go svg { width: 20px; height: 20px; }
+.trc-tools .trc-ib { position: relative; width: 40px; height: 40px; border-radius: 50%; color: var(--white); display: grid; place-items: center; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.trc-tools .trc-ib:hover { background: var(--n180); }
+.trc-tools .trc-ib svg { width: 22px; height: 22px; }
+.trc-tools button:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+/* Infobulle au survol (au-dessus), retour au clic */
+.trc-ib::after { content: attr(data-label); position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translate(-50%, 4px); white-space: nowrap; padding: 7px 10px; border-radius: 8px; background: var(--white); color: var(--black); font-size: 12.5px; font-weight: 550; line-height: 1; opacity: 0; pointer-events: none; transition: opacity .15s, transform .2s; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.trc-ib:hover::after, .trc-ib:focus-visible::after, .trc-ib.show-done::after { opacity: 1; transform: translate(-50%, 0); }
+.trc-ib.show-done::after { content: attr(data-tip); }
+.trc-tools [data-act="like"].is-on { color: var(--accent-text); }
+.trc-tools [data-act="like"].is-on path { fill: currentColor; }
+.trc-spark { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--accent-text); animation: trc-spark .6s ease-out forwards; }
+@keyframes trc-spark { from { transform: rotate(var(--a)) translateY(0); opacity: 1; } to { transform: rotate(var(--a)) translateY(-22px) scale(.4); opacity: 0; } }
+.trc-tools .trc-check { display: none; }
+.trc-tools [data-act="queue"].is-on svg:first-child { display: none; }
+.trc-tools [data-act="queue"].is-on .trc-check { display: block; }
+.trc-tools [data-act="galaxy"].is-on svg { animation: trc-orbit .9s cubic-bezier(.5,0,.3,1); }
+@keyframes trc-orbit { to { transform: rotate(360deg); } }
+/* Re-fredonner : le micro écoute (fond blanc, deux anneaux gris qui s'éloignent) */
+.trc-ring { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.5); opacity: 0; pointer-events: none; }
+.trc-tools .trc-ib.is-listening { background: var(--white); color: var(--black); }
+.is-listening .trc-ring { animation: trc-ring 1.4s ease-out infinite; }
+.is-listening .trc-ring + .trc-ring { animation-delay: .7s; }
+@keyframes trc-ring { from { transform: scale(1); opacity: .9; } to { transform: scale(1.7); opacity: 0; } }
+
+/* Pied, sous un filet : « Ou peut-être », candidats 2 et 3, « Pas ça » */
+.trc-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--n160); }
+.trc-foot:not(:has(.trc-chip)) { justify-content: flex-end; }
+.trc-alts { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.trc-alts > span { color: var(--n70); font-size: 13px; line-height: 1; margin-right: 4px; white-space: nowrap; }
+.trc-chip { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 14px 0 6px; border-radius: 12px; background: var(--n180); color: var(--white); text-align: left; min-width: 0; max-width: 240px; transition: background-color .15s var(--ease); }
+.trc-chip:hover { background: var(--n170); }
+.trc-chip img { flex: none; width: 44px; height: 44px; border-radius: 6px; object-fit: cover; background: var(--n160); }
+.trc-chip__text { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.trc-chip__text b, .trc-chip__text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trc-chip__text b { font-size: 14px; font-weight: 550; line-height: 1.25; }
+.trc-chip__text small { color: var(--n70); font-size: 12.5px; line-height: 1.25; }
+.trc-next { flex: none; }
+
+/* Apparition (js/found.js, intro) : un carré clair devient la pochette. La fiche est posée tout de suite à sa place
+   (is-intro) et ses parties entrent par la Web Animations API. */
+.tr-overlay.is-intro .tr { transition: none; opacity: 1; transform: none; }
+.tr-overlay.is-intro .tr-backdrop { transition-duration: .3s; } /* le voile prend le relais de la carte d'écoute sans laisser voir la page */
+.trc-seed { position: fixed; z-index: 72; display: grid; place-items: center; border-radius: 8px; background: var(--n150); box-shadow: 0 0 0 1px var(--n140), 0 24px 60px rgba(0,0,0,.6); pointer-events: none; }
+.trc-seed img { width: 34%; height: auto; animation: trc-lueur .5s ease-in-out infinite alternate; }
+@keyframes trc-lueur { from { opacity: .45; } to { opacity: .9; } }
+
+/* Passation vers la galaxie : la fiche se replie, la pochette reste (clone .trg-disc), l'écran passe au noir */
+.tr--carte.is-folding { background-color: transparent; box-shadow: none; }
+.tr--carte.is-folding .trc-head, .tr--carte.is-folding .trc-foot, .tr--carte.is-folding .trc-tint { opacity: 0; transition: opacity .22s; }
+.tr--carte.is-folding .trc-info { opacity: 0; transform: translateX(-24px); transition: opacity .22s, transform .3s; }
+.tr-backdrop::after { content: ''; position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity .5s; }
+.tr-overlay.is-leaving .tr-backdrop::after { opacity: 1; }
+.tr-overlay.is-gone .tr-backdrop { opacity: 0; pointer-events: none; transition: opacity .8s ease-out; }
+.trg-disc { position: fixed; z-index: 80; object-fit: cover; pointer-events: none; }
+
+@media (max-width: 900px) {
+  .trc-main { flex-direction: column-reverse; align-items: flex-start; }
+  .trc-info h2 { font-size: 34px; }
+  .trc-foot { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tr, .tr-backdrop, .tr--carte, .trc-wave i { transition: none !important; }
+  .trc-spark, .trc-ring, .trc-tools svg, .trc-seed img { animation: none !important; }
+}

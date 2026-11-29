@@ -1,0 +1,209 @@
+// La phrase devient une trajectoire d'humeur : un départ, une arrivée (et jusqu'à 3 étapes), une durée, une allure.
+// Deux notes par point : v, la valence (0 = triste, 1 = joyeux), et a, l'arousal (0 = calme, 1 = énergique). Ce sont des
+// rangs parmi les titres étiquetés (scripts/mood/build.py) : 0,5 est le titre du milieu.
+// Gemini lit la phrase (sortie structurée) mais ne choisit jamais de titre. Sans clé, sans réseau ou après 5 s, des règles
+// à base de mots prennent le relais.
+
+export const MOODS = ['triste', 'nostalgie', 'calme', 'sommeil', 'concentration', 'amour', 'joie', 'fete', 'sport', 'motivation', 'colere'] as const;
+export type Mood = (typeof MOODS)[number];
+
+export type Point = {v: number; a: number; mood?: Mood};
+/** Allure du passage d'un point au suivant. */
+export const SHAPES = ['progressive', 'lineaire', 'tardive', 'rapide', 'stable'] as const;
+export type Shape = (typeof SHAPES)[number];
+export type Constraints = {langue?: 'fr' | 'en' | 'es' | 'pt' | 'de'; artistes: string[]; sans_artistes: string[]};
+export type Trajectory = {start: Point; via: Point[]; end: Point; duration_min: number; shape: Shape; contraintes: Constraints};
+
+// Où se trouve chaque humeur sur la carte : médiane des titres qui la portent le plus dans le dataset (28 nov.).
+export const ANCHORS: Record<Mood, {v: number; a: number; label: string}> = {
+  triste: {v: 0.06, a: 0.12, label: 'Triste'},
+  nostalgie: {v: 0.22, a: 0.36, label: 'Nostalgique'},
+  calme: {v: 0.32, a: 0.2, label: 'Calme'},
+  sommeil: {v: 0.2, a: 0.03, label: 'Pour dormir'},
+  concentration: {v: 0.28, a: 0.13, label: 'Concentré'},
+  amour: {v: 0.42, a: 0.28, label: 'Amoureux'},
+  joie: {v: 0.86, a: 0.58, label: 'Joyeux'},
+  fete: {v: 0.85, a: 0.79, label: 'Festif'},
+  sport: {v: 0.5, a: 0.89, label: 'Sportif'},
+  motivation: {v: 0.68, a: 0.84, label: 'Motivant'},
+  colere: {v: 0.1, a: 0.92, label: 'Rageur'},
+};
+
+export const DEFAULT_MINUTES = 45;
+export const MIN_MINUTES = 10;
+export const MAX_MINUTES = 180;
+
+const clamp01 = (x: unknown, fallback: number) => {const n = typeof x === 'number' ? x : NaN; return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;};
+export const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, ' ');
+const isMood = (m: unknown): m is Mood => typeof m === 'string' && (MOODS as readonly string[]).includes(m);
+export const moodPoint = (mood: Mood): Point => ({v: ANCHORS[mood].v, a: ANCHORS[mood].a, mood});
+
+function readPoint(raw: any): Point | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const mood: Mood | undefined = isMood(raw.humeur) ? raw.humeur : isMood(raw.mood) ? raw.mood : undefined;
+  const hasNumbers = Number.isFinite(raw.v) && Number.isFinite(raw.a);
+  if (!hasNumbers && !mood) return null;
+  const base = mood ? ANCHORS[mood] : {v: 0.5, a: 0.5};
+  return {v: clamp01(raw.v, base.v), a: clamp01(raw.a, base.a), ...(mood ? {mood} : {})};
+}
+
+const names = (raw: unknown) => (Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map(x => x.trim().slice(0, 80)).slice(0, 8);
+
+/** Valide et borne la réponse du modèle ; null si elle n'a ni départ ni arrivée exploitables. */
+export function readTrajectory(raw: any): Trajectory | null {
+  const start = readPoint(raw?.start), end = readPoint(raw?.end);
+  if (!start || !end) return null;
+  const minutes = Number(raw.duration_min);
+  const c = raw.contraintes && typeof raw.contraintes === 'object' ? raw.contraintes : {};
+  const langue = ['fr', 'en', 'es', 'pt', 'de'].includes(c.langue) ? c.langue as Constraints['langue'] : undefined;
+  return {
+    start, end,
+    via: (Array.isArray(raw.via) ? raw.via : []).map(readPoint).filter((p: Point | null): p is Point => Boolean(p)).slice(0, 3),
+    duration_min: Number.isFinite(minutes) && minutes > 0 ? Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, Math.round(minutes))) : DEFAULT_MINUTES,
+    shape: (SHAPES as readonly string[]).includes(raw.shape) ? raw.shape : 'progressive',
+    contraintes: {...(langue ? {langue} : {}), artistes: names(c.artistes), sans_artistes: names(c.sans_artistes)},
+  };
+}
+
+// --- Courbe cible ---
+const EASE: Record<Shape, (x: number) => number> = {
+  lineaire: x => x,
+  progressive: x => x * x * (3 - 2 * x), // part doucement, arrive doucement
+  tardive: x => x ** 2.2,                // reste longtemps au départ, monte à la fin
+  rapide: x => 1 - (1 - x) ** 2.2,       // change tout de suite
+  stable: x => x,
+};
+
+export type Target = {v: number; a: number; moods: Partial<Record<Mood, number>>};
+
+/** Le point visé à l'avancement p (0 = début, 1 = fin), et le poids de chaque humeur nommée à cet endroit. */
+export function targetAt(t: Trajectory, p: number): Target {
+  const points = [t.start, ...t.via, t.end];
+  const x = Math.max(0, Math.min(1, p)) * (points.length - 1);
+  const i = Math.min(points.length - 2, Math.floor(x));
+  const k = EASE[t.shape](x - i);
+  const from = points[i], to = points[i + 1];
+  const moods: Partial<Record<Mood, number>> = {};
+  if (from.mood) moods[from.mood] = 1 - k;
+  if (to.mood) moods[to.mood] = (moods[to.mood] ?? 0) + k;
+  return {v: from.v + (to.v - from.v) * k, a: from.a + (to.a - from.a) * k, moods};
+}
+
+/** La courbe échantillonnée, pour le dessin : t en minutes. */
+export function curve(t: Trajectory, samples = 48): {t: number; v: number; a: number}[] {
+  const round = (x: number) => Math.round(x * 1000) / 1000;
+  return Array.from({length: samples + 1}, (_, i) => {
+    const at = targetAt(t, i / samples);
+    return {t: round(t.duration_min * i / samples), v: round(at.v), a: round(at.a)};
+  });
+}
+
+export function describe(t: Trajectory): string {
+  const name = (p: Point) => p.mood ? ANCHORS[p.mood].label.toLowerCase() : `${p.v >= 0.5 ? 'lumineux' : 'sombre'} et ${p.a >= 0.5 ? 'énergique' : 'posé'}`;
+  const steps = [t.start, ...t.via, t.end].map(name);
+  const unique = steps.filter((s, i) => s !== steps[i - 1]);
+  const path = unique.length > 1 ? `De ${unique.join(' à ')}` : unique[0][0].toUpperCase() + unique[0].slice(1);
+  return `${path}, en ${t.duration_min} min`;
+}
+
+// --- Sans modèle : des règles ---
+const WORDS: [Mood, RegExp][] = [
+  ['triste', /\b(triste\w*|tristesse|deprim\w*|sad|pleur\w*|chagrin|cafard|seum|melancol\w*|coeur brise|rupture|pas le moral|mal au coeur)\b/g],
+  ['nostalgie', /\b(nostalg\w*|souvenirs?|throwback)\b/g],
+  ['calme', /\b(calme\w*|chill\w*|detend\w*|detente|relax\w*|apais\w*|tranquille|zen|poser|pose|doux|douce\w*|redescend\w*)\b/g],
+  ['sommeil', /\b(dormir|dors|endor\w*|dodo|sommeil|sleep)\b/g],
+  ['concentration', /\b(concentr\w*|focus|travailler|bosser|reviser|revisions?|etudier)\b/g],
+  ['amour', /\b(amour|amoureu\w*|romanti\w*|love|date|crush)\b/g],
+  ['joie', /\b(joie|joyeu\w*|heureu\w*|happy|bonne humeur|sourire|souris|(?:remont\w*|redonn\w*)[\w -]{0,12}moral|gaie?t?e?)\b/g],
+  ['fete', /\b(fete|fetard\w*|soiree festive|ambiance[r]?|teuf|party|club|danser?|dansant\w*|enjailler)\b/g],
+  ['sport', /\b(sport\w*|courir|course|running|footing|jogging|muscu\w*|gym|salle de sport|workout|entrainement)\b/g],
+  ['motivation', /\b(motiv\w*|boost\w*|energi\w*|determin\w*|peche|gonfle a bloc|reveill?\w*)\b/g],
+  ['colere', /\b(colere|enerve\w*|rage\w*|vener|furieu\w*|defoul\w*|angry)\b/g],
+];
+const NUMBERS: Record<string, number> = {une: 1, un: 1, deux: 2, trois: 3};
+
+export function parseMinutes(text: string): number | null {
+  const t = plain(text).replace(/\b(une|un|deux|trois)\b(?= heures?\b)/g, w => String(NUMBERS[w]));
+  if (/\bdemi[ -]?heure\b/.test(t)) return 30;
+  if (/\btrois quarts? d heure\b/.test(t)) return 45;
+  if (/\bquart d heure\b/.test(t)) return 15;
+  const hours = /\b(\d{1,2}) ?(?:h|heures?)(?: ?(?:et )?(\d{1,2}|demie?)\b)?(?![a-z])/.exec(t);
+  if (hours) return Number(hours[1]) * 60 + (hours[2] ? (hours[2].startsWith('demi') ? 30 : Number(hours[2])) : 0);
+  const minutes = /\b(\d{1,3}) ?(?:min|mn|minutes?)\b/.exec(t);
+  return minutes ? Number(minutes[1]) : null;
+}
+
+/** Les humeurs citées dans l'ordre de la phrase ; la première est le départ, la dernière l'arrivée. */
+export function parseWithRules(text: string): Trajectory {
+  const t = plain(text);
+  const found: {mood: Mood; at: number}[] = [];
+  for (const [mood, rx] of WORDS) for (const m of t.matchAll(rx)) found.push({mood, at: m.index});
+  found.sort((x, y) => x.at - y.at);
+  const moods = found.map(f => f.mood).filter((m, i, all) => m !== all[i - 1]);
+  // Rien de reconnu : une montée douce, du calme vers la bonne humeur.
+  const first = moods[0] ?? 'calme', last = moods.length ? moods[moods.length - 1] : 'joie';
+  const shape: Shape = first === last ? 'stable'
+    : /\b(a la fin|au dernier moment|sur la fin)\b/.test(t) ? 'tardive'
+    : /\b(vite|rapidement|tout de suite|d un coup)\b/.test(t) ? 'rapide' : 'progressive';
+  const langue = /\b(en francais|francaise?s?|rap fr)\b/.test(t) ? 'fr' : /\b(en anglais|anglaise?s?)\b/.test(t) ? 'en' : undefined;
+  const minutes = parseMinutes(text) ?? DEFAULT_MINUTES;
+  return {
+    start: moodPoint(first), end: moodPoint(last), via: moods.slice(1, -1).slice(0, 3).map(moodPoint),
+    duration_min: Math.max(MIN_MINUTES, Math.min(MAX_MINUTES, minutes)), shape,
+    contraintes: {...(langue ? {langue} : {}), artistes: [], sans_artistes: []},
+  };
+}
+
+// --- Avec Gemini ---
+export const DEFAULT_MODELS = ['gemini-3.5-flash-lite'];
+export const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/';
+export const GEMINI_TIMEOUT_MS = 5000;
+
+const SYSTEM = `Tu traduis une demande de playlist émotionnelle en trajectoire d'humeur. Tu ne cites et ne choisis JAMAIS de titre.
+Chaque point a deux notes entre 0 et 1 : v (0 = triste, sombre ; 1 = joyeux) et a (0 = très calme ; 1 = très énergique), et "humeur", la plus proche de cette liste.
+Repères (reste près d'eux, nuance selon l'intensité dite) : ${MOODS.map(m => `${m} v=${ANCHORS[m].v} a=${ANCHORS[m].a}`).join(' ; ')}.
+- "start" : l'humeur au début de la playlist (souvent celle que la personne ressent). "end" : celle où elle veut arriver. "via" : étapes intermédiaires, UNIQUEMENT les humeurs que la phrase nomme entre le début et la fin (3 au plus). « triste puis motivant » n'en a aucune : liste vide. N'en ajoute jamais pour adoucir la transition, la courbe s'en charge.
+- Une seule humeur demandée : start et end identiques, shape "stable".
+- Distingue : « me motiver » = motivation ; faire du sport = sport ; « me remonter le moral » = joie ; faire la fête = fete.
+- "duration_min" : la durée dite (« dans une heure » = 60) ; ${DEFAULT_MINUTES} si rien n'est dit.
+- "shape" : "progressive" (par défaut), "lineaire", "tardive" (le changement arrive à la fin), "rapide" (il arrive vite), "stable".
+- "contraintes" : "langue" (fr, en, es, pt ou de) seulement si elle est demandée ; "artistes" : ceux que la personne dit aimer ou vouloir ; "sans_artistes" : ceux qu'elle refuse. N'invente aucun artiste.`;
+
+const POINT = {type: 'OBJECT', properties: {v: {type: 'NUMBER'}, a: {type: 'NUMBER'}, humeur: {type: 'STRING', enum: [...MOODS]}}, required: ['v', 'a', 'humeur']};
+export const SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    start: POINT, end: POINT, via: {type: 'ARRAY', items: POINT},
+    duration_min: {type: 'INTEGER'}, shape: {type: 'STRING', enum: [...SHAPES]},
+    contraintes: {type: 'OBJECT', properties: {langue: {type: 'STRING'}, artistes: {type: 'ARRAY', items: {type: 'STRING'}}, sans_artistes: {type: 'ARRAY', items: {type: 'STRING'}}}},
+  },
+  required: ['start', 'end', 'duration_min', 'shape'],
+};
+
+export type ParseDeps = {geminiKey?: string; models?: string[]; fetch?: typeof fetch; timeoutMs?: number; log?: (message: string) => void};
+
+export async function understand(text: string, deps: ParseDeps = {}): Promise<{trajectory: Trajectory; engine: 'gemini' | 'rules'}> {
+  const models = (deps.models?.length ? deps.models : DEFAULT_MODELS).filter(m => /^[a-z0-9][a-z0-9.-]{2,60}$/.test(m));
+  const deadline = Date.now() + (deps.timeoutMs ?? GEMINI_TIMEOUT_MS);
+  for (const model of deps.geminiKey ? models : []) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    try {
+      const response = await (deps.fetch || fetch)(`${GEMINI_URL}${model}:generateContent`, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(remaining),
+        headers: {'x-goog-api-key': deps.geminiKey!, 'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          systemInstruction: {parts: [{text: SYSTEM}]}, contents: [{role: 'user', parts: [{text}]}],
+          generationConfig: {temperature: 0.1, maxOutputTokens: 600, responseMimeType: 'application/json', responseSchema: SCHEMA},
+        }),
+      });
+      if (!response.ok) {deps.log?.(`Gemini ${model} : HTTP ${response.status}`); continue;}
+      const data: any = await response.json();
+      const answer = (data?.candidates?.[0]?.content?.parts ?? []).map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+      const trajectory = readTrajectory(JSON.parse(/\{[\s\S]*\}/.exec(answer)?.[0] ?? 'null'));
+      if (trajectory) return {trajectory, engine: 'gemini'};
+      deps.log?.(`Gemini ${model} : réponse inexploitable`);
+    } catch (error) {deps.log?.(`Gemini ${model} : ${(error as Error).name}`);} // jamais le détail : il pourrait contenir la clé
+  }
+  return {trajectory: parseWithRules(text), engine: 'rules'};
+}

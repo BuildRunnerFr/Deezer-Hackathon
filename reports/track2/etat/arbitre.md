@@ -1,5 +1,5 @@
 # État de la session « Arbitre » (track 2 : mélange et reclassement)
-Mis à jour : 28 nov. 20:56
+Mis à jour : 29 nov. 01:04
 - PRÉCÉDENT (20:02) : `arbitre-f12`, 0,2012 sur V, adverse 0,543 — fichier **`C:\Users\Adem\deezer-cache\soumissions\2002-arbitre-f12.csv`** (validé ; contrôle contre `1641-arbitre-b8.csv` : aucune alerte). Le même que `d12`, mais tables reconstruites avec les fichiers `album` / `artiste` définitifs (sans fuite à la source), la récence commune, et la famille L « contexte de liste » de Y2. V2 non regardé pour ce modèle (son jumeau `d12` : 0,1998). PAS une demande de dépôt.
   - Par scénario sur V : titre + 10 : 0,2037 ; 25 au hasard 0,3219 ; 5 morceaux 0,1974 ; 10 morceaux 0,1987 ; titre + 1 : 0,1741 ; titre seul 0,1034.
   - Famille L, mesurée sur les mêmes tables avec et sans elle : **+0,0006 [+0,0002 ; +0,0009]**, moitiés +0,0006 / +0,0005 : réelle mais petite (sa variable la plus utilisée, le rang par `rrf`, redit `rrf`). Reconstruire avec les fichiers `album` / `artiste` définitifs : −0,0003 (ces deux sources ont un peu perdu en étant nettoyées). Bilan contre `d12` : +0,0003 [−0,0001 ; +0,0007].
@@ -16,7 +16,37 @@ Mis à jour : 28 nov. 20:56
   - `voisins_oeuvre` : +0,0001 [−0,0002 ; +0,0004] : rien.
   - `vecteurs_propages` : +0,0001 [−0,0002 ; +0,0004] : rien (le Mac mesurait +0,0004).
   - **Lecture pour orienter les Mac** : une source de plus ne paie que si elle trouve des cachés que les autres ne voient pas ET que le reclasseur sait les remonter ; seule `deuxtours` passe. Avec 12 sources, le rappel n'est plus le goulot : le tri l'est (rapport Y2 : il manque de l'information par couple, pas des candidats). Je les garde toutes (aucune ne coûte en score).
-- **RECORD PROPRE (20:54) : moyenne `g12` + `f12`, 0,2028 sur V, 0,2023 sur V2** — fichier **`C:\Users\Adem\deezer-cache\soumissions\2054-moyenne-g12-f12.csv`** (validé ; contrôle contre `1838` : aucune alerte ; 45,7 morceaux sur 50 en commun avec `g12` seul). Pas de réentraînement : moyenne des scores centrés-réduits par playlist, sur les 200 premiers de chaque modèle. PAS une demande de dépôt (0,25).
+- **MEILLEUR MODÈLE SEUL : `arbitre-h12`, V 0,2032, V2 0,2028** (14 sources, 153 variables, B entier à 10 % des négatifs) ; fichier `soumissions\0007-arbitre-h12.csv`. Contre `g12b` sur V : +0,0007 [+0,0003 ; +0,0011]. Contre 2128 sur V2 : +0,0002 [−0,0004 ; +0,0008].
+  - Moyennes (V | V2) : `h12` + `f12` 0,2037 | 0,2034 ; `h12` + `f12` + `g12b` 0,2039 | 0,2031. Le mélange pondéré de la session « Nouvelles bases » (h12 1,5 / f12 0,5 / g12b, g12, d12 0,25) donne V2 0,2034. Pas de dépôt : la barre (+0,001 sur 2128 en V2) n'est pas franchie.
+- ESSAIS FERMÉS DEPUIS 00h :
+  - i12 (ratio au 50e par source, profondeur `voisins_1000`, rrf pondéré) : +0,0000 [−0,0003 ; +0,0003].
+  - `dot_deuxtours_b2` d'Ethan : −0,0002 [−0,0005 ; +0,0001].
+  - Ces deux familles sont greffées dans les tables `h12`, mais exclues du modèle.
+  - Le fichier `als` de B (Titouan) est corrompu : pas de pied de page Parquet.
+- **EN COURS (01:02) : capacité, `arbitre-h12c`** : h12 avec 255 feuilles, min 300, taux 0,05, jusqu'à 900 arbres ; courbe de V tous les 100 arbres. Fin vers 02:15.
+- NOUVEAU CODE (commits `065f2c3`, `7d4813e`) :
+  - `banc/arbitre/greffe.py` : greffe des Mac et des agents du PC (`--mac dot als ease i2v labo:<nom> ext:<nom>`), avec contrôle de couverture et adverse par colonne.
+  - `banc/arbitre/i12.py`.
+  - La famille `pile` est désormais calculable pour les plis B2, sur la vue du pli.
+  - `scripts/arbitre_capacite.py`, `scripts/arbitre_reprise.py` (reprise d'une table B interrompue).
+- POUR LE MAC (240 000 playlists) : sous-ensemble rentable = b240c + 4 colonnes de paires + `pile` (détail envoyé à « Nouvelles bases » à 01:05).
+
+- **MODÈLE D'ETHAN (b240, 0,1960 sur V seul) EN MOYENNE : n'apporte rien.** Sur V : g12 + b240 0,2013 (−0,0008 [−0,0012 ; −0,0004]) ; g12 + f12 + g12b + b240 0,2030 contre 0,2033 sans lui ; au poids 0,15, 0,3 ou 0,5 dans g12 + f12 + g12b : +0,0000. Choix sur V inchangé : g12 + f12 + g12b (0,2033 ; V2 0,2023, déjà regardé). V2 non regardé pour b240.
+- **POUR LE MAC D'ETHAN : familles L et second passage sur une table de pli** (code sur `lot/track2` : `6e55574` pour les modules, **`6413788`** pour la vue des plis, rien de poussé par moi) :
+  1. `from banc.arbitre import table, contexte, deux_passes, variables` ; une table se construit par `table.ecrire(pli, sources, playlists, nom, part_negatifs=0.1, avant_tirage=[...])`.
+  2. `avant_tirage` = les calculs faits sur la liste ENTIÈRE avant le tirage des négatifs, dans cet ordre : `paires`, puis `contexte`, puis `deux_passes`.
+  3. `paires` : `cp = table.calculateur_paires(pli)`, puis `lambda lot: cp(lot["playlist_idx"].to_numpy(), lot["track_idx"].to_numpy())`.
+  4. `contexte` : `lambda lot: contexte.calculer(lot, artiste, album)`, où `artiste` et `album` sont les colonnes de `cache/morceaux.parquet`. Il lit `rrf`, `co_moy`, `co_cond_moy`, `cos_moy`, `freq`.
+  5. Second passage : `deux_passes.calculateur(pli)`. Premier tri = les 10 premiers par `rrf` de la liste, lui-même exclu ; variables calculées pour les 300 premiers par `rrf`.
+  6. Vue d'un pli : `candidats.vue(pli)` et `variables.nom_de_vue(pli)` (index inversé `arbitre/inverse_<pli>_*.npy`, fréquences `freq_brute_<pli>.npy`). Depuis `6413788`, plus aucun fichier de la vue commune n'est relu pour un pli.
+  7. À NE PAS demander pour un pli : la famille `signaux` (année, votes d'artistes, types de playlist sur la vue commune : refusée avec un message) et la part de version des œuvres (désactivée pour un pli).
+  8. Raccourci : `scripts/arbitre_chaine.py --contexte --deux-passes` fait les points 1 à 5. Pour un pli, il faut l'adapter : il écrit V, B, V2, test par leurs noms.
+  9. Formules exactes : en tête de `contexte.py`, `deux_passes.py` et `paires.py` (`co_part_apres`).
+  10. Tests : `tests/test_arbitre.py` (`test_contexte_de_liste`, `test_deux_passes_premier_tri_et_soi_exclu`, `test_un_pli_a_sa_propre_vue`) ; 18 verts.
+- **CANDIDAT AU DÉPÔT FINAL (21:28) : `C:\Users\Adem\deezer-cache\soumissions\2128-arbitre-final+f12.csv`** (validé). Modèle `g12` appris sur **B entier (60 000) + V (14 000)** à 10 % des négatifs, 300 arbres fixés d'avance, moyenne des scores avec `f12`. **V2 (regardé une fois) : 0,2026** (NDCG 0,2474, Recall 0,1715) ; +0,0013 [+0,0008 ; +0,0018] sur `g12` seul ; +0,0003 [0,0000 ; +0,0006] sur la moyenne `g12` + `f12`. Pas de note sur V possible (V est dans l'apprentissage). PAS une demande de dépôt (0,25).
+  - Étape intermédiaire `g12b` (B entier à 10 % des négatifs, sans V) : V 0,2025, +0,0004 [+0,0001 ; +0,0007] sur `g12` ; **V2 0,2013, comme `g12`** : le volume ne rapporte plus rien de sûr. Moyennes avec `g12b` (V | V2) : `g12b` + `f12` 0,2031 | 0,2024 ; `g12b` + `f12` + `g12` **0,2033** (record V) | 0,2023.
+  - Constat : toutes les moyennes avec `f12` tombent entre 0,2023 et 0,2026 sur V2. Le plateau tient.
+- PRÉCÉDENT (20:54) : moyenne `g12` + `f12`, 0,2028 sur V, 0,2023 sur V2** — fichier **`C:\Users\Adem\deezer-cache\soumissions\2054-moyenne-g12-f12.csv`** (validé ; contrôle contre `1838` : aucune alerte ; 45,7 morceaux sur 50 en commun avec `g12` seul). Pas de réentraînement : moyenne des scores centrés-réduits par playlist, sur les 200 premiers de chaque modèle. PAS une demande de dépôt (0,25).
   | Moyenne | V | écart sur `g12` seul [95 %] | V2 | écart sur `g12` seul [95 %] |
   |---|---|---|---|---|
   | `g12` seul | 0,2021 | | 0,2013 | |
