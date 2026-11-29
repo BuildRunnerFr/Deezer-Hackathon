@@ -18,8 +18,8 @@ import type {Fiche} from './fiche.ts';
 export type TripTrack = {id?: number; artistId?: number; artist?: string; title?: string; why?: string; fans?: number; stop?: string; arrival?: boolean};
 export type Trip = {tracks?: TripTrack[]; stops?: {role?: string; label?: string}[]};
 
-const GINA = '13191619', ABOU = '4775444', FRENCH = '77112962';
-const PERICLES = 423066, GLORIA = 9848068, PNL = 1519461, JUL = 1191615;
+const GINA = '13191619', ABOU = '4775444', FRENCH = '77112962', LUISA = '10286020';
+const PERICLES = 423066, GLORIA = 9848068, PNL = 1519461, JUL = 1191615, ANITTA = 4390053;
 /** « Dá Pra Ser Feliz » : crédité à Gina García et à Péricles (https://api.deezer.com/track/3265022451, lu le 29 nov.). */
 const GINA_DUET_WITH_PERICLES = 3265022451;
 
@@ -27,7 +27,7 @@ const ORDINALS = ['premier', 'deuxième', 'troisième', 'quatrième', 'cinquièm
   'onzième', 'douzième', 'treizième', 'quatorzième', 'quinzième', 'seizième', 'dix-septième', 'dix-huitième', 'dix-neuvième', 'vingtième'];
 const ordinal = (rank: number) => ORDINALS[rank - 1] ?? `${rank}e`;
 
-type Spot = {track: TripTrack; index: number; total: number; prev: TripTrack | null; next: TripTrack | null; first: TripTrack; arrival: string; hasStop: (name: RegExp) => boolean};
+type Spot = {track: TripTrack; index: number; total: number; prev: TripTrack | null; next: TripTrack | null; first: TripTrack; arrival: string; hasStop: (name: RegExp) => boolean; near: (artistId: number) => boolean};
 type Tailor = (spot: Spot) => {tail: string; spoken: string} | null;
 
 /** Peu de fans se dit tel quel ; au-delà de mille, le nombre porte une espace que la voix lit mal : on ne le dit pas. */
@@ -62,6 +62,14 @@ const TAILORS: Record<string, Tailor> = {
     const tail = `Dans ton voyage, c'est ${where} : le ${ordinal(index + 1)} titre, entre ${prev.artist} et ${next.artist}.`;
     return {tail, spoken: `Abou Tall est un rappeur et chanteur de RnB franco-sénégalais, né à Paris. ${tail}`};
   },
+  // Luísa Sonza (choix de Nicolas pour le pitch) : Deezer la rapproche de Gloria Groove et d'Anitta
+  // (https://api.deezer.com/artist/10286020/related, lu le 29 nov.). La phrase ne tient que si l'une des deux est dans le voyage.
+  [LUISA]: ({near}) => {
+    const kin = [near(ANITTA) ? 'Anitta' : '', near(GLORIA) ? 'Gloria Groove' : ''].filter(Boolean);
+    if (!kin.length) return null;
+    const tail = `Deezer la rapproche de ${kin.join(' et de ')}, que tu retrouves dans ce voyage. Comme tu aimes ces tonalités, elle peut être une belle découverte.`;
+    return {tail, spoken: 'Luísa Sonza est une chanteuse brésilienne, révélée par ses reprises sur YouTube. Comme tu aimes ces tonalités, je me suis dit qu\'elle ferait une belle découverte.'};
+  },
   [FRENCH]: ({index, next, first}) => {
     const opens = first.artistId === PNL && index > 0;
     const julNext = next?.artistId === JUL;
@@ -83,7 +91,7 @@ export function tailorFiches(trip: Trip | null | undefined, prepared: Record<str
     const base = prepared[artistId];
     const index = tracks.findIndex(t => String(t.artistId) === artistId);
     if (!base || index < 0) continue;
-    const made = tailor({track: tracks[index], index, total: tracks.length, prev: tracks[index - 1] ?? null, next: tracks[index + 1] ?? null, first: tracks[0], arrival, hasStop});
+    const made = tailor({track: tracks[index], index, total: tracks.length, prev: tracks[index - 1] ?? null, next: tracks[index + 1] ?? null, first: tracks[0], arrival, hasStop, near: id => tracks.some(t => t.artistId === id)});
     if (!made) continue;
     // Sans raison écrite dans le trajet, la page n'aurait aucun moyen de savoir qu'elle ouvre la fiche depuis ce voyage.
     const why = typeof tracks[index].why === 'string' ? tracks[index].why!.trim() : '';
