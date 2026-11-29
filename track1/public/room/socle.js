@@ -225,7 +225,7 @@ export function mount(root, dz) {
   const rowsBox = h('div', {class: 'al-rows'});
   const summary = h('p', {class: 'al-summary'});
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
-  const saveBtn = h('button', {type: 'button', class: 'al-save', hidden: true}, 'Enregistrer la playlist');
+  const saveBtn = h('button', {type: 'button', class: 'al-save is-idle', tabIndex: -1}, 'Enregistrer la playlist');
   // Playlist invitée (« Inviter des amis ») : UNE ligne d'en-tête (pochette, titre, nombre de titres) ; la liste dessous
   // ne montre que ce que la soirée y ajoute (Nicolas, 29 nov. : « faut pas que ce soit rempli pour qu'on voie les mix
   // qui s'ajoutent »).
@@ -904,8 +904,12 @@ export function mount(root, dz) {
         badge.style.setProperty('--friend', friend.color);
         badge.title = `Apporté par ${friend.name}`;
       }
-      if (!shownIds.has(it.track.id)) { row.classList.add('al-enter'); row.style.animationDelay = `${k++ * 140}ms`; }
+      if (!shownIds.has(it.track.id)) { row.classList.add('al-enter'); row.style.animationDelay = `${k * 260}ms, ${k++ * 260}ms`; }
     });
+    // Les titres ajoutés entrent en bas de la liste : elle descend jusqu'à eux, pour qu'on les voie arriver.
+    const first = rowsBox.querySelector('.track.al-enter');
+    const wrap = rowsBox.parentElement;
+    if (first && wrap && shownIds.size) requestAnimationFrame(() => wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - 8), behavior: 'smooth'}));
     shownIds = new Set(items.map((it) => it.track.id));
   }
   function renderBasePanel(items) {
@@ -916,7 +920,10 @@ export function mount(root, dz) {
     const n = (now.tracks || []).length;
     baseHead.hidden = false;
     baseHead.querySelector('.al-basehead__title').textContent = now.title || basePl.title; // tel que créé
-    baseCount.textContent = `${n} titre${n > 1 ? 's' : ''}`;
+    // « 31 titres  +4 » : ce que la soirée va ajouter se voit dans l'en-tête, sans phrase.
+    const inPl = new Set((now.tracks || []).map((t) => String(t.id)));
+    const pending = items.filter((it) => !inPl.has(String(it.track.id))).length;
+    baseCount.replaceChildren(`${n} titre${n > 1 ? 's' : ''}`, pending ? h('b', {class: 'al-basehead__plus'}, ` +${pending}`) : '');
     const cover = now.cover || img(baseTracks[0]?.album?.cover);
     const coverImg = baseHead.querySelector('.al-basehead__img');
     if (cover && coverImg.getAttribute('src') !== cover) coverImg.src = cover;
@@ -942,7 +949,9 @@ export function mount(root, dz) {
     // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
     panelSub.textContent = 'Playlist collaborative';
     renderSave(items);
-    panelTitle.textContent = items.length ? 'Ton mélange' : '';
+    // Le titre garde sa place (invisible) avant le premier mélange : la liste ne descend pas quand il arrive.
+    panelTitle.textContent = 'Ton mélange';
+    panelTitle.classList.toggle('is-idle', !items.length);
     // Vide ou en préparation : un squelette de playlist (pochette grise, trois lignes grises), sans phrase d'attente.
     panel.classList.toggle('is-empty', !items.length);
     if (!items.length) { listKey = ''; rowsBox.replaceChildren(skeleton()); }
@@ -971,7 +980,9 @@ export function mount(root, dz) {
   let saving = false;
   const mixKeyOf = (items) => items.map((it) => it.track.id).join(',');
   function renderSave(items) {
-    saveBtn.hidden = !items.length;
+    // Le bouton garde sa place avant le premier mélange : rien ne saute quand il apparaît.
+    saveBtn.classList.toggle('is-idle', !items.length);
+    saveBtn.tabIndex = items.length ? 0 : -1;
     const done = saved && saved.key === mixKeyOf(items);
     saveBtn.textContent = saving ? 'Enregistrement…' : done ? (saved.id != null && dz.playlists?.open ? 'Ouvrir la playlist' : 'Playlist enregistrée') : 'Enregistrer la playlist';
     saveBtn.disabled = saving || Boolean(done && (saved.id == null || !dz.playlists?.open));
