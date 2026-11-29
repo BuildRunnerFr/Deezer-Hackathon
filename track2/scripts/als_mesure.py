@@ -80,6 +80,7 @@ if __name__ == "__main__":
     p.add_argument("--facteurs", type=int, default=als.REGLAGES["facteurs"])
     p.add_argument("--iterations", type=int, default=als.REGLAGES["iterations"])
     p.add_argument("--compte-min", type=int, default=als.REGLAGES["compte_min"])
+    p.add_argument("--regularisation", type=float, default=als.REGLAGES["regularisation"])
     p.add_argument("--mesure-seule", action="store_true")
     a = p.parse_args()
     if not a.mesure_seule:
@@ -88,5 +89,5 @@ if __name__ == "__main__":
         with ressources.reserver(
             "lourd", memoire_go=1.8, travail="ALS V (R2)", session="principale", attendre_s=3600
         ):
-            produire({"facteurs": a.facteurs, "iterations": a.iterations, "compte_min": a.compte_min})
+            produire({"facteurs": a.facteurs, "iterations": a.iterations, "compte_min": a.compte_min, "regularisation": a.regularisation})
     mesurer()

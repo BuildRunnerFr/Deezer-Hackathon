@@ -53,4 +53,5 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.uv.sources]
-torch = [{ index = "pytorch-cu128" }]
+# Sur Mac, l'index CUDA n'a pas de roue : torch vient alors de PyPI (Mac de Titouan et d'Ethan).
+torch = [{ index = "pytorch-cu128", marker = "sys_platform != 'darwin'" }]

@@ -191,7 +191,7 @@ async function namedArtistTracks(names: string[], deps: RefineDeps): Promise<Nam
 }
 
 // Titres devinés à partir des paroles : gardés seulement s'ils existent chez Deezer (même titre normalisé, artiste concordant).
-async function verifyGuesses(guesses: {title: string; artist: string}[], deps: RefineDeps): Promise<TrackInfo[]> {
+export async function verifyGuesses(guesses: {title: string; artist: string}[], deps: RefineDeps): Promise<TrackInfo[]> {
   const out: TrackInfo[] = [];
   for (const g of guesses) {
     const q = g.artist ? `artist:"${g.artist.replace(/"/g, '')}" track:"${g.title.replace(/"/g, '')}"` : `track:"${g.title.replace(/"/g, '')}"`;
@@ -242,6 +242,29 @@ async function fromAnswer(top: any[], seen: Map<number, Partial<TrackInfo> & Par
     if (out.length === TOP) break;
   }
   return {candidates: out, found: (out[0]?.confidence ?? 0) >= FOUND_THRESHOLD, why: out[0]?.why || '', engine: 'gemini'};
+}
+
+// Paroles chantées : Gemini propose au plus 2 titres, gardés seulement s'ils existent chez Deezer. Sans clé, en erreur ou
+// trop lent : aucun titre. (La recherche dans l'index local des paroles, lyrics.ts, passe avant.)
+const ASK_LYRICS = `Voici la transcription automatique, approximative, de paroles qu'une personne vient de chanter (elle peut contenir des fautes ou des mots parlés autour).
+Quelles chansons existantes contiennent ces paroles ? Ne propose un titre que si tu reconnais vraiment les paroles ; sinon rends une liste vide.
+Format : {"paroles_devinees":[{"titre":"…","artiste":"…"}]} ; au plus 2.`;
+export async function guessByLyrics(lyrics: string, deps: RefineDeps): Promise<TrackInfo[]> {
+  if (!deps.geminiKey || !lyrics.trim()) return [];
+  const ms = deps.timeoutMs ?? GEMINI_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      (async () => {
+        const answer = await generate(deps, [{role: 'user', parts: [{text: `${JSON.stringify({paroles: lyrics.slice(0, 500)})}\n${ASK_LYRICS}`}]}], Date.now() + ms);
+        const guesses = (parseJson(answer.text)?.paroles_devinees || []).slice(0, 2)
+          .map((g: any) => ({title: String(g?.titre || '').trim().slice(0, 100), artist: String(g?.artiste || '').trim().slice(0, 80)})).filter((g: {title: string}) => g.title);
+        return verifyGuesses(guesses, deps);
+      })(),
+      new Promise<never>((_, reject) => {timer = setTimeout(() => reject(new Error('gemini_timeout')), ms);}),
+    ]);
+  } catch {return [];} // jamais le détail de l'erreur
+  finally {clearTimeout(timer);}
 }
 
 // --- Sans clé : règles déterministes ---

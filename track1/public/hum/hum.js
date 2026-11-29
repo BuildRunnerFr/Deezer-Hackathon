@@ -19,7 +19,7 @@
 import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
-import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition, takeProgress } from './audio.js';
+import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition, takeProgress, ASK_CHOICE } from './audio.js';
 import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull, socleTrack } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
@@ -53,7 +53,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     pauseFull();
   }
 
-  async function capture(hint, { listen = false } = {}) {
+  async function capture(hint, { listen = false, retry = true } = {}) {
     const minMs = listen ? SPEECH_MIN_MS : HUM_MIN_MS; // un air demande au moins 8 s ; une réponse parlée, 4 s
     hushAll();
     fil.clear();
@@ -76,7 +76,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     try { offPlay?.(); } catch {}
     ui.speaking(null);
     ui.hint(null);
-    if (!out.voiced && !out.simulated && silentRetry++ < 1) { // rien entendu : on redemande une fois, sans rien envoyer
+    if (retry && !out.voiced && !out.simulated && silentRetry++ < 1) { // rien entendu : on redemande une fois, sans rien envoyer
       await speak('Je n\'ai rien entendu. Encore une fois ?');
       return capture(hint, { listen });
     }
@@ -139,13 +139,41 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
 
   ui.onInterrupt(() => stopPlaying()); // « Pas ça » / « Préciser » : la musique s'arrête tout de suite, même en plein chargement
 
+  // Rien de sûr : les pistes s'affichent comme des « peut-être », la voix demande laquelle, puis le micro s'ouvre.
+  // Un clic sur une carte coupe l'écoute et lance le titre ; une réponse chantée ou parlée repart en recherche.
+  async function offerChoice(pool, res, bars) {
+    ui.cards(pool, { label: 'Peut-être…', bars, mode: 'choose' });
+    const clicked = ui.next(); // posé avant la phrase : un clic pendant qu'elle est dite est pris aussi
+    let action = null;
+    clicked.then((a) => { action = a; currentRec?.stop(); speaker.audio.pause(); });
+    await speak(ASK_CHOICE);
+    if (action) return { action };
+    const answer = await capture('Je t\'écoute (ou clique sur un titre)', { listen: true, retry: false });
+    if (action) return { action };
+    if (answer.voiced || answer.simulated) return { answer };
+    return { action: await clicked }; // silence : les cartes restent, on attend le clic
+  }
+
   async function run() {
     await speak(ASK_HUM);
     let take = await capture('Ton air se dessine sur la carte');
     let res = await ask(endpoint, take);
     let pool = res.candidates;
+    let waiting = null; // une action déjà faite sur les cartes « peut-être », à traiter par la boucle d'attente
     for (;;) {
-      if (!res.found && !refined) {
+      if (!res.found && !refined && pool.length) {
+        refined = true;
+        stopPlaying();
+        ui.demoBadge(usedDemo);
+        const bars = contourBars(fil.frames.length ? fil.frames : take.frames, 14);
+        const choice = await offerChoice(pool, res, bars);
+        if (choice.answer) {
+          res = await ask(`${endpoint}/refine`, choice.answer, res.candidates);
+          pool = res.candidates;
+          continue;
+        }
+        waiting = choice.action;
+      } else if (!res.found && !refined) {
         refined = true;
         stopPlaying(); ui.clearCards();
         ui.chips(askText === ASK_HELP ? HELP_CHIPS : null); // exemples de réponse, visibles avant et pendant l'écoute
@@ -168,7 +196,9 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
       }
       ui.demoBadge(usedDemo);
       const bars = contourBars(fil.frames.length ? fil.frames : take.frames, 14);
-      if (res.found) {
+      if (waiting) {
+        // les cartes « peut-être » sont déjà à l'écran
+      } else if (res.found) {
         // trouvé : la carte s'ouvre, la voix annonce le titre, puis le son part tout seul
         const top = pool[0];
         fil.fade();
@@ -177,13 +207,14 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
         await speak(foundPhrase(top), { fallbackFile: top.trackId === DEMO_TRACK ? here('./demo-voix.wav') : undefined });
         await launch(top, res);
       } else {
-        ui.cards(pool, { label: 'Mes meilleures pistes', bars, mode: 'choose' });
+        ui.cards(pool, { label: 'Peut-être…', bars, mode: 'choose' });
         syncAgent(pool);
-        await speak(`Je ne suis pas sûr. ${pool[0].title}, de ${pool[0].artist} ?`);
+        await speak(ASK_CHOICE);
       }
       // la suite dépend de l'utilisateur : un autre candidat, ou « Pas ça »
       for (;;) {
-        const action = await ui.next();
+        const action = waiting || await ui.next();
+        waiting = null;
         if (action.type === 'pick') { await launch(action.candidate, res); continue; }
         if (action.type === 'refine') { // « Préciser » : on parle sans rejeter les candidats
           stopPlaying();
