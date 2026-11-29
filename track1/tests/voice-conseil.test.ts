@@ -249,3 +249,34 @@ test('le thème d’une demande dite en clair se lit sans le modèle', async () 
   for (const said of ['', 'Fais-moi une playlist', 'Je pars de Paris et je finis en samba, fais-moi une playlist', 'une playlist qui va vers le jazz', 'une playlist pour courir',
     'une playlist calme', 'une playlist de Paris à São Paulo', 'c’est qui ?', 'Fais-moi une playlist uniquement Disney avec les Disney les plus anciens du monde entier']) assert.equal(themeRequest(said), '', said);
 });
+
+test('thème dit à l’oral : hésitations, tutoiement, « balance », « t’as pas », fautes de transcription', async () => {
+  const {themeRequest, themeOf} = await import('../src/voice/conseil.ts');
+  const cases: [string, string][] = [
+    ['Euh, fais-moi une playlist Ghibli s\'te plaît', 'Ghibli'], ['Fais-moi une playlist euh… Ghibli', 'Ghibli'], ['Fais-moi une playlist Ghibli tu vois', 'Ghibli'],
+    ['Genre, une playlist Disney, tu vois ?', 'Disney'], ['Balance du Disney', 'Disney'], ['Balance-moi du Disney stp', 'Disney'], ['Mets du Disney, merci', 'Disney'],
+    ['T\'as pas une playlist Harry Potter ?', 'Harry Potter'], ['t\'as pas des musiques de Star Wars', 'Star Wars'], ['Une playliste Ghibli', 'Ghibli'], ['une play list Disney', 'Disney'],
+    ['Mets-moi des chansons de Noël', 'Noël'], ['Mets-moi des musiques de jeux vidéo', 'jeux vidéo'], ['Fais une playlist pour Halloween', 'Halloween'],
+    ['Une playlist en espagnol', 'espagnol'], ['Tu peux me mettre les génériques des années 80 ?', 'années 80'], ['Mets-moi la BO de Pirates des Caraïbes', 'Pirates des Caraïbes'],
+    ['Mets-moi la bande originale d\'Interstellar', 'Interstellar'], ['Une playlist dans l\'univers de Harry Potter', 'Harry Potter'], ['Je voudrais une playlist sur le thème de Harry Potter', 'Harry Potter'],
+    ['Fais-moi une playlist dans le thème Star Wars', 'Star Wars'], ['une playlist Disney pour les enfants', 'Disney'], ['Fais-moi une playlist années 2000 genre', 'années 2000'],
+    ['Une playlist Disney années 80', 'Disney années 80'], ['mets-moi des sons comme Damso', 'Damso'],
+  ];
+  for (const [said, theme] of cases) assert.equal(themeRequest(said), theme, said);
+  // Les phrases de la démo et leurs cousines : trajet, humeur, question, goûts. Jamais un thème.
+  for (const said of [
+    'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.', 'Fais-moi une playlist pour mon voyage à São Paulo',
+    'Fais-moi une playlist qui va jusqu\'à MC Menor JP.', 'Je pars de Paris, je finis en samba, en passant par la drill UK.', 'C\'est qui ?',
+    'C\'est quoi cette musique déjà ? Attends, je te la fredonne.',
+    'pars de quelque chose de badant, j\'ai le moral à zéro, jusqu\'à quelque chose de plus tonique, fais-moi une playlist sur ce sentiment',
+    'fais-moi une playlist du rap français à la samba', 'fais-moi une playlist des années 80 aux années 2000', 'une playlist d\'Oslo à Rome', 'Une playlist du rap au jazz',
+    'Fais-moi voyager jusqu\'au Japon', 'Je rejoins mes potes à Lisbonne, fais-moi une playlist', 'Une playlist pour ce soir', 'Fais-moi une playlist Ghibli, genre calme',
+    'fais-moi une playlist s\'il te plaît', 'fais-moi une playlist stp', 'mets-moi de la musique', 'fais-moi une playlist avec mes titres préférés',
+    'fais-moi une playlist avec des artistes que j\'aime', 'Fais-moi une playlist avec ce que j\'aime', 'Une playlist sur ce que je ressens', 'Fais-moi une playlist sur mon humeur',
+    'Propose-moi des sons', 'Fais-moi découvrir des trucs', 'Balance des sons que je connais pas', 'T\'as pas des sons pour moi ?', 'Mets-moi des nouveautés',
+    'C\'est quoi ce son ?', 'Qui chante ça ?', 'Tu connais cette chanson ?', 'Passe au titre suivant', 'Mets-moi un son',
+  ]) assert.equal(themeRequest(said), '', said);
+  // themeOf reçoit aussi l'envie choisie par le modèle : mêmes refus, mêmes nettoyages.
+  assert.equal(themeOf('dans le thème Star Wars'), 'Star Wars'); assert.equal(themeOf('sur le thème de Harry Potter'), 'Harry Potter'); assert.equal(themeOf('dans l\'univers de Ghibli'), 'Ghibli');
+  for (const not of ['musique', 's\'il te plaît', 'avec mes titres préférés', 'des artistes que j\'aime', 'mon voyage']) assert.equal(themeOf(not), '', not);
+});

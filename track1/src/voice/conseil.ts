@@ -96,35 +96,64 @@ const EMPTY: Graph = buildGraph({genres: [], continents: [], districts: [], node
  * activité (la table des humeurs s'en charge), ou une envie de découverte dans ses goûts.
  */
 export function themeOf(envie: string | null | undefined): string {
-  let t = String(envie || '').replace(/[«»"“”]/g, ' ').replace(/\s+/g, ' ').trim();
+  let t = String(envie || '').replace(/[«»"“”]/g, ' ').replace(/’/g, "'").replace(FILLERS, ' ').replace(/\s+/g, ' ').trim();
   if (!t || findMoods(t).length) return '';
-  const plain = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (/\b(?:decouv\w*|nouveau\w*|recent\w*|mon style|mes gouts|pour moi|que je ne connais\w*|comme d habitude|des sons|de la musique|une playlist|un truc|quelque chose)\b/.test(plain.replace(/'/g, ' '))) return '';
-  for (let before = ''; before !== t;) { before = t; t = t.replace(/^(?:avec|sur|de|du|des|d'|d’|les|le|la|l'|l’|un peu de|plutot|plutôt|genre|style|que du|que des|uniquement|seulement)\s+/i, '').trim(); }
+  const plain = fold(t.replace(/'/g, ' '));
+  if (/\b(?:decouv\w*|nouveau\w*|recent\w*|mon style|mes gouts|pour moi|que je ne connais\w*|que je connais\w*|comme d habitude|des sons|de la musique|une playlist|un truc|quelque chose|ce que|ce qui|j aime|je ressens|mon humeur|mon mood|sentiment|preferes?|preferees?|favoris|favorites?)\b/.test(plain)) return '';
+  for (let before = ''; before !== t;) {
+    before = t;
+    t = t.replace(/^(?:avec|sur|dans|de|du|des|les|le|la|un peu de|plutot|plutôt|genre|style|que du|que des|uniquement|seulement|sur le th[èe]me|le th[èe]me|th[èe]me|(?:dans|de) l'(?:univers|ambiance|esprit)|l'univers|l'ambiance|l'esprit|univers|esprit)\s+/i, '').replace(/^(?:d'|l')/i, '').trim();
+  }
+  // Ce qui touche à la personne (« mon voyage », « mes titres ») : selon ses goûts, pas un thème de playlists.
+  if (/^(?:mon|ma|mes|ton|ta|tes|notre|nos)\b/.test(fold(t))) return '';
+  // Rien que des mots vagues (« musique », « des sons », « un truc ») : pas de thème.
+  if (!fold(t).split(' ').some(w => w.length >= 2 && !VAGUE_WORDS.has(w))) return '';
   return t.length >= 2 && t.length <= 60 ? t : '';
 }
 
-const JOURNEY_WORDS = /\b(?:pars|part|partir|partant|jusqu|vers|en passant|rejoins|rejoindre|finis|finir|voyage|trajet|qui va|qui part|emmene|amene)\b/;
+// Les mots qui ne font pas un thème à eux seuls (même esprit que VAGUE dans themes.ts).
+const VAGUE_WORDS = new Set('musique musiques music son sons song songs chanson chansons titre titres morceau morceaux tube tubes hit hits truc trucs chose choses playlist playlists artiste artistes ce ca moi toi nous un une des du de la le les l d theme univers ambiance style genre'.split(' '));
+const JOURNEY_WORDS = /\b(?:pars|part|partir|partant|jusqu|vers|en passant|rejoins|rejoindre|rejoint|finis|finir|voyage|voyager|trajet|qui va|qui part|emmene|emmener|amene)\b/;
+// Les mots d'hésitation et de politesse de l'oral, retirés avant de lire la phrase (« euh », « genre », « tu vois », « stp »).
+const FILLERS = /(?:^|\s|,)(?:euh+|heu+|bah|ben|hein|genre|tu vois|tu sais|en fait|du coup|vas[- ]y|allez|steupl[ée]|s'te pla[iî]t|s'il te pla[iî]t|s'il vous pla[iî]t|stp|svp|merci|please)(?=$|[\s,.!?…])[,.…]*/gi;
+// Une question sur ce qui passe (« c'est qui ? », « c'est quoi cette musique ? ») n'est jamais une demande de thème.
+const QUESTION = /\b(?:c est qui|c est quoi|qui est|qui chante|quel est|quelle est|tu connais|comment s appelle)\b/;
+// « Une playlist pour Halloween » : après « pour », seules les fêtes sont des thèmes (pas « pour courir », « pour ce soir »).
+const OCCASION = /^pour\s+(?:la |le |l'|les )?(halloween|no[eë]l|nouvel an|r[ée]veillon|p[âa]ques|mariage|kermesse|boum|eurovision|carnaval)\b/i;
+const LANGUAGE = /^en\s+(anglais|espagnol|italien|portugais|allemand|japonais|cor[ée]en|arabe|br[ée]silien|fran[çc]ais|cr[ée]ole|kabyle|turc|grec|russe|wolof|lingala)\b/i;
 
 /**
  * Le thème d'une demande dite en clair, sans le modèle : « fais-moi une playlist Ghibli » → « Ghibli », « mets-moi du
  * Disney » → « Disney », « les musiques de Star Wars » → « Star Wars ». Rend '' dès que la phrase parle d'un trajet,
- * d'une humeur, d'un moment (« pour courir ») ou qu'elle est trop longue pour être un simple thème : le modèle décide.
+ * d'une humeur, d'un moment (« pour courir »), pose une question, demande selon ses goûts, ou qu'elle est trop longue
+ * pour être un simple thème : le modèle décide. Mesuré sur 151 phrases d'oral (tests/voice-conseil.test.ts en garde une partie).
  */
 export function themeRequest(text: string | null | undefined): string {
-  const plain = String(text || '').replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
-  const flat = plain.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/'/g, ' ');
-  if (!plain || JOURNEY_WORDS.test(flat) || / de .+ (?:a|au|aux) /.test(` ${flat} `)) return '';
-  const found = plain.match(/\bplaylists?\b\s*(.*)$/i)
-    || plain.match(/\b(?:mets|met|joue|lance|passe)[- ](?:moi|nous)\s+(?:du|de la|de l'|des|un peu de|que du|que des)\s*(.+)$/i)
-    || plain.match(/\b(?:l'univers|l'ambiance|les musiques?|la musique|les sons?|les chansons|la bande originale|les bandes originales|la bo|les bo|les génériques)\s+(?:de|du|des|d')\s*(.+)$/i);
+  // L'oral transcrit : « playliste », « play list », points de suspension, hésitations.
+  let plain = String(text || '').replace(/[’]/g, "'").replace(/…/g, ' ').replace(/\bplay[- ]?lists?e?s?\b/gi, 'playlist').replace(/\s+/g, ' ').trim();
+  for (let before = ''; before !== plain;) { before = plain; plain = plain.replace(FILLERS, ' ').replace(/\s+quoi\s*([.!?]*)$/i, '$1').replace(/\s+/g, ' ').trim(); }
+  const flat = fold(plain.replace(/'/g, ' '));
+  if (!plain || QUESTION.test(flat) || findMoods(plain).length) return '';
+  // Un trajet (« de Paris à Rio », « du rap au jazz », « d'Oslo à Rome », « jusqu'à », « vers ») : un voyage, pas un thème.
+  if (JOURNEY_WORDS.test(flat) || / (?:de|du|des|d) .+ (?:a|au|aux) /.test(` ${flat} `)) return '';
+  const found = plain.match(/\bplaylist\b\s*(.*)$/i)
+    || plain.match(/\b(?:mets|met|mettre|joue|jouer|lance|lancer|passe|passer|balance|balancer|envoie|envoyer)(?:[- ](?:moi|nous))?\s+(?:du|de la|de l'|des|un peu de|un peu d'|que du|que des)\s*(.+)$/i)
+    || plain.match(/\b(?:l'univers|l'ambiance|l'esprit|(?:les |des |la |de la |du |le |un |une )?(?:musiques?|sons?|chansons?|morceaux|bandes? originales?|bo|ost|g[ée]n[ée]riques?|soundtracks?|th[èe]mes?|tubes?|hits?|classiques?))\s+(?:des|du|de|d')\s*(.+)$/i);
   if (!found) return '';
-  let rest = found[1].replace(/[.!?…]+$/, '').replace(/[,;:].*$/, '').replace(/\s+(?:s'il te pla[iî]t|stp|merci)\b.*$/i, '').trim();
+  let rest = found[1].replace(/[,;:.!?…].*$/, '').trim();
+  const occasion = rest.match(OCCASION) || rest.match(LANGUAGE);
+  if (occasion) return occasion[1];
   for (let before = ''; before !== rest;) {
     before = rest;
-    rest = rest.replace(/^(?:uniquement|seulement|sp[ée]ciale?|th[èe]me|autour|dans l'univers|de l'univers|l'univers|inspir[ée]e?|façon|ambiance|genre|style|par|de|du|des|d')\s+/i, '').replace(/^d'/i, '').trim();
+    rest = rest.replace(/^(?:uniquement|seulement|juste|que|sp[ée]ciale?|sur le th[èe]me|le th[èe]me|th[èe]me|autour|sur|avec|dans|(?:dans|de) l'(?:univers|ambiance|esprit)|l'univers|l'ambiance|univers|esprit|inspir[ée]e?s?|façon|ambiance|style|par|le|la|les|un peu|un|une|de|du|des)\s+/i, '')
+      .replace(/^(?:musiques?|chansons?|sons?|morceaux|g[ée]n[ée]riques?|bandes? originales?|bo|ost|tubes?|hits?|classiques?)\s+(?:des|du|de|d')\s*/i, '')
+      // « des sons comme Damso », « un truc à la Ghibli » : le thème est ce qui suit.
+      .replace(/^(?:musiques?|chansons?|sons?|morceaux|trucs?|titres?)\s+(?:comme|façon|style|genre|à la|a la|du style|dans le style)\s+(?:de |du |d')?/i, '')
+      .replace(/^(?:d'|l')/i, '').trim();
   }
   if (/^(?:pour|qui|que|qu'|ou|où|comme|a|à|quand|et|mais|parce|sans|en)\b/i.test(rest)) return '';
+  // Ce qui suit le thème (« Disney pour les enfants », « des sons que je connais pas ») ne fait pas partie du thème.
+  rest = rest.replace(/\s+(?:pour|qui|que|qu')(?:\s.*)?$/i, '').trim();
   const theme = themeOf(rest);
   return theme && theme.split(' ').length <= 5 ? theme : '';
 }

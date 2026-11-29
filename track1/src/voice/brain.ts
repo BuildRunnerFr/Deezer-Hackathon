@@ -90,7 +90,7 @@ Règles :
 - "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
 - "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
 - PAROLES : une phrase qui ressemble à des paroles de chanson (poétique, souvent à la première personne, sans demande à l'appli, sans « playlist », « voyage » ni « de… à… », par exemple « Sous les néons de la gare, je compte les trains qui ne viennent pas »), ou des paroles après « c'est quoi cette musique / ce son, ça fait… » : c'est "fredonner", avec ces paroles recopiées mot pour mot dans "paroles". Jamais "trajet".
-- UNIVERS : un film, un studio, une série, un dessin animé, un jeu vidéo ou une époque (Ghibli, Disney, Star Wars, Naruto, Harry Potter, années 80) n'est pas un style de la carte. Dès qu'il est nommé, sans départ ni arrivée dits en clair, c'est "conseiller" avec l'univers seul dans "envie" (« des sons posés comme le studio Ghibli » → envie « studio Ghibli »), même si la phrase parle aussi d'une humeur.
+- UNIVERS : un film, un studio, une série, un dessin animé, un jeu vidéo ou une époque (Ghibli, Disney, Star Wars, Naruto, Harry Potter, années 80) n'est pas un style de la carte. Dès qu'il est nommé, sans départ ni arrivée dits en clair, c'est "conseiller" avec l'univers seul dans "envie" (« des sons posés comme le studio Ghibli » → envie « studio Ghibli »), même si la phrase parle aussi d'une humeur. Si un départ et une arrivée sont dits (« une playlist qui part de Disney et va jusqu'au rap US »), c'est un "trajet" et l'univers se traduit par la zone « Musiques de films ».
 - Phrase pas claire, trop courte ou coupée (« tout à l'heure », « part de un son de ») : n'appelle AUCUN outil, demande-lui de préciser en une phrase courte.
 - Ne confonds pas : "pourquoi_ce_titre" répond seulement à POURQUOI un titre est là (« pourquoi tu m'as mis ça ? » n'est jamais "conseiller") ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre", et « c'est quel style ça ? » est une "question_artiste" sur l'artiste en cours.
 
@@ -244,6 +244,22 @@ export const UNCLEAR = 'Tu peux préciser ? Dis-moi d’où tu pars, ou ce que t
 export const WHERE_TO = 'Et tu veux aller jusqu’où ?';
 const DANGLING_END = /(?:\b(?:et qui aille|qui aille|pour aller|et qui va|jusqu a|jusqu au|jusqu aux|jusqu|vers|et je finis|je finis|pour finir|en passant par|et j arrive|j arrive|a destination de)|[,;:])\s*$/;
 // Styles et lieux courants (phrase repliée) : même sans la carte ni la table des lieux, ils rendent une phrase reconnaissable.
+/** Le terme tel que la personne l'a dit (« sao paulo » → « São Paulo »), retrouvé mot à mot dans sa phrase. */
+function asSaid(term: string, text: string): string {
+  const tokens = text.split(/[^\p{L}\p{N}&]+/u).filter(Boolean), folded = tokens.map(t => fold(t)), wanted = term.split(' ');
+  for (let i = 0; i + wanted.length <= tokens.length; i++) if (wanted.every((w, k) => folded[i + k] === w)) return tokens.slice(i, i + wanted.length).join(' ');
+  return term;
+}
+
+// Mots qui annoncent un déplacement : sans l'un d'eux, une phrase n'est pas lue comme un voyage sans le modèle.
+const TRIP_WORDS = /\b(?:voyage|voyager|trajet|pars|part|partir|partant|rejoins|rejoindre|jusqu|vers|emmene|amene|direction|finis|finir)\b/;
+// La question « qui est cet artiste ? » sans nom propre : le nom commun, ce qui l'exclut, ce qui la rattache au trajet.
+const WHO_NOUN = /\b(?:artiste|chanteur|chanteuse|rappeur|rappeuse)\b/;
+const WHO_NOT = /\b(?:fais|fait|faire|mets|met|joue|lance|pars|partir|emmene|amene|jusqu|vers|propose|conseille|ajoute|enleve|sans|evite|pourquoi|comme|style|genre)\b/;
+const WHO_TRIP = /\b(?:underground|trajet|voyage)\b/;
+const WHO_FILLER = new Set(('qui est c ce cet cette ces l le la les un une de du des d artiste chanteur chanteuse rappeur rappeuse underground trajet voyage playlist '
+  + 'inconnu inconnue peu pas connu connue independant independante petit petite actuellement maintenant en cours chante passe joue on entend qu ca quoi '
+  + 'parle moi dis infos info sur plus donne presente tu deezer euh alors et s il te plait stp merci dans a au son titre morceau musique chanson derriere y').split(' '));
 const COMMON = /\b(?:rap|jazz|samba|funk|rock|pop|drill|grime|house|techno|reggae|soul|blues|metal|disco|afro|afrobeats?|electro|classique|bossa|trap|r&b|rnb|zouk|kpop|salsa|paris|londres|rio|sao paulo|lagos|kingston|new york|bresil|berlin|tokyo|marseille)\b/;
 // Mots d'une demande à l'appli (phrase repliée) : sans aucun d'eux, une phrase longue et sans style ressemble à des paroles.
 const ASKING = /\b(?:playlist|voyage|trajet|emmene|emmenes|emmener|amene|pars|partir|part|commence|finis|finir|fini|termine|arrive|arriver|rejoins|rejoindre|va|vas|aller|allons|passe|passant|passer|mets|met|fais|fait|lance|joue|propose|veux|voudrais|veut|envie|ecouter|ecoute|musique|son|sons|truc|style|jusqu|vers|deezer|galaxie|carte)\b/;
@@ -273,6 +289,58 @@ export function createBrain(options: BrainOptions) {
   const placeNames = (options.places || []).flatMap(p => [p.city, p.country]).map(n => fold(clean(n, 40))).filter(n => n.length >= 3);
   const namesPlace = (sentence: string) => placeNames.some(name => new RegExp(`\\b${name.replace(/[^a-z0-9 ]/g, '')}\\b`).test(sentence));
   const system = SYSTEM + placesGuide(options.places) + moodsGuide(zones);
+
+  // ---- Ce qui se comprend sans le modèle ----
+
+  /** La carte (ou la liste de ses zones) connaît-elle ce terme tel quel ? */
+  const mapKnows = (term: string) => zones.some(z => fold(z) === term) || options.onMap?.(term) === true;
+  /** Le lieu, le style ou l'artiste nommé au début de `rest` (trois mots au plus, article sauté), et si la carte le connaît. */
+  const termAt = (rest: string): {term: string; known: boolean} | null => {
+    const words = rest.trim().split(' ').filter(Boolean);
+    while (['la', 'le', 'les', 'l', 'du', 'de', 'des', 'd', 'un', 'une', 'mon', 'ma', 'mes'].includes(words[0])) words.shift();
+    for (let n = Math.min(3, words.length); n >= 1; n--) {
+      const term = words.slice(0, n).join(' ');
+      if (term.length >= 3 && mapKnows(term)) return {term, known: true};
+    }
+    for (let n = Math.min(3, words.length); n >= 1; n--) {
+      const term = words.slice(0, n).join(' ');
+      if (term.length >= 3 && namesPlace(term)) return {term, known: false};
+    }
+    return null;
+  };
+  /**
+   * Un voyage dit en clair : un mot de déplacement, et une destination après « à / vers / jusqu'à… ». `sure` : la carte
+   * connaît la destination (et le départ s'il est dit), le modèle n'a rien à traduire. Rend null sans destination.
+   */
+  function localTrip(sentence: string): {from: string | null; to: string; sure: boolean} | null {
+    if (!TRIP_WORDS.test(sentence)) return null;
+    let from: ReturnType<typeof termAt> = null, to: ReturnType<typeof termAt> = null, saidFrom = false;
+    for (const found of sentence.matchAll(/\b(?:pars|part|partir|partant|depart|depuis|commence|commencer|demarre|demarrer)\s+(?:de |du |des |d |par |a |au |en )?/g)) {
+      saidFrom = true;
+      from ||= termAt(sentence.slice(found.index! + found[0].length));
+    }
+    // La destination est le dernier terme connu après une préposition d'arrivée (« … à Paris, puis jusqu'à São Paulo »).
+    for (const found of sentence.matchAll(/\b(?:a|au|aux|en|vers|jusqu a|jusqu au|jusqu aux|jusqu en|jusqu|direction|rejoindre|rejoins)\s+/g)) {
+      const hit = termAt(sentence.slice(found.index! + found[0].length));
+      if (hit && hit.term !== from?.term) to = hit;
+    }
+    if (!to) return null;
+    // Un départ annoncé mais non reconnu (« je pars de chez moi », nom d'artiste déformé) : au modèle de trancher.
+    const sure = to.known && (saidFrom ? Boolean(from?.known) : true);
+    return {from: from?.term ?? null, to: to.term, sure};
+  }
+  /**
+   * Une question sur l'artiste sans le nommer (« qui est l'artiste underground de ce trajet ? », « c'est qui le chanteur
+   * là ? ») : au plus deux mots hors de ce petit vocabulaire, pour tolérer une transcription abîmée, et aucun de ces
+   * mots n'est un artiste de la carte (« qui est l'artiste Damso ? » est une vraie question, pour le modèle).
+   */
+  function asksWho(sentence: string): boolean {
+    if (!WHO_NOUN.test(sentence) || WHO_NOT.test(sentence) || !(/\bqui\b/.test(sentence) || WHO_TRIP.test(sentence)) || namesPlace(sentence)) return false;
+    const unknown = sentence.split(' ').filter(w => w && !WHO_FILLER.has(w));
+    if (unknown.length > 2) return false;
+    const named = [unknown.join(' '), ...unknown].filter(w => w.length >= 3);
+    return !named.some(name => Boolean(options.zoneOfArtist?.(name)) || options.onMap?.(name) === true);
+  }
 
   /** Un tour de conversation avec le premier modèle qui répond. */
   async function generate(contents: unknown[], from = 0): Promise<{content: any; model: string; index: number}> {
@@ -329,7 +397,10 @@ export function createBrain(options: BrainOptions) {
     const kept = key ? options.cache!.get(key) : undefined;
     if (kept) return {...kept, model: 'gardé'};
     const out = await think(input);
-    if (key && out.model && out.model !== 'table' && out.intent.intent !== 'inconnu' && !(out.intent.intent === 'question' && !out.intent.answer)) options.cache!.set(key, out);
+    // Une question restée sans fiche (sources saturées à ce moment-là) n'est pas gardée : elle serait resservie 18 h,
+    // même une fois les sources revenues.
+    const unanswered = out.intent.intent === 'question' && (!out.intent.answer || !out.intent.artistId || out.intent.verified === false);
+    if (key && out.model && out.model !== 'table' && out.intent.intent !== 'inconnu' && !unanswered) options.cache!.set(key, out);
     return out;
   }
 
@@ -355,12 +426,21 @@ export function createBrain(options: BrainOptions) {
     const hour = (options.now?.() ?? new Date()).getHours();
     const contents: any[] = [{role: 'user', parts: [{text: `${describe(text, tastes, input.context)}\nHeure locale : ${hour} h, c'est ${momentOf(hour).label}.`}]}];
     const spokeOfMood = findMoods(text).length > 0;
-    // Un thème ou un univers que la carte ne connaît pas (« une playlist Ghibli », « mets-moi du Disney ») : pas besoin du
-    // modèle, et surtout pas de voyage vers un lieu qui n'existe pas. Retour d'Ethan : « il ne comprend que les humeurs,
-    // les artistes et les styles ».
+    // Un thème ou un univers que des auditeurs ont donné comme titre à leurs playlists (« une playlist Ghibli », « mets-moi
+    // du Disney ») : pas besoin du modèle, et surtout pas de voyage vers un lieu qui n'existe pas. Retour d'Ethan : « il ne
+    // comprend que les humeurs, les artistes et les styles ». Seule une entrée exacte de l'index part ainsi : « absent de
+    // la carte » ne suffit pas, presque tout l'est (« fais-moi une playlist s'il te plaît » devenait un thème, revue du 29).
     const offMap = (term: string | null) => Boolean(term) && Boolean(options.onMap) && !namesPlace(fold(term!)) && !zones.some(z => fold(z) === fold(term!)) && !options.onMap!(term!);
+    // Les deux phrases du pitch ne doivent dépendre ni du quota du modèle ni d'une transcription parfaite.
+    // 1. « Qui est l'artiste underground de ce trajet ? » (entendu une fois « ce qui l'artiste peut tourner du trajet ») :
+    //    la fiche, celle que l'agent du voyage choisit (l'underground du trajet) ou celle du titre en cours.
+    if (asksWho(fold(text))) return {intent: {intent: 'fiche'}, say: '', model: 'local'};
+    // 2. « Fais-moi une playlist pour mon voyage à São Paulo » : un voyage dont la carte connaît déjà la destination n'a
+    //    rien à demander au modèle. Une humeur, une destination à traduire (« Londres » → drill UK) lui restent.
+    const trip = spokeOfMood ? null : localTrip(fold(text));
+    if (trip?.to && trip.sure) return {intent: {intent: 'plan', from: trip.from && asSaid(trip.from, text), via: [], to: asSaid(trip.to, text), avoid: []}, say: '', model: 'local'};
     const theme = spokeOfMood ? '' : themeRequest(text);
-    if (theme && (offMap(theme) || options.isTheme?.(theme))) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
+    if (theme && options.isTheme?.(theme)) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
     // Un univers cité au milieu d'une phrase d'humeur (« des sons posés, un peu comme le studio Ghibli ») : le modèle n'en
     // gardait que l'humeur. S'il est un thème de playlists connu, absent de la carte, et que la phrase ne nomme aucun
     // lieu, c'est lui la demande.
@@ -386,6 +466,12 @@ export function createBrain(options: BrainOptions) {
         const plan = round === 0 && !other ? moodPlan(text, liked, zones) : null;
         // Ni humeur ni modèle, mais un thème dit en clair (« une playlist années 80 ») : des propositions sur ce thème.
         if (!plan && round === 0 && !other && theme) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
+        // Un voyage dit en clair (« emmène-moi à Londres ») : la page du voyage sait lire la phrase elle-même, on le lui dit
+        // plutôt que de répondre « je n'ai pas pu réfléchir ».
+        if (!plan && round === 0 && !other && trip) {
+          log('cerveau : modèle muet, voyage lu sur place', error);
+          return {intent: {intent: 'plan', from: trip.from && asSaid(trip.from, text), via: [], to: asSaid(trip.to, text), avoid: []}, say: '', model: 'local'};
+        }
         if (!plan) throw error;
         log('cerveau : modèle muet, humeur traduite par la table', error);
         return {intent: {intent: 'plan', from: plan.from, via: [], to: plan.to, avoid: [], mood: true}, say: '', model: 'table'};
@@ -429,7 +515,9 @@ export function createBrain(options: BrainOptions) {
         const moodDriven = spokeOfMood && !spoken(start.zone) && !spoken(end.zone) && !namesPlace(sentence);
         // Le modèle a fait un voyage vers un univers que la carte ne connaît pas (« … → studio Ghibli ») : c'est une
         // playlist sur ce thème, pas un trajet. Seulement si l'arrivée vient du modèle (pas de la table des humeurs).
-        if (!toTable && end.zone && to === end.zone && offMap(to)) {
+        // … et que l'auditeur l'a prononcée : « un voyage de Paris à Tokyo », que le modèle traduit en « J-pop » (absent de
+        // la carte), reste un voyage.
+        if (!toTable && end.zone && to === end.zone && offMap(to) && spoken(to)) {
           log(`cerveau : « ${to} » n'est pas sur la carte, playlist sur ce thème`);
           return {intent: {intent: 'conseil', envie: clean(to, LIMITS.envieLength)}, say: '', model};
         }
