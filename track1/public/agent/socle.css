@@ -43,6 +43,8 @@
   .voyage-page { height: auto; }
   .voyage-page__stage { height: 640px; }
   .voyage-page__playlist { top: auto; left: 14px; width: auto; height: 46%; }
+  /* Le bouton de l'agent (64 px, coin bas droit) ne couvre plus la colonne des durées (contre-visite, b-4). */
+  .voyage-page__playlist .tracks { padding-right: 88px; }
 }
 
 /* Prototype « Énergie » (lot humeur) : deux courbes fines, énergie en accent, humeur en gris. */
