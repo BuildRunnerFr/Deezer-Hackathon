@@ -18,8 +18,8 @@ const PHRASES = [
   'fais moi une playlist pour aller à São Paulo stp',
 ];
 const GINA = 13191619, ABOU = 4775444;
-const args = (phrase: string) => handle({intent: parse(phrase)}).calls[0].args;
-const url = (a: {from: string; via: string[]; to: string; end?: number}) => {
+const args = (phrase) => handle({intent: parse(phrase)}).calls[0].args;
+const url = (a) => {
   const q = new URLSearchParams({from: a.from});
   for (const v of a.via) q.append('via', v);
   q.set('to', a.to);
@@ -39,8 +39,8 @@ test('la phrase de démo et ses variantes demandent le trajet de démo, les autr
 });
 
 test('la route sert le trajet de démo gardé, sans recalculer', async () => {
-  const kept = {tracks: [{id: 1, artistId: 1}], artistIds: [1], stops: [], minutes: 1, askedMinutes: 1} as any;
-  const handleRoute = createPlanRoutes({graph: () => ({}) as any, verify: async () => new Map(), own: null, mapZone: null, demo: {get: () => kept, put: () => assert.fail('pas de recalcul')}});
+  const kept = {tracks: [{id: 1, artistId: 1}], artistIds: [1], stops: [], minutes: 1, askedMinutes: 1};
+  const handleRoute = createPlanRoutes({graph: () => ({}), verify: async () => new Map(), own: null, mapZone: null, demo: {get: () => kept, put: () => assert.fail('pas de recalcul')}});
   const reply = await handleRoute('/plan/api/plan', url(args(PHRASES[1])));
   assert.equal(reply?.status, 200);
   assert.equal(reply?.data, kept);
@@ -50,17 +50,17 @@ const real = existsSync(mapPath()) && existsSync(join(dataDir(), 'trajet-demo.js
 test('sur la vraie carte : Gina García à l\'arrivée, Abou Tall, Menina en dernier, chemin qui suit Deezer, identique à chaque appel', {skip: real ? false : 'data/map ou data/trajet-demo.json absent (gh release download donnees-demo)'}, async () => {
   const graph = loadGraph();
   const handleRoute = createPlanRoutes({own: null, mapZone: null});
-  const first = (await handleRoute('/plan/api/plan', url(args(PHRASES[0]))))!.data as any;
-  for (const phrase of PHRASES.slice(1)) assert.deepEqual((await handleRoute('/plan/api/plan', url(args(phrase))))!.data, first);
-  const tracks = first.tracks as {id: number; artistId: number; underground?: true; verified?: unknown; arrival?: true}[];
+  const first = (await handleRoute('/plan/api/plan', url(args(PHRASES[0])))).data;
+  for (const phrase of PHRASES.slice(1)) assert.deepEqual((await handleRoute('/plan/api/plan', url(args(phrase)))).data, first);
+  const tracks = first.tracks;
   const gina = tracks.findIndex((t) => t.artistId === GINA);
   assert.ok(gina >= tracks.length * 2 / 3, `Gina García au rang ${gina + 1} sur ${tracks.length}`);
   assert.ok(tracks[gina].underground && tracks[gina].verified);
   assert.ok(tracks.some((t) => t.artistId === ABOU && t.underground));
-  assert.equal(tracks.at(-1)!.id, DEMO_ARRIVAL);
+  assert.equal(tracks.at(-1).id, DEMO_ARRIVAL);
   // Chemin continu : au moins 85 % des pas suivent un lien Deezer (le trajet validé en a 27 sur 30 ; la composition
   // par blocs en avait 8 sur 12, avec des sauts d'un bout à l'autre de la galaxie).
-  const idx = tracks.map((t) => graph.byArtist.get(t.artistId)).filter((i): i is number => i !== undefined);
+  const idx = tracks.map((t) => graph.byArtist.get(t.artistId)).filter((i) => i !== undefined);
   let linked = 0;
   for (let k = 1; k < idx.length; k++) if (graph.adj[idx[k - 1]].has(idx[k])) linked++;
   assert.ok(linked / (idx.length - 1) >= 0.85, `${linked} liens Deezer sur ${idx.length - 1} pas`);
