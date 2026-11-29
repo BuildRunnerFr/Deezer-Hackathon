@@ -8,7 +8,7 @@
 // ordinateur, aucun site ne peut ouvrir un brouillon de story (le partage vers une story passe par l'appli native),
 // donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment tout ; la musique de
 // l'appli se met en pause pendant le récap et reprend après.
-import { createRecap, urlVariant, beatStarts, TOTAL_MS } from './recap.js';
+import { createRecap, urlVariant, variant, beatStarts, TOTAL_MS } from './recap.js';
 
 const VIDEO = '/map/data/recap.mp4';
 const FILE_NAME = 'mon-recap-deezer-2026.mp4';
@@ -58,16 +58,18 @@ export function openRecapSheet(root, map, o = {}) {
         <button type="button" class="map-recap__target" data-cible="partager"><span class="map-recap__ico map-recap__ico--main">${svg('share')}</span><span>Partager en story</span></button>
       </div>
     </div>`;
-  // ?intro= sur ordinateur : avant le récap, la carte 2D de l'appli devient la planète en plein écran, puis le cadre arrive
-  const wantStage = Boolean(urlVariant().intro) && !(typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches);
+  // Sur ordinateur, le récap se joue en pleine page : la scène 3D (.map-recap__stage) couvre l'écran et les textes se
+  // posent dessus, sans cadre. Le cadre de téléphone n'arrive qu'avec « Partager en story ». Sous 760 px, l'écran du
+  // téléphone est déjà le cadre : rien ne change.
+  const wantStage = !(typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches);
   if (wantStage) {
-    sheet.classList.add('has-intro', 'is-intro', 'is-prep');
+    sheet.classList.add('has-page', 'is-prep', 'is-intro'); // la carte de l'appli reste visible jusqu'à la première image
     sheet.insertAdjacentHTML('afterbegin', '<canvas class="map-recap__stage" aria-hidden="true"></canvas><p class="map-recap__prep">Préparation du récap…</p>');
   }
   root.append(sheet);
   const $ = (s) => sheet.querySelector(s);
   const stageCv = $('.map-recap__stage'), stage = { on: false, ws: 0, hs: 0, rh: 0, from: undefined, ctx: stageCv?.getContext('2d') };
-  /** Cale la scène plein écran : son centre est celui du cadre, et son premier plan reprend la vue de la carte 2D. */
+  /** Cale la scène pleine page : son centre est celui du cadre 9:16, et son premier plan reprend la vue de la carte 2D. */
   function setupStage() {
     const r = screen.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
     stage.ws = Math.ceil(2 * Math.max(cx, innerWidth - cx)); stage.hs = Math.ceil(2 * Math.max(cy, innerHeight - cy)); stage.rh = r.height;
@@ -79,6 +81,8 @@ export function openRecapSheet(root, map, o = {}) {
       if (c && mr && c.z > 0) stage.from = { x: c.x + (cx - (mr.left + mr.width / 2)) / c.z, z: c.y + (cy - (mr.top + mr.height / 2)) / c.z, dist: r.height / 2 / Math.tan(0.33) / c.z, pitch: 1.5607, yaw: 0, lookUp: 0 };
     } catch { /* pas de vue de carte : l'intro part de la carte entière */ }
   }
+  /** Pleine page (true) ou cadre de téléphone (false, pendant « Partager en story »). */
+  const setPage = (on) => { stage.on = on; sheet.classList.toggle('is-page', on); };
   const phone = $('.map-recap__phone'), screen = $('.map-recap__screen'), wait = $('.map-recap__wait'), sound = $('.map-recap__replay'), replay = $('[data-cible="revoir"]');
   const save = $('[data-cible="enregistrer"]'), share = $('[data-cible="partager"]');
   const ctx = screen.getContext('2d');
@@ -121,12 +125,11 @@ export function openRecapSheet(root, map, o = {}) {
     if (gone || !recap) return;
     const t = Math.min(TOTAL_MS - 1, now());
     if (soundDue && t >= 0) { soundDue = false; startSound(); } // ?intro= : la musique part avec le temps 1
-    if (stage.on) { // intro plein écran : la scène d'abord seule, puis le cadre arrive par-dessus, puis la scène s'efface
-      if (t < 250) { const cv = recap.stage(t, stage.ws, stage.hs, stage.rh, stage.from); if (cv) stage.ctx.drawImage(cv, 0, 0); }
-      if (t >= -350) sheet.classList.remove('is-intro');
-      if (t >= 250) { stage.on = false; sheet.classList.remove('is-stage'); }
-    }
-    if (!stage.on || t >= -450) ctx.drawImage(recap.frame(t), 0, 0, 1080, 1920);
+    if (stage.on) { // pleine page : la scène couvre l'écran, le cadre 9:16 ne porte que les textes
+      const cv = recap.stage(t, stage.ws, stage.hs, stage.rh, stage.from); if (cv) stage.ctx.drawImage(cv, 0, 0);
+      if (t >= -recap.introMs + 500) sheet.classList.remove('is-intro'); // les commandes arrivent une fois la carte en mouvement
+      ctx.clearRect(0, 0, 1080, 1920); ctx.drawImage(recap.frame(t, true), 0, 0, 1080, 1920);
+    } else ctx.drawImage(recap.frame(t), 0, 0, 1080, 1920);
     screen.dataset.t = String(Math.round(t)); screen.dataset.son = String(hasAudio && !audio.paused); // lus par les tests de parcours
     if (t >= TOTAL_MS - 1) { playing = false; audio.pause(); sound.hidden = true; sheet.classList.add('is-ended'); return; } // fin : la carte finale reste
     raf = requestAnimationFrame(frame);
@@ -142,13 +145,14 @@ export function openRecapSheet(root, map, o = {}) {
   const play = () => {
     sheet.classList.remove('is-ended'); sound.hidden = true; playing = true; t0 = performance.now() + (recap?.introMs || 0); resyncAt = 0; // avec ?intro=, l'horloge part avant zéro
     sheet.classList.remove('is-prep');
-    if (wantStage && recap?.introMs && recap.stage && stage.ctx) {
+    if (wantStage && recap?.stage && stage.ctx && !phone.querySelector('.map-recap-ed')) {
       setupStage();
-      const first = recap.stage(-recap.introMs, stage.ws, stage.hs, stage.rh, stage.from); // première image avant le départ de l'horloge (scène et sol à créer)
-      if (first) { stage.ctx.drawImage(first, 0, 0); stage.on = true; sheet.classList.add('is-intro', 'is-stage'); t0 = performance.now() + recap.introMs; }
-      else sheet.classList.remove('is-intro');
-    }
-    else sheet.classList.remove('is-intro');
+      // premières images avant le départ de l'horloge : la scène, son sol et ses pochettes se créent ici
+      const first = recap.stage(-recap.introMs, stage.ws, stage.hs, stage.rh, stage.from);
+      if (first && !stage.warm) { stage.warm = true; for (const w of [8000, 15000, 18500]) recap.stage(w, stage.ws, stage.hs, stage.rh, stage.from); }
+      if (first) { recap.stage(-recap.introMs, stage.ws, stage.hs, stage.rh, stage.from); stage.ctx.drawImage(first, 0, 0); setPage(true); t0 = performance.now() + recap.introMs; }
+      else { setPage(false); sheet.classList.remove('is-intro'); }
+    } else sheet.classList.remove('is-intro');
     startSound();
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
   };
@@ -171,7 +175,7 @@ export function openRecapSheet(root, map, o = {}) {
   sound.addEventListener('click', startSound);
 
   { // variante de l'adresse (?ouverture=, ?textes=, ?rythme=, ?courbure=, ?top5=, ?intro=, ?rendu=, ?trouvaille) ; avec ?trouvaille, le son gardé en session compte aussi
-    const v = urlVariant(); let found = '';
+    const v = variant(); let found = '';
     if (v.find === 'session') { try { found = sessionStorage.getItem('carte:etoile') || ''; } catch { /* pas de stockage */ } }
     const key = JSON.stringify(v) + found; if (key !== recapKey) { recapKey = key; recapP = null; }
   }
@@ -182,7 +186,7 @@ export function openRecapSheet(root, map, o = {}) {
     if (!r.warm) { for (const t of [0, 3500, 8000, 15000, 20000, 24000, 27000]) { r.frame(t); await new Promise((ok) => setTimeout(ok, 0)); if (gone) return; } r.warm = true; }
     recap = r; wait.remove(); play();
   }, (e) => {
-    console.error('récap :', e); recapP = null; sheet.classList.remove('is-intro', 'is-prep');
+    console.error('récap :', e); recapP = null; sheet.classList.remove('is-intro', 'is-prep', 'is-page');
     if (!gone) wait.textContent = 'Le récap ne peut pas se jouer sur cet appareil.';
   });
 
@@ -215,8 +219,9 @@ export function openRecapSheet(root, map, o = {}) {
         <button type="button" class="map-recap-ed__pill" data-ed="publier"><span class="map-recap-ed__star" aria-hidden="true">★</span><span>Amis proches</span></button>
         <button type="button" class="map-recap-ed__send" data-ed="publier" aria-label="Publier">${svg('send')}</button>
       </div>`;
+    const wasPage = stage.on; if (wasPage) setPage(false); // le cadre de téléphone n'existe que pour la story
     phone.append(ed);
-    const closeEd = () => { ed.remove(); share.focus(); };
+    const closeEd = () => { ed.remove(); if (wasPage && !gone && stage.ws) setPage(true); share.focus(); };
     ed.querySelector('[data-ed="retour"]').addEventListener('click', closeEd);
     for (const b of ed.querySelectorAll('[data-ed="publier"]')) b.addEventListener('click', () => {
       ed.classList.add('is-sent');
