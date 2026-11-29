@@ -68,6 +68,14 @@ La courbe est presque plate après 2 500 arbres. rank:ndcg fait un peu mieux à 
 - **Mémoire** : l'écriture des classements est montée à 1,9 Go (assemblage des 200 premiers), un peu au-dessus de la réservation de 1,5 Go. Ce n'est pas arrivé pendant l'apprentissage (1,5 Go).
 - **Pas fait** : le mélange avec xgb12s, et la lecture de V2.
 
+## xgb12t : xgb12s plus als, ease, ctr et knn_emb (29 nov., 05h)
+- **Colonnes ajoutées** : `x_als_dot`, `x_als_cos`, `x_als_rang_liste`, `x_als_max_vis`, `x_als_fin_vis`, `x_ease_score`, `x_ctr_c2`, `x_knn_emb_vote` et `x_knn_emb_part`, greffées par l'Arbitre. Avec seq4, cela fait 166 colonnes. Les réglages sont les mêmes que xgb12. Apprentissage de 3 000 arbres en 789 s, avec un pic de 1,5 Go.
+- **Courbe** (`courbe_t6.json`) : le meilleur nombre sur V pair est 3 000 arbres, le maximum appris (pair 0,2091, impair 0,2039). La courbe monte encore d'environ +0,0003 par 500 arbres : plus d'arbres pourraient gagner un peu.
+- **Score seul sur V (note officielle)** : **0,2065** (NDCG 0,2522, Recall 0,1748), dont V impair **0,2038**. Écart avec xgb12s : +0,0011 [+0,0007 ; +0,0014]. Les deux recouvrent leurs 50 premiers à 44,6 sur 50 (`noter_seul.py arbitre-xgb12t arbitre-xgb12s`, `journal_noter_xgb12t.txt`).
+- **Fichiers** : `classement_{V,V2,test}_arbitre-xgb12t.parquet` dans `C:\Users\Adem\deezer-cache\arbitre\`, et le modèle `modeles_xgb\t6.ubj`. Rejouer avec `bash lancer_xgb12t.sh`.
+- **Mémoire** : l'écriture des classements est montée à 2,1 Go, au-dessus de la réservation de 1,5 Go.
+- **Pas fait** : le mélange, et la lecture de V2.
+
 ## Suites possibles (non faites)
 1. Le poids de xgb12 bute sur le haut de la grille (2,0). Une grille qui monte à 3 ou 4 pourrait gagner encore un peu.
 2. Ajouter aussi xgb12n (rank:ndcg) au mélange ne rapporte rien. Avec 7 modèles, on a « commun » V 0,2051 et V impair 0,2023 (+0,0018 sur h12). Le poids de xgb12n vaut 1,0, celui de xgb12 reste à 2,0 (`melange_verrou.py xgb12_et_n …`, `journal_melange_xgb12_et_n.txt`). Les deux XGBoost se ressemblent trop.
