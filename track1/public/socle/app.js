@@ -106,6 +106,11 @@ async function render({ keepScroll = false } = {}) {
   if (parts[0] !== 'recherche' && document.activeElement !== searchInput) setSearchValue('');
   if (parts[0] === 'recherche' && document.activeElement !== searchInput) setSearchValue(params.get('q') || '');
   if (!keepScroll && path !== lastPath) main.scrollTop = 0;
+  // Changement de page : la nouvelle vue entre en fondu court (160 ms) au lieu d'apparaître d'un coup. Pas au premier
+  // affichage, pas quand seuls les paramètres changent (#/galaxie?recap), pas si l'utilisateur réduit les animations.
+  if (lastPath && path !== lastPath && !keepScroll && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    view.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+  }
   lastPath = path;
   document.title = titleFor(parts);
   window.dispatchEvent(new CustomEvent('dz:route', { detail: { route: parts[0], path, params: Object.fromEntries(params) } }));
@@ -358,7 +363,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'like-current': { const t = P.current(); if (t) P.like(t); break; }
-    case 'add-current': toast('Ajout à une playlist : pas disponible dans la réplique'); break;
+    case 'add-current': toast('Ajout à une playlist : pas disponible pour l’instant'); break;
     case 'open-queue': toggleQueue(); break;
     case 'close-queue': closeQueue(); break;
     case 'queue-play': {
