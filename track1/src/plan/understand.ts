@@ -6,6 +6,7 @@ import {mkdirSync, readFileSync, writeFileSync, accessSync, constants} from 'nod
 import {dirname, join, delimiter} from 'node:path';
 import {dataDir, type Graph} from './graph.ts';
 import {learn, lowerName, normalize} from './zones.ts';
+import {createReserve, NEUTRAL_PROMPT, RESERVE_SIZE, WarmDied, type Reserve} from './claude-reserve.ts';
 
 export type Intent = {intent: 'plan'; from: string | null; via: string[]; to: string; minutes?: number; avoid: string[]} | {intent: 'fiche' | 'why' | 'inconnu'};
 export type Understand = (text: string) => Promise<Intent | null>;
@@ -54,23 +55,59 @@ export class ClaudeAbsent extends Error { constructor() { super('claude_absent')
 
 export const claudeBin = () => process.env.CLAUDE_BIN || process.env.AGENT_CLAUDE_BIN || 'claude';
 
-export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?: number; cwd?: string} = {}): Runner {
-  const bin = options.bin || claudeBin();
-  const missing = claudeMissing(bin);
-  const model = options.model || process.env.AGENT_CLAUDE_MODEL || 'sonnet';
-  const timeoutMs = options.timeoutMs ?? 25_000;
-  const cwd = options.cwd || join(dataDir(), 'agent-claude');
-  return (prompt, input, call = {}) => new Promise((resolve, reject) => {
-    if (missing) return reject(new ClaudeAbsent());
+// Les garde-fous de chaque lancement : dossier vide, réglages du projet seulement, crochets coupés, aucun outil,
+// variables de tmux et de la session Claude Code retirées.
+const guardArgs = (model: string) => ['-p', '--model', model, '--no-session-persistence', '--tools', '', '--setting-sources', 'project', '--settings', JSON.stringify({disableAllHooks: true})];
+function cleanEnv(): NodeJS.ProcessEnv {
+  const env = {...process.env};
+  for (const key of ['TMUX', 'TMUX_PANE', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']) delete env[key];
+  return env;
+}
+type Launch = {bin: string; model: string; cwd: string};
+function launchOf(options: {bin?: string; model?: string; cwd?: string}): Launch {
+  return {bin: options.bin || claudeBin(), model: options.model || process.env.AGENT_CLAUDE_MODEL || 'sonnet', cwd: options.cwd || join(dataDir(), 'agent-claude')};
+}
+const launchKey = (l: Launch) => JSON.stringify([l.bin, l.model, l.cwd]);
+
+// Réserves de processus préchauffés (claude-reserve.ts), une par binaire, modèle et dossier. Le lot voix et le filet
+// Gemini créent leur propre lanceur : ils prennent dans la même réserve, sans rien changer de leur côté.
+const reserves = new Map<string, Reserve>();
+export function warmClaude(options: {bin?: string; model?: string; cwd?: string; size?: number} = {}): boolean {
+  const l = launchOf(options);
+  if (claudeMissing(l.bin)) return false;
+  const key = launchKey(l);
+  if (reserves.has(key)) return true;
+  try { mkdirSync(l.cwd, {recursive: true}); } catch { return false; }
+  reserves.set(key, createReserve({
+    size: options.size,
+    start: () => spawn(l.bin, [...guardArgs(l.model), '--system-prompt', NEUTRAL_PROMPT, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], {cwd: l.cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe']}),
+  }));
+  console.info(`[claude] réserve de ${options.size ?? RESERVE_SIZE} processus préchauffés (${l.model}).`);
+  return true;
+}
+// Une réserve apprise par consigne : à chaud, une consigne passée dans le message est suivie moins fidèlement qu'en
+// --system-prompt (mesuré le 29 nov. : « cumbia » recopié au lieu de la zone « latino »). Dès qu'une consigne sert une
+// fois, un processus est lancé avec elle en --system-prompt : la question suivante est servie comme à froid, en 1 à 2 s.
+const learned = new Map<string, Reserve>();
+const MAX_LEARNED = 6;
+function learnPrompt(l: Launch, prompt: string) {
+  const key = `${launchKey(l)}\n${prompt}`;
+  if (!reserves.has(launchKey(l)) || learned.has(key) || learned.size >= MAX_LEARNED) return;
+  learned.set(key, createReserve({
+    size: 1, wrap: false, refillOnRetire: false,
+    start: () => spawn(l.bin, [...guardArgs(l.model), '--system-prompt', prompt, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], {cwd: l.cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe']}),
+  }));
+}
+export function closeClaudeReserves() {
+  for (const r of [...reserves.values(), ...learned.values()]) r.close();
+  reserves.clear(); learned.clear();
+}
+
+function coldRun(l: Launch, timeoutMs: number, prompt: string, input: string, call: {signal?: AbortSignal}): Promise<string> {
+  return new Promise((resolve, reject) => {
     if (call.signal?.aborted) return reject(call.signal.reason);
-    try { mkdirSync(cwd, {recursive: true}); } catch { /* le spawn échouera proprement */ }
-    const env = {...process.env};
-    for (const key of ['TMUX', 'TMUX_PANE', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']) delete env[key];
-    const child = spawn(bin, [
-      '-p', '--model', model, '--no-session-persistence', '--tools', '',
-      '--setting-sources', 'project', '--settings', JSON.stringify({disableAllHooks: true}),
-      '--system-prompt', prompt, '--output-format', 'text',
-    ], {cwd, env, stdio: ['pipe', 'pipe', 'pipe']});
+    try { mkdirSync(l.cwd, {recursive: true}); } catch { /* le spawn échouera proprement */ }
+    const child = spawn(l.bin, [...guardArgs(l.model), '--system-prompt', prompt, '--output-format', 'text'], {cwd: l.cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe']});
     let out = '';
     let err = '';
     const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error('claude_trop_lent')); }, timeoutMs);
@@ -87,6 +124,26 @@ export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?:
     });
     child.stdin.end(input);
   });
+}
+
+export function claudeRunner(options: {bin?: string; model?: string; timeoutMs?: number; cwd?: string} = {}): Runner {
+  const l = launchOf(options);
+  const missing = claudeMissing(l.bin);
+  const timeoutMs = options.timeoutMs ?? 25_000;
+  return async (prompt, input, call = {}) => {
+    if (missing) throw new ClaudeAbsent();
+    const started = Date.now();
+    // Un processus préchauffé s'il y en a un ; sinon, ou s'il meurt avant de répondre, le lancement à froid.
+    const call2 = {timeoutMs, signal: call.signal};
+    const warm = learned.get(`${launchKey(l)}\n${prompt}`)?.ask(prompt, input, call2) ?? reserves.get(launchKey(l))?.ask(prompt, input, call2);
+    learnPrompt(l, prompt);
+    if (warm) {
+      try { return await warm; } catch (error) {
+        if (!(error instanceof WarmDied)) throw error;
+      }
+    }
+    return coldRun(l, Math.max(1, timeoutMs - (Date.now() - started)), prompt, input, call);
+  };
 }
 
 const zone = (v: unknown) => (typeof v === 'string' && v.trim() && v.length <= MAX_ZONE ? v.trim() : null);

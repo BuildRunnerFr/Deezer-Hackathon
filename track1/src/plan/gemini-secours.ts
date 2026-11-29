@@ -46,6 +46,8 @@ export function toClaude(request: GeminiRequest): {system: string; input: string
 // Le texte de Claude dans la forme d'une réponse Gemini. JSON attendu : seulement l'objet (ni bloc de code ni phrase).
 export function geminiReply(text: string, json: boolean): unknown {
   let out = text.trim();
+  // Texte libre (un résumé à dire à voix haute) : sans la mise en forme markdown que claude -p ajoute parfois.
+  if (!json) out = out.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/`([^`]+)`/g, '$1').trim();
   if (json) {
     const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(out)?.[1];
     const body = (fenced ?? out).trim();
