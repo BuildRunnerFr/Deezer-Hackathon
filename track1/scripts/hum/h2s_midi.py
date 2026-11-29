@@ -2,7 +2,7 @@
 
 Un fichier MIDI est une partition jouable (des notes avec leur début, leur fin et leur hauteur). On en tire la
 mélodie chantée, on la transforme en courbe de hauteur (midi_contour de hum2song), puis on l'encode en fenêtres
-exactement comme les aperçus Deezer de h2s.py. Résultat : data/hum/h2s/index-midi.npz, au format de index.npz.
+exactement comme les aperçus Deezer de h2s.py. Résultat : data/hum/h2s/midi/index-midi.npz, au format de index.npz.
 
 Sources (data/hum/ext/<source>/, hors git, usage privé du hackathon, rien n'est redistribué) :
   clean_midi/clean_midi.tar.gz  Lakh MIDI « clean » (C. Raffel, CC BY 4.0), rangé en artiste/titre.mid
@@ -13,14 +13,13 @@ Ce sont des données non fiables : les archives sont lues en mémoire, jamais ex
 Étapes (depuis la racine du dépôt, toujours avec `nice -n 15` et `python -I`) :
   data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py candidats      → data/hum/ext/candidats.npz
   data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py correspondre   → data/hum/ext/deezer-map.json (cache)
-  data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py index [--max 5000] [--sortie midi-candidat] [--poids 1]
-        → data/hum/h2s/<sortie>.npz et titres-midi.json, les titres de plus haut rang Deezer d'abord
-  data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py valider --midi midi-candidat.npz --poids 1 0.9 -- \
-        fichier.wav=trackId …
-  data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py coherence --midi midi-candidat.npz --poids 1 0.9
+  data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py index [--max 5000] [--poids 1]
+        → data/hum/h2s/midi/index-midi.npz et titres-midi.json, les titres de plus haut rang Deezer d'abord
+  data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py valider --poids 1 0.9 -- fichier.wav=trackId …
+  data/hum/py/bin/python -I track1/scripts/hum/h2s_midi.py coherence --poids 1 0.9
 
-BRANCHEMENT : le serveur de h2s.py charge tout index*.npz. Seul `--sortie index-midi` branche les MIDI dans
-l'application ; le nom par défaut (midi-candidat) reste hors de sa portée tant que la validation n'est pas faite.
+NON BRANCHÉ (décision du 29/11) : le serveur de h2s.py charge les index*.npz posés directement dans data/hum/h2s/.
+L'index MIDI est écrit dans le sous-dossier midi/, hors de sa portée.
 Mesure du 29/11 (4 995 titres MIDI, 2 966 titres audio) : à poids plein, les MIDI font reculer les titres connus par
 l'audio (leurs mélodies exactes attirent les fredonnements) : banc de 77 requêtes déformées top 1 60 → 53 %, 10 vrais
 fredonnements top 3 6 → 3. `--poids` multiplie le cosinus des MIDI : à 0,9, top 1 58 %, top 3 vrais 5 ; à 0,8, aucune
@@ -57,7 +56,9 @@ EXT = ROOT / "data" / "hum" / "ext"
 CANDIDATES = EXT / "candidats.npz"
 DEEZER_MAP = EXT / "deezer-map.json"
 H2S_DIR = ROOT / "data" / "hum" / "h2s"
-TITLES_MIDI = H2S_DIR / "titres-midi.json"
+MIDI_DIR = H2S_DIR / "midi"  # sous-dossier : le serveur de h2s.py ne le lit pas
+MIDI_INDEX = MIDI_DIR / "index-midi.npz"
+TITLES_MIDI = MIDI_DIR / "titres-midi.json"
 
 VOCAL_LOW, VOCAL_HIGH = 48, 84
 DRUM_CHANNEL = 9            # canal 10 de la norme MIDI, compté à partir de 0
@@ -701,7 +702,7 @@ def cmd_index(args) -> None:
         if block and load > 20:
             time.sleep(30)  # le Mac sature : on ralentit pour laisser passer les autres calculs
     _write_vectors(cache_path, cache)
-    write_index(chosen, cache, H2S_DIR / f"{args.sortie}.npz", args.poids)
+    write_index(chosen, cache, args.sortie, args.poids)
 
 
 def _encoder(h2s):
@@ -767,6 +768,7 @@ def write_index(chosen: list[dict], cache: dict, out: Path, weight: float) -> No
         starts.append(s)
         vectors.append(v * np.float32(weight))
         meta.append(title_entry(track, datasets) | ({"weight": weight} if weight != 1 else {}))
+    out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(out.stem + ".part")
     with open(part, "wb") as f:  # par un fichier ouvert : numpy n'ajoute pas « .npz », le nom reste hors index*.npz
         np.savez(f, ids=np.array(ids, dtype=np.int64), starts=np.concatenate(starts),
@@ -860,7 +862,7 @@ def cmd_valider(args) -> None:
     from hum2song.contour.evaluate import query_contour
 
     audio = load_vectors(audio_indexes())
-    midi = load_vectors([H2S_DIR / args.midi])
+    midi = load_vectors([args.midi])
     common = np.array(sorted(set(audio[2]) & set(midi[2])), dtype=np.int64)
     print(f"audio {len(audio[2])} titres, MIDI {len(midi[2])}, communs {len(common)}, "
           f"réunis {len(set(audio[2]) | set(midi[2]))}")
@@ -880,7 +882,7 @@ def cmd_coherence(args) -> None:
     from hum2song.contour.features import FRAME_S
 
     audio = load_vectors(audio_indexes())
-    midi = load_vectors([H2S_DIR / args.midi])
+    midi = load_vectors([args.midi])
     common = np.array(sorted(t for t in set(audio[2]) & set(midi[2]) if (h2s.TRACKS / f"{t}.npz").exists()),
                       dtype=np.int64)
     rng = np.random.default_rng(20261128)
@@ -949,15 +951,15 @@ def main() -> None:
     i = sub.add_parser("index")
     i.add_argument("--max", type=int, default=5000)
     i.add_argument("--fenetres", type=int, default=MAX_WINDOWS)
-    i.add_argument("--sortie", default="midi-candidat")
+    i.add_argument("--sortie", type=Path, default=MIDI_INDEX)
     i.add_argument("--poids", type=float, default=1.0)
     i.add_argument("--cpu", action="store_true")
     v = sub.add_parser("valider")
     v.add_argument("cas", nargs="+")
-    v.add_argument("--midi", default="midi-candidat.npz")
+    v.add_argument("--midi", type=Path, default=MIDI_INDEX)
     v.add_argument("--poids", type=float, nargs="+", default=[1.0])
     k = sub.add_parser("coherence")
-    k.add_argument("--midi", default="midi-candidat.npz")
+    k.add_argument("--midi", type=Path, default=MIDI_INDEX)
     k.add_argument("--max", type=int, default=150)
     k.add_argument("--poids", type=float, nargs="+", default=[1.0])
     a = p.parse_args()
