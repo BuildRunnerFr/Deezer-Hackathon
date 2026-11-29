@@ -137,6 +137,17 @@ function createTracks() {
 
 // Les playlists de voyage enregistrées avec l'ancienne pochette (la capture de la galaxie, une image data:) repassent
 // en mosaïque de 4 pochettes, dans la barre latérale, la page playlist et la soirée. Les autres pochettes restent.
+// La pochette du dernier titre (l'arrivée), en 500 px : coverUrl du titre, sinon sa pochette d'album, sinon '' .
+export function arrivalCover(list) {
+  const last = Array.isArray(list) ? list.at(-1) : null;
+  if (!last) return '';
+  const album = last.album || {};
+  const url = last.coverUrl || last.cover || album.cover_big || album.cover_medium || album.cover || '';
+  if (url) return String(url);
+  const md5 = album.md5 || album.md5_image || '';
+  return /^[0-9a-f]{32}$/.test(md5) ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : '';
+}
+
 export function dropGalaxyCovers(api) {
   let n = 0;
   for (const p of api?.list?.() ?? []) {
@@ -384,12 +395,12 @@ export async function mount(root, dz) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        // Pochette : la mosaïque des 4 premiers titres du socle (Nicolas, 29 nov. : pas l'image de la galaxie) ;
-        // cover vide efface aussi l'image d'une playlist du même titre créée avant. Description : une ligne propre,
-        // départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
+        // Pochette : celle du titre d'arrivée (Nicolas, 29 nov. 10 h 22 : « le truc jaune du son qu'on hum »), jamais
+        // l'image de la galaxie ; sans pochette connue, cover vide et le socle montre sa mosaïque. Description : une
+        // ligne propre, départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
         const list = await tracks.all(plan.tracks ?? []);
         const sub = routeLine(plan);
-        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', cover: '' });
+        created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', cover: arrivalCover(list) });
         api.open(created.id);
       } catch (err) {
         console.warn('[voyage] playlist non créée', err);
