@@ -103,3 +103,24 @@ test('voyage figé du 29 nov. à 10 h 43 (variété, drill UK, funk) : Gina Garc
   assert.ok(made['13191619'].voyage!.bio20s.endsWith('Dans ton voyage, elle chante ce titre en duo avec Péricles, et le titre suivant est de Gloria Groove.'));
   assert.doesNotMatch(made['13191619'].voyage!.spoken, /samba|vient d'entendre/);
 });
+
+test('voyage du pitch à 30 titres : la fiche de Luísa Sonza dit pourquoi elle peut plaire, seulement si Anitta ou Gloria Groove y sont', () => {
+  const why = 'On reste dans le quartier Funk brésilien avec Luísa Sonza. Artiste similaire à LUDMILLA selon Deezer. Énergie 0,72 sur 1.';
+  const trip: Trip = {stops, tracks: [
+    {id: 1, artistId: 1, artist: 'Vianney', stop: 'Paris'}, ...filler(20),
+    {id: 22, artistId: 9848068, artist: 'Gloria Groove'}, {id: 23, artistId: 73396, artist: 'LUDMILLA'},
+    {id: 902673682, artistId: 10286020, artist: 'Luísa Sonza', why}, ...filler(4, 9400),
+    {id: 29, artistId: 4390053, artist: 'Anitta'}, {id: 3045191821, artistId: 286253401, artist: 'MC Menor JP', stop: 'São Paulo', arrival: true},
+  ]};
+  const fiche = tailorFiches(trip)['10286020'];
+  assert.ok(fiche?.voyage, 'fiche du voyage absente');
+  assert.equal(fiche.voyage!.why, why);
+  assert.match(fiche.voyage!.bio20s, /^Luísa Sonza est une chanteuse brésilienne née en 1998\./);
+  assert.match(fiche.voyage!.bio20s, /Deezer la rapproche de Anitta et de Gloria Groove, que tu retrouves dans ce voyage\. Comme tu aimes ces tonalités, elle peut être une belle découverte\.$/);
+  assert.ok(fiche.voyage!.bio20s.length <= BIO_MAX, String(fiche.voyage!.bio20s.length));
+  assert.ok(fiche.voyage!.spoken.length <= 200, String(fiche.voyage!.spoken.length));
+  assert.equal(fiche.bio20s, PREPARED['10286020'].bio20s); // la fiche habituelle ne change pas
+  // Sans Anitta ni Gloria Groove dans le voyage, la phrase serait fausse : fiche habituelle.
+  const sans: Trip = {stops, tracks: trip.tracks!.filter(t => t.artistId !== 4390053 && t.artistId !== 9848068)};
+  assert.equal(tailorFiches(sans)['10286020'], undefined);
+});
