@@ -85,7 +85,17 @@ export function openRecapSheet(root, map, o = {}) {
   }).catch(() => {});
 
   let gone = false, playing = false, raf = 0, t0 = 0, recap = null;
-  const now = () => (hasAudio && !audio.paused && audio.readyState >= 2 ? audio.currentTime * 1000 : performance.now() - t0);
+  // l'image suit le son tant qu'il avance ; s'il prend plus de 400 ms de retard sur l'horloge (son qui tarde à partir
+  // ou qui cale), l'image continue à l'horloge et le son est recalé dessus, au plus une fois par seconde
+  let resyncAt = 0;
+  const now = () => {
+    const c = performance.now() - t0;
+    if (!hasAudio || audio.paused || audio.readyState < 2) return c;
+    const a = audio.currentTime * 1000;
+    if (Math.abs(a - c) < 400) return a;
+    if (c - resyncAt > 1000 && !audio.seeking) { resyncAt = c; try { audio.currentTime = c / 1000; } catch { /* le son reste où il est */ } }
+    return c;
+  };
   const frame = () => {
     if (gone || !recap) return;
     const t = Math.min(TOTAL_MS - 1, now());
@@ -95,7 +105,7 @@ export function openRecapSheet(root, map, o = {}) {
     raf = requestAnimationFrame(frame);
   };
   const play = () => {
-    replay.hidden = true; playing = true; t0 = performance.now();
+    replay.hidden = true; playing = true; t0 = performance.now(); resyncAt = 0;
     if (hasAudio) { audio.currentTime = 0; audio.play().catch(() => { hasAudio = false; }); }
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
   };
