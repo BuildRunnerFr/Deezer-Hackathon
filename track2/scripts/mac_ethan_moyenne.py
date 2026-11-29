@@ -140,6 +140,33 @@ def moyenne_exports(chemins_par_decoupe: dict) -> None:
             (pl.sum_horizontal([f"m{k}" for k in range(len(cs))]) / len(cs)).alias("score"),
         )  # fmt: skip
         r = noter_table(u, d)
+        env = __import__("os").environ
+        if env.get("MAC_ETHAN_SORTIE_MOY"):  # écrit la moyenne (200 premiers) sous son nom final
+            e0 = candidats.entree(d)
+            tab = candidats.normaliser(
+                u["playlist_idx"], u["track_idx"], u["score"], e0.visibles, n_max=200
+            )
+            tab = tab.select("playlist_idx", "track_idx", "score")
+            racine = cache.dossier_derive("mac_ethan").parent
+            chemin = (
+                racine
+                / "depot"
+                / d
+                / f"mac_ethan-{d}-reclasseur_{env['MAC_ETHAN_SORTIE_MOY']}.parquet"
+            )
+            tab.write_parquet(chemin, compression="zstd")
+            dire(f"{d} : moyenne écrite, {len(tab)} lignes, hors vue "
+                 f"{candidats.hors_vue(tab, candidats.vue(d).comptes())}, NaN {int(tab['score'].is_nan().sum())} -> {chemin}")  # fmt: skip
+        ref = env.get(f"MAC_ETHAN_REF_{d}")
+        if ref:  # comparaison à un fichier de référence (ex. la moyenne à deux du Mac mini)
+            nr = noter_table(pl.read_parquet(ref).select("playlist_idx", "track_idx", "score"), d)
+            dire(
+                f"{d} référence {Path(ref).name} entier {nr['tout']:.4f} ; pairs {nr['pair']:.4f} ; impairs {nr['impair']:.4f}"
+            )
+            e1 = candidats.entree(d)
+            cmp = comparer.comparer(nr["notes"], r["notes"], scenarios=e1.scenario)
+            print(f"  {d} : référence (A) contre la moyenne (B)", flush=True)
+            print("\n".join(comparer.afficher(cmp).splitlines()[:2]), flush=True)
         for c, n in zip(chemins, notes, strict=True):
             dire(
                 f"{d} {Path(c).name:<48} entier {n['tout']:.4f} ; pairs {n['pair']:.4f} ; impairs {n['impair']:.4f}"
