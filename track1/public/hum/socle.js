@@ -28,14 +28,21 @@ export function setup(dz = window.dz) {
 async function recognise(heard, dz, mine, current) {
   const say = (text) => window.voice?.say?.(text)?.catch?.(() => {});
   try {
-    const [{ normalizeResponse, ASK_CHOICE, openingEnd }, { socleTrack }, { trimWav }] = await Promise.all([import('./audio.js'), import('./lecture.js'), import('/voice/voice.js')]);
+    const [{ normalizeResponse, ASK_CHOICE, airSeconds, announceFound, takeParts }, { socleTrack }, { trimWav }] = await Promise.all([import('./audio.js'), import('./lecture.js'), import('/voice/voice.js')]);
     const form = new FormData();
-    const cut = openingEnd(heard.words); // seulement la question d'ouverture ; des paroles chantées restent
+    const { cut, transcript } = takeParts(heard); // seulement la question d'ouverture ; des paroles chantées restent
     form.append('audio', cut ? await trimWav(heard.wav, cut) : heard.wav, 'fredonnement.wav');
+    // La voix a déjà transcrit la prise : on envoie son texte, le serveur ne retranscrit pas (5 à 7 s de moins). Une
+    // prise refaite pour l'air seul n'a pas de mots à chercher.
+    if (typeof heard.text === 'string') form.append('transcript', transcript);
     const csrf = await fetch('/api/session', { credentials: 'same-origin' }).then((r) => r.json()).then((s) => s.csrf).catch(() => '');
     const response = await fetch('/api/hum', { method: 'POST', body: form, credentials: 'same-origin', headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { candidates, found } = normalizeResponse(await response.json());
+    const reply = normalizeResponse(await response.json());
+    const { candidates } = reply;
+    const rate = new DataView(await heard.wav.slice(0, 44).arrayBuffer()).getUint32(24, true);
+    // Sous 7 s d'air, jamais « Je crois que c'est … » : la fiche dit « Peut-être » et la voix demande.
+    const found = announceFound(reply.found, candidates[0], airSeconds(heard.wav.size, rate, heard.speechEnd));
     // `_hum` garde le candidat d'origine : le micro « Préciser » de la fiche (lot voix) le renvoie à /api/hum/refine.
     const tracks = await Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
     if (mine !== current()) return;
@@ -70,14 +77,13 @@ export async function mount(root, dz) {
   const title = document.createElement('h2'); title.className = 'dz-h1'; title.textContent = 'Fredonne, je trouve le titre.';
   head.append(eyebrow, title);
   const invite = document.createElement('div'); invite.className = 'hum-invite hum-invite--socle';
-  const reply = document.createElement('div'); reply.className = 'dz-reply';
-  const heart = document.createElement('img'); heart.src = '/brand/logo-coeur-violet.png'; heart.alt = '';
-  const p = document.createElement('p'); p.textContent = 'Fredonne-le, je le retrouve et je le lance.';
-  reply.append(heart, p);
   const go = document.createElement('button'); go.className = 'dz-btn'; go.type = 'button'; go.textContent = 'Je le fredonne';
-  invite.append(reply, go);
+  invite.append(go);
   scene.append(head, invite);
   root.replaceChildren(scene);
+  // Le socle nomme la page d'après son dossier (« hum ») dans le titre lu par les lecteurs d'écran et l'onglet.
+  const spoken = root.parentElement?.querySelector(':scope > h1.sr-only');
+  if (spoken) { spoken.textContent = 'Fredonner'; document.title = 'Fredonner - Deezer'; }
 
   let run = null;
   const start = () => { // appelé dans le clic : ce geste débloque la voix et la lecture

@@ -140,6 +140,13 @@ ACRCloud injoignable : hum2song, qui tourne sur la machine, passe avant l'ancien
 celui-ci ne sert que si hum2song ne répond pas, et n'annonce plus jamais « trouvé ». Sur la page, un serveur
 injoignable affiche « Réessayer » (l'air est gardé) ; la réponse enregistrée est réservée au mode `?demo`.
 
+## Temps de réponse de `/api/hum` (29 nov., vraies prises, sans Gemini)
+Avant : 5,9 à 9,3 s, dont 4,8 à 7,3 s de transcription Gradium. Au bouton agent : **1,5 à 2,2 s**. La voix a déjà
+transcrit la prise et envoie son texte (champ `transcript`). Les appels Deezer partent en parallèle (40 au plus par
+5 s). Page `/hum/` (le serveur transcrit) : 5,6 à 7,7 s ; la réponse n'attend que 3 s quand ACRCloud est à 0,9 ou plus
+et que hum2song met le même titre en tête. Avec des paroles et Gemini, ajouter 2,5 s au plus.
+Moins de 7 s d'air : au bouton agent, un titre trouvé par la mélodie est présenté comme incertain.
+
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
 la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde
