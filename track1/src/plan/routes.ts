@@ -61,7 +61,7 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     if (kept) return {status: 200, data: kept};
     for (let attempt = 0; ; attempt++) {
       try {
-        const result = await plan(input, {graph: g, verify, own, related, tracks: options.tracks});
+        const result = await plan(input, {graph: g, verify, own, related, tracks: options.tracks, compose: true});
         if (key) frozen.put(key, result);
         return {status: 200, data: result};
       } catch (error) {

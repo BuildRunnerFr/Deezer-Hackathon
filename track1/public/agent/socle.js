@@ -16,6 +16,8 @@ const QUEUE_DELAY_MS = 1800;
 // Recadrage de la galaxie quand l'aperçu entre : le trajet se cale dans la partie restée visible.
 const REFRAME_MS = 650;
 const FOLLOW_IDLE_MS = 5000;
+// Jouer sans micro (salle bruyante, micro refusé) : le champ écrit, ou la phrase de la démo d'un clic.
+const SCENARIO = 'Je pars de Paris, je finis en samba, en passant par la drill UK.';
 // La position de chaque titre sur le trait (part de la longueur, 0 à 1), avec la géométrie même de la carte
 // (buildRoute de /map/core.js : courbe lissée, découpée par longueur d'arc). Un titre hors carte vaut 1.
 function routeStops(core, tracks) {
@@ -108,6 +110,12 @@ export async function mount(root, dz) {
       <div class="voyage-page__stage">
         <section id="map" class="voyage-page__map" aria-label="Galaxie d'artistes"></section>
         <aside id="playlist" class="voyage-page__playlist" aria-label="Playlist du voyage" hidden></aside>
+        <p class="voyage-page__reply" role="status" hidden></p>
+        <form class="voyage-page__ask" aria-label="Écrire son voyage">
+          <button type="button" class="pill-btn voyage-page__scenario" data-phrase="${SCENARIO}">Paris → samba</button>
+          <input class="voyage-page__input" type="text" maxlength="300" autocomplete="off" aria-label="Ta phrase de voyage" placeholder="Écris ton voyage : de Paris à la samba…">
+          <button type="submit" class="pill-btn">Tracer</button>
+        </form>
       </div>
     </div>`;
   const $ = (sel) => root.querySelector(sel);
@@ -124,7 +132,16 @@ export async function mount(root, dz) {
   // page à window.agentVoyage.send. La réponse est dite par la voix et écrite par l'agent (dz.agent.say), jamais
   // sur la page.
   const voice = voiceModule?.voice ?? window.voice;
+  // Une phrase écrite : la réponse de l'agent (« jusqu'où ? », « d'où on part ? ») s'affiche au-dessus du champ.
+  let written = false;
+  const answer = (text) => {
+    const line = $('.voyage-page__reply');
+    if (!line) return;
+    line.textContent = text;
+    line.hidden = !text;
+  };
   const speak = (text) => {
+    if (written) answer(text);
     dz.agent?.say?.(text);
     return voice?.say ? voice.say(text) : undefined;
   };
@@ -367,7 +384,9 @@ export async function mount(root, dz) {
   const onSelect = (ev) => { if (ev?.detail) state.lastSelect = { ...ev.detail, at: Date.now() }; };
   window.addEventListener('map:select', onSelect);
 
-  function send(text) {
+  function send(text, typed = false) {
+    // La voix reprend la main : la ligne écrite s'efface.
+    if (!typed) { written = false; answer(''); }
     const clean = String(text ?? '').trim();
     if (!clean) return null;
     syncCurrent();
@@ -402,7 +421,22 @@ export async function mount(root, dz) {
     return true;
   }
 
-  window.agentVoyage = { send, state, map }; // map : pour les outils de mesure et les tests de bout en bout
+  const form = $('.voyage-page__ask');
+  const input = $('.voyage-page__input');
+  const write = (text) => {
+    if (!String(text).trim()) return false;
+    written = true;
+    answer('');
+    send(text, true);
+    return true;
+  };
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (write(input.value)) input.value = '';
+  });
+  $('.voyage-page__scenario').addEventListener('click', (ev) => write(ev.currentTarget.dataset.phrase));
+
+  window.agentVoyage = { send: (text) => send(text), state, map }; // map : pour les outils de mesure et les tests de bout en bout
   // Filet de sécurité (démo, parcours) : #/voyage?q=<phrase encodée> trace ce voyage à l'ouverture (?dire= aussi).
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const start = params.get('q') || params.get('dire');
