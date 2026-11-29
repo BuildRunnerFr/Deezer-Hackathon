@@ -110,6 +110,7 @@ export function openRecapSheet(root, map, o = {}) {
   }).catch(() => {});
 
   let gone = false, playing = false, raf = 0, t0 = 0, recap = null;
+  const finalAt = beatStarts().at(-1);
   // l'image suit le son tant qu'il avance ; s'il prend plus de 400 ms de retard sur l'horloge (son qui tarde à partir
   // ou qui cale), l'image continue à l'horloge et le son est recalé dessus, au plus une fois par seconde
   let resyncAt = 0, soundDue = false;
@@ -128,6 +129,7 @@ export function openRecapSheet(root, map, o = {}) {
     if (stage.on) { // pleine page : la scène couvre l'écran, le cadre 9:16 ne porte que les textes
       const cv = recap.stage(t, stage.ws, stage.hs, stage.rh, stage.from); if (cv) stage.ctx.drawImage(cv, 0, 0);
       if (t >= -recap.introMs + 500) sheet.classList.remove('is-intro'); // les commandes arrivent une fois la carte en mouvement
+      sheet.classList.toggle('is-final', t >= finalAt - 250); // la carte finale se détache de la planète
       ctx.clearRect(0, 0, 1080, 1920); ctx.drawImage(recap.frame(t, true), 0, 0, 1080, 1920);
     } else ctx.drawImage(recap.frame(t), 0, 0, 1080, 1920);
     screen.dataset.t = String(Math.round(t)); screen.dataset.son = String(hasAudio && !audio.paused); // lus par les tests de parcours
