@@ -35,14 +35,14 @@ function reserveOf(make: () => Fake = () => fakeClaude(), options: {size?: numbe
 
 test('deux processus prêts ; une question par processus, consigne dans le message, remplaçant lancé aussitôt', async () => {
   const {reserve, spawned} = reserveOf();
-  assert.equal(spawned.length, 2);
-  assert.equal(reserve.ready(), 2);
+  assert.equal(spawned.length, 4);
+  assert.equal(reserve.ready(), 4);
   const answer = await reserve.ask('Range la phrase.', 'du jazz à la techno', {timeoutMs: 1000});
   assert.equal(answer, '{"ok":true}');
   assert.equal(spawned[0].asked[0], wrapMessage('Range la phrase.', 'du jazz à la techno'));
   assert.equal(spawned[0].killed, true, 'tué après sa question');
-  assert.equal(spawned.length, 3, 'un remplaçant');
-  assert.equal(reserve.ready(), 2);
+  assert.equal(spawned.length, 5, 'un remplaçant, lancé dès que le processus est pris');
+  assert.equal(reserve.ready(), 4);
   // La question suivante va à un autre processus : aucune mémoire partagée.
   await reserve.ask('Range la phrase.', 'autre', {timeoutMs: 1000});
   assert.equal(spawned[1].asked.length, 1);
@@ -59,8 +59,8 @@ test('processus mort avant sa question : retiré, remplacé ; trois morts de sui
   let n = 0;
   const {reserve, spawned, logs} = reserveOf(() => { const c = fakeClaude(); if (n++ < 2) setImmediate(() => c.die()); return c; });
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(reserve.ready(), 2, 'les deux morts sont remplacés');
-  assert.ok(spawned.length >= 4);
+  assert.equal(reserve.ready(), 4, 'les deux morts sont remplacés');
+  assert.ok(spawned.length >= 6);
   reserve.close();
   const broken = reserveOf(() => { const c = fakeClaude(); setImmediate(() => c.die()); return c; });
   await new Promise((r) => setTimeout(r, 50));
@@ -73,7 +73,7 @@ test('processus mort avant sa question : retiré, remplacé ; trois morts de sui
 test('processus trop vieux : tué et remplacé, jamais servi', async () => {
   const {reserve, spawned} = reserveOf(undefined, {maxAgeMs: 10});
   await new Promise((r) => setTimeout(r, 40));
-  assert.ok(spawned.slice(0, 2).every((c) => c.killed));
+  assert.ok(spawned.slice(0, 4).every((c) => c.killed));
   assert.equal(spawned[0].asked.length, 0);
   reserve.close();
 });
@@ -115,7 +115,9 @@ test('réserve apprise : le message ne porte que la donnée, un processus trop v
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(reserve.ready(), 0, 'trop vieux, pas relancé tout seul');
   const count = spawned.length;
-  assert.equal(await reserve.ask('Consigne', 'encore', {timeoutMs: 1000}), '{"ok":true}', 'relancé à la question suivante');
-  assert.ok(spawned.length > count);
+  assert.equal(reserve.ask('Consigne', 'encore', {timeoutMs: 1000}), null, 'vide : cette question va ailleurs…');
+  assert.equal(spawned.length, count + 1, '… et son processus est relancé pour la suivante');
+  assert.equal(await reserve.ask('Consigne', 'encore', {timeoutMs: 1000}), '{"ok":true}');
+  assert.ok(reserve.oldestAge() >= 0);
   reserve.close();
 });
