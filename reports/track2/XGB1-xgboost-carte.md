@@ -83,6 +83,15 @@ La courbe est presque plate après 2 500 arbres. rank:ndcg fait un peu mieux à 
 - **Contrôle sur V2, modèles seuls** : xgb12t-final fait **0,2062** (NDCG 0,2517, Recall 0,1747), contre 0,2059 pour xgb12t appris sur B seul. Écart : +0,0003 [−0,0001 ; +0,0008]. Il n'y a pas de recul : la consigne tolérait −0,0005 (`noter_seul.py arbitre-xgb12t-final arbitre-xgb12t V2`, `journal_noter_v2_final.txt`).
 - **Fichiers** : `classement_{V2,test}_arbitre-xgb12t-final.parquet` dans `C:\Users\Adem\deezer-cache\arbitre\` (pas de V, puisque le modèle a appris dessus), et le modèle `modeles_xgb\tf.ubj`. Rejouer avec `bash lancer_xgb12t_final.sh`.
 
+## xgb13t : préparé, jamais lancé (29 nov., 09h40)
+Le script `E:\Hack Deezer\data\_scratch\xgb\xgb13.py` est écrit mais n'a jamais tourné : le coordinateur a annulé la mission (PC gelé à partir de 10 h). Ce qu'il ferait :
+- réunir `B/h12_pas1_n10` et `B/h12_pas1_n10_g7` lot par lot, en ne gardant qu'une fois chaque couple (playlist, morceau) ;
+- poids de groupe IDCG(min(m, 50)) ;
+- `rank:ndcg` avec `ndcg_exp_gain=False` et 32 paires, profondeur 7, eta 0,06 ;
+- arrêt à une heure limite, courbe sur V, puis classements des 400 premiers.
+
+Aucun classement xgb13t n'existe.
+
 ## Suites possibles (non faites)
 1. Le poids de xgb12 bute sur le haut de la grille (2,0). Une grille qui monte à 3 ou 4 pourrait gagner encore un peu.
 2. Ajouter aussi xgb12n (rank:ndcg) au mélange ne rapporte rien. Avec 7 modèles, on a « commun » V 0,2051 et V impair 0,2023 (+0,0018 sur h12). Le poids de xgb12n vaut 1,0, celui de xgb12 reste à 2,0 (`melange_verrou.py xgb12_et_n …`, `journal_melange_xgb12_et_n.txt`). Les deux XGBoost se ressemblent trop.
