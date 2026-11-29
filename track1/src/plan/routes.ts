@@ -15,7 +15,7 @@ import {plan, why, PlanError} from './plan.ts';
 import {resolve} from './zones.ts';
 import {isPlace, matchName} from './names.ts';
 import {createOwnTrack, createRelated, createTrackDetails, createTrackSearch, type OwnTrack, type Related, type TrackDetails, type TrackLookup, type TrackSearch} from './tracks.ts';
-import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, type Understand, type ZoneMapper} from './understand.ts';
+import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, warmClaude, type Understand, type ZoneMapper} from './understand.ts';
 import {createFrozenPlans, frozenKey, isDemoTrip, createDemoTrip} from './figes.ts';
 import {installGeminiSecours} from './gemini-secours.ts';
 
@@ -100,6 +100,8 @@ if (process.env.AGENT_CLAUDE !== '0' && !process.env.NODE_TEST_CONTEXT) claudeMi
 // Filet général : tout appel Gemini refusé repart sur Claude local (gemini-secours.ts). Ce fichier est chargé avant
 // src/voice/ (ordre alphabétique du chargeur) : le cerveau de la voix, qui garde son fetch à sa création, l'a déjà.
 if (!process.env.NODE_TEST_CONTEXT) installGeminiSecours();
+// Deux processus claude -p préchauffés (claude-reserve.ts) : 1 à 2 s par réponse au lieu de 2,5 à 5 s à froid.
+if (process.env.AGENT_CLAUDE !== '0' && process.env.CLAUDE_RESERVE !== '0' && !process.env.NODE_TEST_CONTEXT) warmClaude();
 let handle: ReturnType<typeof createPlanRoutes> | undefined;
 let understand: Understand | undefined;
 
