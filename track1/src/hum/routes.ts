@@ -175,29 +175,29 @@ export function isGenericTitle(key: string): boolean {
 
 export async function preferReference(list: Candidate[], deezer: Deezer): Promise<Candidate[]> {
   const out = [...list];
-  for (let i = 0; i < Math.min(REFERENCE_TOP, out.length); i++) {
-    const c = out[i];
-    if (c.source === 'local') continue; // le moteur local connaît déjà les originaux de la galaxie
+  // Les candidats sont examinés en même temps : mêmes résultats, sans attendre chaque réponse Deezer avant la suivante.
+  await Promise.all(out.slice(0, REFERENCE_TOP).map(async (c, i) => {
+    if (c.source === 'local') return; // le moteur local connaît déjà les originaux de la galaxie
     const key = workKey(c.title);
-    if (!key) continue;
+    if (!key) return;
     const info = await deezer.track(c.trackId).catch(() => null);
-    if (c.isrc && info?.isrc && c.isrc.toUpperCase() === info.isrc.toUpperCase()) continue; // enregistrement confirmé par son ISRC
-    const results = [
-      ...await deezer.search(`track:"${key}"`, 25).catch(() => [] as TrackInfo[]),
-      ...await deezer.search(key, 25).catch(() => [] as TrackInfo[]),
-    ].filter(r => workKey(r.title) === key && !hasVersionSuffix(r.title) && typeof r.rank === 'number');
-    if (!results.length) continue;
+    if (c.isrc && info?.isrc && c.isrc.toUpperCase() === info.isrc.toUpperCase()) return; // enregistrement confirmé par son ISRC
+    const results = (await Promise.all([
+      deezer.search(`track:"${key}"`, 25).catch(() => [] as TrackInfo[]),
+      deezer.search(key, 25).catch(() => [] as TrackInfo[]),
+    ])).flat().filter(r => workKey(r.title) === key && !hasVersionSuffix(r.title) && typeof r.rank === 'number');
+    if (!results.length) return;
     const best = results.reduce((a, b) => (b.rank! > a.rank! ? b : a));
-    if (best.trackId === c.trackId || plainName(best.artist) === plainName(c.artist)) continue; // déjà l'artiste le plus écouté
+    if (best.trackId === c.trackId || plainName(best.artist) === plainName(c.artist)) return; // déjà l'artiste le plus écouté
     const own = info?.rank ?? results.find(r => r.trackId === c.trackId)?.rank ?? 0;
     const clear = best.rank! >= REFERENCE_RATIO * own || (own < REFERENCE_LOW && best.rank! > REFERENCE_HIGH);
     const huge = best.rank! >= REFERENCE_HUGE_RATIO * own && best.rank! > REFERENCE_HIGH;
-    if (!clear || (isGenericTitle(key) && !huge)) continue;
+    if (!clear || (isGenericTitle(key) && !huge)) return;
     out[i] = {
       ...c, trackId: best.trackId, title: best.title, artist: best.artist, artistId: best.artistId, cover: best.cover,
       preview: best.preview, isrc: best.isrc, originalOf: c.trackId, startMs: undefined, // l'offset valait pour la reprise, pas pour cet enregistrement
     };
-  }
+  }));
   return out;
 }
 
@@ -360,6 +360,7 @@ export const excerpt = (text: string) => text.slice(0, EXCERPT_MAX);
 export const LYRICS_MIN_WORDS = 5;
 // Les demandes dites autour du chant (« tu peux m'aider à retrouver ce son ») sont retirées avant de compter.
 export const isSung = (transcript: string) => isSpeech(transcript) && lyricWords(stripRequests(transcript)).filter(w => w.length >= 2 && !HUM_SYLLABLE.test(w)).length >= LYRICS_MIN_WORDS;
+export const LYRICS_GEMINI_MS = 2500; // au-delà, la réponse part avec l'index et Deezer seuls
 export const LYRICS_SURE = 0.95;   // index local : un seul titre partage nettement ces paroles
 export const LYRICS_BOTH = 0.85;   // index local et Gemini d'accord
 export const LYRICS_GUESS = 0.7;   // Gemini seul, titre vérifié chez Deezer : proposé en tête, jamais affirmé
@@ -381,7 +382,7 @@ export async function findByLyrics(lyrics: string, repoRoot: string, deps: Pick<
   // L'index local n'est pas sûr : Gemini (chaque proposition vérifiée chez Deezer), la recherche Deezer sur des morceaux
   // du chant et les titres cités, en parallèle. Les indices s'additionnent.
   const [guesses, local, texts] = await Promise.all([
-    deps.guessByLyrics(sung, refineDeps).catch(() => [] as TrackInfo[]),
+    deps.guessByLyrics(sung, {...refineDeps, timeoutMs: LYRICS_GEMINI_MS}).catch(() => [] as TrackInfo[]),
     Promise.all(hits.slice(0, 3).map(verified)),
     searchDeezerText(sung, deps.deezer).catch(() => [] as TextHit[]),
   ]);
@@ -423,6 +424,23 @@ export function lyricsFirst(top: Candidate[], found: boolean, words: LyricsFound
   const ordered = leading(lead, rest);
   const sure = Boolean(same) || lead.confidence >= FOUND_THRESHOLD;
   return {top: ordered.slice(0, sure ? MAX_CANDIDATES : SHOWN), found: sure};
+}
+
+// ACRCloud très sûr ET hum2song d'accord en tête : deux moteurs indépendants, la réponse n'attend la transcription que
+// jusqu'à CONFIRMED_BUDGET_MS. Dans tous les autres cas on l'attend : des paroles chantées priment sur la mélodie
+// (« Compassion » à 0,96 chez ACRCloud seul, pendant que les paroles désignaient le bon titre).
+export const CONFIRMED_ACR = 0.9;
+export const CONFIRMED_BUDGET_MS = 3000;
+export function confirmed(acr: Candidate[] | null, hummed: Hum2songMatch[]): boolean {
+  const first = acr?.[0];
+  // Même titre suffit ici : ACRCloud cite souvent une autre édition ou une reprise, qui porte le même air.
+  return Boolean(first && hummed[0] && first.confidence >= CONFIRMED_ACR && (first.trackId === hummed[0].trackId || workKey(first.title) === workKey(hummed[0].title)));
+}
+export async function transcriptWithin(heard: Promise<string>, sure: boolean, started: number, budgetMs = CONFIRMED_BUDGET_MS): Promise<string> {
+  if (!sure) return heard;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>(r => {timer = setTimeout(() => r(''), Math.max(0, started + budgetMs - Date.now()));});
+  return Promise.race([heard, late]).finally(() => clearTimeout(timer));
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer> {
@@ -491,25 +509,32 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       const demoTranscript = header(req, 'x-demo-transcript');
 
       if (path === '/api/hum') {
-        const {audio} = await readForm(req, body);
+        const {audio, fields} = await readForm(req, body);
+        // La voix du bouton agent a déjà transcrit la prise : son texte évite une seconde transcription (5 à 7 s).
+        const given = typeof fields.transcript === 'string' ? fields.transcript.trim().slice(0, 1000) : null;
         if (!audio?.length) throw new BadRequest('missing_audio');
         let pcm;
         try {pcm = decodeWav(audio);} catch {throw new BadRequest('invalid_wav');}
-        const key = cacheKey('hum', audio, demoTranscript || '');
+        const key = cacheKey('hum', audio, demoTranscript || '', ...(given === null ? [] : ['transcription', given]));
         const cached = demo ? readCache(dir, key) : null;
         if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}
         let acrTimer: ReturnType<typeof setTimeout> | undefined;
-        const [acr, local, transcript, hummed] = await Promise.all([
+        const started = Date.now();
+        const heard = given !== null ? Promise.resolve(given) : deps.transcribe(audio, demoTranscript).catch(() => '');
+        const [acr, local, hummed] = await Promise.all([
           Promise.race([
             deps.identifyWithAcr(audio),
             new Promise<never>((_, reject) => {acrTimer = setTimeout(() => reject(new Error('acr_timeout')), ACR_TIMEOUT_MS);}),
           ]).catch(() => null).finally(() => clearTimeout(acrTimer)), // null : ACRCloud indisponible → secours local
           deps.identifyWithMelody(pcm.samples, pcm.sampleRate, repoRoot).catch(() => [] as Candidate[]),
-          deps.transcribe(audio, demoTranscript).catch(() => ''),
           deps.identifyWithHum2song(audio, deps.env).catch(() => [] as Hum2songMatch[]), // 3 s au plus, [] sans serveur
         ]);
+        // La fusion se fait pendant que la transcription finit : on n'additionne pas leurs temps.
         // hum2song passe avant l'ancien moteur : celui-ci ne sert que si hum2song ne répond pas.
-        const ranked = await secondOpinion(await rankHum(acr, hummed.length ? [] : local, demo, deps.deezer), hummed, deps.deezer);
+        const [transcript, ranked] = await Promise.all([
+          transcriptWithin(heard, confirmed(acr, hummed), started),
+          rankHum(acr, hummed.length ? [] : local, demo, deps.deezer).then(r => secondOpinion(r, hummed, deps.deezer)),
+        ]);
         const {engine, found} = ranked;
         const top = found ? ranked.top : await atLeastThree(ranked.top, hummed, deps.deezer);
         const lyrics = isSpeech(transcript) ? excerpt(transcript) : '';
