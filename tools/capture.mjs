@@ -66,6 +66,16 @@ for (const [k, e] of parcours.etapes.entries()) {
         const avant = await image(); await page.waitForTimeout(a.avance.ms || 3000);
         if ((await image()) === avant) throw new Error(`${a.avance.selector} n'avance pas en ${a.avance.ms || 3000} ms`);
       }
+      // script : code joué dans la page (par exemple un micro simulé) ; vrai : expression attendue vraie (une promesse est
+      // attendue), relue toutes les 250 ms jusqu'au délai, pour ce qu'aucun sélecteur ne montre (dz.demo, l'adresse).
+      if (a.script) await page.evaluate(a.script);
+      if (a.vrai) {
+        const fin = Date.now() + (a.timeout || 10000);
+        while (!(await page.evaluate(a.vrai).catch(() => false))) {
+          if (Date.now() > fin) throw new Error(`reste faux : ${a.vrai.slice(0, 120)}`);
+          await page.waitForTimeout(250);
+        }
+      }
       if (a.api) { const rep = await page.request.fetch(base + a.api); r.api = { statut: rep.status(), corps: (await rep.text()).slice(0, 200) }; }
     }
     const fichier = join(out, `${String(n).padStart(2, '0')}-${(e.nom || 'etape').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`);
