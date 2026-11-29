@@ -105,3 +105,15 @@ test('client CLAP : un service trop lent ne bloque pas le mix au-delà de waitMs
   for (let i = 0; i < 50 && !got; i++) got = (await space.tracks([track(1)])).has(1); // le vecteur arrive en arrière-plan
   assert.ok(got);
 });
+
+test('écoute : proximité ordinaire d’un mot sur tous les titres gardés, null sous 200 titres', () => {
+  const store = memoryStore();
+  const space = createClapSpace({store, fetch: (async () => new Response('{}')) as unknown as typeof globalThis.fetch});
+  for (let i = 0; i < 199; i++) store.set(`t:${i}`, [i % 2, 1 - (i % 2)]);
+  store.set('w:piano', [1, 0]);
+  assert.equal(space.wordPrior!([1, 0]), null, 'trop peu de titres');
+  store.set('t:199', [0, 1]);
+  const prior = space.wordPrior!([1, 0])!;
+  assert.ok(Math.abs(prior.mean - 0.495) < 1e-9, `moyenne ${prior.mean}`);
+  assert.ok(Math.abs(prior.sd - Math.sqrt(0.495 * 0.505)) < 1e-9, `écart type ${prior.sd}`);
+});

@@ -36,27 +36,27 @@ function routeStops(core, tracks) {
 // L'avance du trait en cours (0 à 1, null avant le dessin). La carte la donne par map.routeProgress() (demandé au
 // lot carte, #6) ; sinon on l'estime : avec la caméra B, la carte vole d'abord au départ (le zoom change), puis
 // dessine sans zoomer ; le dessin commence quand le zoom se fige. Sans vol visible, 1,2 s après l'appel.
-function traceProgress(map) {
-  const t0 = performance.now();
-  let start = null, lastZ = null, flying = false, seen = false;
+// Le départ du trait : la carte vole d'abord au départ (1 à 1,6 s, mesuré ~1 s), puis dessine.
+const TRACE_LEAD_MS = 1200;
+// Même avance adoucie que le trait du lot carte (routeEase de map/map.js : 12 % d'accélération, vitesse constante,
+// 12 % de freinage).
+const RAMP = 0.12;
+const traceEase = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < RAMP ? x * x / (2 * RAMP * (1 - RAMP)) : x > 1 - RAMP ? 1 - (1 - x) ** 2 / (2 * RAMP * (1 - RAMP)) : (x - RAMP / 2) / (1 - RAMP));
+// L'avance du trait pour la liste, de 0 à 1 (null avant le dessin). Elle se calcule à l'horloge et ne dépend
+// jamais des images rendues : sans écran ou dans un onglet en arrière-plan, requestAnimationFrame ne rappelle plus,
+// map.routeProgress() reste figé, et le voyage doit quand même arriver au bout. L'avance de la carte ne sert que
+// si elle est en avance sur l'horloge ; null après une avance déjà vue = trait fini.
+function traceProgress(map, now = () => performance.now()) {
+  const t0 = now();
+  let seen = false;
   return (durationMs) => {
-    // map.routeProgress() (lot carte) : l'avance adoucie pendant le dessin, null avant et après ; null après une
-    // avance déjà vue veut dire trait fini (sinon les derniers titres attendraient pour rien).
-    if (typeof map.routeProgress === 'function') {
-      const p = map.routeProgress();
-      if (p != null) { seen = true; return p; }
-      return seen ? 1 : null;
-    }
-    const now = performance.now();
-    if (start == null) {
-      const z = map.camera().z;
-      if (lastZ != null && Math.abs(z - lastZ) > 1e-6) flying = true;
-      else if (flying && lastZ != null) start = now - 20;
-      lastZ = z;
-      if (start == null && now - t0 > 2200) start = t0 + 1200;
-      if (start == null) return null;
-    }
-    return Math.min(1, (now - start) / Math.max(1, durationMs));
+    const x = (now() - t0 - TRACE_LEAD_MS) / Math.max(1, durationMs);
+    const clock = x > 0 ? traceEase(x) : null;
+    let drawn = typeof map?.routeProgress === 'function' ? map.routeProgress() : null;
+    if (drawn != null) seen = true;
+    else if (seen) drawn = 1;
+    if (drawn == null) return clock;
+    return clock == null ? drawn : Math.max(drawn, clock);
   };
 }
 
@@ -290,7 +290,7 @@ export async function mount(root, dz) {
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
     const stops = routeStops(mapCore, list);
-    const sync = stops && map?.camera ? { stops, progress: traceProgress(map) } : {};
+    const sync = stops && map?.camera ? { stops, progress: traceProgress(map), leadMs: TRACE_LEAD_MS } : {};
     return voyageAnimate(plan, { ...env, camera, ...sync, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
   };
 
