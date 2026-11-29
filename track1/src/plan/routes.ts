@@ -17,6 +17,7 @@ import {isPlace, matchName} from './names.ts';
 import {createOwnTrack, createRelated, createTrackDetails, createTrackSearch, type OwnTrack, type Related, type TrackDetails, type TrackLookup, type TrackSearch} from './tracks.ts';
 import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, type Understand, type ZoneMapper} from './understand.ts';
 import {createFrozenPlans, frozenKey, isDemoTrip, createDemoTrip} from './figes.ts';
+import {installGeminiSecours} from './gemini-secours.ts';
 
 export type RouteReply = {status: number; data: unknown};
 
@@ -96,6 +97,9 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
 // Renvoie true quand la requête a reçu sa réponse ici.
 // Au démarrage du serveur : une ligne si Claude local manque (pas pendant les tests).
 if (process.env.AGENT_CLAUDE !== '0' && !process.env.NODE_TEST_CONTEXT) claudeMissing(claudeBin());
+// Filet général : tout appel Gemini refusé repart sur Claude local (gemini-secours.ts). Ce fichier est chargé avant
+// src/voice/ (ordre alphabétique du chargeur) : le cerveau de la voix, qui garde son fetch à sa création, l'a déjà.
+if (!process.env.NODE_TEST_CONTEXT) installGeminiSecours();
 let handle: ReturnType<typeof createPlanRoutes> | undefined;
 let understand: Understand | undefined;
 
