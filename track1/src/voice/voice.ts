@@ -29,6 +29,7 @@ import {createThemes, foldTheme, type Themes} from './themes.ts';
 import {createDeezerCache} from './deezer-cache.ts';
 // Le lanceur de `claude -p` du lot trajet, repris tel quel (invitation de Nicolas, #15) : le modèle de secours du poste.
 import {claudeRunner, claudeMissing, claudeBin} from '../plan/understand.ts';
+import {agyRunner, agyMissing, agyBin, firstOf} from './agy.ts';
 // La carte du lot trajet, en lecture seule : sert à savoir si un terme y existe (sinon c'est un thème, pas un voyage).
 import {loadGraph} from '../plan/graph.ts';
 import {resolve as onTheMap} from '../plan/zones.ts';
@@ -43,6 +44,10 @@ export const VOICES: Record<string, string> = {
   apolline: '6oIkS98REoVZ1dEw',
 };
 export const DEFAULT_VOICE = 'clemence';
+// Antigravity en ligne de commande : le modèle demandé (un modèle rapide ; s'il n'existe pas pour le compte, `agy` garde
+// son modèle par défaut) et la patience qu'on lui accorde avant de passer à Claude.
+const AGY_MODEL = 'gemini-3.8-flash-medium';
+const AGY_PATIENCE_MS = 6000;
 /**
  * Écoute en direct : 3 sessions au plus (limite de l'offre gratuite de Gradium), 3 s pour ouvrir, 45 s de vie, 512 Ko par
  * envoi (10 s de son). `idleMs` : sans envoi pendant 6 s, la session est fermée. La page envoie toutes les 240 ms ; une
@@ -542,8 +547,16 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
   // Secours du modèle : la commande `claude` du poste, avec la connexion Claude Code déjà faite (aucun identifiant ici).
   // Elle répond quand Gemini refuse (quota), tarde, ou n'a pas de clé. AGENT_CLAUDE=0 la coupe, CLAUDE_BIN donne son chemin.
-  const local = env.AGENT_CLAUDE === '0' || claudeMissing(claudeBin()) ? undefined : claudeRunner({timeoutMs: 7000});
-  log(local ? 'cerveau : secours local prêt (claude -p)' : 'cerveau : pas de secours local (commande claude absente ou AGENT_CLAUDE=0)');
+  const claude = env.AGENT_CLAUDE === '0' || claudeMissing(claudeBin()) ? undefined : claudeRunner({timeoutMs: 7000});
+  const claudeName = `claude ${env.AGENT_CLAUDE_MODEL || 'sonnet'}`;
+  // Antigravity en ligne de commande (décision d'Ethan, 29 nov.) : installé et connecté, il répond avant Claude, qui reste
+  // le filet. AGENT_AGY=0 le coupe, AGY_BIN donne son chemin, AGENT_AGY_MODEL son modèle (vide = celui du compte).
+  // Jamais lancé pendant les tests : il garde des processus prêts d'avance.
+  const agy = env.AGENT_AGY === '0' || process.env.NODE_TEST_CONTEXT || agyMissing(agyBin(env), env) ? undefined
+    : agyRunner({model: env.AGENT_AGY_MODEL ?? AGY_MODEL, timeoutMs: AGY_PATIENCE_MS, reserve: 2, env, log});
+  const local = agy && claude ? firstOf({name: 'antigravity', run: agy}, {name: claudeName, run: claude}, {log}) : agy ?? claude;
+  log(agy ? `cerveau : Antigravity en premier (agy)${claude ? ', Claude en secours (claude -p)' : ''}`
+    : claude ? 'cerveau : secours local prêt (claude -p)' : 'cerveau : pas de secours local (commandes agy et claude absentes, ou coupées)');
   const themes = createThemes({file: join(data, 'voix', 'themes.json'), idsFile: join(data, 'voix', 'themes-ids.json'), log});
   const themesIndex: {keys?: object} | null = await themes.ready();
   const themesCount = themesIndex?.keys ? Object.keys(themesIndex.keys).length : 0;
@@ -561,7 +574,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     zoneArtists: theme => zoneArtists.get(foldName(theme)) ?? null,
     artistOnMap: name => artistZones.has(foldName(name)),
     brain: gemini || local ? createBrain({
-      apiKey: gemini, local, localName: `claude ${env.AGENT_CLAUDE_MODEL || 'sonnet'}`, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
+      apiKey: gemini, local, localName: agy && !claude ? 'antigravity' : claudeName, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Carte absente ou illisible : on ne conclut rien (tout terme est supposé connu, comme avant).
       onMap: term => { try { return Boolean(onTheMap(loadGraph(), term)); } catch { return true; } },
       isTheme: term => themes.has(term),

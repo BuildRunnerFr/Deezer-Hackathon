@@ -630,3 +630,13 @@ test('modèle du poste : une réponse sans forme valable ne passe pas, les secou
   const down = async () => { throw new Error('claude_trop_lent'); };
   await assert.rejects(createBrain({apiKey: 'k', fetcher: gemini(() => 429).fetcher, local: down}).understand({text: 'raconte-moi une blague'}), /model_429/);
 });
+
+test('modèle du poste : quand plusieurs se relaient (Antigravity puis Claude), la réponse dit lequel a parlé', async () => {
+  const answer = '{"outil": "conseiller", "arguments": {"envie": "des découvertes"}}';
+  const named = await createBrain({apiKey: '', local: async () => ({text: answer, model: 'antigravity'}), localName: 'claude sonnet'}).understand({text: 'fais-moi découvrir des trucs'});
+  assert.deepEqual(named.intent, {intent: 'conseil', envie: 'des découvertes'});
+  assert.equal(named.model, 'antigravity');
+  // Un modèle qui rend son texte seul garde le nom donné à la création.
+  const plain = await createBrain({apiKey: '', local: async () => answer, localName: 'claude sonnet'}).understand({text: 'fais-moi découvrir des choses'});
+  assert.equal(plain.model, 'claude sonnet');
+});
