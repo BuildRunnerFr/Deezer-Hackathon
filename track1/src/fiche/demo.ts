@@ -37,18 +37,22 @@ const TAILORS: Record<string, Tailor> = {
   [GINA]: ({track, index, total, prev, next, arrival, hasStop}) => {
     const few = fewFans(track.fans);
     const who = `Gina García${few ? `, ${few},` : ''}`;
-    const duet = track.id === GINA_DUET_WITH_PERICLES && prev?.artistId === PERICLES;
+    // Le duo est un fait du titre (crédits Deezer), que Péricles soit ou non dans le voyage ; « qu'on vient d'entendre » et
+    // « l'escale samba » ne se disent que si le trajet le montre.
+    const duet = track.id === GINA_DUET_WITH_PERICLES;
     const daughterNext = next?.artistId === GLORIA;
     if (duet) {
-      const pericles = /samba/i.test(prev?.stop ?? '') ? "Péricles, la voix de l'escale samba" : "Péricles, que tu viens d'entendre";
-      const tail = `Dans ton voyage, elle chante en duo avec ${pericles}${daughterNext ? ', et le titre suivant est de Gloria Groove' : ''}.`;
+      const before = prev?.artistId === PERICLES;
+      const pericles = !before ? 'Péricles' : /samba/i.test(prev?.stop ?? '') ? "Péricles, la voix de l'escale samba" : "Péricles, que tu viens d'entendre";
+      const sings = before ? `elle chante en duo avec ${pericles}` : `elle chante ce titre en duo avec ${pericles}`;
+      const tail = `Dans ton voyage, ${sings}${daughterNext ? ', et le titre suivant est de Gloria Groove' : ''}.`;
       const spoken = daughterNext
-        ? `${who} est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, elle chante en duo avec ${pericles}.`
-        : `${who} est une chanteuse brésilienne, mère de l'artiste Gloria Groove. Dans ton voyage, elle chante en duo avec ${pericles}.`;
+        ? `${who} est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, ${sings}.`
+        : `${who} est une chanteuse brésilienne, mère de l'artiste Gloria Groove. Dans ton voyage, ${sings}.`;
       return {tail, spoken};
     }
     const left = total - 1 - index;
-    const where = hasStop(/samba/i) ? "la découverte de l'escale samba" : 'la découverte du voyage';
+    const where = hasStop(/samba/i) ? "la découverte de l'escale samba" : 'la découverte à faire';
     const tail = `Dans ton voyage, c'est ${where}${left > 0 && left <= 6 ? `, à ${left} titre${left > 1 ? 's' : ''} de l'arrivée${arrival ? ` à ${arrival}` : ''}` : ''}.`;
     return {tail, spoken: `${who} est une chanteuse brésilienne, mère de l'artiste Gloria Groove. ${tail}`};
   },
