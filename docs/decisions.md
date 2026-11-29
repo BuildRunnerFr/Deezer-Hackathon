@@ -87,3 +87,4 @@ Nicolas trouvait la vue dézoomée « slopesque » (halos flous, points de coule
 - Titouan et Ethan lancent `caffeinate -dims` sur leurs Mac avant de dormir.
 - La page du track 2 pour le jury (README et slide) se fait à la fin, une fois le modèle figé.
 - Adem : on n'a pas fini, les embeddings restent un axe de travail de la nuit.
+- 29 nov., 0h20 (constaté sur la page « Mon équipe ») : la soumission qui compte se CHOISIT (étoile « Retenue ») ; aujourd'hui `2128-arbitre-final+f12.csv`. On retient le fichier final d'après V et V2, pas d'après le public. Les dépôts se font par Claude in Chrome (session d'Adem connectée). Classement à 0h15 : theodoraTEAM 0,207, nous et « 12 » 0,206.

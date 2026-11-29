@@ -114,6 +114,95 @@ const fans = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} M de 
 const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 
 let closeFiche = () => {};
+
+// --- Conseil : des titres proposés selon les goûts de l'auditeur, chacun avec sa raison ---
+let closeConseil = () => {};
+const SUGGEST_TIMEOUT_MS = 15000;
+const JOURNEY_HINT = /\b(?:pars de|partir de|je finis|finir en|finis en|en passant par|rejoins|jusqu)/i;
+const ADVICE_HINT = /\b(?:propose|conseill|d[ée]couvr|mon style|recommand|sugg[èe]r)/i;
+/**
+ * Les goûts avec les titres aimés et les playlists. Tant que personne n'est connecté à Deezer, ce sont ceux du profil
+ * de démo ; s'ils ne sont pas déjà dans voice.tastes(), on les lit dans le même fichier.
+ */
+export async function fullTastes(fetcher = fetch) {
+  const tastes = (await voice.tastes().catch(() => null)) || {};
+  if (tastes.likes?.length || (tastes.source && tastes.source !== 'demo')) return tastes;
+  try {
+    const demo = await fetcher('/voice/gouts-demo.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null));
+    return { ...tastes, likes: Array.isArray(demo?.likes) ? demo.likes.slice(0, 300) : [], playlists: Array.isArray(demo?.playlists) ? demo.playlists.slice(0, 20) : [] };
+  } catch { return tastes; }
+}
+/** Demande au serveur des titres pour cette personne : { title, why, tracks: [{ id, title, artist, album, why }] }. */
+export async function suggestTracks(text, envie, tastes, fetcher = fetch) {
+  const response = await fetcher('/api/voice/suggest', {
+    method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, envie: envie || null, tastes: tastes || {} }), signal: AbortSignal.timeout(SUGGEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error('suggest_failed');
+  const found = await response.json();
+  return { title: String(found?.title || 'Pour toi'), why: String(found?.why || ''), tracks: Array.isArray(found?.tracks) ? found.tracks.filter((t) => t?.id && t?.title) : [] };
+}
+// La page n'affiche que des images servies par elle-même : celles de Deezer passent par le relais du socle (dz.data.img).
+const picture = (dz, url) => (typeof dz.data?.img === 'function' ? dz.data.img(url) : url);
+/** Le panneau des propositions : la raison d'ensemble, puis chaque titre avec la sienne ; écouter le tout, ou en faire une playlist. */
+function conseilPanel(dz) {
+  const panel = el('aside', 'vx-conseil'); panel.hidden = true; panel.tabIndex = -1;
+  panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'false'); panel.setAttribute('aria-label', 'Propositions pour toi');
+  const close = el('button', 'vx-fiche__close', '×'); close.type = 'button'; close.setAttribute('aria-label', 'Fermer les propositions');
+  const eyebrow = el('p', 'vx-fiche__eyebrow', 'Pour toi · selon tes goûts'), title = el('h2', 'vx-conseil__title'), why = el('p', 'vx-fiche__bio');
+  const list = el('ol', 'vx-conseil__list'), actions = el('div', 'vx-conseil__actions');
+  const playAll = el('button', 'vx-conseil__btn', 'Tout écouter'); playAll.type = 'button';
+  const save = el('button', 'vx-conseil__btn vx-conseil__btn--ghost', 'Enregistrer la playlist'); save.type = 'button';
+  actions.append(playAll, save); panel.append(close, eyebrow, title, why, list, actions);
+  let current = null;
+  const shut = () => { if (panel.hidden) return; panel.hidden = true; delete panel.dataset.open; };
+  close.addEventListener('click', shut);
+  panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); shut(); } });
+  let conseilPage = location.hash.split('?')[0];
+  window.addEventListener('hashchange', () => { const next = location.hash.split('?')[0]; if (next !== conseilPage) { conseilPage = next; shut(); } });
+  playAll.addEventListener('click', () => { if (current?.tracks.length) dz.play(current.tracks[0], current.tracks, 0); });
+  save.addEventListener('click', () => {
+    if (!current?.tracks.length || !dz.playlists?.create) return;
+    const { id } = dz.playlists.create({ title: current.title, tracks: current.tracks, sub: current.why, kind: 'playlist' });
+    shut(); dz.playlists.open?.(id);
+  });
+  document.addEventListener('conseil:open', (event) => {
+    current = event.detail; closeFiche();
+    title.textContent = current.title; why.textContent = current.why;
+    list.replaceChildren(...current.tracks.map((track, index) => {
+      const row = el('li', 'vx-conseil__row'), button = el('button', 'vx-conseil__play'); button.type = 'button';
+      button.setAttribute('aria-label', `Écouter ${track.title}, de ${track.artist?.name || ''}`);
+      const cover = el('img', 'vx-conseil__cover'); cover.alt = ''; cover.loading = 'lazy';
+      const src = track.album?.cover_medium || track.album?.cover_small || track.album?.cover || '';
+      if (/^https:\/\//.test(src)) cover.src = picture(dz, src); else cover.hidden = true;
+      const text = el('span', 'vx-conseil__text');
+      text.append(el('span', 'vx-conseil__name', track.title), el('span', 'vx-conseil__artist', track.artist?.name || ''), el('span', 'vx-conseil__why', track.why || ''));
+      button.append(cover, text); button.addEventListener('click', () => dz.play(track, current.tracks, index));
+      row.append(button); return row;
+    }));
+    panel.hidden = false; panel.dataset.open = 'true';
+    void complete(current);
+  });
+  // Les titres tirés de la carte n'ont ni pochette ni durée : on les complète un par un par le relais du socle (qui garde
+  // ses réponses), sans bloquer l'affichage. L'objet du titre est complété sur place : la lecture en profite aussi.
+  const complete = async (shown) => {
+    for (const [index, track] of shown.tracks.entries()) {
+      if (shown !== current || panel.hidden) return;
+      if (track.album?.cover_medium) continue;
+      try {
+        const full = await dz.data.api(`track/${track.id}`);
+        if (!full?.album) continue;
+        track.album = { ...full.album, ...track.album, cover_medium: full.album.cover_medium, cover_small: full.album.cover_small, cover: full.album.cover, cover_big: full.album.cover_big };
+        track.duration ??= full.duration; track.preview ??= full.preview; track.rank ??= full.rank;
+        const cover = list.children[index]?.querySelector('.vx-conseil__cover');
+        if (cover && shown === current && /^https:\/\//.test(track.album.cover_medium || '')) { cover.src = picture(dz, track.album.cover_medium); cover.hidden = false; }
+      } catch { /* quota ou réseau : la ligne reste sans pochette */ }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+  };
+  closeConseil = shut;
+  return panel;
+}
 function fichePanel() {
   // Un panneau non modal : la page reste utilisable derrière. Il porte le nom de l'artiste comme titre, prend le focus à
   // l'ouverture pour qu'un lecteur d'écran l'annonce, se ferme par × ou Échap, et rend le focus là où il était.
@@ -147,6 +236,7 @@ function fichePanel() {
   let pageNow = location.hash.split('?')[0];
   window.addEventListener('hashchange', () => { const next = location.hash.split('?')[0]; if (next !== pageNow) { pageNow = next; shut(); } });
   document.addEventListener('fiche:open', (event) => {
+    closeConseil();
     const { fiche, why: reason } = event.detail;
     const links = fiche.sources || [];
     const byDeezer = links.some((url) => url.includes('deezer.com/artist'));
@@ -349,6 +439,32 @@ export function wireAgent(dz) {
     voice.say(found.sure === false ? `Je ne suis pas sûre. ${found.length > 1 ? `J’ai ${found.length} pistes, regarde si c’est l’une d’elles.` : `Regarde si c’est ${first.title}, de ${first.artist?.name}.`}`
       : found.length > 1 ? `J’ai ${found.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`).catch(() => {}).finally(letGo);
   };
+  // Retrouver un titre par ses paroles : la route « préciser » du lot fredonnement cherche par le texte seul.
+  const byLyrics = async (lyrics, still, reply, heard) => {
+    dz.agent.state('cherche', lyrics);
+    let tracks = [], why = '';
+    try {
+      const [{ normalizeResponse }, { socleTrack }] = await Promise.all([import('/hum/audio.js'), import('/hum/lecture.js')]);
+      const response = await fetch('/api/hum/refine', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '', lyrics, candidates: [] }), signal: AbortSignal.timeout(HUM_TIMEOUT_MS) }); // champ `lyrics` : `text` est une précision (« plutôt funk »), pas des paroles
+      if (!response.ok) throw new Error('refine_failed');
+      const data = await response.json();
+      const shaped = normalizeResponse(data);
+      tracks = await toTracks(shaped.candidates, socleTrack, dz);
+      tracks.sure = shaped.found !== false && data.found !== false;
+      why = typeof data.why === 'string' ? data.why : '';
+    } catch {
+      if (still()) await reply('La recherche par les paroles ne répond pas. Réessaie dans un instant.');
+      return;
+    }
+    if (!still()) return;
+    // Rien par les paroles : si un air a été capté (assez long), on le cherche par la mélodie avant de renoncer.
+    if (!tracks.length && heard?.wav && wavSeconds(heard.wav) >= HUM_MIN_SECONDS) return await hum({ ...heard, speechEnd: 0 }, still, reply);
+    if (!tracks.length) return reply('Je ne reconnais pas ces paroles. Rappuie et fredonne l’air, ou redis-en un peu plus.');
+    const letGo = keepMusicLow();
+    dz.agent.found(tracks.length > 1 ? tracks : tracks[0]);
+    const first = tracks[0];
+    voice.say(tracks.sure === false ? `Je ne suis pas sûre. Regarde si c’est ${first.title}, de ${first.artist?.name}.` : why || (tracks.length > 1 ? `J’ai ${tracks.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`)).catch(() => {}).finally(letGo);
+  };
   dz.agent.on('close', () => { run++; voice.stop(); holdMusic('agent', false); });
   // « J'ai fini » (ou Entrée) pendant l'écoute : on coupe le micro tout de suite, sans attendre le silence, et la suite s'enchaîne.
   dz.agent.on('done', () => voice.stop());
@@ -363,7 +479,7 @@ export function wireAgent(dz) {
       if (still()) dz.agent.close();
     };
     ficheRun++; refineRun++; // une fiche ou une précision encore en route ne parlera pas par-dessus ce qu'on va dire
-    closeFiche(); // le rideau et la fiche artiste occupent le même coin de l'écran
+    closeFiche(); closeConseil(); // le rideau, la fiche artiste et les propositions occupent le même coin de l'écran
     holdMusic('agent', true); // baissée pour tout l'échange : écoute, réflexion, réponse
     try {
       dz.agent.state('ecoute');
@@ -376,21 +492,26 @@ export function wireAgent(dz) {
       if (!still()) return;
       // `return await` partout : sans lui, le `finally` rendait la musique dès le début de la suite (seconde prise,
       // recherche), et une erreur de la suite échappait au `catch`.
+      // « J'ai fini » ou une fermeture pendant l'ouverture du micro : l'écoute est annulée, ce n'est pas « rien entendu ».
+      if (heard.cancelled) { if (still()) dz.agent.close(); return; }
       if (!heard.text) return await hum(heard, still, reply); // rien de dit : c'est un air
       dz.agent.state('parle', heard.text);
       // Sur la page du voyage, une phrase sans humeur va droit à son agent : c'est rapide, et c'est le parcours de la démo.
       // Une phrase d'humeur (« j'ai le moral à zéro ») passe d'abord par le modèle : la carte ne connaît que des styles.
       const onVoyage = location.hash.startsWith('#/voyage') && Boolean(window.agentVoyage?.send);
-      if (onVoyage && !speaksOfMood(heard.text)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
+      if (onVoyage && !speaksOfMood(heard.text) && !ADVICE_HINT.test(heard.text)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       const current = dz.current?.();
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
       // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
-      const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context });
+      const understood = shortcut(heard.text, Boolean(current)) || await voice.understand(heard.text, { context, tastes: await fullTastes().catch(() => undefined) });
       if (!still()) return;
       window.dispatchEvent(new CustomEvent('voice:intent', { detail: { text: heard.text, understood } }));
       let intent = understood?.intent;
-      if (onVoyage && !(intent?.intent === 'plan' && intent.mood)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
+      if (onVoyage && intent?.intent !== 'conseil' && !(intent?.intent === 'hum' && intent.lyrics) && !(intent?.intent === 'plan' && intent.mood)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       if (!intent) return await reply('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
+      // Des paroles chantées ou citées (« au gré des saisons, des photomatons… ») : recherche par les paroles, sans
+      // redemander un air. Demande de Titouan (#15) : ces phrases partaient en voyage.
+      if (intent.intent === 'hum' && intent.lyrics) return await byLyrics(intent.lyrics, still, reply, heard);
       if (intent.intent === 'hum') return await hum(heard, still, reply);
       if (intent.intent === 'ouvrir') { dz.agent.close(); return dz.navigate(`#/${intent.page}`); }
       if (intent.intent === 'plan') {
@@ -405,8 +526,28 @@ export function wireAgent(dz) {
         if (!window.dispatchEvent(event)) { dz.agent.close(); return; }
         // Demande d'Ethan (28 nov., 22 h 40) : une playlist d'humeur se dessine sur la galaxie, comme tout voyage, et
         // n'ouvre plus la page du lot humeur. Ce lot peut toujours prendre la main par l'événement `agent:mood` ci-dessus.
+        // La raison du choix, fondée sur ses goûts, est dite avant : la page du voyage coupe toute voix en cours quand elle parle.
+        if (intent.why) { dz.agent.state('parle', intent.why); await voice.say(intent.why).catch(() => {}); if (!still()) return; }
         dz.agent.close();
         return await toVoyage(planSentence(intent) || heard.text, dz);
+      }
+      // « Propose-moi des sons » : des titres choisis d'après ses goûts, la raison dite et affichée pour chacun.
+      // Le modèle range parfois « fais-moi une playlist : je pars de Paris, je finis en samba… » dans les conseils.
+      // Dès qu'un départ ou une arrivée est dit, c'est un voyage : l'agent du trajet comprend la phrase telle quelle.
+      if (intent.intent === 'conseil' && JOURNEY_HINT.test(heard.text)) { dz.agent.close(); return await toVoyage(heard.text, dz); }
+      if (intent.intent === 'conseil') {
+        dz.agent.state('cherche', heard.text);
+        const tastes = await fullTastes();
+        let found = null;
+        try { found = await suggestTracks(heard.text, intent.envie, tastes); } catch { /* dit juste après */ }
+        if (!still()) return;
+        if (!found?.tracks.length) return await reply('Je n’arrive pas à te préparer des propositions pour le moment. Réessaie dans un instant.');
+        const letGo = keepMusicLow(); // le rideau se ferme : la musique reste basse jusqu'à la fin de la phrase
+        dz.agent.close();
+        emit('conseil:open', found);
+        // À l'oreille : le début de la raison (ses goûts, puis la proposition), une quinzaine de secondes au plus. Le panneau la montre en entier.
+        voice.say(shortBio(found.why, 260) || `Voici ${found.tracks.length} titres pour toi.`).catch(() => {}).finally(letGo);
+        return;
       }
       if (intent.intent === 'fiche') {
         if (!current?.artist?.id) return await reply('Lance un titre, puis redemande-moi qui c’est.');
@@ -445,7 +586,8 @@ export function setup(dz = window.dz) {
   dz.audio?.addEventListener?.('volumechange', () => music.onVolumeChange());
   document.addEventListener('voice:state', (event) => holdMusic('voice', event.detail.state !== 'idle'));
 
-  document.body.append(fichePanel());
+  document.body.append(fichePanel(), conseilPanel(dz));
+  void voice.tastes().catch(() => {}); // chargés d'avance : la première question ne paie pas leur lecture
   // La voix n'a plus de barre à elle : on lui parle par le bouton « agent Deezer » du socle (décision de Nicolas).
   if (dz.agent?.on) wireAgent(dz);
 
@@ -453,6 +595,26 @@ export function setup(dz = window.dz) {
   ready = { voice, cestQui };
   window.cestQui = cestQui; // pour les autres lots (file du voyage, carte)
   return ready;
+}
+
+/**
+ * Ajoute à la bibliothèque locale de la réplique les titres aimés et les playlists du profil de démo
+ * (/voice/profil-demo.json), par l'API du socle : dz.like et dz.playlists.create. Sans effet en double : un titre déjà
+ * aimé le reste, une playlist du même titre n'est pas recréée. Rend le nombre d'ajouts.
+ */
+export async function loadDemoProfile(dz, fetcher = fetch) {
+  const profile = await fetcher('/voice/profil-demo.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : Promise.reject(new Error('profil_absent'))));
+  const byId = new Map((profile.likes || []).map((track) => [track.id, track]));
+  let likes = 0, playlists = 0;
+  for (const track of byId.values()) { if (!dz.isLiked?.(track)) { dz.like(track, true); likes++; } }
+  const existing = new Set((dz.playlists?.list?.() || []).map((p) => p.title));
+  for (const playlist of profile.playlists || []) {
+    const tracks = (playlist.tracks || []).map((id) => byId.get(id)).filter(Boolean);
+    if (!tracks.length || existing.has(playlist.title) || !dz.playlists?.create) continue;
+    dz.playlists.create({ title: playlist.title, tracks, sub: playlist.sub || '', kind: 'playlist' });
+    playlists++;
+  }
+  return { likes, playlists };
 }
 
 export function mount(root, dz) {
@@ -465,5 +627,16 @@ export function mount(root, dz) {
   const demo = el('button', 'vx-page__btn', `C'est qui, ${DEMO_ARTIST.name} ?`); demo.type = 'button'; demo.dataset.demoFiche = String(DEMO_ARTIST.id);
   demo.addEventListener('click', () => cestQui(DEMO_ARTIST.id));
   page.append(examples, demo);
+  // Le profil de démo dans la réplique locale : les titres aimés et les playlists du profil qui a rempli le compte Deezer
+  // de l'équipe. La bibliothèque de la réplique est locale (elle ne lit pas le compte) : sans cela, elle est vide.
+  const load = el('button', 'vx-page__btn', 'Charger le profil de démo (titres aimés et playlists)'); load.type = 'button'; load.dataset.demoProfil = 'true';
+  const status = el('p', 'vx-page__text'); status.setAttribute('role', 'status');
+  load.addEventListener('click', async () => {
+    load.disabled = true; status.textContent = 'Chargement…';
+    try { const done = await loadDemoProfile(dz); status.textContent = `${done.likes} titres aimés et ${done.playlists} playlists ajoutés à ta bibliothèque. Ouvre « Coups de cœur » ou la barre de gauche.`; }
+    catch { status.textContent = 'Le profil de démo n’a pas pu être chargé.'; }
+    load.disabled = false;
+  });
+  page.append(load, status);
   root.replaceChildren(page);
 }

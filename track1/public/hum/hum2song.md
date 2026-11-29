@@ -1,0 +1,98 @@
+# hum2song : le second avis local du fredonnement
+
+hum2song (modèle ouvert déjà entraîné, CC BY 4.0, jamais réentraîné ici) transforme un air en 256 nombres et le compare
+à un catalogue d'environ 300 titres. Il complète ACRCloud ; sans son serveur, l'application répond comme avant.
+
+## Lancer le serveur
+Depuis `track1/`, dans un second terminal à côté de `npm start` :
+
+```sh
+npm run hum2song
+```
+
+Il écoute sur `http://127.0.0.1:3317`, garde les modèles en mémoire et relit l'index dès qu'il change. L'application
+l'appelle avec un délai de 6 s ; chaque recherche s'affiche dans ce terminal avec sa durée. `HUM2SONG_URL` change l'adresse ; `HUM2SONG_URL=off` le coupe.
+
+## Installation et catalogue (une fois, hors git, dans `data/hum/`)
+Les commandes sont en tête de `scripts/hum/h2s.py` (environnement `data/hum/py`, code et poids dans `data/hum/h2s/`).
+Puis, depuis la racine du dépôt, en ménageant la machine (un processus, priorité basse ; une relance ne refait rien) :
+
+```sh
+data/hum/py/bin/python track1/scripts/hum/h2s.py liste
+nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py catalogue
+```
+
+## Gros catalogue (3 000 titres et plus)
+Le serveur charge ensemble tous les `data/hum/h2s/index*.npz` et les relit dès qu'un fichier change ou arrive. Format
+d'un index : `ids` (identifiant Deezer par fenêtre), `starts` (début en secondes), `vectors` (256 nombres, norme 1),
+`meta` (JSON : `trackId`, `title`, `artist`, `source`, `method`). Pour un titre présent deux fois, toutes les fenêtres
+comptent et la fiche tirée de l'audio l'emporte sur celle d'un MIDI.
+
+Les titres nouveaux sont calculés sur le mélange (sans htdemucs, bien plus rapide). Mesuré sur 318 titres, contre la
+voix isolée : vrais essais top 1 3/10 dans les deux cas ; synthèse 84 % contre 71 % ; requêtes tirées d'une courbe,
+chaque index gagne sur les siennes (96 % contre 69 à 76 %).
+
+```sh
+uv run --project track2 python -I track1/scripts/hum/h2s_dataset_top.py 8000
+data/hum/py/bin/python track1/scripts/hum/h2s.py grande-liste --cible 3000
+nice -n 15 data/hum/py/bin/python track1/scripts/hum/h2s.py gros --nom titouan --workers 2
+```
+
+Relancer `gros` reprend où il s'était arrêté (cache dans `vecteurs/`). Au-delà d'une charge de 20, un seul calcul ;
+au-delà de 40, pause. Réseau coupé : il attend au lieu d'échouer.
+
+### Jusqu'à 20 000 titres
+Les mêmes commandes avec `h2s_dataset_top.py 60000` puis `grande-liste --cible 20000` : l'ordre de la liste est
+conservé, `gros` ne calcule que les nouveaux. Recalibrer (`h2s-essais.ts`, `banc.ts --set synth --dry --second`) à
+chaque palier. À 1 596 titres, la synthèse est à 24/39 en tête (27 à 398, 25 à 945) ; les vrais essais tiennent.
+
+### Sur un second PC (au-delà des 3 000 premiers titres)
+Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
+poids déjà installés et le dataset du hack dans `data/tracks/` :
+
+```sh
+uv run --project track2 python -I track1/scripts/hum/h2s_dataset_top.py 60000
+data/hum/py/bin/python track1/scripts/hum/h2s.py grande-liste --cible 20000
+data/hum/py/bin/python track1/scripts/hum/h2s.py gros --nom nicolas --sauter 3000 --workers 8 --threads 2 --charge-max 0
+```
+
+Copier ensuite les `data/hum/h2s/index-nicolas-*.npz` dans le même dossier du Mac de Titouan (clé ou AirDrop, jamais
+par git) : le serveur les prend sans redémarrer.
+
+## Fusion avec ACRCloud (`src/hum/routes.ts`, `blendHum2song`)
+1. ACRCloud sûr : il reste premier ; hum2song renforce seulement les titres sur lesquels il est d'accord.
+2. Sinon, un titre cité par les deux voit ses confiances réunies : 1 − (1 − a)(1 − b).
+3. Sinon, hum2song dit « trouvé » seul à partir d'un score `H2S_SURE` avec `H2S_MARGIN` d'avance sur le suivant ;
+   en dessous, ses titres ne sont que des suggestions, plafonnées à 0,55 (`H2S_WEAK_CAP`).
+4. Le 1er titre d'ACRCloud reste toujours dans les trois affichés.
+5. L'accord des deux moteurs renforce le score, mais n'annonce « trouvé » que si hum2song cite le titre à 0,55 au moins.
+
+Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s (`query_windows` dans `h2s.py`).
+
+## Calibrage (28 nov., index de 266 titres sur 320)
+Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
+viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
+
+## Titres de la démo
+`h2s.py demo` fabrique `index-demo.npz` : pour « Menina de Vermelho », des références plus serrées tirées du seul aperçu
+Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,05. Le bonus ne sert qu'à classer : « trouvé »
+reste décidé sur le score mesuré, et un titre sûr (0,12 d'avance) n'est jamais délogé. C'est une règle de démo, à dire
+comme telle : elle ne mesure pas la qualité générale du moteur.
+
+## Paroles chantées
+Quand la transcription contient de vraies paroles (5 mots au moins), elles priment sur la mélodie, même sur un « trouvé »
+d'ACRCloud. `src/hum/lyrics.ts` cherche dans un index local tiré du dataset (250 000 titres les plus populaires avec
+leurs paroles), puis Gemini devine si l'index n'est pas sûr ; chaque titre est vérifié chez Deezer. À fabriquer une fois :
+
+```sh
+uv run --project track2 python -I track1/scripts/hum/paroles_index.py
+```
+
+## Jamais de réponse vide
+Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et
+la voix demande « C'est l'un de ceux-là ? Sinon, chante-moi quelques mots ou dis-moi l'artiste. » La page `/hum/` garde
+les cartes à l'écran pendant qu'elle écoute la réponse. Au bouton agent, `public/hum/socle.js` prend la main sur
+l'événement `agent:hum` du lot voix et ouvre la fiche « son trouvé » avec l'en-tête « Peut-être l'un de ceux-là ? ».
+
+## Banc sur de vrais essais
+Serveur lancé, depuis `track1/` : `node scripts/hum/h2s-essais.ts` (ACRCloud est relu dans les `.json`, jamais rappelé).

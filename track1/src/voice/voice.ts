@@ -4,7 +4,10 @@
 //   POST /api/voice/say      {text, voice?}  → audio/wav   (chaque phrase est gardée sur disque : rejouable sans réseau)
 //   POST /api/voice/listen   corps audio/wav → {text, words: [{text, start, stop}]}
 //   POST /api/voice/live → {id} ; POST /api/voice/live/:id (PCM 16 bits mono 24 kHz) → {text, quiet} ; POST /api/voice/live/:id/end → {text, words}
-//        (transcription en direct : le texte est prêt 0,3 s après la fin de la phrase, au lieu de 2,5 à 4,5 s)
+//        (transcription en direct : le texte est prêt 0,3 à 0,6 s après la fin de la phrase, au lieu de 2,5 à 4,5 s.
+//         Erreurs : 503 live_unavailable, 429 too_many_live, 404 live_unknown, 502 live_failed — Gradium en panne ou
+//         conclusion incomplète : la page transcrit alors l'enregistrement entier)
+//   POST /api/voice/suggest {text?, envie?, tastes, count?} → {title, why, tracks} : des titres selon les goûts, chacun avec sa raison (conseil.ts)
 //   POST /api/voice/understand {text, tastes?, context?} → {intent, say, model} : le modèle de langage choisit l'outil (brain.ts)
 //   GET  /api/voice/status                   → {configured, brain, voice, voices}
 //   GET  /api/fiche/:artistId[?cached=1]     → {artistId, name, country, bio20s, human, sources}, 404 not_verified, ou 503 upstream_busy
@@ -21,6 +24,7 @@ import {join} from 'node:path';
 import {forSpeech, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
+import type {AdvisorTastes, Suggestion} from './conseil.ts';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -32,8 +36,14 @@ export const VOICES: Record<string, string> = {
   apolline: '6oIkS98REoVZ1dEw',
 };
 export const DEFAULT_VOICE = 'clemence';
-/** Écoute en direct : 3 sessions au plus (limite de l'offre gratuite de Gradium), 3 s pour ouvrir, 45 s de vie, 512 Ko par envoi (10 s de son). */
-export const LIVE = {sessions: 3, openMs: 3000, lifeMs: 45_000, chunkBytes: 512 * 1024};
+/**
+ * Écoute en direct : 3 sessions au plus (limite de l'offre gratuite de Gradium), 3 s pour ouvrir, 45 s de vie, 512 Ko par
+ * envoi (10 s de son). `idleMs` : sans envoi pendant 6 s, la session est fermée. La page envoie toutes les 240 ms ; une
+ * page fermée ou une écoute abandonnée (abandon() de voice.js n'appelle pas le serveur) gardait sinon sa place 45 s, et
+ * trois abandons de suite bloquaient l'écoute en direct pour tout le monde.
+ */
+export const LIVE = {sessions: 3, openMs: 3000, lifeMs: 45_000, idleMs: 6000, chunkBytes: 512 * 1024};
+type LiveEntry = {session: LiveAsr; life: ReturnType<typeof setTimeout>; idle: ReturnType<typeof setTimeout>};
 export const LIMITS = {textLength: 1500, audioBytes: 6 * 1024 * 1024, jsonBytes: 16 * 1024};
 
 export type VoiceOptions = {
@@ -44,11 +54,17 @@ export type VoiceOptions = {
   customVoiceId?: string;
   fiches?: {fiche(artistId: string, options?: {cachedOnly?: boolean}): Promise<Fiche | null>; remember?(artistId: string, name: string, bio20s: string, facts?: Facts | null): Promise<Fiche>; catalog?(artistId: string): Promise<Catalog | null>; rememberCatalog?(artistId: string, name: string, facts: Facts): Catalog};
   brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
+  /** Le conseiller : des titres proposés d'après les goûts, chacun avec sa raison (conseil.ts). */
+  advisor?: {suggest(input: {tastes: AdvisorTastes; envie?: string | null; count?: number}): Promise<Suggestion>};
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
 };
-export type Voice = {handleRequest(req: IncomingMessage, res: ServerResponse): boolean};
+export type Voice = {
+  handleRequest(req: IncomingMessage, res: ServerResponse): boolean;
+  /** Ferme les écoutes en direct encore ouvertes (arrêt du serveur, fin d'un test). */
+  close(): void;
+};
 
 const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
@@ -65,6 +81,7 @@ const PAGES: Record<string, [string, string]> = {
   '/voice/socle.js': ['public/voice/socle.js', 'text/javascript; charset=utf-8'],
   '/voice/socle.css': ['public/voice/socle.css', 'text/css; charset=utf-8'],
   '/voice/gouts-demo.json': ['public/voice/gouts-demo.json', 'application/json; charset=utf-8'],
+  '/voice/profil-demo.json': ['public/voice/profil-demo.json', 'application/json; charset=utf-8'],
 };
 
 /** Le texte tel qu'il sert de clé de cache : espaces réduits, pour qu'une même phrase retombe sur le même fichier. */
@@ -87,8 +104,15 @@ async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
 export function createVoice(options: VoiceOptions = {}): Voice {
   const root = options.root || fileURLToPath(new URL('../../', import.meta.url));
   const log = options.log || (() => {});
-  // Écoutes en direct ouvertes : identifiant tiré au hasard → session Gradium et son minuteur d'abandon.
-  const live = new Map<string, {session: LiveAsr; timer: ReturnType<typeof setTimeout>}>();
+  // Écoutes en direct ouvertes : identifiant tiré au hasard → session Gradium et ses deux minuteurs d'abandon.
+  const live = new Map<string, LiveEntry>();
+  let opening = 0; // sessions en train de s'ouvrir chez Gradium, comptées dans la limite
+  /** Ferme une écoute et rend sa place (abandon, fin de vie, erreur de Gradium). */
+  const dropLive = (id: string) => {
+    const entry = live.get(id);
+    if (!entry) return;
+    live.delete(id); clearTimeout(entry.life); clearTimeout(entry.idle); entry.session.close();
+  };
   const pending = new Map<string, Promise<Buffer>>(); // une même phrase demandée deux fois ne coûte qu'un appel
   // Un identifiant de voix Gradium fait 16 caractères alphanumériques ; autre chose est ignoré.
   const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
@@ -111,24 +135,31 @@ export function createVoice(options: VoiceOptions = {}): Voice {
     const file = options.cacheDir ? join(options.cacheDir, `${key}.wav`) : null;
     if (pending.has(key)) return false;
     if (file) { try { await readFile(file); return false; } catch { /* pas encore dite */ } }
+    // Revérifié après la lecture du disque : deux demandes simultanées de la même phrase neuve passaient toutes deux le
+    // premier test pendant cette attente, et Gradium était payé deux fois. La seconde attend maintenant la première.
+    if (pending.has(key)) return false;
     let finish!: (audio: Buffer) => void, fail!: (error: unknown) => void;
     const job = new Promise<Buffer>((resolve, reject) => { finish = resolve; fail = reject; });
     job.catch(() => {}); // une demande parallèle de la même phrase attend ce résultat ; seule, l'erreur ne doit pas rester sans suite
     pending.set(key, job);
     try {
       const stream = await (bonus ? options.gradium.ttsStream(text, voiceId, bonus) : options.gradium.ttsStream(text, voiceId));
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'audio/wav');
-      res.setHeader('X-Voice-Cache', 'miss');
-      res.setHeader('X-Voice-Stream', '1');
       const tightener = createTightener(maxPause);
       let size = 0;
       for await (const chunk of stream) {
         size += chunk.length;
         if (size > LIMITS.audioBytes * 3) throw new Error('upstream_too_large');
         const out = tightener.push(Buffer.from(chunk));
-        // La page a pu fermer la connexion (phrase coupée) : on continue de lire pour garder la phrase en cache.
-        if (out.length && !res.destroyed && !res.writableEnded) res.write(out);
+        if (!out.length || res.destroyed || res.writableEnded) continue; // page partie (phrase coupée) : on lit quand même, pour le cache
+        // En-têtes posés au premier son seulement : une erreur avant (Gradium muet, flux illisible) rend l'erreur JSON
+        // habituelle, sans « X-Voice-Stream » qui ferait lire du JSON comme du son.
+        if (!res.headersSent) {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('X-Voice-Cache', 'miss');
+          res.setHeader('X-Voice-Stream', '1');
+        }
+        res.write(out);
       }
       const audio = tightener.file();
       if (!audio) throw new Error('tts_invalid_audio');
@@ -194,11 +225,18 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (match) {
           if (!options.fiches) throw new HttpError(503, 'fiche_not_configured');
           const cachedOnly = new URL(req.url || '/', ORIGIN).searchParams.get('cached') === '1';
-          const fiche = await options.fiches.fiche(match[1], cachedOnly ? {cachedOnly: true} : undefined);
+          const wantsCatalog = new URL(req.url || '/', ORIGIN).searchParams.get('catalog') === '1' && Boolean(options.fiches.catalog);
+          let fiche: Fiche | null = null, failure: unknown = null;
+          // Wikipédia ou MusicBrainz saturés (toute la salle partage la même adresse) : avec catalog=1, on ne rend pas une
+          // erreur, on dit ce que le catalogue Deezer montre. Sans lui, l'erreur remonte comme avant.
+          try { fiche = await options.fiches.fiche(match[1], cachedOnly ? {cachedOnly: true} : undefined); }
+          catch (error) { if (!wantsCatalog) throw error; failure = error; log('fiche : sources saturées, repli sur le catalogue', error); }
           if (fiche) return send(200, fiche);
           // catalog=1 : pas de fiche vérifiée, mais l'artiste est au catalogue : on rend ce que Deezer en montre (style, fans, titres, proches).
-          const known = new URL(req.url || '/', ORIGIN).searchParams.get('catalog') === '1' && options.fiches.catalog ? await options.fiches.catalog(match[1]).catch(() => null) : null;
-          return known ? send(200, catalogFiche(known)) : send(404, {error: 'not_verified'});
+          const known = wantsCatalog ? await options.fiches.catalog!(match[1]).catch(() => null) : null;
+          if (known) return send(200, catalogFiche(known));
+          if (failure) throw failure;
+          return send(404, {error: 'not_verified'});
         }
         return send(404, {error: 'not_found'});
       }
@@ -252,10 +290,11 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         return send(200, await options.fiches.remember(bioMatch[1], name, spokenBio(short || bio), cleanFacts(body?.facts)));
       }
       if (path === '/api/voice/understand') {
+        // Jusqu'à 128 Ko : les goûts portent les titres aimés (300 au plus), que le modèle résume en quelques lignes.
         if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
         if (!options.brain) throw new HttpError(503, 'brain_not_configured');
         let body: any;
-        try { body = JSON.parse((await readBody(req, LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        try { body = JSON.parse((await readBody(req, 8 * LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
         const text = typeof body?.text === 'string' ? normalizeText(body.text) : '';
         if (!text || text.length > 600) throw new HttpError(400, 'invalid_text');
         const object = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
@@ -268,30 +307,72 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         }
         catch (error) { log('cerveau : aucun modèle ne répond', error); throw new HttpError(503, 'brain_unavailable'); } // l'appelant garde son analyse locale
       }
+      // Propositions de titres selon les goûts : { text?, envie?, tastes, count? } → { title, why, tracks: [{ …, why }] }.
+      if (path === '/api/voice/suggest') {
+        if (!type.startsWith('application/json')) throw new HttpError(415, 'unsupported_content_type');
+        if (!options.advisor) throw new HttpError(503, 'advisor_unavailable');
+        let body: any;
+        try { body = JSON.parse((await readBody(req, 8 * LIMITS.jsonBytes)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'invalid_json'); }
+        // Tout ce qui vient de la page est borné : nombre d'éléments, longueur des textes, types.
+        const text = (v: unknown, max: number) => (typeof v === 'string' ? normalizeText(v).replace(/[<>]/g, ' ').slice(0, max) : '');
+        const list = (v: unknown, max: number): any[] => (Array.isArray(v) ? v.slice(0, max) : []);
+        const raw = body?.tastes && typeof body.tastes === 'object' ? body.tastes : {};
+        const tastes: AdvisorTastes = {
+          artists: list(raw.artists, 60).map(a => text(a, 120)).filter(Boolean),
+          genres: list(raw.genres, 12).map(g => text(g, 80)).filter(Boolean),
+          likes: list(raw.likes, 300).map(l => ({...(Number.isInteger(l?.id) && l.id > 0 ? {id: l.id as number} : {}), title: text(l?.title, 120), artist: text(l?.artist, 120), ...(text(l?.genre, 60) ? {genre: text(l?.genre, 60)} : {})})).filter(l => l.title && l.artist),
+          playlists: list(raw.playlists, 20).map(p => ({title: text(p?.title, 120)})).filter(p => p.title),
+        };
+        const envie = text(body?.envie, 200) || text(body?.text, 200) || null;
+        const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
+        const suggestion = await options.advisor.suggest({tastes, envie, count});
+        log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
+        return send(200, suggestion);
+      }
       // Transcription en direct, en trois temps : ouvrir, envoyer le son par petits morceaux pendant qu'on parle, conclure.
       if (path === '/api/voice/live') {
         if (!options.gradium?.asrLive) throw new HttpError(503, 'live_unavailable');
-        if (live.size >= LIVE.sessions) throw new HttpError(429, 'too_many_live');
-        const session = options.gradium.asrLive('fr');
-        const opened = await Promise.race([session.ready.then(() => true, () => false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), LIVE.openMs))]);
-        if (!opened) { session.close(); throw new HttpError(502, 'live_failed'); }
+        // Les sessions en cours d'ouverture comptent aussi : quatre demandes simultanées passaient toutes le test.
+        if (live.size + opening >= LIVE.sessions) throw new HttpError(429, 'too_many_live');
+        opening++;
+        let session: LiveAsr;
+        try {
+          session = options.gradium.asrLive('fr');
+          let wait: ReturnType<typeof setTimeout> | undefined;
+          const opened = await Promise.race([session.ready.then(() => true, () => false), new Promise<boolean>(resolve => { wait = setTimeout(() => resolve(false), LIVE.openMs); })]);
+          clearTimeout(wait);
+          if (!opened) { session.close(); throw new HttpError(502, 'live_failed'); }
+        } catch (error) {
+          if (error instanceof HttpError) throw error;
+          log('écoute en direct : ouverture en échec', error); throw new HttpError(502, 'live_failed');
+        } finally { opening--; }
         const id = randomBytes(12).toString('hex');
-        // Une écoute abandonnée (page fermée) se referme seule : Gradium limite le nombre d'écoutes ouvertes en même temps.
-        const timer = setTimeout(() => { session.close(); live.delete(id); }, LIVE.lifeMs);
-        live.set(id, {session, timer});
+        const entry: LiveEntry = {session, life: setTimeout(() => dropLive(id), LIVE.lifeMs), idle: setTimeout(() => dropLive(id), LIVE.idleMs)};
+        entry.life.unref?.(); entry.idle.unref?.();
+        live.set(id, entry);
         return send(200, {id});
       }
       const liveMatch = /^\/api\/voice\/live\/([a-f0-9]{24})(\/end)?$/.exec(path);
       if (liveMatch) {
-        const entry = live.get(liveMatch[1]);
+        const id = liveMatch[1], entry = live.get(id);
         if (!entry) throw new HttpError(404, 'live_unknown');
         if (liveMatch[2]) {
-          clearTimeout(entry.timer); live.delete(liveMatch[1]);
-          return send(200, await entry.session.finish());
+          // La place est rendue dès la conclusion demandée, avant même la réponse de Gradium.
+          clearTimeout(entry.life); clearTimeout(entry.idle); live.delete(id);
+          const heard = await entry.session.finish();
+          // Gradium n'a pas conclu (erreur, session fermée, délai) : le texte peut manquer ses derniers mots. La page
+          // transcrit alors l'enregistrement entier, plutôt que d'agir sur une phrase tronquée.
+          if (!heard.complete) { log(`écoute en direct : conclusion incomplète (« ${heard.text.slice(0, 60)} »)`); throw new HttpError(502, 'live_failed'); }
+          return send(200, {text: heard.text, words: heard.words});
         }
         if (!type.startsWith('application/octet-stream')) throw new HttpError(415, 'unsupported_content_type');
-        entry.session.send(await readBody(req, LIVE.chunkBytes)); // PCM 16 bits mono à 24 kHz
-        return send(200, entry.session.state());
+        clearTimeout(entry.idle); entry.idle = setTimeout(() => dropLive(id), LIVE.idleMs); entry.idle.unref?.();
+        const pcm = await readBody(req, LIVE.chunkBytes); // PCM 16 bits mono à 24 kHz
+        if (live.get(id) !== entry) throw new HttpError(404, 'live_unknown'); // conclue ou fermée pendant la lecture du corps
+        const now = entry.session.state();
+        if (now.failed) { dropLive(id); throw new HttpError(502, 'live_failed'); } // Gradium a lâché : la page passe à la transcription entière
+        entry.session.send(pcm);
+        return send(200, {text: now.text, quiet: now.quiet});
       }
       if (path === '/api/voice/listen') {
         if (!type.startsWith('audio/wav')) throw new HttpError(415, 'unsupported_content_type');
@@ -318,6 +399,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
       void handle(req, res, path);
       return true;
     },
+    close() { for (const id of [...live.keys()]) dropLive(id); },
   };
 }
 
@@ -327,6 +409,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   const {createFiches} = await import('../fiche/fiche.ts');
   const data = fileURLToPath(new URL('../../../data/', import.meta.url));
   const {createBrain} = await import('./brain.ts');
+  const {createAdvisor} = await import('./conseil.ts');
   const key = (env.GRADIUM_API_KEY || '').trim();
   const fiches = createFiches({cacheDir: join(data, 'fiches')});
   const log = (message: string, error?: unknown) => console.error(message, error instanceof Error ? error.message : '');
@@ -353,6 +436,7 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     // Rythme par défaut : un peu plus vif, et jamais plus de 0,28 s de blanc entre deux phrases. VOICE_PADDING_BONUS=0 et VOICE_MAX_PAUSE=0 rendent le rythme d'origine.
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
+    advisor: createAdvisor({}),
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never, zones, zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).

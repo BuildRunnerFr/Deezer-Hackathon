@@ -4,7 +4,7 @@
 .map-root canvas[data-map]:focus-visible { outline: 3px solid var(--dz-acid, #C7F64B); outline-offset: -3px; }
 
 .map-root .map-actions {
-  position: absolute; top: 16px; right: 16px; z-index: 2;
+  position: absolute; top: 8px; right: 24px; z-index: 2; /* centrés sur la rangée des filtres (48 px) */
   display: flex; align-items: center; gap: 8px;
 }
 /* boutons de la carte : le .pill-btn de l'appli (32 px, rayon 12, Inter 13 px 550, bordure --n140), sur fond sombre
@@ -75,3 +75,90 @@
 .map-root .map-story-download:disabled { opacity: 0.5; cursor: default; }
 .map-root .map-story-close { color: #fff; background: rgba(255, 255, 255, 0.1); }
 @media (prefers-reduced-motion: reduce) { .map-root .map-story { transition: none; } }
+
+/* Feuille de partage du récap (recap-sheet.js) : cadre de téléphone au centre, rangée de cibles dessous, croix en haut
+   à droite. Inter et jetons --n de l'appli pour les commandes ; jamais « Deezer Normal » sur une commande HTML. */
+.map-root .map-recap {
+  position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  padding: 20px 16px; box-sizing: border-box; background: rgba(10, 9, 13, 0.74); backdrop-filter: blur(14px);
+  font-family: var(--font, Inter), Arial, sans-serif; animation: map-recap-in 220ms ease both;
+}
+.map-root .map-recap.is-leaving { animation: map-recap-out 180ms ease both; }
+@keyframes map-recap-in { from { opacity: 0; } }
+@keyframes map-recap-out { to { opacity: 0; } }
+.map-root .map-recap__col { display: flex; flex-direction: column; align-items: center; gap: 18px; height: 100%; max-height: 900px; min-height: 0; }
+.map-root .map-recap__phone {
+  position: relative; flex: 1 1 auto; min-height: 0; aspect-ratio: 9 / 16; max-width: 100%;
+  border-radius: 34px; padding: 8px; background: #000; box-sizing: border-box;
+  box-shadow: 0 0 0 1px var(--n160, #38373b), 0 0 0 7px #111013, 0 0 0 8px var(--n170, #2e2c30), 0 30px 80px rgba(0, 0, 0, 0.65);
+  animation: map-recap-rise 320ms cubic-bezier(.2, .9, .3, 1.1) both;
+}
+@keyframes map-recap-rise { from { transform: translateY(18px) scale(0.97); opacity: 0; } }
+.map-root .map-recap__screen { display: block; width: 100%; height: 100%; border-radius: 27px; background: #0f0d13; }
+.map-root .map-recap__wait {
+  position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--n70, #a19fa4); font: 500 14px/1.3 var(--font, Inter), Arial, sans-serif;
+}
+/* fin du récap : la carte finale reste, « Revoir » en bas du cadre, sous l'appel à l'action */
+.map-root .map-recap__replay {
+  position: absolute; left: 50%; bottom: 5%; translate: -50% 0; height: 34px; padding: 0 14px 0 11px; border: 0; border-radius: 999px;
+  display: flex; align-items: center; gap: 6px; color: #fff; background: rgba(20, 18, 22, 0.78); backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px var(--n160, #38373b); font: 550 13px/1 var(--font, Inter), Arial, sans-serif; cursor: pointer;
+  animation: map-recap-in 300ms ease both;
+}
+.map-root .map-recap__replay:hover { background: rgba(46, 44, 48, 0.9); }
+.map-root .map-recap__replay svg { width: 16px; height: 16px; }
+.map-root .map-recap__replay[hidden] { display: none; }
+.map-root .map-recap__targets { display: flex; justify-content: center; gap: 28px; flex: none; }
+.map-root .map-recap__target {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 88px; padding: 0; border: 0; background: none;
+  color: var(--n70, #a19fa4); font: 550 12.5px/1.2 var(--font, Inter), Arial, sans-serif; text-decoration: none; cursor: pointer;
+  transition: color .15s ease;
+}
+.map-root .map-recap__target[hidden] { display: none; }
+.map-root .map-recap__ico {
+  width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: var(--n180, #242326); box-shadow: inset 0 0 0 1px var(--n160, #38373b); transition: background-color .15s ease, transform .15s ease;
+}
+.map-root .map-recap__ico--main { background: var(--accent, #ad47ff); box-shadow: none; }
+.map-root .map-recap__ico svg { width: 22px; height: 22px; }
+.map-root .map-recap__target:hover { color: #fff; }
+.map-root .map-recap__target:hover .map-recap__ico { background: var(--n170, #2e2c30); transform: translateY(-1px); }
+.map-root .map-recap__target:hover .map-recap__ico--main { background: #b960ff; }
+.map-root .map-recap__note { flex: none; min-height: 16px; max-width: 360px; margin: -6px 0 0; text-align: center; color: #706e73; font: 450 12px/1.35 var(--font, Inter), Arial, sans-serif; }
+.map-root .map-recap__close {
+  position: absolute; top: 16px; right: 16px; width: 40px; height: 40px; border: 0; border-radius: 50%;
+  display: grid; place-items: center; color: #fff; background: var(--n180, #242326); cursor: pointer;
+}
+.map-root .map-recap__close:hover { background: var(--n170, #2e2c30); }
+.map-root .map-recap__close svg { width: 20px; height: 20px; }
+.map-root .map-recap :is(button, a):focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 3px; }
+.map-root .map-recap__target:focus-visible { outline: none; }
+.map-root .map-recap__target:focus-visible .map-recap__ico { outline: 2px solid var(--accent, #ad47ff); outline-offset: 3px; }
+/* maquette générique d'éditeur de story (ordinateur) : outils en haut, destinataires en bas, le récap en fond */
+.map-root .map-recap-ed {
+  position: absolute; inset: 8px; border-radius: 27px; display: flex; flex-direction: column; justify-content: space-between;
+  padding: 14px 12px; box-sizing: border-box; animation: map-recap-in 200ms ease both;
+  background: linear-gradient(rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0.6) 9%, transparent 20%, transparent 74%, rgba(0, 0, 0, 0.6));
+}
+.map-root .map-recap-ed__top { display: flex; justify-content: space-between; align-items: center; }
+.map-root .map-recap-ed__tools { display: flex; gap: 6px; }
+.map-root .map-recap-ed__btn {
+  width: 34px; height: 34px; border: 0; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: rgba(20, 18, 22, 0.55); backdrop-filter: blur(6px); cursor: pointer;
+}
+.map-root .map-recap-ed__btn svg { width: 18px; height: 18px; }
+.map-root .map-recap-ed__bottom { display: flex; align-items: center; gap: 6px; }
+.map-root .map-recap-ed__pill {
+  flex: 1; height: 38px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 999px;
+  color: #fff; background: rgba(20, 18, 22, 0.72); backdrop-filter: blur(6px); font: 550 12.5px/1 var(--font, Inter), Arial, sans-serif; cursor: pointer;
+}
+.map-root .map-recap-ed__pill:hover { background: rgba(46, 44, 48, 0.9); }
+.map-root .map-recap-ed__av { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--accent, #ad47ff); font-size: 10px; font-weight: 700; }
+.map-root .map-recap-ed__star { color: #FCFF60; font-size: 13px; }
+.map-root .map-recap-ed__send { flex: none; width: 38px; height: 38px; border: 0; border-radius: 50%; display: grid; place-items: center; color: #141216; background: #fff; cursor: pointer; }
+.map-root .map-recap-ed__send svg { width: 18px; height: 18px; }
+.map-root .map-recap-ed__done { flex: 1; height: 38px; margin: 0; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 999px; color: #fff; background: rgba(20, 18, 22, 0.8); font: 550 13px/1 var(--font, Inter), Arial, sans-serif; }
+.map-root .map-recap-ed__done svg { width: 18px; height: 18px; color: #FCFF60; }
+@media (max-width: 600px) { .map-root .map-recap__targets { gap: 16px; } }
+@media (prefers-reduced-motion: reduce) { .map-root .map-recap, .map-root .map-recap__phone, .map-root .map-recap-ed { animation: none; } }

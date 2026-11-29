@@ -172,7 +172,25 @@ export function animate(plan, env = {}) {
     const focus = camera === 'C' ? tracks.filter((t) => t.stop).map((t) => t.artistId) : undefined;
     call(map?.showRoute?.bind(map), routePrefix(tracks, tracks.length - 1), { ghost: false, camera, ...(focus ? { focus } : {}), duration: stepMs * tracks.length });
   }
-  if (tracks.length) later(tick, env.firstDelayMs ?? (camera ? 1200 : 300));
+  // Avec la couture d'avance du trait (env.progress, 0 à 1 ou null avant le dessin) et la position de chaque titre
+  // sur la courbe (env.stops, part de la longueur), chaque titre entre quand le trait atteint son étape. Si l'avance
+  // ne vient pas dans les 4 s, la cadence au minuteur reprend.
+  const follow = camera && typeof env.progress === 'function' && Array.isArray(env.stops) && env.stops.length === tracks.length;
+  if (tracks.length && follow) {
+    const t0 = Date.now();
+    const poll = () => {
+      if (cancelled) return;
+      const p = env.progress(stepMs * tracks.length);
+      if (p == null && i === 0 && Date.now() - t0 > 4000) return later(tick, 0); // repli : la cadence au minuteur
+      while (p != null && i < tracks.length && env.stops[i] <= p + 1e-6) {
+        call(view?.reveal?.bind(view), i, tracks[i]);
+        shown = ++i;
+      }
+      if (i >= tracks.length) return end();
+      later(poll, 40);
+    };
+    later(poll, 0);
+  } else if (tracks.length) later(tick, env.firstDelayMs ?? (camera ? 1200 : 300));
   else end();
 
   return done;

@@ -17,7 +17,9 @@ calculées ligne par ligne (candidat face à SA playlist), donc après le tirage
 4. Paires : `h_co_derive` = `co_3_derniers` / (`co_3_premiers` + 1e-4).
 5. `h_rang_artiste` : rang du candidat parmi les morceaux de son artiste, par fréquence dans la
    vue (1 = le plus fréquent) ; `h_nb_artiste` : nombre de morceaux vus de cet artiste (log).
-Jeux permis : B, V, V2, test (pas les plis B2 : époque et types sont sur la vue commune).
+Jeux permis : B, V, V2, test et les plis B2. Pour un pli, la fréquence et l'époque viennent
+de SA vue ; les albums et l'époque des visibles restent vides tant que `types_playlist_<pli>`
+et `epoque_visibles_<pli>` n'existent pas (aucune valeur de la vue commune n'est lue).
 """
 
 import warnings
@@ -86,29 +88,45 @@ def calculateur(decoupe: str):
     from banc.arbitre import suivi
 
     vue = variables.nom_de_vue(decoupe)
-    if vue not in ("test", "validation"):
-        raise ValueError(f"Famille pile indisponible pour le pli {decoupe} (vue commune).")
+    pli = vue not in ("test", "validation")
     socle = cache.charger()
     d = socle.dossier
     sit = variables.situation(candidats.entree(decoupe))
-    ctx = variables.contexte(decoupe, suivi.dossier())
-    colonne = "epoque_test" if vue == "test" else "epoque_validation"
-    epoque = pl.read_parquet(d / "annee.parquet", columns=[colonne]).to_series().to_numpy()
-    epoque = epoque.astype(np.float32)
+    ctx = variables.contexte(decoupe, suivi.dossier())  # un pli : fréquences de SA vue
+    # Époque du candidat : pour un pli, celle de SA vue (`cache/par_vue/<pli>.parquet`, colonne
+    # `epoque`) ; jamais `epoque_validation`, calculée sur la vue commune qui contient le pli.
+    epoque = np.full(socle.n_morceaux, np.nan, dtype=np.float32)
+    if not pli:
+        colonne = "epoque_test" if vue == "test" else "epoque_validation"
+        epoque = pl.read_parquet(d / "annee.parquet", columns=[colonne]).to_series().to_numpy()
+    elif (d / "par_vue" / f"{decoupe}.parquet").exists():
+        epoque = pl.read_parquet(d / "par_vue" / f"{decoupe}.parquet", columns=["epoque"])
+        epoque = epoque.to_series().to_numpy()
+    epoque = np.asarray(epoque, dtype=np.float32)
+    # Tables par playlist : absentes pour un pli tant que les sessions ne les ont pas écrites
+    # (variables vides, pas d'erreur). Albums : `types_playlist_<jeu>` ; époque des visibles :
+    # `epoque_visibles_<jeu>`.
+    vide = pl.DataFrame(schema={"playlist_idx": pl.Int32})
+    types = d / f"types_playlist_{decoupe}.parquet"
+    ep_vis = d / f"epoque_visibles_{decoupe}.parquet"
     par_playlist = (
-        pl.read_parquet(
-            d / f"types_playlist_{decoupe}.parquet",
-            columns=["playlist_idx", "albums_estimes", "nb_albums_visibles"],
+        pl.read_parquet(types, columns=["playlist_idx", "albums_estimes", "nb_albums_visibles"])
+        if types.exists()
+        else vide.with_columns(
+            pl.lit(None, pl.Float32).alias("albums_estimes"),
+            pl.lit(None, pl.Float32).alias("nb_albums_visibles"),
         )
-        .join(
-            pl.read_parquet(d / f"epoque_visibles_{decoupe}.parquet").select(
-                "playlist_idx", "ep_med", "ep_std"
-            ),
-            on="playlist_idx",
-            how="left",
-        )
-        .sort("playlist_idx")
     )
+    par_playlist = par_playlist.join(
+        pl.read_parquet(ep_vis).select("playlist_idx", "ep_med", "ep_std")
+        if ep_vis.exists() and (not pli or epoque is not None)
+        else vide.with_columns(
+            pl.lit(None, pl.Float32).alias("ep_med"), pl.lit(None, pl.Float32).alias("ep_std")
+        ),
+        on="playlist_idx",
+        how="full",
+        coalesce=True,
+    ).sort("playlist_idx")
     n = len(sit)
 
     def colonne_de(nom):  # noqa: E306

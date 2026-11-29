@@ -4,13 +4,16 @@
 // Repère : la carte (x, y) devient le sol (X, Z), Y vers le haut. Les textes du récap sont dessinés en canvas 2D par-dessus.
 
 const VS_GROUND = `#version 300 es
-in vec2 a; uniform mat4 uVP; uniform vec4 uRect; out vec2 vUv; out vec3 vW;
-void main() { vec2 p = mix(uRect.xy, uRect.zw, a); vUv = a; vW = vec3(p.x, 0.0, p.y); gl_Position = uVP * vec4(vW, 1.0); }`;
+in vec2 a; uniform mat4 uVP; uniform vec4 uRect; uniform vec3 uCurve; out vec2 vUv; out vec3 vW;
+// uCurve = (centre x, centre z, k) : sol courbé en calotte, y = −k·d²/2 autour du centre (k = 0 : sol plat)
+void main() { vec2 p = mix(uRect.xy, uRect.zw, a); vec2 dd = p - uCurve.xy; vUv = a; vW = vec3(p.x, -0.5 * uCurve.z * dot(dd, dd), p.y); gl_Position = uVP * vec4(vW, 1.0); }`;
 const FS_GROUND = `#version 300 es
 precision highp float;
 in vec2 vUv; in vec3 vW; out vec4 o;
 uniform sampler2D uTex; uniform vec3 uEye, uBg; uniform float uFog, uBase, uBlur;
 uniform vec4 uSpot[4]; uniform vec3 uSpotCol[4];
+uniform vec4 uReveal; // (centre x, centre z, rayon, actif) : la galaxie s'allume en anneau depuis le centre
+uniform vec3 uDisk;   // (centre x, centre z, rayon) : bord rond du sol, rayon 0 = sans bord
 void main() {
   float d = distance(vW, uEye);
   vec3 c = texture(uTex, vUv, clamp(d * uBlur - 1.0, 0.0, 4.0)).rgb;
@@ -21,6 +24,8 @@ void main() {
     lit += g * (1.0 - uBase); add += uSpotCol[i] * g * 0.16;
   }
   c = c * lit + add;
+  if (uReveal.w > 0.0) { float r = distance(vW.xz, uReveal.xy); c = mix(c, uBg, uReveal.w * smoothstep(uReveal.z - 140.0, uReveal.z, r)); c += vec3(0.64, 0.22, 1.0) * 0.35 * uReveal.w * smoothstep(0.0, 120.0, uReveal.z) * exp(-pow((r - uReveal.z) / 30.0, 2.0)); }
+  if (uDisk.z > 0.0) c = mix(c, uBg, smoothstep(uDisk.z * 0.82, uDisk.z, distance(vW.xz, uDisk.xy)));
   float f = 1.0 - exp(-pow(d * uFog, 2.0));
   o = vec4(mix(c, uBg, clamp(f, 0.0, 1.0)), 1.0);
 }`;
@@ -119,6 +124,14 @@ export function createScene(W, H) {
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  // grille du sol courbé (le sol plat garde son quadrilatère)
+  const GN = 160, grid = gl.createBuffer(), gridIdx = gl.createBuffer();
+  { const v = new Float32Array((GN + 1) * (GN + 1) * 2), ix = new Uint32Array(GN * GN * 6);
+    for (let j = 0; j <= GN; j++) for (let i = 0; i <= GN; i++) v.set([i / GN, j / GN], (j * (GN + 1) + i) * 2);
+    let k = 0; for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) { const a0 = j * (GN + 1) + i, a1 = a0 + 1, b0 = a0 + GN + 1, b1 = b0 + 1; ix.set([a0, a1, b0, a1, b1, b0], k); k += 6; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, grid); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gridIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad); }
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
   const texture = (img) => {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -136,7 +149,8 @@ export function createScene(W, H) {
 
   /**
    * Une image : frame = { cam (orbitCamera), bg, fog, blur, base (lumière du sol hors projecteurs),
-   * spots: [{ x, z, r, a, col }], cards: [{ id, x, z, size, rise, alpha, halo, haloCol }] }.
+   * spots: [{ x, z, r, a, col }], cards: [{ id, x, z, size, rise, alpha, halo, haloCol }],
+   * en option curve { x, z, k } (sol en calotte), reveal { x, z, r, on } (allumage en anneau), disk { x, z, r } (bord rond) }.
    */
   function render(f) {
     const bg = hexRgb(f.bg);
@@ -153,7 +167,15 @@ export function createScene(W, H) {
       (f.spots || []).slice(0, 4).forEach((s, i) => { spots.set([s.x, s.z, s.r, s.a], i * 4); cols.set(hexRgb(s.col || '#A238FF'), i * 3); });
       gl.uniform4fv(g.u.uSpot, spots); gl.uniform3fv(g.u.uSpotCol, cols);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ground.tex); gl.uniform1i(g.u.uTex, 0);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const cv = f.curve, rv = f.reveal, dk = f.disk;
+      gl.uniform3fv(g.u.uCurve, cv ? [cv.x, cv.z, cv.k] : [0, 0, 0]);
+      gl.uniform4fv(g.u.uReveal, rv ? [rv.x, rv.z, rv.r, rv.on] : [0, 0, 0, 0]);
+      gl.uniform3fv(g.u.uDisk, dk ? [dk.x, dk.z, dk.r] : [0, 0, 0]);
+      if (cv && cv.k > 0) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, grid); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.drawElements(gl.TRIANGLES, GN * GN * 6, gl.UNSIGNED_INT, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      } else gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     const cards = (f.cards || []).filter((c) => c.alpha > 0.005 && covers.has(c.id))
       .map((c) => ({ ...c, d: Math.hypot(c.x - eye[0], c.z - eye[2]) })).sort((a, b) => b.d - a.d);

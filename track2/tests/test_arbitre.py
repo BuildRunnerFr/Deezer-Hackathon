@@ -471,3 +471,31 @@ def test_pile_rang_dans_artiste_et_paires_idf():
     assert v["co_idf_moy"][1] == pytest.approx(np.dot(w, s6) / sum(w), rel=1e-5)
     assert v["co_3_premiers"][1] == pytest.approx(np.mean(s6), rel=1e-5)
     assert variables.famille_de("h_cos_top3") == "pile"
+
+
+def test_greffe_des_mac_sur_un_faux_fichier(tmp_path):
+    from banc.arbitre import greffe
+
+    lot = pl.DataFrame(
+        {"playlist_idx": [3, 3, 4, 4], "track_idx": [10, 11, 10, 12]},
+        schema={"playlist_idx": pl.Int32, "track_idx": pl.Int32},
+    )
+    livre = pl.DataFrame(
+        {
+            "playlist_idx": [4, 3, 3, 4, 9],  # dans le désordre, avec une playlist hors du lot
+            "track_idx": [12, 11, 10, 10, 1],
+            "s": [4.0, 2.0, 1.0, 3.0, 9.0],
+        },
+        schema={"playlist_idx": pl.Int32, "track_idx": pl.Int32, "s": pl.Float32},
+    )
+    livre.write_parquet(tmp_path / "f-V.parquet")
+    liv = greffe.Livraison("essai", str(tmp_path / "f-{decoupe}.parquet"), ["s"])
+    cols, part = greffe.joindre(lot, pl.scan_parquet(liv.chemin("V")), liv)
+    assert cols["x_s"].tolist() == [1.0, 2.0, 3.0, 4.0] and part == 1.0  # aligné sur le lot
+    liv.z = {"s"}
+    cols, _ = greffe.joindre(lot, pl.scan_parquet(liv.chemin("V")), liv)
+    assert cols["x_s"][:2].tolist() == pytest.approx([-0.7071, 0.7071], abs=1e-3)
+    manque = lot.vstack(pl.DataFrame({"playlist_idx": [4], "track_idx": [99]}, schema=lot.schema))
+    _, part = greffe.joindre(manque, pl.scan_parquet(liv.chemin("V")), liv)
+    assert part == pytest.approx(0.8)  # un couple absent du fichier : couverture < 1
+    assert variables.famille_de("x_s") == "mac" and variables.famille_de("i_r_v1000") == "i12"

@@ -113,12 +113,72 @@ export function catalogFiche(found: Catalog): CatalogFiche {
   return {artistId: found.artistId, name: found.name, country: null, bio20s: spokenCatalog(found), human: false, catalog: true, sources: [], facts: found.facts};
 }
 
-/** Coupe un texte à la dernière phrase entière qui tient dans `max` caractères, sans les parenthèses (illisibles à voix haute). */
+/** Longueur visée pour la première phrase : la voix n'en dit que 130 caractères environ (huit secondes). */
+export const FIRST_SENTENCE_MAX = 130;
+const DATE_KEEP_MAX = 90;
+const MONTHS = 'janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre';
+const FULL_DATE = `le \\d{1,2}(?:er)? (?:${MONTHS}) \\d{3,4}`;
+// Adjectifs de nationalité, au masculin (féminin et pluriel ajoutés par le motif) ; « canado-américain » passe par le préfixe.
+const NATIONALITY = '(?:[a-zé]+-)*(?:français|belge|britannique|anglais|écossais|gallois|irlandais|américain|canadien|québécois|congolais|sénégalais|ivoirien|camerounais|malien|guinéen|gabonais|comorien|marocain|algérien|tunisien|égyptien|libanais|arménien|brésilien|portoricain|dominicain|jamaïcain|haïtien|cubain|mexicain|argentin|colombien|chilien|nigérian|ghanéen|sud-africain|australien|allemand|autrichien|italien|espagnol|portugais|suisse|néerlandais|suédois|norvégien|danois|finlandais|islandais|polonais|russe|ukrainien|grec|turc|israélien|indien|chinois|japonais|coréen|sud-coréen)(?:ne|e)?s?';
+/**
+ * Raccourcit la première phrase d'une bio Wikipédia, la seule que la voix est sûre de dire. Seulement des suppressions :
+ * chaque mot gardé est un mot de la source, dans le même ordre. On retire, dans cet ordre et tant que la phrase dépasse
+ * FIRST_SENTENCE_MAX : les dates complètes (« né le 3 décembre 1995 à Uccle » → « né à Uccle »), les autres noms
+ * (« mononyme de… », « de son nom complet… », « également dit… »), les longues listes de métiers (deux gardés), les incises
+ * qui suivent l'essentiel, le lieu de naissance en incise, puis le vrai nom en incise.
+ */
+function shortFirstSentence(text: string): string {
+  const match = text.match(/^.*?[.!?](?=\s|$)/);
+  const head = match ? match[0] : text;
+  const rest = text.slice(head.length);
+  const tidy = (s: string) => {
+    s = s.replace(/,\s*(?:né|née|nés|nées)\s*(?=[,.]|$)/g, '').replace(/\s*,\s*,/g, ',').replace(/\s+([,.])/g, '$1').replace(/\s+/g, ' ').trim();
+    // Dernière incise du sujet retirée : « 21 Savage, est » redevient « 21 Savage est ».
+    const verb = s.search(/ (?:est|était|sont|étaient) /);
+    if (verb > 0 && /^[^,]+,$/.test(s.slice(0, verb))) s = s.slice(0, verb - 1) + s.slice(verb);
+    return s;
+  };
+  const steps: ((s: string) => string)[] = [
+    // Une date complète coûte près de deux secondes : gardée seulement dans une phrase déjà très courte.
+    s => (s.length > DATE_KEEP_MAX ? s.replace(new RegExp(`\\s+(?:respectivement\\s+)?${FULL_DATE}(?:\\s+et ${FULL_DATE})?`, 'g'), '') : s),
+    // (« anciennement Kanye West » reste : c'est souvent le nom que l'auditeur connaît.)
+    s => s.replace(/,\s*(?:mononyme d(?:e |’|')|de son nom complet |(?:également|aussi) dite? )[^,]+(?=,)/g, ''),
+    s => s.replace(new RegExp(`\\b((?:est|était) (?:un|une|des|le|la) )((?:[^,.]+?, )+[^,.]+? et [^,.]+?)(?= ${NATIONALITY}\\b)`), (_, verb: string, list: string) => {
+      const items = list.split(/, | et /);
+      return items.length >= 3 ? `${verb}${items[0]} et ${items[1]}` : verb + list;
+    }),
+    s => {
+      // Incises qui suivent l'essentiel (« …, dont la musique mélange… ») : on coupe à la virgule la plus tardive qui tient.
+      const verb = s.search(/ (?:est|était|sont|étaient) /);
+      if (verb < 0) return s;
+      const commas = [...s.matchAll(/, /g)].map(m => m.index!).filter(i => i > verb);
+      if (!commas.length) return s;
+      const fit = commas.filter(i => i + 1 <= FIRST_SENTENCE_MAX);
+      return s.slice(0, fit.length ? fit[fit.length - 1] : commas[0]).replace(/[,;:]$/, '') + '.';
+    },
+    s => s.replace(/,\s*(?:né|née|nés|nées) (?:en \d{4} )?(?:à|dans) [^,]+(?=,)/, ''),
+    s => s.replace(/,\s*de (?:son|leurs?) vrais? noms? [^,]+(?=,)/, ''),
+  ];
+  let out = head;
+  for (const [i, step] of steps.entries()) {
+    if (i > 0 && out.length <= FIRST_SENTENCE_MAX) break;
+    const next = step(out);
+    if (next !== out) out = tidy(next);
+  }
+  return out + rest;
+}
+
+/**
+ * Coupe un texte à la dernière phrase entière qui tient dans `max` caractères, sans les parenthèses (illisibles à voix
+ * haute), et raccourcit la première phrase (voir shortFirstSentence).
+ */
 export function spokenBio(extract: string, max = BIO_MAX): string {
   let text = extract.replace(/\s+/g, ' ').trim();
   // Les parenthèses et crochets (prononciations, dates de naissance détaillées) se lisent mal.
   for (let i = 0; i < 4 && /[([][^()[\]]*[)\]]/.test(text); i++) text = text.replace(/\s*[([][^()[\]]*[)\]]/g, '');
-  text = text.replace(/\s+([,.;:!?])/g, '$1').replace(/\s+/g, ' ').trim();
+  // Espace oublié après une virgule (« interprète,écrivain »).
+  text = text.replace(/\s+([,.;:!?])/g, '$1').replace(/,(?=\p{L})/gu, ', ').replace(/,(?:\s*,)+/g, ',').replace(/\s+/g, ' ').trim();
+  text = shortFirstSentence(text);
   if (text.length <= max) return text;
   const sentences = text.match(/[^.!?]+[.!?]+(?=\s|$)/g) || [];
   let out = '';
@@ -132,6 +192,57 @@ export function spokenBio(extract: string, max = BIO_MAX): string {
   const cut = text.slice(0, max - 1);
   return cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : cut.length).replace(/[,;:]$/, '') + '…';
 }
+
+/** Ce que MusicBrainz dit d'un artiste lié à un identifiant Deezer. */
+export type MusicBrainzArtist = {
+  id: string; name: string;
+  type: string | null; // Person, Group, Orchestra, Choir, Other…
+  gender: string | null; // Male, Female…
+  country: string | null; // code ISO 3166 (« GB »)
+  begin: string | null; end: string | null; // années (naissance ou formation, décès ou séparation)
+  area?: string | null; // nom de la zone tel que l'écrit MusicBrainz (souvent en anglais)
+};
+const FRENCH_AREAS = new Set(['France', 'Bretagne', 'Normandie', 'Provence', 'Corse', 'Martinique', 'Guadeloupe', 'Guyane']);
+// Adjectif de nationalité [masculin, féminin] par code pays ; un pays absent n'est pas dit.
+const ADJECTIVES: Record<string, [string, string]> = {
+  FR: ['français', 'française'], BE: ['belge', 'belge'], CH: ['suisse', 'suisse'], CA: ['canadien', 'canadienne'], US: ['américain', 'américaine'],
+  GB: ['britannique', 'britannique'], IE: ['irlandais', 'irlandaise'], BR: ['brésilien', 'brésilienne'], PT: ['portugais', 'portugaise'],
+  ES: ['espagnol', 'espagnole'], IT: ['italien', 'italienne'], DE: ['allemand', 'allemande'], NL: ['néerlandais', 'néerlandaise'],
+  SE: ['suédois', 'suédoise'], NO: ['norvégien', 'norvégienne'], DK: ['danois', 'danoise'], JP: ['japonais', 'japonaise'], KR: ['sud-coréen', 'sud-coréenne'],
+  MX: ['mexicain', 'mexicaine'], AR: ['argentin', 'argentine'], CO: ['colombien', 'colombienne'], CU: ['cubain', 'cubaine'], PR: ['portoricain', 'portoricaine'],
+  JM: ['jamaïcain', 'jamaïcaine'], NG: ['nigérian', 'nigériane'], GH: ['ghanéen', 'ghanéenne'], SN: ['sénégalais', 'sénégalaise'], CI: ['ivoirien', 'ivoirienne'],
+  CM: ['camerounais', 'camerounaise'], CD: ['congolais', 'congolaise'], CG: ['congolais', 'congolaise'], ML: ['malien', 'malienne'], MA: ['marocain', 'marocaine'],
+  DZ: ['algérien', 'algérienne'], TN: ['tunisien', 'tunisienne'], AU: ['australien', 'australienne'], AM: ['arménien', 'arménienne'], PL: ['polonais', 'polonaise'],
+  RU: ['russe', 'russe'], UA: ['ukrainien', 'ukrainienne'],
+};
+const countryName = (code: string | null): string | null => {
+  if (!code || !/^[A-Z]{2}$/.test(code)) return null;
+  try { return new Intl.DisplayNames(['fr'], {type: 'region'}).of(code) || null; } catch { return null; }
+};
+/**
+ * La fiche d'un artiste connu de MusicBrainz sans page Wikipédia FR : seulement ce que MusicBrainz et Deezer savent
+ * (personne ou groupe, nationalité, année de naissance ou de formation, genre de ses albums sur Deezer). Le texte libre
+ * de MusicBrainz (en anglais) n'est pas dit. `null` si l'on ne sait rien de plus que son nom.
+ */
+export function musicBrainzFiche(artistId: string, mb: MusicBrainzArtist, facts: Facts | null): Fiche | null {
+  const group = mb.type === 'Group' || mb.type === 'Orchestra' || mb.type === 'Choir';
+  const person = mb.type === 'Person';
+  const female = person && mb.gender === 'Female';
+  const adjective = mb.country && ADJECTIVES[mb.country] ? ADJECTIVES[mb.country][female ? 1 : 0] : '';
+  const genre = facts?.genres[0]?.toLowerCase().replace(/\s*\/\s*/g, ' et ') || '';
+  if (!group && !person && !adjective && !genre) return null;
+  const noun = mb.type === 'Orchestra' ? 'un orchestre' : mb.type === 'Choir' ? 'un chœur' : group ? 'un groupe' : female ? 'une artiste' : 'un artiste';
+  // Sans code pays, le nom de la zone n'est dit que s'il est déjà français et se dit « en … » (MusicBrainz écrit « London »).
+  const where = !adjective && group && mb.area && FRENCH_AREAS.has(mb.area) ? ` référencé en ${mb.area}` : '';
+  const years = group && mb.begin ? (mb.end ? `, actif de ${mb.begin} à ${mb.end}` : `, actif depuis ${mb.begin}`) : '';
+  let bio = `${mb.name} est ${noun}${adjective ? ' ' + adjective : where}${genre ? `, classé${female ? 'e' : ''} en ${genre} sur Deezer` : ''}${years}.`;
+  // Pour une personne, l'année de début est sa naissance : on ne la dit que si l'on sait accorder « né ».
+  if (person && mb.begin && (mb.gender === 'Male' || female)) bio += ` ${female ? 'Elle est née' : 'Il est né'} en ${mb.begin}${mb.end ? ` et ${female ? 'morte' : 'mort'} en ${mb.end}` : ''}.`;
+  return {artistId, name: mb.name, country: countryName(mb.country), bio20s: bio, human: true, sources: [`https://musicbrainz.org/artist/${mb.id}`]};
+}
+// Fiche MusicBrainz d'une version précédente (« référencé en London, actif depuis 1990 ») : à refaire, pas à redire.
+// Le texte actuel ne dit jamais « un artiste référencé en » ni « un artiste, actif depuis ».
+const LEGACY_MUSICBRAINZ = /Sur MusicBrainz, sa fiche précise| est un artiste référencé en | est un artiste, actif depuis \d{4}\./;
 
 export function createFiches(options: FicheOptions = {}) {
   const fetcher = options.fetcher || fetch;
@@ -190,21 +301,19 @@ export function createFiches(options: FicheOptions = {}) {
     };
   }
 
-  async function fromMusicBrainz(artistId: string): Promise<Fiche | null> {
+  async function fromMusicBrainz(artistId: string): Promise<MusicBrainzArtist | null> {
     const link = await getJson('https://musicbrainz.org/ws/2/url?fmt=json&inc=artist-rels&resource=' + encodeURIComponent(`https://www.deezer.com/artist/${artistId}`));
     const artist = (link?.relations || []).map((r: any) => r?.artist).find((a: any) => a?.id && a?.name);
     if (!artist) return null;
     const detail = await getJson(`https://musicbrainz.org/ws/2/artist/${encodeURIComponent(artist.id)}?fmt=json`).catch(() => null);
-    const kind = detail?.type === 'Group' ? 'un groupe' : 'un artiste';
-    const area: string | null = detail?.area?.name || null;
-    const year: string | undefined = typeof detail?.['life-span']?.begin === 'string' ? detail['life-span'].begin.slice(0, 4) : undefined;
-    const note: string = typeof detail?.disambiguation === 'string' ? detail.disambiguation : '';
-    let bio = `${artist.name} est ${kind}`;
-    if (area) bio += ` référencé en ${area}`;
-    if (year) bio += `, actif depuis ${year}`;
-    bio += '.';
-    if (note) bio += ` Sur MusicBrainz, sa fiche précise : ${note}.`;
-    return {artistId, name: artist.name, country: area, bio20s: spokenBio(bio), human: true, sources: [`https://musicbrainz.org/artist/${artist.id}`]};
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+    const year = (v: unknown) => (typeof v === 'string' && /^\d{4}/.test(v) ? v.slice(0, 4) : null);
+    const codes = detail?.area?.['iso-3166-1-codes'];
+    return {
+      id: String(artist.id), name: String(artist.name).slice(0, 120), type: str(detail?.type), gender: str(detail?.gender),
+      country: str(detail?.country) || (Array.isArray(codes) ? str(codes[0]) : null),
+      begin: year(detail?.['life-span']?.begin), end: year(detail?.['life-span']?.end), area: str(detail?.area?.name),
+    };
   }
 
   /** Faits du catalogue Deezer (API publique, sans clé). `null` si l'artiste est inconnu ou si l'API ne répond pas. */
@@ -261,13 +370,23 @@ export function createFiches(options: FicheOptions = {}) {
     const file = options.cacheDir ? join(options.cacheDir, `${artistId}.json`) : null;
     // Une fiche préparée passe avant le cache du disque : un fichier gardé d'un essai précédent ne doit pas la masquer.
     if (file && !prepared[artistId]) {
-      try { const cached = JSON.parse(await readFile(file, 'utf8')); memory.set(artistId, cached); return cached; } catch { /* pas en cache */ }
+      let cached: Fiche | null | undefined;
+      try { cached = JSON.parse(await readFile(file, 'utf8')); } catch { /* pas en cache */ }
+      if (cached !== undefined && !(cached && LEGACY_MUSICBRAINZ.test(cached.bio20s))) {
+        // Fiche gardée avant la mise en forme actuelle : la première phrase est raccourcie à la lecture (suppressions seules).
+        if (cached && typeof cached.bio20s === 'string' && !cached.prepared && cached.sources?.some(s => /^https:\/\/(fr\.wikipedia\.org|www\.deezer\.com)\//.test(s))) cached.bio20s = spokenBio(cached.bio20s);
+        memory.set(artistId, cached);
+        return cached;
+      }
     }
     // `cachedOnly` : seulement ce qu'on a déjà (préparée, mémoire, disque), sans interroger Wikidata ni MusicBrainz.
     if (cachedOnly && !prepared[artistId]) return null;
     // Une fiche préparée ne demande aucune vérification en ligne ; les faits Deezer s'y ajoutent si le réseau répond.
-    const found: Fiche | null = prepared[artistId] ? {...prepared[artistId], prepared: true} : (await fromWikidata(artistId)) || (await fromMusicBrainz(artistId));
-    if (found) { const facts = await deezerFacts(artistId).catch(() => null); if (facts) found.facts = facts; }
+    let found: Fiche | null = prepared[artistId] ? {...prepared[artistId], prepared: true} : await fromWikidata(artistId);
+    const mb = found ? null : await fromMusicBrainz(artistId);
+    const facts = found || mb ? await deezerFacts(artistId).catch(() => null) : null;
+    if (mb) found = musicBrainzFiche(artistId, mb, facts);
+    if (found && facts) found.facts = facts;
     // Fiche préparée sans faits (hors ligne) : on la rend, sans la figer, pour réessayer les faits plus tard.
     if (prepared[artistId] && !found!.facts) return found;
     memory.set(artistId, found);

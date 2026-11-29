@@ -5,6 +5,7 @@
 // Contrat du socle : mount(root, dz) remplit #lot-root et renvoie le démontage (track1/public/socle/README.md).
 import { ask, state } from './agent.js';
 import { animate as voyageAnimate, cancel as cancelVoyage, routePrefix } from './voyage.js';
+import { askMood, toPlan, energyCurve } from './mood.js';
 
 // Caméra du trajet sur la galaxie (lot carte #6) : A cadre tout puis dessine, B suit la tête du trajet,
 // C plonge sur chaque escale. Réglable dans l'adresse : #/voyage?camera=A.
@@ -15,7 +16,51 @@ const QUEUE_DELAY_MS = 1800;
 // Recadrage de la galaxie quand l'aperçu entre : le trajet se cale dans la partie restée visible.
 const REFRAME_MS = 650;
 const FOLLOW_IDLE_MS = 5000;
+// La position de chaque titre sur le trait (part de la longueur, 0 à 1), avec la géométrie même de la carte
+// (buildRoute de /map/core.js : courbe lissée, découpée par longueur d'arc). Un titre hors carte vaut 1.
+function routeStops(core, tracks) {
+  if (typeof core?.buildRoute !== 'function') return null;
+  const ctrl = [];
+  const at = tracks.map((t) => {
+    if (t.offMap || !Number.isFinite(Number(t.x)) || !Number.isFinite(Number(t.y))) return -1;
+    if (!ctrl.length || ctrl[ctrl.length - 1].id !== t.artistId) ctrl.push({ id: t.artistId, x: Number(t.x), y: Number(t.y) });
+    return ctrl.length - 1;
+  });
+  if (ctrl.length < 2) return null;
+  const route = core.buildRoute(ctrl, ctrl.map((_, k) => k));
+  return at.map((k) => (k < 0 ? 1 : route.stops[k].t));
+}
+
+// L'avance du trait en cours (0 à 1, null avant le dessin). La carte la donne par map.routeProgress() (demandé au
+// lot carte, #6) ; sinon on l'estime : avec la caméra B, la carte vole d'abord au départ (le zoom change), puis
+// dessine sans zoomer ; le dessin commence quand le zoom se fige. Sans vol visible, 1,2 s après l'appel.
+function traceProgress(map) {
+  const t0 = performance.now();
+  let start = null, lastZ = null, flying = false, seen = false;
+  return (durationMs) => {
+    // map.routeProgress() (lot carte) : l'avance adoucie pendant le dessin, null avant et après ; null après une
+    // avance déjà vue veut dire trait fini (sinon les derniers titres attendraient pour rien).
+    if (typeof map.routeProgress === 'function') {
+      const p = map.routeProgress();
+      if (p != null) { seen = true; return p; }
+      return seen ? 1 : null;
+    }
+    const now = performance.now();
+    if (start == null) {
+      const z = map.camera().z;
+      if (lastZ != null && Math.abs(z - lastZ) > 1e-6) flying = true;
+      else if (flying && lastZ != null) start = now - 20;
+      lastZ = z;
+      if (start == null && now - t0 > 2200) start = t0 + 1200;
+      if (start == null) return null;
+    }
+    return Math.min(1, (now - start) / Math.max(1, durationMs));
+  };
+}
+
+const routeLine = (plan) => (plan?.stops ?? []).map((s) => s.label).filter(Boolean).join(' → ');
 const voyageTitle = (plan) => {
+  if (plan?.title) return plan.title; // un voyage d'humeur porte son arc (« triste → motivé »)
   const stops = plan?.stops ?? [];
   return stops.length > 1 ? `${stops[0].label} → ${stops[stops.length - 1].label}` : 'Mon voyage';
 };
@@ -64,7 +109,7 @@ export async function mount(root, dz) {
   loadStyles();
   // Modules facultatifs chargés AVANT de poser #map : à son premier import, /map/map.js monte d'office
   // une carte dans tout élément #map présent, et on en aurait deux l'une sur l'autre.
-  const [mapModule, voiceModule] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js')]);
+  const [mapModule, voiceModule, mapCore] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js'), optional('/map/core.js')]);
   root.innerHTML = `
     <div class="voyage-page">
       <div class="voyage-page__stage">
@@ -157,11 +202,12 @@ export async function mount(root, dz) {
     const open = playlistButton(plan, lastPhrase);
     // Rangée d'actions sous l'en-tête, comme la page playlist : le bouton lecture puis « Voir la playlist ».
     const play = preview.querySelector('.pl-mini__play');
-    if (open && play) {
+    const energy = energyToggle(items);
+    if (play && (open || energy)) {
       const actions = document.createElement('div');
       actions.className = 'voyage-page__actions';
-      actions.append(play, open);
-      preview.querySelector('.pl-mini__head')?.append(actions);
+      actions.append(play, ...[open, energy?.button].filter(Boolean));
+      preview.querySelector('.pl-mini__head')?.append(actions, ...(energy ? [energy.panel] : []));
     }
     rows = [...preview.querySelectorAll('.track')];
     rows.forEach((row, i) => { row.hidden = i > shown; });
@@ -224,7 +270,9 @@ export async function mount(root, dz) {
     tracks.all(list); // les extraits se chargent pendant le tracé
     // Un son joue à chaque étape : si rien ne joue, le son d'arrivée (le son fredonné) accompagne le tracé.
     if (!dz.isPlaying() && list.length) tracks.full(list[list.length - 1]).then((t) => dz.play(t));
-    return voyageAnimate(plan, { ...env, camera, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
+    const stops = routeStops(mapCore, list);
+    const sync = stops && map?.camera ? { stops, progress: traceProgress(map) } : {};
+    return voyageAnimate(plan, { ...env, camera, ...sync, ...(dz.ui?.playlistPreview ? { view: listView } : {}) });
   };
 
   // « Voir la playlist », discret, dans l'en-tête de l'aperçu : le voyage devient une vraie playlist de la réplique
@@ -241,10 +289,10 @@ export async function mount(root, dz) {
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        // La playlist garde le trajet en pochette (la route sur la galaxie) ; sa description est la phrase de
-        // l'auditeur seule (« Voyage à São Paulo »), le titre disant déjà les escales.
+        // La playlist garde le trajet en pochette (la route sur la galaxie) ; sa description est une ligne propre,
+        // départ → escales → arrivée (« Paris → drill UK → samba → São Paulo »), jamais la phrase dictée.
         const [list, cover] = await Promise.all([tracks.all(plan.tracks ?? []), routeCover()]);
-        const sub = phrase ? phrase[0].toUpperCase() + phrase.slice(1) : '';
+        const sub = routeLine(plan);
         created ||= await api.create({ title: voyageTitle(plan), tracks: list, sub, kind: 'voyage', ...(cover ? { cover } : {}) });
         api.open(created.id);
       } catch (err) {
@@ -254,6 +302,40 @@ export async function mount(root, dz) {
       }
     });
     return button;
+  }
+
+  // Prototype (idée de Titouan, #11) : « Énergie » montre comment l'énergie et l'humeur évoluent titre après titre.
+  // Le bouton n'existe que si les titres portent les notes du lot humeur (mood.v, mood.a).
+  function energyToggle(items) {
+    const curve = energyCurve(items, { width: 320, height: 64 });
+    if (!curve) return null;
+    const ns = 'http://www.w3.org/2000/svg';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'pill-btn voyage-page__energy-btn';
+    button.textContent = 'Énergie';
+    button.setAttribute('aria-expanded', 'false');
+    const panel = document.createElement('figure');
+    panel.className = 'voyage-page__energy';
+    panel.hidden = true;
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${curve.width} ${curve.height}`);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', "Énergie et humeur au fil des titres");
+    for (const [d, cls] of [[curve.valence, 'is-valence'], [curve.energy, 'is-energy']]) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('class', cls);
+      svg.append(path);
+    }
+    const legend = document.createElement('figcaption');
+    legend.innerHTML = '<span class="is-energy">Énergie</span><span class="is-valence">Humeur</span>';
+    panel.append(svg, legend);
+    button.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+    return { button, panel };
   }
 
   // La photo du trajet sur la galaxie (carte #6, snapshot), en JPEG carré ; rien si la carte ne sait pas la prendre.
@@ -296,12 +378,34 @@ export async function mount(root, dz) {
     lastPhrase = clean;
     root.dataset.agentBusy = 'true';
     const ui = { error: (msg) => { speak(msg); } };
-    const pending = ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
+    const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
+    // Une phrase qui parle d'humeur (détecteur du lot voix) part d'abord au lot humeur ; sans réponse, voyage normal.
+    const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean);
+    const pending = mood ? moodVoyage(clean).then((done) => done || normal()) : normal();
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
   }
 
-  window.agentVoyage = { send, state };
+  // Le voyage d'humeur : la route du lot humeur choisit les titres, la galaxie trace le chemin entre leurs artistes.
+  async function moodVoyage(text) {
+    const plan = toPlan(await askMood(text));
+    if (!plan) return null;
+    const full = await tracks.all(plan.tracks);
+    // Chaque titre prend l'artiste de sa fiche et la position de cet artiste sur la galaxie (hors carte sinon).
+    plan.tracks.forEach((t, i) => {
+      t.artistId ||= full[i]?.artist?.id ?? null;
+      const star = t.artistId != null ? map?.artist?.(t.artistId) : null;
+      if (star) Object.assign(t, { x: star.x, y: star.y });
+      else t.offMap = true;
+    });
+    plan.artistIds = plan.tracks.map((t) => t.artistId);
+    state.lastPlan = { plan, args: { text }, at: Date.now() };
+    speak(`Voici ton voyage, ${plan.title}.`);
+    await animate(plan, { map, player, voice: speaker });
+    return true;
+  }
+
+  window.agentVoyage = { send, state, map }; // map : pour les outils de mesure et les tests de bout en bout
   // Filet de sécurité (démo, parcours) : #/voyage?q=<phrase encodée> trace ce voyage à l'ouverture (?dire= aussi).
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const start = params.get('q') || params.get('dire');
