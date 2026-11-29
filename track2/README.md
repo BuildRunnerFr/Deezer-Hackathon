@@ -2,7 +2,7 @@
 
 Hackathon Deezer × Unaite, 28-29 nov. 2026, track « Data catalogue ». Équipe : Adem, Titouan, Ethan, Nicolas.
 
-**0,210 au classement public** (NDCG@50 0,254, Recall@50 0,179), premiers à égalité, contre 0,036 pour la référence des organisateurs. Dépôt retenu : `0613-final-h12ct-xgb12t-b240c.csv`, envoyé le 29 nov. à 6 h 37.
+**0,210 au classement public** (NDCG@50 0,254, Recall@50 0,179), premiers à égalité, contre 0,036 pour la référence des organisateurs. Dépôt retenu : `0644-final2-h12ct-moy789-xgb.csv`, envoyé le 29 nov. à 7 h 40 (0,2087 sur V2, notre second examen blanc).
 
 ## L'idée en 5 lignes
 
@@ -111,9 +111,11 @@ Options : `--n-validation 7000` (par défaut), `--graine 42`. Seules les playlis
 
 ## Rejouer les dépôts
 
-**Le dépôt retenu (6 h 37, 0,210)** est la moyenne pondérée des classements du test de ses trois juges, gardés dans le cache local. `scripts/depot_moyenne.py` centre-réduit les notes dans chaque playlist, fait la moyenne, complète les listes courtes, écrit `<hhmm>-<nom>.csv`, le valide et le compare au dépôt précédent :
+**Le dépôt retenu (7 h 40, 0,210)** est la moyenne pondérée des classements du test de ses trois juges, gardés dans le cache local. `scripts/depot_moyenne.py` centre-réduit les notes dans chaque playlist, fait la moyenne, complète les listes courtes, écrit `<hhmm>-<nom>.csv`, le valide et le compare au dépôt précédent :
 
-    uv run --no-sync python -X utf8 scripts/depot_moyenne.py final-h12ct-xgb12t-b240c arbitre-h12ct-final=1 arbitre-xgb12t=0.5 b240c=0.5
+    uv run --no-sync python -X utf8 scripts/depot_moyenne.py final2-h12ct-moy789-xgb arbitre-h12ct-final=1 moy789=0.5 arbitre-xgb12t=0.25
+
+Vérifié le 29 nov. à 9 h 40 : le CSV refait est identique octet par octet au fichier déposé (sha256 `19501f9418206ed6…`). Juges : `h12ct-final` (LightGBM, appris sur B + V), `moy789` (moyenne de trois LightGBM lents du Mac d'Ethan, 240 000 playlists), `xgb12t` (XGBoost sur la carte graphique). Le dépôt précédent de 6 h 37 se rejoue de la même façon : `depot_moyenne.py final-h12ct-xgb12t-b240c arbitre-h12ct-final=1 arbitre-xgb12t=0.5 b240c=0.5`.
 
 Les noms et les poids sont ceux de `reports/track2/etat/arbitre.md` (6 h 12) ; le fichier `pred_test_final-h12ct-xgb12t-b240c.npy` écrit par ce script est bien dans le cache. Ce rejeu n'a pas été refait après le dépôt (à confirmer). Les trois classements d'entrée viennent de `scripts/arbitre_final.py` (juge LightGBM réappris sur B + V), de `data/_scratch/xgb/xgb12.py` (XGBoost, voir `reports/track2/XGB1-xgboost-carte.md`) et du Mac d'Ethan (ticket #21).
 
