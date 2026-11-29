@@ -316,8 +316,8 @@ async function cestQui(artistId, { why } = {}) {
       return null;
     }
     // Même enchaînement que voice.openFiche, avec le contrôle ci-dessus entre la recherche et la parole.
-    const speech = ficheSpeech(found, why); // une fiche écrite pour le voyage (version de démo) dit déjà sa raison
-    emit('fiche:open', { fiche: found, why: speech.why });
+    const speech = ficheSpeech(found, why); // ouverte depuis le voyage figé, la fiche écrite pour lui dit déjà sa raison
+    emit('fiche:open', { fiche: speech.fiche, why: speech.why });
     // La fiche reste affichée si la voix ne part pas, et on le dit : un silence sans explication ne se diagnostique pas.
     try { await voice.say(speech.text); }
     catch (error) { if (mine === ficheRun) toast(error?.name === 'NotAllowedError' ? 'Le navigateur bloque le son : clique dans la page, puis redemande.' : 'La voix n’a pas pu lire la fiche. Elle reste affichée.'); }

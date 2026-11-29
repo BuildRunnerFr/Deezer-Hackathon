@@ -1,18 +1,21 @@
 /**
- * Version de démo du pitch (DEMO_PITCH=1, demande de Nicolas du 29 nov., ticket #10) : la fiche de l'artiste peu connu
- * du voyage figé dit pourquoi il est dans CE voyage.
+ * Le voyage figé du pitch (demande de Nicolas du 29 nov., ticket #10) : la fiche de l'artiste peu connu dit pourquoi il
+ * est dans CE voyage. C'est un contenu préparé pour une entrée précise, servi sans drapeau de démo : la page ne le prend
+ * que si la fiche est ouverte depuis ce voyage (même raison que celle du trajet), jamais depuis la galaxie ou un autre
+ * voyage, où « dans ton voyage » serait faux.
  *
  * Rien n'est inventé. Chaque fiche part du texte déjà vérifié de preparees.ts, et la phrase ajoutée ne dit que ce que le
  * trajet réellement en place (data/trajet-demo.json) permet de constater : le rang du titre, ses voisins, l'escale, et
  * les crédits Deezer du titre quand ils sont cités. Si le trajet change, la phrase change ou disparaît : une fiche dont
  * les conditions ne sont plus vraies redevient la fiche habituelle.
  *
- * `spoken` est ce que la voix dit (une dizaine de secondes) ; `bio20s`, le texte affiché, garde la biographie entière.
+ * `voyage.spoken` est ce que la voix dit (une dizaine de secondes) ; `voyage.bio20s`, le texte affiché, garde la
+ * biographie entière. La fiche elle-même (`bio20s`) ne change pas.
  */
 import {PREPARED} from './preparees.ts';
 import type {Fiche} from './fiche.ts';
 
-export type TripTrack = {id?: number; artistId?: number; artist?: string; title?: string; fans?: number; stop?: string; arrival?: boolean};
+export type TripTrack = {id?: number; artistId?: number; artist?: string; title?: string; why?: string; fans?: number; stop?: string; arrival?: boolean};
 export type Trip = {tracks?: TripTrack[]; stops?: {role?: string; label?: string}[]};
 
 const GINA = '13191619', ABOU = '4775444', FRENCH = '77112962';
@@ -78,7 +81,10 @@ export function tailorFiches(trip: Trip | null | undefined, prepared: Record<str
     if (!base || index < 0) continue;
     const made = tailor({track: tracks[index], index, total: tracks.length, prev: tracks[index - 1] ?? null, next: tracks[index + 1] ?? null, first: tracks[0], arrival, hasStop});
     if (!made) continue;
-    out[artistId] = {...base, bio20s: `${base.bio20s} ${made.tail}`, spoken: made.spoken, tailored: true};
+    // Sans raison écrite dans le trajet, la page n'aurait aucun moyen de savoir qu'elle ouvre la fiche depuis ce voyage.
+    const why = typeof tracks[index].why === 'string' ? tracks[index].why!.trim() : '';
+    if (!why) continue;
+    out[artistId] = {...base, voyage: {why, bio20s: `${base.bio20s} ${made.tail}`, spoken: made.spoken}};
   }
   return out;
 }
