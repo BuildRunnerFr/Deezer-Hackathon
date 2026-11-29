@@ -1251,6 +1251,15 @@ export function createMap(container, options = {}) {
     openRecap,
     /** « Ma galaxie » : le bouton du récap reste visible quel que soit le filtre ou la vue. */
     pinRecap: (on = true) => { recapPinned = Boolean(on); updateUi(); },
+    /** L'étoile du son, posée sans animation (retour sur « Ma galaxie » après un fredonnement, voir socle.js). */
+    async setStar(artistId) {
+      if (!(await loading)) return false;
+      const idx = data.byId.get(Number(artistId));
+      if (idx === undefined || scene.reveal) return false;
+      scene.star = { idx, a: 1, cover: 0, label: 'below' };
+      refreshSets(); invalidate();
+      return true;
+    },
     flyTo, showRoute, setMine, loadMine, reveal, revealSpot, hide, show, nowPlaying, snapshot, artist, destroy, addGuest,
     /** Avance du trait du voyage en cours (0 à 1, adoucie aux deux bouts), null quand aucun trait ne se dessine. */
     routeProgress: () => routeProgressAt(scene.route, performance.now()),
