@@ -75,6 +75,7 @@ def preparer(decoupe: str, nom: str, a, playlists=None) -> None:
             plafonds=a.plafonds,
             part_negatifs=part,
             avant_tirage=avant_tirage(decoupe, a),
+            graine=getattr(a, "graine_negatifs", 20261128),
             **SILENCE,
         )
         print(

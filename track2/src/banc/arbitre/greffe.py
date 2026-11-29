@@ -134,8 +134,8 @@ LIVRAISONS = {
     ),
     "ease": Livraison(
         "ease",
-        r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_titouan-{decoupe}-ease.parquet",
-        ["ease_score", "ease_rang"],
+        r"C:\Users\Adem\deezer-cache\tmp-echanges\mac_titouan-{decoupe}-ease_dense.parquet",
+        ["ease_score"],
     ),
     "i2v": Livraison(
         "i2v",
