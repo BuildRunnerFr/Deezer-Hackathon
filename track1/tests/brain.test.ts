@@ -575,3 +575,58 @@ test('« mets-moi du Stromae » : un artiste de la carte se comprend sans le mod
   await createBrain({apiKey: 'k', fetcher: asked.fetcher, zoneOfArtist: () => null, onMap: () => false}).understand({text: 'Mets-moi du Zorglub.'});
   assert.equal(asked.seen.length, 1);
 });
+
+// Demande de Nicolas (29 nov., clés Gemini à court de quota) : le modèle du poste (`claude -p`) prend le relais.
+test('modèle du poste : dès que Gemini refuse, il répond avec la même consigne et les mêmes outils ; Gemini reste au repos', async () => {
+  let clockMs = Date.parse('2026-11-29T14:00:00');
+  const asked: {system: string; input: string}[] = [];
+  const local = async (system: string, input: string) => { asked.push({system, input}); return '{"outil": "trajet", "arguments": {"from": "techno", "to": "pause acoustique", "minutes": 40}}'; };
+  const quota = gemini(() => 429);
+  const brain = createBrain({apiKey: 'k', fetcher: quota.fetcher, local, localName: 'claude sonnet', now: () => new Date(clockMs)});
+  const first = await brain.understand({text: 'emmène-moi de la techno berlinoise vers quelque chose de plus posé, quarante minutes'});
+  assert.equal(first.model, 'claude sonnet');
+  assert.equal(first.intent.intent, 'plan'); assert.equal((first.intent as any).minutes, 40);
+  assert.equal(quota.seen.length, 1, 'un seul essai de Gemini, pas de second modèle');
+  // La consigne est la même, suivie du mode d'emploi des outils ; l'entrée porte la phrase.
+  assert.match(asked[0].system, /Outils :\n- trajet : /); assert.match(asked[0].system, /\{"outil": "<nom de l'outil>"/);
+  assert.match(asked[0].input, /techno berlinoise/);
+  // Pendant le repos (dix minutes après un quota dépassé), Gemini n'est plus appelé du tout.
+  clockMs += 5 * 60_000;
+  await brain.understand({text: 'fais-moi glisser du jazz vers la bossa, une heure'});
+  assert.equal(quota.seen.length, 1); assert.equal(asked.length, 2);
+  // Après le repos, il est réessayé une fois.
+  clockMs += 6 * 60_000;
+  await brain.understand({text: 'un voyage du reggae vers le dub, vingt minutes'});
+  assert.equal(quota.seen.length, 2);
+});
+
+test('modèle du poste : sans clé Gemini il répond seul ; Gemini en forme, il n’est jamais appelé', async () => {
+  let calls = 0;
+  const local = async () => { calls++; return 'Voilà : {"outil": "conseiller", "arguments": {"envie": "des découvertes"}} (fin)'; };
+  const alone = await createBrain({apiKey: '', local, localName: 'claude sonnet'}).understand({text: 'fais-moi découvrir des trucs'});
+  assert.deepEqual(alone.intent, {intent: 'conseil', envie: 'des découvertes'}); assert.equal(alone.model, 'claude sonnet'); assert.equal(calls, 1);
+  const fine = gemini(() => call('conseiller', {envie: 'du récent'}));
+  const out = await createBrain({apiKey: 'k', fetcher: fine.fetcher, local}).understand({text: 'propose-moi du récent'});
+  assert.equal(out.model !== 'claude sonnet' && calls === 1, true);
+});
+
+test('modèle du poste : question sur un artiste en deux temps, les faits lui reviennent en clair', async () => {
+  const inputs: string[] = [];
+  const local = async (_system: string, input: string) => { inputs.push(input); return inputs.length === 1 ? '{"outil": "question_artiste", "arguments": {"artiste": "Damso"}}' : '{"texte": "Damso est un rappeur belge né à Kinshasa."}'; };
+  const fiche = {artistId: '9197980', name: 'Damso', country: 'Belgique', bio20s: 'Damso est un rappeur belge né à Kinshasa.', human: true as const, sources: ['https://www.wikidata.org/wiki/Q26255308']};
+  const out = await createBrain({apiKey: '', local, localName: 'claude sonnet', lookupArtist: async () => fiche as never}).understand({text: 'il vient d’où Damso ?'});
+  assert.equal(out.intent.intent, 'question'); assert.equal((out.intent as any).artistId, '9197980');
+  assert.equal(out.say, 'Damso est un rappeur belge né à Kinshasa.');
+  assert.match(inputs[1], /Tu as choisi l'outil question_artiste/); assert.match(inputs[1], /Résultat de l'outil question_artiste :/); assert.match(inputs[1], /Kinshasa/);
+});
+
+test('modèle du poste : une réponse sans forme valable ne passe pas, les secours locaux restent', async () => {
+  const quota = gemini(() => 429);
+  const junk = async () => '{"outil": "supprimer_tout", "arguments": {}}';
+  // Une humeur : la table répond quand même.
+  const mood = await createBrain({apiKey: 'k', fetcher: quota.fetcher, local: junk}).understand({text: 'j’ai le moral à zéro, fais-moi une playlist qui remonte'});
+  assert.equal(mood.model, 'table');
+  // Le modèle du poste en panne (commande absente, délai) : même repli, et l'erreur de Gemini remonte quand rien ne va.
+  const down = async () => { throw new Error('claude_trop_lent'); };
+  await assert.rejects(createBrain({apiKey: 'k', fetcher: gemini(() => 429).fetcher, local: down}).understand({text: 'raconte-moi une blague'}), /model_429/);
+});
