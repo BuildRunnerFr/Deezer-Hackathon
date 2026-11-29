@@ -6,7 +6,7 @@
 // Pour tenir 16 ms par image : pochettes plafonnées (COVER_CAP), préparées une fois par palier de taille dans un
 // canvas déjà arrondi et ombré, étiquettes à ombre floue préparées en sprites, points dessinés par lots de couleur.
 import { createFar, farAlpha } from './far.js';
-import { drawPerso, persoLabels, persoLabelFont } from './perso.js';
+import { drawPerso } from './perso.js';
 import { clamp01, pointRadius, placeCovers, placeSmallCovers, hoverSize, arcControl, slicePath, gridQuery, LRU, COVER_CAP, SMALL_CAP, staggerAlpha, revealFloor } from './core.js';
 
 /** Canvas hors écran (OffscreenCanvas si disponible). */
@@ -625,15 +625,12 @@ export function createRenderer(o) {
     mark('vignettage');
     // étiquettes de continents, puis de quartiers quand on zoome
     const ls = scene.labelScale ?? 1;
-    const ca = (1 - clamp01((z - 1.25) / 1.0)) * (1 - dim * 0.8) * (1 - mineA * 0.6) * ls;
+    // « Ma galaxie » (constellation A) : pas de noms de genre ni de quartier, ils passaient gris et à moitié cachés sous
+    // la constellation ; la galaxie complète garde les siens
+    const noNames = scene.perso?.kind === 'A';
+    const ca = noNames ? 0 : (1 - clamp01((z - 1.25) / 1.0)) * (1 - dim * 0.8) * (1 - mineA * 0.6) * ls;
     // du plus gros au plus petit ; une étiquette qui en chevaucherait une déjà posée (continent ou quartier) est sautée
     const taken = [...(scene.reserved || [])]; // places réservées (bouton « Partager en story ») : aucune étiquette dessous
-    // « Ma galaxie » (constellation A) : aucun nom de genre ni de quartier sous le nom d'un de mes artistes
-    if (scene.perso?.kind === 'A' && scene.perso.model?.idxs.length) {
-      c.save(); c.font = persoLabelFont(o.fonts);
-      for (const l of persoLabels(c, scene.perso.model, N, (i) => [W / 2 + (N[i].x - cam.x) * z, H / 2 + (N[i].y - cam.y) * z], W)) taken.push([l.bx[0] - 6, l.bx[1] - 6, l.bx[2] + 6, l.bx[3] + 6]);
-      c.restore();
-    }
     if (ca > 0.01) {
       for (const t of continentsBySize) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
@@ -647,7 +644,7 @@ export function createRenderer(o) {
         c.globalAlpha = ca * 0.95; c.drawImage(pl.cv, x - pl.w / 2, y - pl.h / 2, pl.w, pl.h);
       }
     }
-    const da = clamp01((z - 1.2) / 0.7) * (1 - clamp01((z - 5.5) / 2.5)) * (1 - dim * 0.8) * ls;
+    const da = noNames ? 0 : clamp01((z - 1.2) / 0.7) * (1 - clamp01((z - 5.5) / 2.5)) * (1 - dim * 0.8) * ls;
     if (da > 0.01) {
       // quartiers : nets (ombre courte), sans chevauchement entre eux ni avec un continent encore affiché
       const fs = Math.round(20 + Math.min(12, z * 2));

@@ -146,11 +146,12 @@ export async function mount(root, dz) {
   // « Ma galaxie » : la carte reste cachée jusqu'à ce que la constellation soit posée et cadrée, puis entre d'un seul
   // fondu (sans cela, la galaxie entière s'affichait 300 ms avant de basculer et de se recadrer). Filet : HOLD_MS au plus.
   if (moi) box.classList.add('is-holding');
-  const release = () => box.classList.remove('is-holding');
+  const release = () => { box.classList.remove('is-holding'); map?.loaded?.(); };
   if (moi) setTimeout(release, HOLD_MS);
   root.append(box);
 
   const map = createMap(box, {
+    keepLoading: moi, // « Ma galaxie » : le message de chargement reste jusqu'au fondu (release)
     hidden: Boolean(revealId) || essai || replay || Boolean(pendingId),
     dz,
     getTrack: (trackId) => dz.data.api(`track/${trackId}`),

@@ -795,7 +795,7 @@ test('marges de la carte : la zone libre, son centre, et la caméra bornée sur 
   assert.ok(Math.abs(v - (100 + 626 / 6)) < 1e-9);
 });
 
-test('Ma galaxie : les noms de la constellation ne se chevauchent pas, et leurs boîtes servent aux noms de genre', async () => {
+test('Ma galaxie : les noms de la constellation ne se chevauchent pas', async () => {
   const { persoLabels } = await import('../public/map/perso.js');
   const N = [{ n: 'Miles Davis', x: 0, y: 0 }, { n: 'Coltrane', x: 2, y: 3 }, { n: 'Booba', x: 0, y: 100 }];
   const M = { idxs: [0, 1, 2] };
