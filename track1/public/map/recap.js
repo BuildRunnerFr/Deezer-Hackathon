@@ -259,6 +259,10 @@ const GLOBES = {
   'globe-doux': { R: 1250, dist: [2000, 1850], pitch: [0.8, 0.74], yaw: [0.15, 0.4], lookUp: [170, 150], drift: [30, -20], flat: [1950, 2950], stars: 0.5 },
   planete: { R: 430, dist: [3000, 2650], pitch: [1.15, 1.0], yaw: [-0.35, 0.25], lookUp: [-200, -180], drift: [0, 0], flat: [1900, 2950], stars: 0.9, ease: true },
 };
+// courbure gardée (?courbure=…) : après la plongée le sol ne redevient pas plat, il reste le haut d'une sphère dont le
+// rayon vaut k fois la distance de la caméra (l'horizon se voit donc autant de près que de loin). on : part de lumière
+// de côté et de liseré d'atmosphère gardée.
+const CURVES = { legere: { k: 5.5, on: 0.3, stars: 0.5 }, marquee: { k: 2.3, on: 0.55, stars: 0.7 } };
 const T_IN = -220;
 // les sujets se lèvent 250 ms avant la coupe, pendant le déplacement de la caméra : ils sont là en même temps que le titre
 const S_IN = -250; // un titre commence à entrer 220 ms avant la coupe, pendant la sortie du précédent
@@ -304,7 +308,11 @@ function labelUnder(c, boxes, s, x, y, font, color, a) {
  * Le centre de la courbure suit la cible de la caméra, pour que le sujet regardé reste à plat.
  */
 function openingFx(opening, t, p, A) {
-  const G = GLOBES[opening], d = BEATS[0].t1 - 3000; // le temps 1 peut durer plus de 3 s (?rythme=) : tout se décale d'autant
+  const G = GLOBES[opening], K = CURVES[A.curve], d = BEATS[0].t1 - 3000; // le temps 1 peut durer plus de 3 s (?rythme=) : tout se décale d'autant
+  if (K) {
+    const f = G ? 1 - smooth01((t - d - G.flat[0]) / (G.flat[1] - G.flat[0])) : 0;
+    return { globe: { x: p.x, z: p.z, R: 1 / ((G ? f / G.R : 0) + (1 - f) / (K.k * p.dist)), on: lerp(K.on, 1, smooth01(f * 1.6)), stars: lerp(K.stars, G ? G.stars : K.stars, f) } };
+  }
   if (G) {
     const f = 1 - smooth01((t - d - G.flat[0]) / (G.flat[1] - G.flat[0])); if (f < 0.004) return null;
     return { globe: { x: p.x, z: p.z, R: G.R / f, on: smooth01(f * 1.6), stars: G.stars } };
@@ -326,7 +334,7 @@ const smooth01 = (x) => { const q = clamp01(x); return q * q * (3 - 2 * q); };
 export const beatStarts = () => BEATS.map((b) => b.t0);
 
 export function urlVariant() {
-  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
+  try { const q = new URLSearchParams(location.hash.split('?')[1] || ''); return { opening: q.get('ouverture') || undefined, texts: q.get('textes') || undefined, rhythm: q.get('rythme') || undefined, curve: q.get('courbure') || undefined, top5: q.get('top5') || undefined, intro: q.get('intro') || undefined, look: q.get('rendu') || undefined, find: q.has('trouvaille') ? q.get('trouvaille') || 'session' : undefined }; } catch { return {}; }
 }
 
 // Variante ?trouvaille : la carte finale rappelle le dernier son trouvé de la session (fredonné ou demandé à l'agent).
@@ -345,7 +353,7 @@ async function resolveFind(v) {
 }
 
 export async function createRecap(M, data, o = {}) {
-  const u = urlVariant(), opts = { opening: o.opening ?? u.opening, texts: o.texts ?? u.texts, rhythm: o.rhythm ?? u.rhythm, find: o.find ?? u.find };
+  const u = urlVariant(), opts = { opening: o.opening ?? u.opening, texts: o.texts ?? u.texts, rhythm: o.rhythm ?? u.rhythm, find: o.find ?? u.find, curve: o.curve ?? u.curve, top5: o.top5 ?? u.top5, intro: o.intro ?? u.intro, look: o.look ?? u.look };
   { const R = RHYTHMS[opts.rhythm] || RHYTHMS.base; BEATS = makeBeats(R.cuts); G_AT = R.genres; }
   const T = TEXTS[opts.texts] || TEXTS.v6;
   const scene = createScene(W, H);
@@ -368,7 +376,7 @@ export async function createRecap(M, data, o = {}) {
   }
   scene.setGround(gcv, [-R, -R, R, R]);
   const A = plan(M, data), N = data.nodes;
-  A.opening = opts.opening || null;
+  A.opening = opts.opening || null; A.curve = opts.curve || null; A.top5mode = opts.top5 || null;
   fitShots(A);
   const want = new Set([A.n1.i, ...A.gcards.map((c) => c.i), ...A.top5.map((c) => c.i), A.gem.i, ...A.top.slice(0, 3)]);
   const imgs = new Map();
@@ -396,11 +404,11 @@ export async function createRecap(M, data, o = {}) {
     return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4) };
   }
 
-  function overlay(c, t, cam) {
+  function overlay(c, t, cam, gp) {
     const bi = beatIndex(t), B = BEATS[bi], lt = t - B.t0, tOut = B.t1 - B.t0 - 300, acc = B.acc;
     const L = (tin, line = 0) => anim(lt, tin, tOut, line);
     const boxes = [];
-    const under = (p, size) => cam.project(p.x, 0, p.z);
+    const under = (p) => gp(p.x, p.z);
     switch (B.k) {
       case 'open': {
         drawTitle(c, B, (line) => L(-400, line), T.titles);
@@ -428,9 +436,9 @@ export async function createRecap(M, data, o = {}) {
           // fondu croisé : le chiffre du genre suivant entre 200 ms après la sortie du précédent
           const tIn = gi ? G_AT[gi] + 100 : G_AT[0] + 450, segOut = gi < A.cats.length - 1 ? G_AT[gi + 1] - 100 : tOut;
           const a = anim(lt, gi ? tIn : G_AT[0] + 350, segOut); if (a) {
-            const mine = A.gcards.filter((k) => k.gi === gi).map((k) => cam.project(k.x, 0, k.z));
-            const fx = mine.length ? mine.reduce((v, q) => v + q[0], 0) / mine.length : cam.project(g.sx, 0, g.sz)[0];
-            const fy = mine.length ? Math.max(...mine.map((q) => q[1])) : cam.project(g.sx, 0, g.sz)[1];
+            const mine = A.gcards.filter((k) => k.gi === gi).map((k) => gp(k.x, k.z));
+            const fx = mine.length ? mine.reduce((v, q) => v + q[0], 0) / mine.length : gp(g.sx, g.sz)[0];
+            const fy = mine.length ? Math.max(...mine.map((q) => q[1])) : gp(g.sx, g.sz)[1];
             labelUnder(c, boxes, g.name.toUpperCase(), fx, fy + 62, TITLE(54), '#FFFFFF', a);
           }
           const na = anim(lt, tIn, segOut), la = anim(lt, tIn, segOut, 1);
@@ -444,13 +452,13 @@ export async function createRecap(M, data, o = {}) {
         for (const p of [...A.top5].reverse()) {
           const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380); if (s.alpha < 0.2) continue;
           const size = TOP5[p.k], rise = Math.min(1, s.rise);
-          const q = podium(p, t, B), topP = cam.project(q.x, size * rise + size * 0.05, q.z), bot = cam.project(q.x, size * 0.05, q.z);
+          const q = podium(p, t, B), topP = gp(q.x, q.z, size * rise + size * 0.05), bot = gp(q.x, q.z, size * 0.05);
           const r = Math.max(20, Math.min(36, (bot[1] - topP[1]) * 0.13));
           c.save(); c.globalAlpha = s.alpha; c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = 12;
           c.fillStyle = acc; c.beginPath(); c.arc(topP[0], topP[1], r, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
           c.fillStyle = BG; c.font = TITLE(Math.round(r * 1.5)); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${p.k + 1}`, topP[0], topP[1] + r * 0.06);
           c.restore();
-          const f = cam.project(q.x, 0, q.z), la = L(1100 * ((B.t1 - B.t0) / 5000) + (4 - p.k) * 80);
+          const f = gp(q.x, q.z), la = L(1100 * ((B.t1 - B.t0) / 5000) + (4 - p.k) * 80);
           if (la) {
             // largeur permise : la pochette plus l'écart avec ses voisines (deux noms voisins ne se touchent jamais)
             const cardPx = Math.abs(bot[1] - topP[1]) / Math.max(0.05, rise), maxW = cardPx * (1 + 36 / size);
@@ -485,7 +493,7 @@ export async function createRecap(M, data, o = {}) {
       case 'trip': {
         // le tracé : de mon n°1 à ma pépite, à travers tous mes artistes
         // la figure de ma carte finale (mêmes 7 étoiles, mêmes traits), tracée trait par trait
-        const pj = (i) => cam.project(N[i].x, 0, N[i].y);
+        const pj = (i) => gp(N[i].x, N[i].y);
         const prog = easeInOut(clamp01((lt + 250) / 2300)) * A.edges.length;
         c.save(); c.beginPath(); c.rect(0, 700, W, H - 700); c.clip(); c.lineJoin = 'round'; c.lineCap = 'round';
         const reached = new Set([A.stars[0]]);
@@ -532,10 +540,21 @@ export async function createRecap(M, data, o = {}) {
     t = ((t % TOTAL_MS) + TOTAL_MS) % TOTAL_MS;
     const c = out.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
     const { p, base } = camAt(t, A), cam = orbitCamera(p, W, H);
-    const { cards, spots } = actors(t), fx = openingFx(A.opening, t, p, A);
-    scene.render({ cam, bg: BG, fog: 1 / (p.dist * lerp(2.8, 6, fx?.globe?.on ?? 0)), blur: 2.0 / p.dist, base, spots, cards, ...fx });
+    const { cards, spots, beams } = actors(t), fx = openingFx(A.opening, t, p, A);
+    if (fx?.globe && A.curve) { // sol courbé pendant tout le récap : les pochettes et les faisceaux se posent sur la sphère
+      const g = fx.globe;
+      for (const q of [...cards, ...(beams || [])]) { const dx = q.x - g.x, dz = q.z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d; q.p = [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s]; q.n = [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R]; }
+    }
+    scene.render({ cam, bg: BG, fog: 1 / (p.dist * lerp(2.8, 6, fx?.globe?.on ?? 0)), blur: 2.0 / p.dist, base, spots, cards, beams, ...fx });
+    // surf : le pied et la verticale d'un point de la carte sur le sol courbé ; gp : sa place à l'écran, à la hauteur h
+    let surf = null, gp = (x, z, h = 0) => cam.project(x, h, z);
     if (fx?.globe) {
       const g = fx.globe;
+      surf = (x, z) => {
+        const dx = x - g.x, dz = z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d;
+        return { P: [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s], n: [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R] };
+      };
+      gp = (x, z, h = 0) => { const { P, n } = surf(x, z); return cam.project(P[0] + n[0] * h, P[1] + n[1] * h, P[2] + n[2] * h); };
       warp = (x, z, cm) => {
         const dx = x - g.x, dz = z - g.z, d = Math.hypot(dx, dz) || 1e-6, th = d / g.R, s = (Math.sin(th) * g.R) / d;
         const P = [g.x + dx * s, -2 * g.R * Math.sin(th / 2) ** 2, g.z + dz * s], n = [(dx * s) / g.R, Math.cos(th), (dz * s) / g.R];
@@ -556,7 +575,7 @@ export async function createRecap(M, data, o = {}) {
       try { drawFinal(fc, FR, fh, Math.max(0, (t - F.t0 + 450) / 1000)); c.globalAlpha = easeInOut(clamp01((t - F.t0 + 450) / 600)); c.drawImage(fin, 0, 0); c.globalAlpha = 1; } catch (e) { console.error('carte finale :', e); }
       if (t >= F.t0 + 150) { chrome(c, t); return out; }
     }
-    overlay(c, t, cam);
+    overlay(c, t, cam, gp);
     chrome(c, t);
     return out;
   }

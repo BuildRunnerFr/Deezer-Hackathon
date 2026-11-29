@@ -88,18 +88,19 @@ void main() {
   o = vec4(uBg + uOn * (vec3(0.64, 0.22, 1.0) * glow + vec3(0.85, 0.8, 1.0) * star * uStars), 1.0);
 }`;
 const VS_BLOB = `#version 300 es
-in vec2 a; uniform mat4 uVP; uniform vec3 uC; uniform vec2 uR; out vec2 vQ;
-void main() { vQ = a * 2.0 - 1.0; gl_Position = uVP * vec4(uC + vec3(vQ.x * uR.x, 0.05, vQ.y * uR.y), 1.0); }`;
+in vec2 a; uniform mat4 uVP; uniform vec3 uC, uU, uV, uN; uniform vec2 uR; out vec2 vQ;
+// uU, uV, uN : axes du sol sous la tache (sol plat : x, z, y ; sol courbé : plan tangent et normale)
+void main() { vQ = a * 2.0 - 1.0; gl_Position = uVP * vec4(uC + uU * (vQ.x * uR.x) + uN * 0.05 + uV * (vQ.y * uR.y), 1.0); }`;
 const FS_BLOB = `#version 300 es
 precision highp float; in vec2 vQ; out vec4 o; uniform vec4 uCol;
 void main() { float r = dot(vQ, vQ); float g = exp(-r * 2.6) * (1.0 - smoothstep(0.75, 1.0, r)) * uCol.a; o = vec4(uCol.rgb * g, g); }`;
 const VS_CARD = `#version 300 es
-in vec2 a; uniform mat4 uVP; uniform vec3 uC, uRight, uToCam; uniform float uSize, uRise, uMirror, uLift;
+in vec2 a; uniform mat4 uVP; uniform vec3 uC, uRight, uToCam, uN; uniform float uSize, uRise, uMirror, uLift;
 out vec2 vUv; out vec3 vW; out float vV;
 void main() {
   float th = (1.0 - uRise) * 1.5708;
-  vec3 up = vec3(0.0, cos(th), 0.0) + uToCam * sin(th);
-  vec3 p = uC + uRight * (a.x - 0.5) * uSize + up * (a.y * uSize) * uMirror + vec3(0.0, uLift * uMirror, 0.0);
+  vec3 up = uN * cos(th) + uToCam * sin(th); // uN : la verticale du lieu (0, 1, 0 sur sol plat)
+  vec3 p = uC + uRight * (a.x - 0.5) * uSize + up * (a.y * uSize) * uMirror + uN * (uLift * uMirror);
   vUv = vec2(a.x, 1.0 - a.y); vW = p; vV = a.y; gl_Position = uVP * vec4(p, 1.0);
 }`;
 const FS_CARD = `#version 300 es
@@ -120,6 +121,17 @@ void main() {
   float f = 1.0 - exp(-pow(d * uFog, 2.0));
   c = mix(c, uBg, clamp(f, 0.0, 1.0));
   o = vec4(c * a, a);
+}`;
+// faisceau (?top5=faisceaux) : colonne de lumière plantée en uC, large de 2 × uR.x, haute de uR.y, face caméra
+const VS_BEAM = `#version 300 es
+in vec2 a; uniform mat4 uVP; uniform vec3 uC, uRight, uN; uniform vec2 uR; out vec2 vQ;
+void main() { vQ = vec2(a.x * 2.0 - 1.0, a.y); gl_Position = uVP * vec4(uC + uRight * (vQ.x * uR.x) + uN * (a.y * uR.y), 1.0); }`;
+const FS_BEAM = `#version 300 es
+precision highp float; in vec2 vQ; out vec4 o; uniform vec4 uCol;
+void main() {
+  float x = vQ.x * vQ.x, fade = pow(1.0 - vQ.y, 1.7) * smoothstep(0.0, 0.02, vQ.y);
+  vec3 c = uCol.rgb * exp(-x * 9.0) * 0.6 + vec3(1.0, 1.0, 0.92) * exp(-x * 90.0);
+  o = vec4(c * fade * uCol.a * (1.0 - smoothstep(0.7, 1.0, abs(vQ.x))), 0.0);
 }`;
 
 // --- matrices 4 × 4 en colonnes ---
@@ -179,7 +191,7 @@ export function createScene(W, H) {
     for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, ''); u[name] = gl.getUniformLocation(p, name); }
     return { p, u };
   };
-  const P = { ground: prog(VS_GROUND, FS_GROUND), globe: prog(VS_GLOBE, FS_GLOBE), sky: prog(VS_SKY, FS_SKY), blob: prog(VS_BLOB, FS_BLOB), card: prog(VS_CARD, FS_CARD) };
+  const P = { ground: prog(VS_GROUND, FS_GROUND), globe: prog(VS_GLOBE, FS_GLOBE), sky: prog(VS_SKY, FS_SKY), blob: prog(VS_BLOB, FS_BLOB), beam: prog(VS_BEAM, FS_BEAM), card: prog(VS_CARD, FS_CARD) };
   const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -216,7 +228,9 @@ export function createScene(W, H) {
 
   /**
    * Une image : frame = { cam (orbitCamera), bg, fog, blur, base (lumière du sol hors projecteurs),
-   * spots: [{ x, z, r, a, col }], cards: [{ id, x, z, size, rise, alpha, halo, haloCol }],
+   * spots: [{ x, z, r, a, col }], cards: [{ id, x, z, size, rise, alpha, halo, haloCol, en option p et n }],
+   * (p : le pied de la pochette sur le sol courbé, n : la verticale du lieu ; sans eux, sol plat),
+   * beams: [{ x, z, p, n, h, w, a, col, flash }] (faisceaux : hauteur h, demi-largeur w, lueur au sol flash),
    * en option curve { x, z, k } (sol en calotte), reveal { x, z, r, on } (allumage en anneau), disk { x, z, r } (bord rond) ,
    * globe { x, z, R, on, stars } (la carte sur le haut d'une sphère de rayon R dont le pôle est en (x, z), ciel étoilé derrière) }.
    */
@@ -271,21 +285,40 @@ export function createScene(W, H) {
         gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       } else gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+    const UP = [0, 1, 0];
+    // axes du sol sous un point : la verticale n, et deux axes du plan tangent (x et z sur sol plat)
+    const axes = (n) => { if (n === UP) return [[1, 0, 0], [0, 0, 1]]; const u = norm([1 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]]); return [u, cross(u, n)]; };
     const cards = (f.cards || []).filter((c) => c.alpha > 0.005 && covers.has(c.id))
-      .map((c) => ({ ...c, d: Math.hypot(c.x - eye[0], c.z - eye[2]) })).sort((a, b) => b.d - a.d);
+      .map((c) => ({ ...c, C: c.p || [c.x, 0, c.z], n: c.n || UP, d: Math.hypot(c.x - eye[0], c.z - eye[2]) })).sort((a, b) => b.d - a.d);
     gl.enable(gl.BLEND);
     // ombres puis halos au sol
     const b = P.blob; gl.useProgram(b.p); gl.uniformMatrix4fv(b.u.uVP, false, VP);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const place = (c) => { const [u, v] = axes(c.n); gl.uniform3fv(b.u.uC, c.C); gl.uniform3fv(b.u.uU, u); gl.uniform3fv(b.u.uV, v); gl.uniform3fv(b.u.uN, c.n); };
     for (const c of cards) {
-      gl.uniform3fv(b.u.uC, [c.x, 0, c.z]); gl.uniform2fv(b.u.uR, [c.size * 0.75, c.size * 0.42]);
+      place(c); gl.uniform2fv(b.u.uR, [c.size * 0.75, c.size * 0.42]);
       gl.uniform4fv(b.u.uCol, [0, 0, 0, 0.75 * c.alpha * c.rise]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     gl.blendFunc(gl.ONE, gl.ONE);
     for (const c of cards) {
       if (!c.halo) continue;
-      gl.uniform3fv(b.u.uC, [c.x, 0, c.z]); gl.uniform2fv(b.u.uR, [c.size * 1.5, c.size * 1.0]);
+      place(c); gl.uniform2fv(b.u.uR, [c.size * 1.5, c.size * 1.0]);
       gl.uniform4fv(b.u.uCol, [...hexRgb(c.haloCol || '#A238FF'), c.halo * c.alpha]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    // faisceaux : la lueur au sol puis la colonne, derrière les pochettes
+    const beams = (f.beams || []).filter((q) => q.a > 0.005).map((q) => ({ ...q, C: q.p || [q.x, 0, q.z], n: q.n || UP }));
+    for (const q of beams) {
+      if (!q.flash) continue;
+      place(q); gl.uniform2fv(b.u.uR, [q.flash, q.flash]);
+      gl.uniform4fv(b.u.uCol, [...hexRgb(q.col || '#FCFF60'), 0.9 * q.a]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    if (beams.length) {
+      const m = P.beam; gl.useProgram(m.p); gl.uniformMatrix4fv(m.u.uVP, false, VP);
+      for (const q of beams) {
+        const v = sub(eye, q.C), dn = dot(v, q.n), right = norm(cross(q.n, norm([v[0] - q.n[0] * dn, v[1] - q.n[1] * dn, v[2] - q.n[2] * dn])));
+        gl.uniform3fv(m.u.uC, q.C); gl.uniform3fv(m.u.uRight, right); gl.uniform3fv(m.u.uN, q.n);
+        gl.uniform2fv(m.u.uR, [q.w, q.h]); gl.uniform4fv(m.u.uCol, [...hexRgb(q.col || '#FCFF60'), q.a]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
     }
     // reflets puis pochettes, du fond vers l'avant
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -294,8 +327,8 @@ export function createScene(W, H) {
     gl.uniform1f(k.u.uFog, f.fog); gl.uniform3fv(k.u.uEdge, [1, 1, 1]); gl.uniform1i(k.u.uTex, 0);
     for (const mirror of [-1, 1]) {
       for (const c of cards) {
-        const toCam = norm([eye[0] - c.x, 0, eye[2] - c.z]), right = norm(cross([0, 1, 0], toCam));
-        gl.uniform3fv(k.u.uC, [c.x, 0, c.z]); gl.uniform3fv(k.u.uRight, right); gl.uniform3fv(k.u.uToCam, toCam);
+        const v = sub(eye, c.C), dn = dot(v, c.n), toCam = norm([v[0] - c.n[0] * dn, v[1] - c.n[1] * dn, v[2] - c.n[2] * dn]), right = norm(cross(c.n, toCam));
+        gl.uniform3fv(k.u.uC, c.C); gl.uniform3fv(k.u.uRight, right); gl.uniform3fv(k.u.uToCam, toCam); gl.uniform3fv(k.u.uN, c.n);
         gl.uniform1f(k.u.uSize, c.size); gl.uniform1f(k.u.uRise, Math.min(1.08, c.rise)); gl.uniform1f(k.u.uLift, c.size * 0.05);
         gl.uniform1f(k.u.uMirror, mirror); gl.uniform1f(k.u.uAlpha, c.alpha * (mirror < 0 ? Math.min(1, c.rise) : 1));
         gl.bindTexture(gl.TEXTURE_2D, covers.get(c.id)); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
