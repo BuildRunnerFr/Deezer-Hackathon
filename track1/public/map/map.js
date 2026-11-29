@@ -10,7 +10,9 @@ import {
 } from './core.js';
 import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
-const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
+const GUEST_WAIT_MS = 4000;
+/** Sous un filtre, les pochettes retenues restent sous la barre des onglets de la galaxie (px depuis le haut de la carte). */
+const FILTER_TOP = 72; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
 import { createHoverPreview } from './survol.js';
 import { createClickSound } from './ecoute.js';
@@ -384,7 +386,8 @@ export function createMap(container, options = {}) {
       for (const [ids, color] of pendingMine) setMine(ids, color);
       pendingMine = [];
       W = 0; resize();
-      showStatus(null);
+      // options.keepLoading : la page garde « La galaxie se charge… » jusqu'à son propre fondu (api.loaded)
+      if (!options.keepLoading) showStatus(null);
       root.classList.add('is-loaded'); // la galaxie entre en fondu (map-ui.css)
       root.dispatchEvent(new CustomEvent('map:ready'));
       return true;
@@ -748,8 +751,15 @@ export function createMap(container, options = {}) {
    * Filtre de « Ma galaxie » : les pochettes des artistes donnés (indices de nœuds) restent nettes, grossissent et portent
    * un halo violet, tout le reste descend à 20 % d'opacité, en fondu de 300 ms ; null l'enlève.
    */
-  function setFilter(idxs) {
+  function setFilter(idxs, { frame = false } = {}) {
     const from = scene.filterA || 0;
+    if (frame && idxs?.length && data) {
+      // les pochettes retenues entières dans la zone libre, et au moins FILTER_TOP px sous le haut (barre des onglets)
+      const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+      for (const i of idxs) { const n = data.nodes[i]; if (!n) continue; b.minX = Math.min(b.minX, n.x); b.maxX = Math.max(b.maxX, n.x); b.minY = Math.min(b.minY, n.y); b.maxY = Math.max(b.maxY, n.y); }
+      const ins = { ...(insets || {}), top: Math.max(insets?.top || 0, FILTER_TOP) }, v = insetBox(W, H, ins), f = fitCamera(b, v.w, v.h, 0.08);
+      startFlight(centerIn(f.x, f.y, f.z, W, H, ins));
+    }
     if (!idxs) { if (scene.filter) { scene.filter.fade = { from, to: 0, t0: performance.now() }; } }
     else scene.filter = { set: new Set(idxs), fade: { from: scene.filter ? from : 0, to: 1, t0: performance.now() } };
     refreshSets(); invalidate();
@@ -1313,6 +1323,8 @@ export function createMap(container, options = {}) {
     story: (info) => openStoryNow(info),
     /** Galaxie personnelle à l'essai : 'A' constellation, 'B' territoires, 'C' relief ; null l'éteint. */
     setPerso,
+    /** Fin du chargement côté page (avec options.keepLoading) : le message « La galaxie se charge… » s'en va. */
+    loaded: () => { if (status.dataset.kind === 'loading') showStatus(null); },
     /** Les pochettes du plan large sont là (avant, la carte montre des points de couleur). */
     coversReady: () => Boolean(renderer?.coversReady()),
     persoFrame,

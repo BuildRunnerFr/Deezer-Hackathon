@@ -75,7 +75,7 @@ export async function mountFiltres(map, o) {
       const on = x === b;
       x.classList.toggle('is-on', on); x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1;
     }
-    map.setFilter(f.idxs);
+    map.setFilter(f.idxs, { frame: true });
   };
   for (const f of filters) {
     const b = document.createElement('button');
