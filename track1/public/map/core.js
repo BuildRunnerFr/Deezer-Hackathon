@@ -575,3 +575,20 @@ export function loopFormat(isSupported = (t) => globalThis.MediaRecorder?.isType
   }
   return null;
 }
+
+// Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
+export const ROUTE_RAMP = 0.12, ROUTE_CAM_MS = 180;
+/** Avance du trait à l'horloge (indépendante des images rendues), null s'il n'y a pas de trait ou s'il est fini. */
+export function routeProgressAt(route, now) {
+  if (!route || route.progress >= 1) return null;
+  const p = route.dur > 0 ? routeEase(clamp01((now - route.start) / route.dur)) : 1;
+  return p < 1 ? p : null;
+}
+export function routeEase(x) {
+  const e = ROUTE_RAMP, v = 1 / (1 - e);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  if (x < e) return (v * x * x) / (2 * e);
+  if (x > 1 - e) return 1 - (v * (1 - x) ** 2) / (2 * e);
+  return v * (x - e / 2);
+}
