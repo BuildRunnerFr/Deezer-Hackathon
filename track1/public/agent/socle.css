@@ -90,3 +90,44 @@
 @media (max-width: 1100px) {
   .voyage-page__stage:has(.voyage-page__ask[hidden]) .voyage-page__reply { top: 14px; bottom: auto; }
 }
+
+/* ---------- Téléphone (moins de 760 px) : la carte en haut, l'aperçu en feuille basse, le champ en haut. ----------
+   La coque (socle/mobile.css) met la barre du haut à 60 px, le mini-lecteur et les onglets dans --player-h, et le
+   bouton de l'agent (56 px) à 14 px au-dessus du mini-lecteur. Rien ici ne s'applique au-dessus de 760 px. */
+@media (max-width: 760px) {
+  .voyage-page {
+    padding: 0;
+    /* la scène remplit la place visible entre la barre du haut et le mini-lecteur (24 px : marge haute de .lot-page) */
+    height: calc(100vh - var(--topbar-h, 60px) - var(--player-h, 112px) - 24px);
+    height: calc(100dvh - var(--topbar-h, 60px) - var(--player-h, 112px) - 24px);
+    min-height: 0;
+  }
+  .voyage-page__stage { height: auto; }
+  .voyage-page__map {
+    border-radius: 18px;
+    /* les boutons de la carte : juste au-dessus de la feuille (50 % de la scène) */
+    --map-actions-right: 8px; --map-actions-top: calc(50% - 52px);
+  }
+  .voyage-page__playlist {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 50%;
+    padding: 12px 0 0 12px; border-radius: 18px 18px 0 0;
+  }
+  .voyage-page__playlist .pl-mini__head { row-gap: 8px; }
+  .voyage-page__open, .voyage-page__actions .pill-btn { min-height: 44px; }
+  /* le « … » de chaque ligne reste touchable à gauche du bouton de l'agent (56 px à 14 px du bord) */
+  .voyage-page__playlist .tracks { padding-right: 72px; }
+  /* Le champ, seule façon de lancer un voyage sans micro : en haut de la carte, pleine largeur moins 8 px. */
+  .voyage-page__ask {
+    top: 8px; bottom: auto; left: 8px; right: 8px; width: auto; min-width: 0;
+    padding: 4px; gap: 6px; opacity: 1;
+  }
+  .voyage-page__ask .pill-btn { min-height: 44px; padding: 0 14px; }
+  /* le raccourci « Paris → samba » laisse la place au champ, dont l'invite se lit en entier */
+  .voyage-page__scenario { display: none; }
+  .voyage-page__input { height: 44px; font-size: 16px; } /* 16 px : Safari ne zoome pas à la saisie */
+  .voyage-page__reply,
+  .voyage-page__stage:has(.voyage-page__ask[hidden]) .voyage-page__reply {
+    top: 68px; bottom: auto; left: 8px; right: 8px; max-width: none; min-width: 0;
+  }
+  .voyage-page__stage:has(.voyage-page__ask[hidden]) .voyage-page__reply { top: 8px; }
+}
