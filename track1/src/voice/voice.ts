@@ -26,6 +26,7 @@ import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Fact
 import type {Understanding, Tastes, Context} from './brain.ts';
 import {themeOf, themed, byArtist, zonePlaylist, type AdvisorTastes, type Suggestion, type ZoneArtist} from './conseil.ts';
 import {createThemes, foldTheme, type Themes} from './themes.ts';
+import {createDeezerCache} from './deezer-cache.ts';
 // La carte du lot trajet, en lecture seule : sert à savoir si un terme y existe (sinon c'est un thème, pas un voyage).
 import {loadGraph} from '../plan/graph.ts';
 import {resolve as onTheMap} from '../plan/zones.ts';
@@ -68,6 +69,8 @@ export type VoiceOptions = {
   zoneArtists?: (theme: string) => {name: string; artists: ZoneArtist[]} | null;
   /** Cet artiste est-il sur la carte ? (un artiste peu suivi mais présent sur la galaxie a droit à sa playlist) */
   artistOnMap?: (name: string) => boolean;
+  /** L'accès à l'API publique Deezer pour les propositions (avec son cache disque) ; par défaut, fetch. */
+  deezerFetch?: typeof fetch;
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -355,11 +358,11 @@ export function createVoice(options: VoiceOptions = {}): Voice {
           // Le thème est le nom d'un artiste (ses playlists ne contiennent que lui) : ses titres les plus écoutés valent
           // mieux que ceux « propres au thème », qui écartent justement ses tubes (« Michael Jackson » sans Billie Jean).
           const byName = suggestion ? suggestion.tracks.filter(t => foldTheme(t.artist.name) === foldTheme(theme)).length : 0;
-          if (suggestion && byName >= Math.ceil(suggestion.tracks.length * 0.6)) suggestion = await within(byArtist(theme, tastes, count, undefined, onMap), Math.min(4000, left())) || suggestion;
+          if (suggestion && byName >= Math.ceil(suggestion.tracks.length * 0.6)) suggestion = await within(byArtist(theme, tastes, count, options.deezerFetch, onMap), Math.min(4000, left())) || suggestion;
           suggestion = suggestion
             || (zone ? zonePlaylist(zone.name, zone.artists, tastes, count) : null)
-            || await within(byArtist(theme, tastes, count, undefined, onMap), Math.min(5000, left() - 1500))
-            || await within(themed(theme, tastes, count), Math.min(5000, left() - 500));
+            || await within(byArtist(theme, tastes, count, options.deezerFetch, onMap), Math.min(5000, left() - 1500))
+            || await within(themed(theme, tastes, count, options.deezerFetch), Math.min(5000, left() - 500));
         }
         suggestion ||= await options.advisor.suggest({tastes, envie, count});
         log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
@@ -480,8 +483,11 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
   const {createBrain} = await import('./brain.ts');
   const {createAdvisor} = await import('./conseil.ts');
   const key = (env.GRADIUM_API_KEY || '').trim();
-  const fiches = createFiches({cacheDir: join(data, 'fiches')});
   const log = (message: string, error?: unknown) => console.error(message, error instanceof Error ? error.message : '');
+  // Les réponses de l'API publique Deezer sont gardées sur le disque : au pitch, le quota se partage entre toutes les
+  // équipes de la salle, et une demande déjà répétée ne doit plus en dépendre (deezer-cache.ts).
+  const deezer = createDeezerCache({dir: join(data, 'voix', 'deezer'), log});
+  const fiches = createFiches({cacheDir: join(data, 'fiches'), fetcher: deezer});
   // Clé Gemini dans GEMINI_API_KEY ; GEMINI_MODELS (noms séparés par des virgules) change l'ordre des modèles essayés.
   const gemini = (env.GEMINI_API_KEY || '').trim();
   const models = (env.GEMINI_MODELS || '').split(',').map(m => m.trim()).filter(Boolean);
@@ -522,7 +528,8 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     // Rythme par défaut : un peu plus vif, et jamais plus de 0,28 s de blanc entre deux phrases. VOICE_PADDING_BONUS=0 et VOICE_MAX_PAUSE=0 rendent le rythme d'origine.
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
-    advisor: createAdvisor({}),
+    advisor: createAdvisor({fetcher: deezer}),
+    deezerFetch: deezer,
     themes,
     themesCount,
     zoneArtists: theme => zoneArtists.get(foldName(theme)) ?? null,
