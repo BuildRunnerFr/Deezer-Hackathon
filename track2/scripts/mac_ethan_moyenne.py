@@ -20,6 +20,7 @@ from banc import cache, candidats, comparer
 from banc.arbitre import reclasseur, suivi, table
 
 NOM_TABLE = "mac_volp"
+reclasseur.FILS = 8  # consigne de la nuit : 8 fils au plus sur ce Mac
 
 
 def dire(message: str) -> None:
