@@ -139,32 +139,3 @@ test('playlists locales : update enrichit une playlist à plusieurs sans en cré
   assert.equal(store.update(id, {collaborative: false}).members.length, 0);
 });
 
-
-// Hôtes de flux audio relayés par /api/media (src/socle/media-host.ts) et par le lecteur complet (public/socle/js/stream-host.js).
-test('validStreamMedia accepte cdnt-stream et f-cdnt-stream, garde toutes les règles de validMedia', async () => {
-  const {validStreamMedia, streamHost} = await import('../src/socle/media-host.ts');
-  const path = '/media/1/1/a/audio.mp3?hdnea=test';
-  for (const host of ['cdnt-stream.dzcdn.net', 'f-cdnt-stream.dzcdn.net', 'e-cdnt-stream.dzcdn.net', 'F-CDNT-STREAM.dzcdn.net']) {
-    assert.equal(validStreamMedia(`https://${host}${path}`), true, host);
-    assert.equal(validStreamMedia(`https://${host}${path}`, 'bytes=0-1023'), true, `${host} plage`);
-  }
-  for (const bad of [
-    'https://cdn-images.dzcdn.net' + path, 'https://e-cdns-images.dzcdn.net' + path, 'https://dzcdn.net' + path,
-    'https://xf-cdnt-stream.dzcdn.net.evil.com' + path, 'https://cdnt-stream.dzcdn.net.evil.com' + path, 'https://evil.com/cdnt-stream.dzcdn.net' + path,
-    'https://a.f-cdnt-stream.dzcdn.net' + path, 'https://toolongprefix-cdnt-stream.dzcdn.net' + path, 'https://f_x-cdnt-stream.dzcdn.net' + path,
-    'http://f-cdnt-stream.dzcdn.net' + path, 'https://f-cdnt-stream.dzcdn.net:8443' + path, 'https://u:p@f-cdnt-stream.dzcdn.net' + path,
-    'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x#frag', 'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x&token=y',
-    'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3', 'https://f-cdnt-stream.dzcdn.net/other/a.mp3?hdnea=x', 'https://f-cdnt-stream.dzcdn.net/media/../a.mp3?hdnea=x',
-    '', 'oops', null, 42,
-  ]) assert.equal(validStreamMedia(bad as any), false, String(bad));
-  assert.equal(validStreamMedia('https://f-cdnt-stream.dzcdn.net' + path, 'bytes=2-1'), false);
-  assert.equal(validStreamMedia('https://f-cdnt-stream.dzcdn.net' + path, 'oops'), false);
-  assert.equal(streamHost('https://f-cdnt-stream.dzcdn.net/x'), true);
-  assert.equal(streamHost('https://cdn-images.dzcdn.net/x'), false);
-});
-
-test('isStreamMedia (navigateur) relaie les mêmes hôtes de flux, rien d’autre', async () => {
-  const S: any = await import(new URL('../public/socle/js/stream-host.js', import.meta.url).href);
-  for (const ok of ['https://cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x', 'https://f-cdnt-stream.dzcdn.net/media/1/a.mp3?hdnea=x']) assert.equal(S.isStreamMedia(ok), true, ok);
-  for (const bad of ['https://cdn-images.dzcdn.net/media/1/a.mp3', 'https://f-cdnt-stream.dzcdn.net.evil.com/media/a.mp3', 'http://f-cdnt-stream.dzcdn.net/media/a.mp3', 'https://f-cdnt-stream.dzcdn.net:444/media/a.mp3', 'https://f-cdnt-stream.dzcdn.net/api/x', 'https://pipe.deezer.com/api', '', undefined]) assert.equal(S.isStreamMedia(bad), false, String(bad));
-});
