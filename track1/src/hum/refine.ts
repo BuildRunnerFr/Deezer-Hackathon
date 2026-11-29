@@ -3,13 +3,15 @@
 // résultats et les candidats, avec une ligne `why` fondée sur ces données), le tout en 4 s au plus.
 // Sans clé, après 4 s, ou si l'appel échoue : reclassement déterministe à partir des mots du texte et d'une recherche Deezer.
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
+import {geminiKeyOf, type GeminiCache, type Limiter} from './gemini-guard.ts';
 
 export type Refined = Candidate & {why: string};
 // ask : question courte que la voix pose quand la précision est vague (ni artiste, ni titre, ni paroles reconnaissables).
 export type RefineResult = {candidates: Refined[]; found: boolean; why: string; engine: 'gemini' | 'rules'; ask?: string};
 export const ASK_VAGUE = "Tu te souviens de l'artiste ou d'un mot des paroles ?";
 const askOf = (q: unknown) => typeof q === 'string' && q.trim().endsWith('?') && q.trim().length <= 120 ? q.trim() : ASK_VAGUE;
-export type RefineDeps = {deezer: Deezer; geminiKey?: string; models?: string[]; fetch?: typeof fetch; now?: () => Date; timeoutMs?: number};
+// limiter et cache : gemini-guard.ts ; la route les fournit, les appels directs (tests) peuvent s'en passer.
+export type RefineDeps = {deezer: Deezer; geminiKey?: string; models?: string[]; fetch?: typeof fetch; now?: () => Date; timeoutMs?: number; limiter?: Limiter; cache?: GeminiCache};
 
 export const FOUND_THRESHOLD = 0.75; // même seuil que /api/hum : en dessous, on n'affirme pas avoir trouvé
 // Modèle par défaut : le seul fiable en offre gratuite (comme le cerveau du lot voix). GEMINI_MODELS (noms séparés par des virgules) le remplace.
@@ -69,13 +71,18 @@ type Part = {text?: string};
 type Content = {role: 'user' | 'model'; parts: Part[]};
 
 // Un appel avec le premier modèle qui répond : HTTP en erreur (503 saturé, 429 quota, modèle retiré) ou réponse vide → modèle suivant.
-async function generate(deps: RefineDeps, contents: Content[], deadline: number): Promise<{text: string; contents: Content[]}> {
+// `about` : ce qui définit la question (textes, identifiants) ; la même question reçoit la réponse gardée, sans requête.
+async function generate(deps: RefineDeps, contents: Content[], deadline: number, about: string[]): Promise<{text: string; contents: Content[]}> {
+  const key = geminiKeyOf(...about);
+  const cached = deps.cache?.get(key);
+  if (cached !== undefined) return {text: cached, contents: [...contents, {role: 'model', parts: [{text: cached}]}]};
   const models = deps.models?.length ? deps.models : DEFAULT_MODELS;
   let last: unknown = new Error('no_model');
   for (const model of models) {
     if (!/^[a-z0-9][a-z0-9.-]{2,60}$/.test(model)) continue;
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
+    if (deps.limiter && !deps.limiter.tryTake()) {last = new Error('gemini_rate_limited'); break;} // repli local, sans attendre
     try {
       const response = await (deps.fetch || fetch)(`${GEMINI_URL}${model}:generateContent`, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(remaining),
@@ -85,11 +92,13 @@ async function generate(deps: RefineDeps, contents: Content[], deadline: number)
           generationConfig: {temperature: 0.2, maxOutputTokens: 500, responseMimeType: 'application/json'},
         }),
       });
+      if (response.status === 429) deps.limiter?.refused();
       if (!response.ok) {last = new Error(`model_${response.status}`); continue;}
       const data: any = await response.json();
       const content = data?.candidates?.[0]?.content;
       const text = Array.isArray(content?.parts) ? content.parts.map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
       if (!text.trim()) {last = new Error('model_empty'); continue;}
+      deps.cache?.set(key, text);
       return {text, contents: [...contents, {role: 'model', parts: content.parts}]}; // renvoyé tel quel au tour suivant
     } catch (error) {last = error;}
   }
@@ -116,7 +125,8 @@ async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDep
   for (const c of enriched) seen.set(c.trackId, c);
   const candidats = enriched.map(c => ({...describeTrack(c as TrackInfo), proximite_melodie: c.confidence}));
   const first: Content = {role: 'user', parts: [{text: `${JSON.stringify({precision: text, ...(lyrics ? {paroles: lyrics} : {}), candidats})}\n${ASK_RERANK}`}]};
-  const one = await generate(deps, [first], deadline);
+  const about = [text, lyrics, enriched.map(c => c.trackId).sort().join(' ')];
+  const one = await generate(deps, [first], deadline, ['preciser', ...about]);
   const step1 = parseJson(one.text);
   // Étape 1 : seulement des candidats entendus.
   const reranked = await fromAnswer((step1?.top || []).filter((x: any) => heard.has(Number(x?.trackId))), seen, deps);
@@ -146,7 +156,7 @@ async function refineWithGemini(text: string, pool: Candidate[], deps: RefineDep
     }
   }
   const second: Content = {role: 'user', parts: [{text: `${JSON.stringify({recherches: queries, resultats: results.map(describeTrack)})}\n${ASK_TOP}`}]};
-  const two = await generate(deps, [...one.contents, second], deadline);
+  const two = await generate(deps, [...one.contents, second], deadline, ['preciser 2', ...about, queries.join(' | ')]);
   const picked = await fromAnswer(parseJson(two.text)?.top || [], seen, deps);
   // Un titre nouveau ne ressemble pas forcément à la mélodie : il passe après les candidats entendus, sous le seuil « trouvé ».
   const ordered = [
@@ -256,7 +266,7 @@ export async function guessByLyrics(lyrics: string, deps: RefineDeps): Promise<T
   try {
     return await Promise.race([
       (async () => {
-        const answer = await generate(deps, [{role: 'user', parts: [{text: `${JSON.stringify({paroles: lyrics.slice(0, 500)})}\n${ASK_LYRICS}`}]}], Date.now() + ms);
+        const answer = await generate(deps, [{role: 'user', parts: [{text: `${JSON.stringify({paroles: lyrics.slice(0, 500)})}\n${ASK_LYRICS}`}]}], Date.now() + ms, ['paroles', lyrics.slice(0, 500)]);
         const guesses = (parseJson(answer.text)?.paroles_devinees || []).slice(0, 3)
           .map((g: any) => ({title: String(g?.titre || '').trim().slice(0, 100), artist: String(g?.artiste || '').trim().slice(0, 80)})).filter((g: {title: string}) => g.title);
         return verifyGuesses(guesses, deps);
