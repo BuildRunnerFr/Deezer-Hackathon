@@ -500,6 +500,14 @@ export const DEMO_TRACK: Candidate = {
   trackId: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 286253401, confidence: 0.93, source: 'acr',
   cover: 'https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/250x250-000000-80-0-0.jpg',
 };
+// Les deux autres pistes de la fiche en version de démo quand hum2song ne répond pas : deux funks voisins, lisibles et complets
+// (titre, artiste, pochette), pour que la fiche ait toujours ses trois titres sans appel de plus.
+export const DEMO_SPARES: (Hum2songMatch & {artistId: number; cover: string})[] = [
+  {trackId: 606690802, title: 'Vamos pra Gaiola', artist: 'MC Kevin o Chris', artistId: 50258612, score: 0,
+    cover: 'https://cdn-images.dzcdn.net/images/cover/ba0a9ced55d952ffd317d11bc0950c6c/250x250-000000-80-0-0.jpg'},
+  {trackId: 131980072, title: 'Cheguei', artist: 'LUDMILLA', artistId: 73396, score: 0,
+    cover: 'https://cdn-images.dzcdn.net/images/cover/13d7651eff65c4b6f1ff0c2529602e96/250x250-000000-80-0-0.jpg'},
+];
 
 export function createHumServe(overrides: Partial<HumDeps> = {}) {
   const deps: HumDeps = {...defaults, ...overrides};
@@ -529,7 +537,8 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         // de hum2song (3 s au plus). Une prise plus courte suit le chemin normal. Hors démo, rien ne change.
         if (isDemoRequest(deps.env, req) && pcm.samples.length / pcm.sampleRate >= DEMO_MIN_SECONDS) {
           const hummed = await deps.identifyWithHum2song(audio, deps.env).catch(() => [] as Hum2songMatch[]);
-          const top = await atLeastThree([DEMO_TRACK], hummed.filter(m => m.trackId !== DEMO_TRACK.trackId), deps.deezer);
+          // hum2song absent (poste du pitch) ou muet : DEMO_SPARES garde les deux autres pistes de la fiche.
+          const top = await atLeastThree([DEMO_TRACK], [...hummed.filter(m => m.trackId !== DEMO_TRACK.trackId), ...DEMO_SPARES], deps.deezer);
           const out = await withPreviews({kind: 'hum', engine: 'acr', candidates: top, found: true} as Reply, deps.deezer);
           return keep(audio, out), send(200, out), true;
         }
