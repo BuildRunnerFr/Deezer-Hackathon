@@ -255,8 +255,22 @@ export async function mount(root, dz) {
     rows.forEach((row, i) => { row.hidden = i > shown; });
     column.replaceChildren(preview);
     column.hidden = false;
+    syncInsets();
     return true;
   }
+  // Les marges de la carte (map.setInsets, lot carte) : la zone que l'aperçu couvre, à droite en 1100 px et plus, en
+  // bas en dessous. La caméra qui suit le trait, les cadrages et les bornes du zoom visent alors la zone libre.
+  const syncInsets = () => {
+    if (typeof map?.setInsets !== 'function') return;
+    const m = $('#map').getBoundingClientRect(), c = column.getBoundingClientRect();
+    if (column.hidden || !c.width || !m.width) return map.setInsets(null);
+    const below = c.width > m.width * 0.6;
+    map.setInsets(below ? { top: 0, right: 0, bottom: Math.max(0, m.bottom - c.top + 12), left: 0 } : { top: 0, right: Math.max(0, m.right - c.left + 12), bottom: 0, left: 0 });
+  };
+  const insetsWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(syncInsets) : null;
+  insetsWatch?.observe(column);
+  insetsWatch?.observe($('#map'));
+
   const listView = {
     start(plan) {
       const mine = ++viewSeq;
@@ -515,6 +529,7 @@ export async function mount(root, dz) {
     clearTimeout(queueTimer);
     for (const off of offs) if (typeof off === "function") off();
     window.removeEventListener('map:select', onSelect);
+    insetsWatch?.disconnect();
     map?.destroy?.();
     delete window.agentVoyage;
   };
