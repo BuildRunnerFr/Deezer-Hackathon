@@ -45,3 +45,35 @@ export function createFrozenPlans(options: {path?: string} = {}) {
     },
   };
 }
+
+// Le trajet de la démo (la phrase du pitch et ses variantes : Paris → drill UK → samba → São Paulo, arrivée sur
+// Menina de Vermelho). C'est la version validée par Nicolas : le plus court chemin de la galaxie, sans la composition
+// par blocs (compose.ts, qui sert à tous les autres voyages), avec Abou Tall et Gina García, l'artiste peu connu que
+// l'étape 3 présente. Il vit dans data/trajet-demo.json, séparé des trajets figés : un changement de version de la
+// clé ci-dessus ne l'efface pas. Il ne va pas dans git (positions et fans viennent du jeu de données) : il voyage
+// avec la carte, dans l'archive de la release donnees-demo.
+export const DEMO_ARRIVAL = 3045191821;
+const DEMO_VIA = ['drill uk', 'samba'];
+export function isDemoTrip(input: PlanKeyInput & {start?: number}): boolean {
+  return FROM.has(normalize(input.from)) && TO.has(normalize(input.to)) && !input.start && !input.minutes && !input.avoid.length
+    && input.via.map(normalize).join('|') === DEMO_VIA.join('|') && (input.end === undefined || input.end === DEMO_ARRIVAL);
+}
+
+export function createDemoTrip(options: {path?: string} = {}) {
+  const path = options.path || join(dataDir(), 'trajet-demo.json');
+  let plan: PlanResult | null | undefined;
+  return {
+    get(graph: Graph): PlanResult | null {
+      if (plan === undefined) {
+        try { plan = JSON.parse(readFileSync(path, 'utf8')); } catch { plan = null; }
+      }
+      return plan && plan.tracks.every((t) => t.offMap || graph.byArtist.has(Number(t.artistId))) ? plan : null;
+    },
+    // Gardé seulement s'il est complet (underground confirmé humain) et seulement s'il n'y en a pas déjà un.
+    put(result: PlanResult): void {
+      if (plan || !complete(result)) return;
+      plan = result;
+      try { mkdirSync(dirname(path), {recursive: true}); writeFileSync(path, JSON.stringify(result)); } catch { /* gardé en mémoire */ }
+    },
+  };
+}
