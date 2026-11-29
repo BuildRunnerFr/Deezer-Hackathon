@@ -4,6 +4,7 @@
 //   await voice.listen({ maxMs?, onLevel?, autoStop? })  écoute le micro jusqu'à voice.stop(), ou jusqu'au silence si autoStop
 //                                                  → { text, words: [{text, start, stop}], wav (Blob), speechEnd (s) }
 //                                                  onWav(wav, texteEnDirect) est appelé dès que l'enregistrement est prêt, avant la transcription
+//                                                  onLive(texte) est appelé à chaque réponse de la transcription en direct, pendant l'écoute
 //   voice.stop()                                   termine l'écoute en cours, coupe la phrase en cours, ou annule celle que
 //                                                  le serveur prépare encore (say rend alors { cancelled: true })
 //   await voice.fiche(artistId)                    la fiche « c'est qui ? », ou null si l'artiste n'est pas vérifiable
@@ -695,7 +696,7 @@ function createCapture(context, source, onBlock) {
  * envoi. `finish()` rend { text, words } ou null si la voie directe a échoué ou n'a reçu aucun son (l'appelant transcrit
  * alors l'enregistrement entier). Aucune erreur ne remonte : cette voie est un gain de temps, pas une dépendance.
  */
-function startLive() {
+function startLive(onText) {
   let id = null, failed = false, waiting = [], sending = Promise.resolve(), latest = { text: '', quiet: null, seq: 0 }, sent = 0;
   const turn = createTurnDetector();
   const call = async (path, body, type, ms) => {
@@ -715,7 +716,11 @@ function startLive() {
     waiting = []; sent += total;
     sending = sending
       .then(() => call(`/api/voice/live/${encodeURIComponent(id)}`, body, 'application/octet-stream', VOICE_LIMITS.liveSendMs))
-      .then((now) => { latest = { text: now?.text || '', quiet: now?.quiet, seq: latest.seq + 1 }; })
+      .then((now) => {
+        latest = { text: now?.text || '', quiet: now?.quiet, seq: latest.seq + 1 };
+        // L'appelant suit le texte au fil de l'eau (la pastille s'en sert pour repérer un air sans paroles).
+        try { onText?.(latest.text); } catch { /* rappel de l'appelant */ }
+      })
       .catch(() => { failed = true; });
     return sending;
   };
@@ -773,7 +778,7 @@ function micLevel(analyser, floats, bytes) {
   return Math.sqrt(sum / bytes.length);
 }
 
-async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, transcribe = true } = {}) {
+async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 1000, onWav, onLive, transcribe = true } = {}) {
   stop();
   const level = (v) => { try { onLevel?.(v); } catch { /* rappel de l'appelant */ } };
   // stop() pendant que le micro s'ouvre (fenêtre d'autorisation comprise) : l'écoute s'arrête avant d'avoir commencé.
@@ -798,7 +803,7 @@ async function listen({ maxMs = 12000, onLevel, autoStop = false, silenceMs = 10
 
   // Niveau du micro, pour animer le beat pendant qu'on parle ; copie PCM de secours ; transcription en direct.
   // Si la voie directe échoue à n'importe quel moment, l'enregistrement entier est transcrit d'un bloc, comme avant.
-  const pcm = [], live = transcribe ? startLive() : null;
+  const pcm = [], live = transcribe ? startLive(onLive) : null;
   let micSource = null, analyser = null, capture = null;
   if (context) {
     try { micSource = context.createMediaStreamSource(stream); analyser = context.createAnalyser(); analyser.fftSize = 256; micSource.connect(analyser); } catch { analyser = null; }
