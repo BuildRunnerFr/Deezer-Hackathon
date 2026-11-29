@@ -524,3 +524,15 @@ test('revue du 29 nov. : politesse, ville traduite et question sans fiche', asyn
   const tokyo = gemini(() => call('trajet', {from: 'rap français', to: 'J-pop'}));
   assert.equal((await createBrain({apiKey: 'k', fetcher: tokyo.fetcher, onMap, isTheme}).understand({text: 'Fais-moi un voyage de Paris à Tokyo.'})).intent.intent, 'plan');
 });
+
+test('univers dans une phrase d’humeur : « une playlist Ghibli calme » est une playlist Ghibli, un mot banal ne l’est pas', async () => {
+  const onMap = (t: string) => /^(?:rap|samba|pop|pause acoustique)$/.test(t);
+  const isTheme = (t: string) => ['ghibli', 'studio ghibli', 'habitude', 'truc', 'naruto'].includes(t);
+  const run = async (text: string) => { const g = gemini(() => call('trajet', {from: 'Pop', to: 'Pause acoustique'})); const out = await createBrain({apiKey: 'k', fetcher: g.fetcher, onMap, isTheme}).understand({text}); return {intent: out.intent, calls: g.seen.length}; };
+  assert.deepEqual(await run('Fais-moi une playlist Ghibli calme.'), {intent: {intent: 'conseil', envie: 'ghibli'}, calls: 0});
+  assert.deepEqual(await run('un truc posé pour ce soir, genre Naruto tu vois'), {intent: {intent: 'conseil', envie: 'naruto'}, calls: 0});
+  // « comme d'habitude », « genre un truc » : des mots banals, le modèle décide. Sans humeur dans la phrase non plus.
+  assert.equal((await run('mets-moi un truc calme comme d’habitude')).calls, 1);
+  assert.equal((await run('un son tranquille genre un truc doux')).calls, 1);
+  assert.equal((await run('des sons comme le studio Ghibli')).calls, 1);
+});

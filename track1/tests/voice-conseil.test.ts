@@ -232,6 +232,15 @@ test('thème : « avec les Disney » donne une playlist par la recherche Deezer,
   assert.equal(out.tracks.filter(t => t.artist.name === 'Disney').length, 2); // deux titres au plus par artiste
   assert.match(out.why, /^Tu m'as demandé Disney : voici 8 titres trouvés sur Deezer pour ce thème\. 1 vient d'artistes que tu as déjà aimés\.$/);
   assert.match(out.tracks.find(t => t.artist.name === 'Artiste 7')!.why, /tu as déjà aimé 1 titre de Artiste 7/);
+  // La recherche est tolérante : quand assez de titres portent vraiment le mot du thème, les voisins de consonance sortent.
+  const fuzzy = [
+    ...Array.from({length: 5}, (_, i) => ({id: 300 + i, title: `Thème ${i}`, title_short: `Thème ${i}`, rank: 100 - i, artist: {id: 30 + i, name: `Compositeur ${i}`}, album: {id: 7, title: 'Pixar Greatest'}})),
+    ...Array.from({length: 5}, (_, i) => ({id: 400 + i, title: `Tube ${i}`, title_short: `Tube ${i}`, rank: 9000 - i, artist: {id: 40 + i, name: `Pilar ${i}`}, album: {id: 8, title: 'Picardía'}})),
+  ];
+  const pixar = (await themed('Pixar', {}, 8, (async () => Response.json({data: fuzzy})) as unknown as typeof fetch))!;
+  assert.deepEqual(pixar.tracks.map(t => t.album?.title), Array(5).fill('Pixar Greatest'));
+  // … et s'ils sont trop peu, on garde tout plutôt que rien.
+  assert.equal((await themed('Pixar', {}, 8, (async () => Response.json({data: fuzzy.slice(3)})) as unknown as typeof fetch))!.tracks.length, 7);
   // Quota, panne ou thème inconnu : null, l'appelant propose selon les goûts.
   assert.equal(await themed('Disney', {}, 8, (async () => Response.json({error: {code: 4}})) as unknown as typeof fetch), null);
   assert.equal(await themed('Disney', {}, 8, (async () => { throw new Error('réseau'); }) as unknown as typeof fetch), null);
@@ -279,4 +288,46 @@ test('thème dit à l’oral : hésitations, tutoiement, « balance », « t’a
   // themeOf reçoit aussi l'envie choisie par le modèle : mêmes refus, mêmes nettoyages.
   assert.equal(themeOf('dans le thème Star Wars'), 'Star Wars'); assert.equal(themeOf('sur le thème de Harry Potter'), 'Harry Potter'); assert.equal(themeOf('dans l\'univers de Ghibli'), 'Ghibli');
   for (const not of ['musique', 's\'il te plaît', 'avec mes titres préférés', 'des artistes que j\'aime', 'mon voyage']) assert.equal(themeOf(not), '', not);
+});
+
+test('un quartier de la galaxie donne ses titres phares : ses artistes d’abord, les plus suivis, deux découvertes', async () => {
+  const {zonePlaylist} = await import('../src/voice/conseil.ts');
+  const artists = [
+    {id: 1, name: 'Ninho', fans: 4_000_000, trackId: 11, track: 'Lettre à une femme'}, {id: 2, name: 'PNL', fans: 3_000_000, trackId: 12, track: 'Au DD'},
+    {id: 3, name: 'Dinos', fans: 600_000, trackId: 13, track: 'Helsinki'}, {id: 4, name: 'Hamza', fans: 500_000, trackId: 14, track: 'Fade Up'},
+    {id: 5, name: 'Jok’air', fans: 300_000, trackId: 15, track: 'Las Vegas'}, {id: 6, name: 'Luidji', fans: 200_000, trackId: 16, track: 'Pour deux âmes solitaires'},
+    {id: 7, name: 'Petite A', fans: 40_000, trackId: 17, track: 'Découverte A'}, {id: 8, name: 'Petite B', fans: 9_000, trackId: 18, track: 'Découverte B'},
+    {id: 9, name: 'Sans titre', fans: 900_000, trackId: NaN, track: ''},
+  ];
+  const out = zonePlaylist('Rap parisien', artists, {artists: ['Dinos'], likes: []}, 6)!;
+  assert.equal(out.source, 'galaxie'); assert.equal(out.title, 'Playlist Rap parisien');
+  // Dinos (écouté) d'abord, puis les plus suivis, puis les deux découvertes ; l'artiste sans titre phare est écarté.
+  assert.deepEqual(out.tracks.map(t => t.artist.name), ['Dinos', 'Ninho', 'PNL', 'Hamza', 'Petite A', 'Petite B']);
+  assert.equal(out.tracks[0].why, 'tu écoutes déjà Dinos');
+  assert.equal(out.tracks[1].why, 'parmi les plus suivis du quartier : 4 000 000 fans');
+  assert.equal(out.tracks[5].why, 'une découverte du quartier : 9 000 fans');
+  assert.equal(out.why, 'Sur la galaxie, le quartier Rap parisien réunit 8 artistes : voici les titres phares des plus suivis, avec 1 que tu écoutes déjà et 2 découvertes.');
+  assert.equal(zonePlaylist('Vide', artists.slice(0, 3), {artists: [], likes: []}, 6), null);
+});
+
+test('un artiste nommé donne ses titres les plus écoutés, pas deux titres noyés dans une recherche', async () => {
+  const {byArtist} = await import('../src/voice/conseil.ts');
+  const asked: string[] = [];
+  const row = (id: number, title: string) => ({id, title, title_short: title.replace(/ \(.*$/, ''), duration: 200, album: {id: 9, title: 'Album', cover_medium: 'https://e-cdns-images.dzcdn.net/x.jpg'}});
+  const fetcher = (async (url: string) => {
+    asked.push(String(url));
+    if (String(url).includes('/search/artist')) return new Response(JSON.stringify({data: [{id: 27, name: 'Daft Punk', nb_fan: 5_000_000}, {id: 99, name: 'Daft Punk Tribute', nb_fan: 12}, {id: 5, name: 'Interstellar', nb_fan: 300}, {id: 6, name: 'Gina García', nb_fan: 107}]}), {status: 200});
+    const id = Number(/artist\/(\d+)\/top/.exec(String(url))?.[1]);
+    return new Response(JSON.stringify({data: [row(id * 10 + 1, 'Get Lucky'), row(id * 10 + 2, 'One More Time'), row(id * 10 + 3, 'Get Lucky (Radio Edit)'), row(id * 10 + 4, 'Around the World'), row(id * 10 + 5, 'Instant Crush')]}), {status: 200});
+  }) as typeof fetch;
+  const out = (await byArtist('daft punk', {artists: [], likes: [{id: 272, title: 'One More Time', artist: 'Daft Punk'}]}, 8, fetcher))!;
+  assert.equal(out.source, 'artiste'); assert.equal(out.title, 'Playlist Daft Punk');
+  assert.deepEqual(out.tracks.map(t => t.title), ['Get Lucky', 'One More Time', 'Around the World', 'Instant Crush']); // la même chanson une seule fois
+  assert.ok(out.tracks.every(t => t.artist.name === 'Daft Punk'));
+  assert.equal(out.tracks[1].why, 'un de ses titres les plus écoutés, et tu l’as déjà aimé');
+  assert.equal(out.why, `Tu m'as demandé Daft Punk : voici ses 4 titres les plus écoutés sur Deezer. Tu en as déjà aimé 1.`);
+  // Un petit homonyme (« Interstellar », 300 fans) ne prend pas la place du film ; sur la carte, un artiste peu suivi a sa playlist.
+  assert.equal(await byArtist('Interstellar', {artists: [], likes: []}, 8, fetcher), null);
+  assert.equal((await byArtist('Gina García', {artists: [], likes: []}, 8, fetcher, name => name === 'Gina García'))!.title, 'Playlist Gina García');
+  assert.equal(await byArtist('Personne', {artists: [], likes: []}, 8, fetcher), null);
 });
