@@ -24,7 +24,7 @@ import {join} from 'node:path';
 import {forSpeech, fixHeard, tightenPauses, createTightener, type Gradium, type LiveAsr} from './gradium.ts';
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
-import type {AdvisorTastes, Suggestion} from './conseil.ts';
+import {themeOf, themed, type AdvisorTastes, type Suggestion} from './conseil.ts';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -325,7 +325,9 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         };
         const envie = text(body?.envie, 200) || text(body?.text, 200) || null;
         const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
-        const suggestion = await options.advisor.suggest({tastes, envie, count});
+        // Un thème (« Disney », « années 80 », un artiste) : la recherche Deezer d'abord. Sinon, ou si elle ne donne rien, les goûts.
+        const theme = themeOf(text(body?.envie, 200));
+        const suggestion = (theme ? await themed(theme, tastes, count).catch(() => null) : null) || await options.advisor.suggest({tastes, envie, count});
         log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
         return send(200, suggestion);
       }
