@@ -144,7 +144,7 @@ function rawShot(k, u, A) {
         const bm = A.beam, wide = { x: bm.cx, z: bm.cz, dist: bm.dist * lerp(1.07, 1, easeOut(clamp01(bm.row ? u * 2 : u))), pitch: bm.pitch, yaw: tv.yaw, lookUp: bm.lookUp };
         if (!bm.row) return wide;
         // ?top5=faisceaux-rangee : après les faisceaux, la caméra descend vers la rangée et la parcourt du n°5 au n°1, en plus court
-        const len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, lt = u * len, a = A.top5[4], b = A.top5[0], m = easeInOut(clamp01((lt - 2700 * k5) / (1700 * k5)));
+        const len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, lt = u * len, a = A.top5[4], b = A.top5[0], m = easeInOut(clamp01((lt - 2500 * k5) / (1450 * k5)));
         return mixShot(wide, { x: lerp(a.px, b.px, m), z: lerp(a.pz, b.pz, m), dist: 1120, pitch: 0.32, yaw: tv.yaw, lookUp: 72 }, easeInOut(clamp01((lt - ROW_GLIDE * k5 + 150) / 1050)));
       }
       const a = A.top5[4], b = A.top5[0], len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, m = easeInOut(clamp01((u * len - 500 * k5) / (3700 * k5)));
@@ -226,8 +226,9 @@ function beamCard(A, p, lt, len) {
     const at = BEAM_AT(p.k, len), tIn = at + BEAM_CARD(len);
     return { x: p.bx, z: p.bz, size: p.bsize, at, tIn, tOut: len - BEAM_OUT, nameIn: tIn + 300, nameOut: len - BEAM_OUT - 60, beamOut: 1 - clamp01((lt - (len - BEAM_OUT)) / 320), row: false };
   }
+  // les fiches de la rangée se couchent 800 ms avant la coupe : la caméra traverserait la rangée en repartant
   const at = (150 + j * 360) * k5, tG = ROW_GLIDE * k5, g = easeInOut(clamp01((lt - tG - j * 40) / 900));
-  return { x: lerp(p.bx, p.px, g), z: lerp(p.bz, p.pz, g), size: lerp(p.bsize, TOP5[p.k], g), at, tIn: at + 150 * k5, tOut: len - 380, nameIn: tG + 550 + j * 50, nameOut: len - 300, beamOut: 1 - clamp01((lt - tG) / 450), row: true };
+  return { x: lerp(p.bx, p.px, g), z: lerp(p.bz, p.pz, g), size: lerp(p.bsize, TOP5[p.k], g), at, tIn: at + 150 * k5, tOut: len - 800, nameIn: tG + 550 + j * 50, nameOut: len - 860, beamOut: 1 - clamp01((lt - tG) / 450), row: true };
 }
 /**
  * Règle le plan large (distance, hauteur visée, décalage) pour que les cinq fiches tiennent entre le titre et la légende,
