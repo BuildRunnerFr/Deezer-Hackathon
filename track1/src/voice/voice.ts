@@ -25,6 +25,10 @@ import {forSpeech, fixHeard, tightenPauses, createTightener, type Gradium, type 
 import {spokenBio, catalogFiche, cleanFacts, type Fiche, type Catalog, type Facts} from '../fiche/fiche.ts';
 import type {Understanding, Tastes, Context} from './brain.ts';
 import {themeOf, themed, type AdvisorTastes, type Suggestion} from './conseil.ts';
+import {createThemes, type Themes} from './themes.ts';
+// La carte du lot trajet, en lecture seule : sert à savoir si un terme y existe (sinon c'est un thème, pas un voyage).
+import {loadGraph} from '../plan/graph.ts';
+import {resolve as onTheMap} from '../plan/zones.ts';
 
 const ORIGIN = 'http://localhost:3000';
 
@@ -56,6 +60,8 @@ export type VoiceOptions = {
   brain?: {understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding>; condense?(name: string, bio: string): Promise<string>}; // absent : pas de clé de modèle
   /** Le conseiller : des titres proposés d'après les goûts, chacun avec sa raison (conseil.ts). */
   advisor?: {suggest(input: {tastes: AdvisorTastes; envie?: string | null; count?: number}): Promise<Suggestion>};
+  /** Playlists par thème, tirées des titres de playlists du dataset (themes.ts). Absent : la recherche Deezer seule. */
+  themes?: Pick<Themes, 'suggest'>;
   cacheDir?: string; // data/voix/ ; sans dossier, pas de cache
   root?: string; // racine de track1/
   log?: (message: string, error?: unknown) => void;
@@ -327,7 +333,8 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
         // Un thème (« Disney », « années 80 », un artiste) : la recherche Deezer d'abord. Sinon, ou si elle ne donne rien, les goûts.
         const theme = themeOf(text(body?.envie, 200));
-        const suggestion = (theme ? await themed(theme, tastes, count).catch(() => null) : null) || await options.advisor.suggest({tastes, envie, count});
+        // D'abord ce que les auditeurs Deezer ont eux-mêmes rangé sous ce thème (index tiré du dataset), puis la recherche Deezer.
+        const suggestion = (theme ? (await options.themes?.suggest(theme, tastes, count).catch(() => null)) || await themed(theme, tastes, count).catch(() => null) : null) || await options.advisor.suggest({tastes, envie, count});
         log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
         return send(200, suggestion);
       }
@@ -464,6 +471,8 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     zones = [...new Set(names.filter((n: unknown): n is string => typeof n === 'string' && n.length > 0 && n.length <= 60))].slice(0, 300);
     for (const node of Array.isArray(map?.nodes) ? map.nodes : []) if (typeof node?.n === 'string' && typeof node?.s === 'string') artistZones.set(foldName(node.n), node.s);
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
+  const themes = createThemes({file: join(data, 'voix', 'themes.json'), idsFile: join(data, 'voix', 'themes-ids.json'), log});
+  await themes.ready();
   return createVoice({
     gradium: key ? createGradium(key) : undefined,
     customVoiceId: (env.GRADIUM_VOICE_ID || '').trim(),
@@ -471,8 +480,12 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     pace: {paddingBonus: Number(env.VOICE_PADDING_BONUS ?? -1), maxPause: Number(env.VOICE_MAX_PAUSE ?? 0.28)},
     fiches,
     advisor: createAdvisor({}),
+    themes,
     brain: gemini ? createBrain({
       apiKey: gemini, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
+      // Carte absente ou illisible : on ne conclut rien (tout terme est supposé connu, comme avant).
+      onMap: term => { try { return Boolean(onTheMap(loadGraph(), term)); } catch { return true; } },
+      isTheme: term => themes.has(term),
       // Fiche vérifiée d'abord ; à défaut, ce que le catalogue Deezer montre (sans bio).
       ficheById: async id => (await fiches.fiche(id)) || fiches.catalog(id),
       lookupArtist: async name => { const id = await fiches.findArtist(name); return id ? (await fiches.fiche(id)) || fiches.catalog(id) : null; },

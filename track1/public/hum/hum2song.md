@@ -46,6 +46,19 @@ Les mêmes commandes avec `h2s_dataset_top.py 60000` puis `grande-liste --cible 
 conservé, `gros` ne calcule que les nouveaux. Recalibrer (`h2s-essais.ts`, `banc.ts --set synth --dry --second`) à
 chaque palier. À 1 596 titres, la synthèse est à 24/39 en tête (27 à 398, 25 à 945) ; les vrais essais tiennent.
 
+### Palier de 2 966 titres (29 nov.) : le catalogue servi s'arrête là jusqu'à mesure
+| catalogue | vrais essais, app (19) 1er / top 3 | synthèse (39) 1er / top 3 |
+|---|---|---|
+| 398 | — | 27 / 31 |
+| 945 | — | 25 / 29 |
+| 1 596 | 13 / 13 | 24 / 29 |
+| 2 966 | 12 / 13 | 23 / 26 |
+
+Au-delà, les titres se calculent à part (`gros --prefixe palier`, fichiers `palier-titouan-NNN.npz`, non chargés). Pour
+les servir : copier ces fichiers sous le nom `index-titouan-NNN.npz` (le serveur les prend seul) ; pour revenir en
+arrière, les retirer. Au même palier : `H2S_MARGIN` passe à 0,13 (0 faux « trouvé » de hum2song seul sur 60 prises) et
+le bonus de Menina à 0,06 (6 prises sur 6, marge la plus faible 0,054).
+
 ### Sur un second PC (au-delà des 3 000 premiers titres)
 Depuis la racine du dépôt, sur la branche `lot/fredonnement-hum2song-app`, avec l'environnement `data/hum/py`, les
 poids déjà installés et le dataset du hack dans `data/tracks/` :
@@ -70,12 +83,12 @@ par git) : le serveur les prend sans redémarrer.
 Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s (`query_windows` dans `h2s.py`).
 
 ## Calibrage (28 nov., index de 266 titres sur 320)
-Seuil 0,55 avec 0,12 d'avance. Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
+Seuil 0,55 avec 0,12 d'avance (0,13 depuis le palier de 2 966 titres, voir plus bas). Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
 viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
 
 ## Titres de la démo
 `h2s.py demo` fabrique `index-demo.npz` : pour « Menina de Vermelho », des références plus serrées tirées du seul aperçu
-Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,05. Le bonus ne sert qu'à classer : « trouvé »
+Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,06. Le bonus ne sert qu'à classer : « trouvé »
 reste décidé sur le score mesuré, et un titre sûr (0,12 d'avance) n'est jamais délogé. C'est une règle de démo, à dire
 comme telle : elle ne mesure pas la qualité générale du moteur.
 
@@ -103,6 +116,11 @@ Offre gratuite : 15 requêtes par minute et 500 par jour en flash-lite. `src/hum
 à 12 par minute (au-delà, ou après un refus 429, repli local sans attendre) et garde chaque réponse par texte normalisé
 dans `data/hum/gemini-cache.jsonl`. Les lots voix et ambiance appellent Gemini de leur côté, sans ce compte. Tests et
 bancs : Gemini toujours simulé.
+
+## Sans réseau
+ACRCloud injoignable : hum2song, qui tourne sur la machine, passe avant l'ancien moteur de mélodies (`melody.ts`) ;
+celui-ci ne sert que si hum2song ne répond pas, et n'annonce plus jamais « trouvé ». Sur la page, un serveur
+injoignable affiche « Réessayer » (l'air est gardé) ; la réponse enregistrée est réservée au mode `?demo`.
 
 ## Jamais de réponse vide
 Quand rien n'est sûr, la route complète la liste à trois « peut-être » (ACRCloud et hum2song, jamais le moteur local) et

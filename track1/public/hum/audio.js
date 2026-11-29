@@ -180,7 +180,7 @@ export const ASK_CHOICE = 'C\'est l\'un de ceux-là ? Sinon, chante-moi quelques
 /** Ce que dit la voix dès qu'un son est trouvé, juste avant que la musique parte. */
 export function foundPhrase(c) {
   const who = c.artist ? `, de ${c.artist}` : '';
-  return `OK, je crois que j'ai trouvé ton son : ${c.title}${who}. Place à la musique !`;
+  return `C'est ${c.title}${who}.`;
 }
 
 /** 72000 → '1:12' (position dans le morceau complet). */

@@ -15,7 +15,8 @@ import {buildGraph, loadGraph, type Graph, type MapData, type MapNode} from '../
 export type TasteLike = {id?: number; title: string; artist: string; genre?: string};
 export type AdvisorTastes = {artists?: string[]; genres?: string[]; likes?: TasteLike[]; playlists?: {title: string}[]};
 export type SuggestedTrack = {id: number; title: string; duration?: number; artist: {id: number; name: string}; album?: {id?: number; title?: string; cover_medium?: string}; why: string};
-export type Suggestion = {title: string; why: string; tracks: SuggestedTrack[]};
+/** `source` dit d'où viennent les titres quand ce ne sont pas ses goûts : 'playlists' (titres de playlists du dataset) ou 'recherche' (recherche Deezer). */
+export type Suggestion = {title: string; why: string; tracks: SuggestedTrack[]; source?: 'playlists' | 'recherche'};
 
 const API = 'https://api.deezer.com';
 const DISCOVERY_FANS = 50_000; // en dessous, un artiste est une « découverte »
@@ -103,6 +104,31 @@ export function themeOf(envie: string | null | undefined): string {
   return t.length >= 2 && t.length <= 60 ? t : '';
 }
 
+const JOURNEY_WORDS = /\b(?:pars|part|partir|partant|jusqu|vers|en passant|rejoins|rejoindre|finis|finir|voyage|trajet|qui va|qui part|emmene|amene)\b/;
+
+/**
+ * Le thème d'une demande dite en clair, sans le modèle : « fais-moi une playlist Ghibli » → « Ghibli », « mets-moi du
+ * Disney » → « Disney », « les musiques de Star Wars » → « Star Wars ». Rend '' dès que la phrase parle d'un trajet,
+ * d'une humeur, d'un moment (« pour courir ») ou qu'elle est trop longue pour être un simple thème : le modèle décide.
+ */
+export function themeRequest(text: string | null | undefined): string {
+  const plain = String(text || '').replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
+  const flat = plain.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/'/g, ' ');
+  if (!plain || JOURNEY_WORDS.test(flat) || / de .+ (?:a|au|aux) /.test(` ${flat} `)) return '';
+  const found = plain.match(/\bplaylists?\b\s*(.*)$/i)
+    || plain.match(/\b(?:mets|met|joue|lance|passe)[- ](?:moi|nous)\s+(?:du|de la|de l'|des|un peu de|que du|que des)\s*(.+)$/i)
+    || plain.match(/\b(?:l'univers|l'ambiance|les musiques?|la musique|les sons?|les chansons|la bande originale|les bandes originales|la bo|les bo|les génériques)\s+(?:de|du|des|d')\s*(.+)$/i);
+  if (!found) return '';
+  let rest = found[1].replace(/[.!?…]+$/, '').replace(/[,;:].*$/, '').replace(/\s+(?:s'il te pla[iî]t|stp|merci)\b.*$/i, '').trim();
+  for (let before = ''; before !== rest;) {
+    before = rest;
+    rest = rest.replace(/^(?:uniquement|seulement|sp[ée]ciale?|th[èe]me|autour|dans l'univers|de l'univers|l'univers|inspir[ée]e?|façon|ambiance|genre|style|par|de|du|des|d')\s+/i, '').replace(/^d'/i, '').trim();
+  }
+  if (/^(?:pour|qui|que|qu'|ou|où|comme|a|à|quand|et|mais|parce|sans|en)\b/i.test(rest)) return '';
+  const theme = themeOf(rest);
+  return theme && theme.split(' ').length <= 5 ? theme : '';
+}
+
 /**
  * Une playlist sur un thème, par la recherche de Deezer : les titres les mieux classés pour ce thème, deux au plus par
  * artiste. La raison dit d'où viennent les titres et ce que le thème a (ou non) à voir avec ses goûts. Rend null si la
@@ -140,7 +166,7 @@ export async function themed(theme: string, tastes: AdvisorTastes, count = 10, f
   const about = known
     ? `${known} ${known > 1 ? 'viennent' : 'vient'} d'artistes que tu as déjà aimés.`
     : top ? `Ce n'est pas ce que tu écoutes d'habitude, alors je suis partie des plus écoutés.` : 'Je suis partie des plus écoutés.';
-  return {title: `Playlist ${theme}`, why: `Tu m'as demandé ${theme} : voici ${tracks.length} titres trouvés sur Deezer pour ce thème. ${about}`, tracks};
+  return {source: 'recherche', title: `Playlist ${theme}`, why: `Tu m'as demandé ${theme} : voici ${tracks.length} titres trouvés sur Deezer pour ce thème. ${about}`, tracks};
 }
 
 export function createAdvisor(options: {fetcher?: typeof fetch; map?: unknown; retryMs?: number} = {}) {

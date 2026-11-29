@@ -33,7 +33,6 @@ export const MAX_CANDIDATES = 5;
 // avec toujours les mêmes titres, à tort « trouvés »).
 export const ACR_TIMEOUT_MS = 10_000;
 export const ACR_WEAK_MAX = 3;        // ACRCloud a répondu sans rien de sûr : au plus 3 candidats faibles, found:false
-export const LOCAL_MARGIN = 0.15;     // en secours, le local ne dit « trouvé » qu'avec 0,15 d'avance sur le 2e
 
 // Décide de la liste, de found et du moteur. acr = null : ACRCloud indisponible.
 export function decide(acr: Candidate[] | null, local: Candidate[], demo: boolean): {list: Candidate[]; engine: 'acr' | 'local'; useLocal: boolean} {
@@ -45,10 +44,10 @@ export function firstOnlyStart(list: Candidate[]): Candidate[] {
   return list.map(({startMs, ...c}, i) => (i === 0 && Number.isInteger(startMs) && startMs! >= 0 ? {...c, startMs} : c));
 }
 export function isFound(top: Candidate[]): boolean {
-  const [first, second] = top;
-  if (!first || first.confidence < FOUND_THRESHOLD) return false;
-  if (first.source === 'acr') return true;
-  return first.confidence - (second?.confidence ?? 0) >= LOCAL_MARGIN; // moteur local : marge nette sur le 2e
+  const [first] = top;
+  // L'ancien moteur de mélodies (melody.ts) n'annonce jamais « trouvé » : sans réseau, il affirmait « Deixa A Vida Me
+  // Levar » à 0,965 sur un air de Menina.
+  return Boolean(first) && first.confidence >= FOUND_THRESHOLD && first.source !== 'local';
 }
 const MAX_BODY = 10 * 1024 * 1024; // 12 s de WAV stéréo 48 kHz ≈ 2,3 Mo
 
@@ -243,7 +242,7 @@ export async function rankHum(acr: Candidate[] | null, local: Candidate[], demo:
 // hum2song est une similarité cosinus, pas une confiance. À partir de H2S_SURE, et avec H2S_MARGIN d'avance sur le titre
 // suivant, hum2song peut dire « trouvé » seul ; en dessous, sa confiance reste sous FOUND_THRESHOLD.
 export const H2S_SURE = 0.55;
-export const H2S_MARGIN = 0.12;
+export const H2S_MARGIN = 0.13;
 export const H2S_FLOOR = 0.3;      // en dessous : bruit, ni suggestion ni accord
 // Seul et pas sûr, un titre de hum2song ne dépasse pas 0,55 : sur un grand catalogue, des titres sans rapport atteignent
 // 0,56 de score à 0,02 les uns des autres, et passaient à 0,70 devant le bon titre d'ACRCloud (PARISIENNE, 0,59).
@@ -509,7 +508,8 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
           deps.transcribe(audio, demoTranscript).catch(() => ''),
           deps.identifyWithHum2song(audio, deps.env).catch(() => [] as Hum2songMatch[]), // 3 s au plus, [] sans serveur
         ]);
-        const ranked = await secondOpinion(await rankHum(acr, local, demo, deps.deezer), hummed, deps.deezer);
+        // hum2song passe avant l'ancien moteur : celui-ci ne sert que si hum2song ne répond pas.
+        const ranked = await secondOpinion(await rankHum(acr, hummed.length ? [] : local, demo, deps.deezer), hummed, deps.deezer);
         const {engine, found} = ranked;
         const top = found ? ranked.top : await atLeastThree(ranked.top, hummed, deps.deezer);
         const lyrics = isSpeech(transcript) ? excerpt(transcript) : '';

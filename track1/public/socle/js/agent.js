@@ -11,7 +11,7 @@
 // resserre en un carré lumineux, le rideau s'efface, et le carré devient la pochette de la fiche (found.js).
 
 import { img } from '../data.js';
-import { showFound, currentFound } from './found.js';
+import { showFound, currentFound, lastFoundTrack } from './found.js';
 import { wire } from './meter.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -373,6 +373,7 @@ export const agentApi = Object.freeze({
   found: (tracks) => found(tracks), // promesse de la fiche ({ update, choose, close, done })
   /** Joue un autre candidat de la fiche (index ou titre). */
   choose: (trackOrIndex) => choose(trackOrIndex),
+  lastFound: () => lastFoundTrack(),
   /** 'open' (l'utilisateur appuie : à toi d'écouter), 'close', 'choose' (titre joué dans la fiche),
    *  'refine' (micro « Préciser » : fn(track, candidates), peut renvoyer une promesse ; rappelle found() avec la
    *  nouvelle liste), 'reject' (« Pas ça » : fn(track, { left }), left = candidats restants ; à 0 l'agent rouvre),
