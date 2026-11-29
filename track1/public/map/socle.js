@@ -98,6 +98,15 @@ if (typeof window !== 'undefined') {
   window.addEventListener('dz:playlist-on-map', (e) => { pendingPlaylist = e.detail || null; if (playlistSink && pendingPlaylist) playlistSink(pendingPlaylist); });
 }
 
+// l'étoile du dernier son trouvé, gardée pour la session (sessionStorage peut manquer : navigation privée, refus)
+const STAR_KEY = 'carte:etoile';
+function saveStar(track) {
+  try { sessionStorage.setItem(STAR_KEY, JSON.stringify(track)); } catch {}
+}
+function loadStar() {
+  try { const t = JSON.parse(sessionStorage.getItem(STAR_KEY) || 'null'); return Number(t?.artist?.id) ? t : null; } catch { return null; }
+}
+
 export async function mount(root, dz) {
   if (!document.querySelector('link[href="/map/socle.css"]')) {
     const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = '/map/socle.css'; document.head.append(link);
@@ -146,9 +155,11 @@ export async function mount(root, dz) {
   let fallback = 0, guard = 0, gone = false;
   // artiste → promesse « il est sur la carte » (invité ajouté au besoin), bornée à GUEST_MS
   const placing = new Map();
+  const found = new Map(); // artiste → titre trouvé, pour garder l'étoile d'une page à l'autre
   const place = (track) => {
     const id = Number(track?.artist?.id);
     if (!id) return Promise.resolve(false);
+    found.set(id, track);
     // l'étoile d'un son trouvé porte la pochette du TITRE (celle que la fiche vient de montrer), même pour un artiste déjà sur la carte
     const onMap = (ok) => { const src = ok ? trackCoverSrc(track) : ''; if (src) map.setTrackCover(id, src, track); return ok; };
     if (!placing.has(id)) placing.set(id, Promise.race([placeGuest(map, dz, track).catch(() => false), new Promise((r) => setTimeout(r, GUEST_MS, false))]).then(onMap));
@@ -171,7 +182,7 @@ export async function mount(root, dz) {
       .then((ok) => {
         b.until = performance.now() + 4000;
         // repère pour le parcours de démo (tools/capture.mjs) : l'étoile du son est née, la galaxie est là
-        if (ok && born === b) box.dataset.etoile = String(id);
+        if (ok && born === b) { box.dataset.etoile = String(id); if (found.has(id)) saveStar(found.get(id)); }
         // la carte ne reste jamais noire : sans étoile (artiste introuvable, erreur), elle s'affiche telle quelle
         if (!ok && !gone && born === b && map.hidden) map.show();
         if (born === b) setTimeout(() => { if (born === b) box.classList.remove('is-arriving'); }, ok ? 1200 : 0);
@@ -263,7 +274,12 @@ export async function mount(root, dz) {
       const actions = box.querySelector('.map-actions');
       if (actions) actions.prepend(moiBtn); else (box.querySelector('.map-root') || box).append(moiBtn);
       map.pinRecap?.(true); // « Mon récap 2026 » reste visible même sous un filtre ou sur toute la galaxie
-      setMoi(true).then(() => { if (recap && !gone) map.openRecap?.(); });
+      setMoi(true).then(async () => {
+        // l'étoile du son trouvé plus tôt dans la session reste sur « Ma galaxie »
+        const t = loadStar();
+        if (t && !gone && (await place(t)) && !gone) map.setStar(t.artist.id);
+        if (recap && !gone) map.openRecap?.();
+      });
     });
   }
   const showPlaylist = async (p) => {
