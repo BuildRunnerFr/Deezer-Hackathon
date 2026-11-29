@@ -633,7 +633,8 @@ export function createRenderer(o) {
         const x = W / 2 + (t.x - cam.x) * z, y = H / 2 + (t.y - cam.y) * z;
         // étiquette : capitales espacées, ombre courte et nette (far.pill)
         const pl = far.pill(t.name, dpr);
-        if (x + pl.w < 0 || x - pl.w > W || y + pl.h < 0 || y - pl.h > H) continue;
+        // une étiquette coupée par le bord (« IQUE ») ne se pose pas : entière ou rien
+        if (x - pl.w / 2 < 4 || x + pl.w / 2 > W - 4 || y - pl.h / 2 < 4 || y + pl.h / 2 > H - 4) continue;
         const bx = [x - pl.w / 2 - 6, y - pl.h / 2 - 6, x + pl.w / 2 + 6, y + pl.h / 2 + 6]; // 6 px d'air autour de chaque étiquette
         if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
         taken.push(bx);
@@ -650,6 +651,7 @@ export function createRenderer(o) {
         // ombre courte et nette (pas de plaque floue) ; 6 px d'air autour de chaque étiquette
         const s = textSprite(t.name.toUpperCase(), `800 ${fs}px ${TITLE}`, '#FFFFFF', 2, dpr, 'rgba(0,0,0,0.6)');
         const bx = [x - s.textW / 2 - 8, y - s.cy + s.pad - 6, x + s.textW / 2 + 8, y - s.cy + s.h - s.pad + 6];
+        if (bx[0] + 8 < 4 || bx[2] - 8 > W - 4 || bx[1] + 6 < 4 || bx[3] - 6 > H - 4) continue; // entière ou rien
         if (taken.some((b) => bx[0] < b[2] && bx[2] > b[0] && bx[1] < b[3] && bx[3] > b[1])) continue;
         taken.push(bx);
         c.globalAlpha = da * 0.95; c.drawImage(s.cv, x - s.cx, y - s.cy, s.w, s.h);
