@@ -11,11 +11,14 @@
 // - GET /socle/data/<nom>.json : les JSON préparés de la réplique, lus dans data/socle/ à la racine du dépôt (ignoré
 //   par git, fabriqué par track1/scripts/socle/construire-donnees.py). Les fichiers de track1/public/socle/ (la page)
 //   sont servis par app.ts.
+// - GET /socle/demo.json : {"demo": true|false}, le drapeau de la version de démo (DEMO_PITCH=1, voir demo.ts), lu
+//   au démarrage de la page et exposé aux lots par dz.demo.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {createHash} from 'node:crypto';
 import {access, mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {isDemo} from './demo.ts';
 
 export type SocleRequest = {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string};
 export type Upstream = {status: number; type: string; body: Buffer};
@@ -102,7 +105,7 @@ export function dropExpiredPreviews(body: Buffer, at: number): Buffer {
 type Kept = {at: number; value: Upstream};
 const good = (v: Upstream) => v.status === 200 && deezerError(v) === null;
 
-export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number; dataDir?: string; retryMs?: number; cacheDir?: string | null; mapPreviewDir?: string | null; keepPreviews?: boolean; patienceMs?: number; log?: (message: string, error?: unknown) => void} = {}) {
+export function createSocleRoutes(options: {transport?: Transport; now?: () => number; ttlMs?: number; maxEntries?: number; dataDir?: string; retryMs?: number; cacheDir?: string | null; mapPreviewDir?: string | null; keepPreviews?: boolean; patienceMs?: number; env?: Record<string, string | undefined>; log?: (message: string, error?: unknown) => void} = {}) {
   const transport = options.transport || fetchUpstream;
   const now = options.now || Date.now;
   const ttl = options.ttlMs ?? 5 * 60_000;
@@ -215,6 +218,11 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
   }
 
   return async function serve({path, url, req, res, root}: SocleRequest): Promise<boolean> {
+    if (path === '/socle/demo.json') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {res.statusCode = 405; res.end(); return true;}
+      res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
+      res.end(req.method === 'HEAD' ? '' : JSON.stringify({demo: isDemo(options.env ?? process.env)})); return true;
+    }
     const data = /^\/socle\/data\/([a-z]+)\.json$/.exec(path);
     if (data) {
       if (!DATA_FILES.has(data[1])) return false;

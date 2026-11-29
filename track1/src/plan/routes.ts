@@ -15,7 +15,7 @@ import {plan, why, PlanError} from './plan.ts';
 import {resolve} from './zones.ts';
 import {isPlace, matchName} from './names.ts';
 import {createOwnTrack, createRelated, createTrackDetails, createTrackSearch, type OwnTrack, type Related, type TrackDetails, type TrackLookup, type TrackSearch} from './tracks.ts';
-import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, warmClaude, type Understand, type ZoneMapper} from './understand.ts';
+import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, warmClaude, probeClaude, type Understand, type ZoneMapper} from './understand.ts';
 import {createFrozenPlans, frozenKey, isDemoTrip, createDemoTrip} from './figes.ts';
 import {installGeminiSecours} from './gemini-secours.ts';
 
@@ -102,6 +102,8 @@ if (process.env.AGENT_CLAUDE !== '0' && !process.env.NODE_TEST_CONTEXT) claudeMi
 if (!process.env.NODE_TEST_CONTEXT) installGeminiSecours();
 // Deux processus claude -p préchauffés (claude-reserve.ts) : 1 à 2 s par réponse au lieu de 2,5 à 5 s à froid.
 if (process.env.AGENT_CLAUDE !== '0' && process.env.CLAUDE_RESERVE !== '0' && !process.env.NODE_TEST_CONTEXT) warmClaude();
+// Une vraie question d'essai : « repli Claude : connecté » ou « NON CONNECTÉ » (le repli se coupe alors).
+if (process.env.AGENT_CLAUDE !== '0' && !process.env.NODE_TEST_CONTEXT && !claudeMissing(claudeBin())) void probeClaude();
 let handle: ReturnType<typeof createPlanRoutes> | undefined;
 let understand: Understand | undefined;
 
