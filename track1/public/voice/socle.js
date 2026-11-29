@@ -179,7 +179,8 @@ function conseilPanel(dz) {
   document.addEventListener('conseil:open', (event) => {
     current = event.detail; closeFiche();
     // Le surtitre dit d'où viennent les titres : ses goûts, les playlists des auditeurs Deezer, ou la recherche.
-    eyebrow.textContent = current.source === 'playlists' ? 'Thème · d’après les playlists des auditeurs Deezer' : current.source === 'recherche' ? 'Thème · les plus écoutés sur Deezer' : 'Pour toi · selon tes goûts';
+    const EYEBROWS = { playlists: 'Thème · d’après les playlists des auditeurs Deezer', galaxie: 'Galaxie · les titres phares du quartier', artiste: 'Artiste · ses titres les plus écoutés sur Deezer', recherche: 'Thème · les plus écoutés sur Deezer' };
+    eyebrow.textContent = EYEBROWS[current.source] || 'Pour toi · selon tes goûts';
     // Sur la page du voyage, le panneau se range à gauche, sur la carte, comme la fiche artiste : à droite il recouvrait
     // « Voir la playlist » et la colonne de la playlist (mesuré en 1280×720 et 1440×900).
     if (location.hash.startsWith('#/voyage')) panel.dataset.side = 'left'; else delete panel.dataset.side;

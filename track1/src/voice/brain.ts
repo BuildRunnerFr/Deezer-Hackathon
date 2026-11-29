@@ -251,6 +251,8 @@ function asSaid(term: string, text: string): string {
   return term;
 }
 
+// Mots trop banals pour être un univers à eux seuls, même si des playlists portent ce titre.
+const UNIVERSE_NOT = new Set('habitude avant apres toujours hier demain moi toi nous vous autres reste faire dire voir fois temps chose truc trucs personne tout tous toute rien bien sons musique musiques playlist titres morceaux chanson chansons ceux celle celui'.split(' '));
 // Mots qui annoncent un déplacement : sans l'un d'eux, une phrase n'est pas lue comme un voyage sans le modèle.
 const TRIP_WORDS = /\b(?:voyage|voyager|trajet|pars|part|partir|partant|rejoins|rejoindre|jusqu|vers|emmene|amene|direction|finis|finir)\b/;
 // La question « qui est cet artiste ? » sans nom propre : le nom commun, ce qui l'exclut, ce qui la rattache au trajet.
@@ -444,12 +446,15 @@ export function createBrain(options: BrainOptions) {
     // Un univers cité au milieu d'une phrase d'humeur (« des sons posés, un peu comme le studio Ghibli ») : le modèle n'en
     // gardait que l'humeur. S'il est un thème de playlists connu, absent de la carte, et que la phrase ne nomme aucun
     // lieu, c'est lui la demande.
-    if (options.isTheme && !namesPlace(fold(text))) {
-      for (const found of fold(text).matchAll(/\b(?:comme|style|genre|ambiance|univers|facon|esprit)\s+(?:(?:de|du|des|le|la|les|l|d|un|une|dans|a)\s+)*([a-z0-9]+(?: [a-z0-9]+){0,2})/g)) {
+    // Seulement dans une phrase d'humeur (ailleurs le modèle garde l'univers), et jamais sur un mot banal : avec 13 000
+    // thèmes dans l'index, « habitude » ou « truc » en sont aussi. « Une playlist Ghibli calme » passe par ici.
+    if (options.isTheme && spokeOfMood && !namesPlace(fold(text))) {
+      for (const found of fold(text).matchAll(/\b(?:comme|style|genre|ambiance|univers|facon|esprit|playlist)\s+(?:(?:de|du|des|le|la|les|l|d|un|une|dans|a|au|aux|sur)\s+)*([a-z0-9]+(?: [a-z0-9]+){0,2})/g)) {
         const words = found[1].split(' ');
         for (let n = words.length; n >= 1; n--) {
           const universe = words.slice(0, n).join(' ');
-          if (universe.length >= 4 && options.isTheme(universe) && offMap(universe) && !findMoods(universe).length) return {intent: {intent: 'conseil', envie: universe}, say: '', model: 'local'};
+          if (n === 1 && (universe.length < 4 || UNIVERSE_NOT.has(universe))) continue;
+          if (options.isTheme(universe) && offMap(universe) && !findMoods(universe).length) return {intent: {intent: 'conseil', envie: universe}, say: '', model: 'local'};
         }
       }
     }

@@ -18,7 +18,8 @@ const NS = 'http://www.w3.org/2000/svg';
 // Le cœur Deezer en 9 ovales, relevé sur brand/logo-coeur-blanc.png (écart 1,5 % des pixels).
 const HEART = [[8.5, 96, 9.5, 37], [38.5, 104, 15.9, 83], [72, 117.5, 26.2, 117.5], [113, 148, 23.4, 128], [158.5, 191, 32.2, 127], [204, 148, 23.4, 128], [245, 117.5, 26.2, 117.5], [278.5, 104, 15.9, 83], [309.5, 96, 9.5, 37]];
 const MEMO = [[4.5, 2.6], [8.7, 6], [12.9, 10.5], [17.1, 7.5], [21.3, 11.5], [25.5, 5.5], [29.5, 2.4]];
-const STATES = { repos: '', ecoute: 'À l’écoute', parle: 'À l’écoute', fredonne: 'Fredonne…', cherche: 'Je cherche', candidats: 'C’est lequel ?', trouve: 'Trouvé' };
+// `parle` : la phrase de l'utilisateur, en direct. `repond` : la réponse de l'agent (dite par la voix, écrite ici).
+const STATES = { repos: '', ecoute: 'À l’écoute', parle: 'À l’écoute', repond: 'Je réponds', fredonne: 'Fredonne…', cherche: 'Je cherche', candidats: 'C’est lequel ?', trouve: 'Trouvé' };
 // États où la phrase est une transcription en direct : le dernier mot arrivé reste gris le temps d'être confirmé.
 const LIVE = new Set(['ecoute', 'parle', 'fredonne']);
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -38,7 +39,7 @@ const ENTER = [{ opacity: 0, transform: 'translateY(.6em) scaleY(1.25)' }, { opa
 
 // Niveau simulé quand aucun micro ne nourrit l'agent : voix hachée, fredonnement souple, presque rien sinon.
 function simLevel(state, t) {
-  if (state === 'parle') return 0.25 + 0.65 * smooth(t / 70, 1) * (0.6 + 0.4 * Math.abs(Math.sin(t / 140)));
+  if (state === 'parle' || state === 'repond') return 0.25 + 0.65 * smooth(t / 70, 1) * (0.6 + 0.4 * Math.abs(Math.sin(t / 140)));
   if (state === 'fredonne') return 0.45 + 0.35 * Math.sin(t / 260) * Math.sin(t / 610) + 0.15 * smooth(t / 200, 2);
   if (state === 'cherche') return 0.35;
   if (state === 'candidats' || state === 'trouve') return 0.4;
@@ -363,7 +364,8 @@ function setIcon(name) {
 /** API publique, exposée en dz.agent. */
 export const agentApi = Object.freeze({
   open, close,
-  /** 'ecoute' | 'parle' | 'fredonne' | 'cherche' | 'candidats' | 'trouve' | 'repos', avec une phrase facultative. */
+  /** 'ecoute' | 'parle' | 'repond' | 'fredonne' | 'cherche' | 'candidats' | 'trouve' | 'repos', avec une phrase facultative.
+   *  'parle' montre ce que dit l'utilisateur (« À l'écoute »), 'repond' ce que répond l'agent (« Je réponds »). */
   state: (name, text) => setState(name, text),
   say,
   /** Niveau du micro, 0 à 1, à chaque image ; sans lui, l'onde est simulée selon l'état. */
