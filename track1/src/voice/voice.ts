@@ -27,6 +27,8 @@ import type {Understanding, Tastes, Context} from './brain.ts';
 import {themeOf, themed, byArtist, zonePlaylist, type AdvisorTastes, type Suggestion, type ZoneArtist} from './conseil.ts';
 import {createThemes, foldTheme, type Themes} from './themes.ts';
 import {createDeezerCache} from './deezer-cache.ts';
+// Le lanceur de `claude -p` du lot trajet, repris tel quel (invitation de Nicolas, #15) : le modèle de secours du poste.
+import {claudeRunner, claudeMissing, claudeBin} from '../plan/understand.ts';
 // La carte du lot trajet, en lecture seule : sert à savoir si un terme y existe (sinon c'est un thème, pas un voyage).
 import {loadGraph} from '../plan/graph.ts';
 import {resolve as onTheMap} from '../plan/zones.ts';
@@ -521,6 +523,10 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
       }
     }
   } catch { /* pas de carte sur ce poste : la table garde ses zones d'origine */ }
+  // Secours du modèle : la commande `claude` du poste, avec la connexion Claude Code déjà faite (aucun identifiant ici).
+  // Elle répond quand Gemini refuse (quota), tarde, ou n'a pas de clé. AGENT_CLAUDE=0 la coupe, CLAUDE_BIN donne son chemin.
+  const local = env.AGENT_CLAUDE === '0' || claudeMissing(claudeBin()) ? undefined : claudeRunner({timeoutMs: 7000});
+  log(local ? 'cerveau : secours local prêt (claude -p)' : 'cerveau : pas de secours local (commande claude absente ou AGENT_CLAUDE=0)');
   const themes = createThemes({file: join(data, 'voix', 'themes.json'), idsFile: join(data, 'voix', 'themes-ids.json'), log});
   const themesIndex: {keys?: object} | null = await themes.ready();
   const themesCount = themesIndex?.keys ? Object.keys(themesIndex.keys).length : 0;
@@ -537,8 +543,8 @@ export async function createVoiceFromEnv(env: NodeJS.ProcessEnv = process.env): 
     themesCount,
     zoneArtists: theme => zoneArtists.get(foldName(theme)) ?? null,
     artistOnMap: name => artistZones.has(foldName(name)),
-    brain: gemini ? createBrain({
-      apiKey: gemini, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
+    brain: gemini || local ? createBrain({
+      apiKey: gemini, local, localName: `claude ${env.AGENT_CLAUDE_MODEL || 'sonnet'}`, models, log, places: places as never, zones, cache: await answersCache(join(data, 'voix', 'cerveau.json'), log), zoneOfArtist: name => artistZones.get(foldName(name)) ?? null,
       // Carte absente ou illisible : on ne conclut rien (tout terme est supposé connu, comme avant).
       onMap: term => { try { return Boolean(onTheMap(loadGraph(), term)); } catch { return true; } },
       isTheme: term => themes.has(term),
