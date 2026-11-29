@@ -144,6 +144,18 @@ export function previewSources(c, fresh) {
 const fullSeek = (dz) => (typeof window.player?.play === 'function' && typeof window.player.seek === 'function') ? 'player'
   : (typeof dz?.seekMs === 'function' ? 'dz' : null);
 
+// Le titre trouvé tourne en boucle (extrait de 30 s) jusqu'au titre suivant : le temps d'enchaîner sur la demande
+// de voyage sans silence. Dès qu'un autre titre part (voyage, clic, jeu), la boucle est retirée.
+let unloop = null;
+export function loopUntilNext(dz, t) {
+  const audio = dz?.audio;
+  if (!audio || typeof dz.on !== 'function') return;
+  unloop?.();
+  audio.loop = true;
+  const off = dz.on('track', (cur) => { if (!cur || String(cur.id) !== String(t.id)) unloop?.(); });
+  unloop = () => { audio.loop = false; try { off?.(); } catch {} unloop = null; };
+}
+
 export async function playCandidate(c, speaker, { dz } = {}) {
   // 0. Déjà en cours dans le lecteur du socle (la fiche « son trouvé » l'a lancé) : on garde cette lecture
   if (dz?.isPlaying?.() && String(dz.current?.()?.id) === String(c.trackId)) {
@@ -170,7 +182,11 @@ export async function playCandidate(c, speaker, { dz } = {}) {
   }
   if (dz?.play) {
     try {
-      await dz.play(await socleTrack(c, dz)); // lecteur du bas de la réplique Deezer
+      // Lecteur du bas de la réplique Deezer. Le titre trouvé devient seul dans sa file : sans cela il s'insère dans la
+      // file de l'accueil et, à la fin de l'extrait, le lecteur enchaîne sur un titre sans rapport (vu le 29 nov.).
+      const t = await socleTrack(c, dz);
+      await dz.play(t, [t], 0);
+      loopUntilNext(dz, t);
       let startMs;
       if (jump === 'dz') { try { await dz.seekMs(c.startMs); startMs = c.startMs; } catch (e) { console.warn('dz.seekMs', e); } }
       return { source: 'socle', startMs, levels: levelsFake(), stop() { dz.pause(); }, toggle() { dz.toggle(); }, get paused() { return !dz.isPlaying(); } };
