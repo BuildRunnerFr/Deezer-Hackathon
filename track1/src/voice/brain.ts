@@ -9,6 +9,7 @@
 // La clé reste sur le serveur. Sans clé, ou si aucun modèle ne répond, l'appelant garde son `parse` local.
 import type {Fiche, Catalog} from '../fiche/fiche.ts';
 import {moodsGuide, moodPlan, translate, findMoods, momentOf, fold, MOODS} from './humeur.ts';
+import {themeRequest} from './conseil.ts';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models/';
 /** Du plus rapide au plus capable : la voix ne doit pas attendre, et un modèle saturé (503) passe la main au suivant. */
@@ -48,6 +49,10 @@ export type BrainOptions = {
   /** La zone de la carte où se trouve un artiste (son quartier), ou null : sert à déduire les styles aimés des artistes favoris. */
   zoneOfArtist?: (name: string) => string | null;
   now?: () => Date;
+  /** La carte connaît-elle ce terme (style, quartier, lieu, artiste) ? Sinon c'est un thème ou un univers (« Ghibli », « Disney ») : une playlist par la recherche Deezer, pas un voyage. */
+  onMap?: (term: string) => boolean;
+  /** Ce terme est-il un thème que des auditeurs ont donné comme titre à leurs playlists (index du dataset) ? */
+  isTheme?: (term: string) => boolean;
   /** Réponses gardées, par phrase et par contexte : la même demande ne rappelle pas le modèle (quota de 500 appels par jour). */
   cache?: {get(key: string): Understanding | undefined; set(key: string, value: Understanding): void};
   log?: (message: string, error?: unknown) => void;
@@ -85,6 +90,7 @@ Règles :
 - "ouvrir" : il veut seulement VOIR une page de l'appli, sans donner de départ ni d'arrivée : la galaxie des artistes (« montre-moi la galaxie », « emmène-moi dans la galaxie »), le voyage, la soirée entre potes, le jeu, l'accueil. Dès qu'il donne un lieu, un style ou un artiste de départ ou d'arrivée, c'est "trajet".
 - "fredonner" : il cherche un son dont il a oublié le nom, veut le fredonner ou le chanter, ou demande quelle est cette musique qu'il a en tête. Exemples : « Deezer, c'est quoi cette musique déjà ? », « j'ai un air dans la tête », « c'est quoi ce son, ça fait na na na ». C'est aussi "fredonner" quand rien n'est en cours d'écoute et qu'il demande « c'est quoi cette musique ? ».
 - PAROLES : une phrase qui ressemble à des paroles de chanson (poétique, souvent à la première personne, sans demande à l'appli, sans « playlist », « voyage » ni « de… à… », par exemple « Sous les néons de la gare, je compte les trains qui ne viennent pas »), ou des paroles après « c'est quoi cette musique / ce son, ça fait… » : c'est "fredonner", avec ces paroles recopiées mot pour mot dans "paroles". Jamais "trajet".
+- UNIVERS : un film, un studio, une série, un dessin animé, un jeu vidéo ou une époque (Ghibli, Disney, Star Wars, Naruto, Harry Potter, années 80) n'est pas un style de la carte. Dès qu'il est nommé, sans départ ni arrivée dits en clair, c'est "conseiller" avec l'univers seul dans "envie" (« des sons posés comme le studio Ghibli » → envie « studio Ghibli »), même si la phrase parle aussi d'une humeur.
 - Phrase pas claire, trop courte ou coupée (« tout à l'heure », « part de un son de ») : n'appelle AUCUN outil, demande-lui de préciser en une phrase courte.
 - Ne confonds pas : "pourquoi_ce_titre" répond seulement à POURQUOI un titre est là (« pourquoi tu m'as mis ça ? » n'est jamais "conseiller") ; « c'est quoi ce titre / cette musique ? » n'est jamais "pourquoi_ce_titre", et « c'est quel style ça ? » est une "question_artiste" sur l'artiste en cours.
 
@@ -313,7 +319,9 @@ export function createBrain(options: BrainOptions) {
    * « je n'ai pas compris » n'est pas gardée.
    */
   async function understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
+    // La longueur de la consigne entre dans la clé : une consigne retouchée ne ressert pas les réponses de l'ancienne.
     const key = options.cache ? JSON.stringify([
+      system.length,
       fold(clean(input.text, LIMITS.textLength)), String(input.context?.current?.artistId ?? ''),
       list(input.tastes?.genres, 12), list(input.tastes?.artists, 8), Array.isArray(input.tastes?.likes) ? input.tastes!.likes!.length : 0,
       momentOf((options.now?.() ?? new Date()).getHours()).key,
@@ -347,6 +355,24 @@ export function createBrain(options: BrainOptions) {
     const hour = (options.now?.() ?? new Date()).getHours();
     const contents: any[] = [{role: 'user', parts: [{text: `${describe(text, tastes, input.context)}\nHeure locale : ${hour} h, c'est ${momentOf(hour).label}.`}]}];
     const spokeOfMood = findMoods(text).length > 0;
+    // Un thème ou un univers que la carte ne connaît pas (« une playlist Ghibli », « mets-moi du Disney ») : pas besoin du
+    // modèle, et surtout pas de voyage vers un lieu qui n'existe pas. Retour d'Ethan : « il ne comprend que les humeurs,
+    // les artistes et les styles ».
+    const offMap = (term: string | null) => Boolean(term) && Boolean(options.onMap) && !namesPlace(fold(term!)) && !zones.some(z => fold(z) === fold(term!)) && !options.onMap!(term!);
+    const theme = spokeOfMood ? '' : themeRequest(text);
+    if (theme && (offMap(theme) || options.isTheme?.(theme))) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
+    // Un univers cité au milieu d'une phrase d'humeur (« des sons posés, un peu comme le studio Ghibli ») : le modèle n'en
+    // gardait que l'humeur. S'il est un thème de playlists connu, absent de la carte, et que la phrase ne nomme aucun
+    // lieu, c'est lui la demande.
+    if (options.isTheme && !namesPlace(fold(text))) {
+      for (const found of fold(text).matchAll(/\b(?:comme|style|genre|ambiance|univers|facon|esprit)\s+(?:(?:de|du|des|le|la|les|l|d|un|une|dans|a)\s+)*([a-z0-9]+(?: [a-z0-9]+){0,2})/g)) {
+        const words = found[1].split(' ');
+        for (let n = words.length; n >= 1; n--) {
+          const universe = words.slice(0, n).join(' ');
+          if (universe.length >= 4 && options.isTheme(universe) && offMap(universe) && !findMoods(universe).length) return {intent: {intent: 'conseil', envie: universe}, say: '', model: 'local'};
+        }
+      }
+    }
     let asked: {artistId: string | null; artist: string | null; verified: boolean} | null = null;
     let index = 0, model = '';
 
@@ -358,6 +384,8 @@ export function createBrain(options: BrainOptions) {
         // Pas de secours pour une demande qui n'est visiblement pas une playlist (« ouvre la soirée », « c'est qui… »).
         const other = /\b(?:ouvre|ouvrir|montre|affiche|c est qui|qui est|c est quoi|pourquoi)\b/.test(fold(text));
         const plan = round === 0 && !other ? moodPlan(text, liked, zones) : null;
+        // Ni humeur ni modèle, mais un thème dit en clair (« une playlist années 80 ») : des propositions sur ce thème.
+        if (!plan && round === 0 && !other && theme) return {intent: {intent: 'conseil', envie: theme}, say: '', model: 'local'};
         if (!plan) throw error;
         log('cerveau : modèle muet, humeur traduite par la table', error);
         return {intent: {intent: 'plan', from: plan.from, via: [], to: plan.to, avoid: [], mood: true}, say: '', model: 'table'};
@@ -399,6 +427,12 @@ export function createBrain(options: BrainOptions) {
         // Est aussi une demande d'humeur la phrase qui en parle sans nommer ni style ni lieu (« un truc pour courir ») :
         // le modèle a choisi lui-même les deux styles, à partir de l'humeur.
         const moodDriven = spokeOfMood && !spoken(start.zone) && !spoken(end.zone) && !namesPlace(sentence);
+        // Le modèle a fait un voyage vers un univers que la carte ne connaît pas (« … → studio Ghibli ») : c'est une
+        // playlist sur ce thème, pas un trajet. Seulement si l'arrivée vient du modèle (pas de la table des humeurs).
+        if (!toTable && end.zone && to === end.zone && offMap(to)) {
+          log(`cerveau : « ${to} » n'est pas sur la carte, playlist sur ce thème`);
+          return {intent: {intent: 'conseil', envie: clean(to, LIMITS.envieLength)}, say: '', model};
+        }
         // Rien de reconnaissable dans la phrase : ni style ou artiste rendu et prononcé, ni lieu, ni humeur, ni zone de la carte.
         const words = sentence.split(' ').filter(Boolean);
         // Un nom que le modèle a complété (« Aya » → « Aya Nakamura », « Gims » → « Maître Gims ») compte aussi : il suffit
