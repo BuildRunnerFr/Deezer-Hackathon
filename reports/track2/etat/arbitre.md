@@ -21,6 +21,7 @@ Mis à jour : 29 nov. 06:17
   - Chemin de la nuit sur V : h12 0,2032 → capacité 0,2051 → + seq4 0,2065 → + als, ease, ctr_c2, knn_emb **0,2076**.
   - Sélection gloutonne (pénalité ou bonus doux par artiste et album, λ par case) sur h12ct : +0,0002 [−0,0001 ; +0,0004] sur V impair, **fermée**. Le reclasseur règle déjà la diversité.
   - **Fichier final candidat retenu par « Nouvelles bases » : le mélange `0613-final-h12ct-xgb12t-b240c.csv`** (h12ct-final 1 / xgb12t 0,5 / b240c 0,5), V2 0,2082 contre 0,2076 pour h12ct-final seul ; validé, aucune alerte.
+  - Copies pour la moyenne (B + V, 1 610 arbres) : `final2` et `final3` (autres graines LightGBM, mêmes négatifs de B) V2 0,2076 chacun, apport nul en moyenne ; **`final-n2` (nouvelle table B `h12_pas1_n10_g7`, autre tirage des négatifs) V2 0,2078**, +0,0002 [−0,0003 ; +0,0007] sur final. Classements `classement_{V2,test}_arbitre-h12ct-final-n2.parquet`, CSV `0923-arbitre-h12ct-final-n2.csv`.
   - Gel à 08:00 : rien de neuf après. Le choix du fichier déposé revient à « Nouvelles bases » et à la session principale (mélange, règle du +0,001 sur V2).
 - ÉTAPE (04:00) : `arbitre-h12cs`, 0,2065 sur V** — h12 + capacité (255 feuilles, min 300, taux 0,05, 1 000 arbres) + `seq4` (encodeur séquentiel GPU3, 4 colonnes greffées). Classements `classement_{V,V2,test}_arbitre-h12cs.parquet`, V2 non noté.
   | Étape (mesure attribuable sur V) | V | écart [95 %] | moitiés |
