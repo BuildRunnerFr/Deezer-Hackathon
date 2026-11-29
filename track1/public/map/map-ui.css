@@ -16,8 +16,10 @@
   border-radius: 12px; border: 1px solid var(--n140, #4e4c51); background: rgba(20, 18, 22, 0.88);
   font: 550 13px/1 var(--font, Inter, Arial, sans-serif); color: var(--white, #fff); cursor: pointer;
   backdrop-filter: blur(8px);
-  transition: background-color .15s ease, border-color .15s ease;
+  transition: background-color .15s ease, border-color .15s ease, opacity .18s ease;
 }
+/* un bouton qui apparaît (Vue d'ensemble, Mon récap, Ma galaxie) entre en fondu au lieu de surgir */
+@starting-style { .map-root .map-actions .pill-btn { opacity: 0; } }
 .map-root .map-actions .pill-btn:hover { background: var(--n180, #242326); border-color: var(--n110, #77757a); }
 .map-root .map-actions .pill-btn:focus-visible { outline: 2px solid var(--accent, #ad47ff); outline-offset: 2px; }
 .map-root .map-actions .pill-btn svg { width: 18px; height: 18px; margin-left: -4px; }
@@ -32,8 +34,13 @@
   position: absolute; left: 0; top: 0; z-index: 2; width: 36px; height: 36px; padding: 0;
   display: flex; align-items: center; justify-content: center;
   border: 0; border-radius: 50%; background: var(--accent, #a238ff); color: var(--white, #fff); cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); transition: opacity .16s ease;
 }
+@starting-style { .map-root .map-sound { opacity: 0; } }
+/* la galaxie entre en fondu une fois chargée (classe posée par map.js) */
+.map-root > canvas { opacity: 0; transition: opacity .2s ease; }
+.map-root.is-loaded > canvas { opacity: 1; }
+@starting-style { .map-root.is-loaded > canvas { opacity: 0; } } /* carte montrée après son chargement (socle) */
 .map-root .map-sound[hidden] { display: none; }
 .map-root .map-sound:hover { filter: brightness(1.12); }
 .map-root .map-sound:focus-visible { outline: 2px solid var(--white, #fff); outline-offset: 2px; }
@@ -68,7 +75,7 @@
 @keyframes map-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .map-root .map-actions .pill-btn { transition: none; }
+  .map-root .map-actions .pill-btn, .map-root .map-sound, .map-root > canvas { transition: none; }
   .map-root .map-status[data-kind="loading"] .map-status__text { animation: none; }
 }
 

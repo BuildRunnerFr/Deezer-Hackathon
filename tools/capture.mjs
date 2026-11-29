@@ -41,7 +41,11 @@ if (via) {
   });
 }
 // Erreurs console retenues : celles du produit lui-même (pas favicon, pas les domaines tiers).
-page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_BLOCKED_BY_CLIENT|googletagmanager|analytics/i.test(m.text())) rapport.erreurs.push({ etape: rapport.etapes.length, texte: m.text().slice(0, 300) }); });
+// absents_attendus (demo/parcours.json) : chemins dont le 404 est prévu (fichier local ignoré par git, avec un repli) ;
+// seul le 404 de ces chemins exacts est ignoré, tout autre échec de chargement reste une erreur.
+const attendus = new Set(parcours.absents_attendus || []);
+const absentAttendu = (m) => { try { return /status of 404/.test(m.text()) && attendus.has(new URL(m.location().url).pathname); } catch { return false; } };
+page.on('console', (m) => { if (m.type() === 'error' && !/favicon|ERR_BLOCKED_BY_CLIENT|googletagmanager|analytics/i.test(m.text()) && !absentAttendu(m)) rapport.erreurs.push({ etape: rapport.etapes.length, texte: m.text().slice(0, 300) + (m.location().url ? ` (${m.location().url.slice(0, 160)})` : '') }); });
 page.on('pageerror', (e) => rapport.erreurs.push({ etape: rapport.etapes.length, texte: String(e.message).slice(0, 300) }));
 
 for (const [k, e] of parcours.etapes.entries()) {

@@ -33,7 +33,7 @@ export function createClickSound({ voice, getPreview, dz, getTrack, onChange }) 
     if (dz?.isPlaying?.()) { if (sound) set(null); return; } // jamais par-dessus une lecture en cours
     set({ idx, tid, mode: 'extrait', paused: false, launched: false });
     let info;
-    try { info = await getPreview(tid); } catch (e) { console.warn(`carte : extrait du titre ${tid} indisponible`, e); }
+    try { info = await getPreview(tid); } catch (e) { console.warn(`carte : pas d’extrait pour le titre ${tid}`, e); }
     if (my !== token) return;
     if (!info?.preview || dz?.isPlaying?.()) return release();
     el.src = info.preview; el.volume = 0;
@@ -52,7 +52,7 @@ export function createClickSound({ voice, getPreview, dz, getTrack, onChange }) 
       await asOurs(() => dz.play(track));
     } catch (e) {
       if (my !== token) return;
-      console.warn('carte : lecteur du socle en échec, extrait de 30 s à la place', e);
+      console.warn('carte : le lecteur du socle échoue, l’extrait de 30 s prend le relais', e);
       await extract(idx, tid);
     }
   }
