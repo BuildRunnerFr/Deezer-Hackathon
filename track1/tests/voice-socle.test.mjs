@@ -36,7 +36,7 @@ globalThis.document = {
 };
 
 const { voice } = await import('/voice/voice.js');
-const { makeDucker, wireAgent, music, createHumCap, ficheEyebrow } = await import('../public/voice/socle.js');
+const { makeDucker, wireAgent, music, createHumCap, ficheEyebrow, asksWhatPlays } = await import('../public/voice/socle.js');
 
 // --- Une horloge factice : le temps n'avance que par advance(ms) ---
 function fakeClock() {
@@ -148,7 +148,7 @@ test('makeDucker : musique déjà basse, ou pas d’audio du tout : rien ne boug
 });
 
 // --- wireAgent : un faux dz.agent ---
-function fakeDz({ current = null } = {}) {
+function fakeDz({ current = null, playing = false } = {}) {
   const on = { open: [], close: [], done: [], refine: [] };
   const log = [];
   const agent = {
@@ -160,7 +160,7 @@ function fakeDz({ current = null } = {}) {
     found(tracks) { log.push(['found', tracks]); agent.close(); return Promise.resolve(null); },
     open() { agent.isOpen = true; return Promise.all(on.open.map((fn) => fn())); },
   };
-  const dz = { agent, current: () => current, navigate: (hash) => log.push(['navigate', hash]) };
+  const dz = { agent, current: () => current, isPlaying: () => playing, navigate: (hash) => log.push(['navigate', hash]) };
   wireAgent(dz);
   return { dz, agent, log, said: () => log.filter((e) => e[0] === 'state' && (e[1] === 'parle' || e[1] === 'repond')).map((e) => e[2]) };
 }
@@ -540,4 +540,29 @@ test('wireAgent : page du voyage, phrase mal comprise : la phrase entendue et la
     document.dispatchEvent(new CustomEvent('voice:say', { detail: { text: 'Autre chose' } }));
     assert.doesNotMatch(toastNode.textContent, /Autre chose/);
   } finally { delete window.agentVoyage; location.hash = '#/'; restore(); }
+});
+
+// Revue du 29 nov. : « c'est quoi ce titre ? » pendant qu'un titre joue demandait de fredonner.
+test('« c’est quoi ce titre ? » tout court se reconnaît ; avec « déjà », un air annoncé ou des syllabes, non', () => {
+  for (const text of ['C’est quoi ce titre ?', 'Deezer, c’est quoi ce son ?', 'c’est quoi cette musique là', 'Quel est ce morceau ?', 'c’est quoi le titre qui passe']) assert.ok(asksWhatPlays(text), text);
+  for (const text of ['Deezer, c’est quoi cette musique déjà ? Attends, je te la fredonne.', 'c’est quoi cette musique déjà', 'c’est quoi ce son, ça fait na na na', 'C’est qui ?', 'c’est quoi ce style', '']) assert.ok(!asksWhatPlays(text), text);
+});
+
+test('wireAgent : la question sur le titre qui joue reçoit sa réponse ; sans titre en cours, ou avec un air, c’est un fredonnement', async () => {
+  const track = { id: 1, title: 'Menina de Vermelho', artist: { id: 2, name: 'MC Menor JP' } };
+  const listens = [];
+  const restore = stubVoice({
+    listen: async (options) => { listens.push(options?.transcribe); return { text: 'C’est quoi ce titre ?', words: [{ text: 'titre', start: 1.2, stop: 1.6 }], wav: wav(2), speechEnd: 1.6 }; },
+    understand: async () => { throw new Error('le modèle ne doit pas être appelé'); },
+  });
+  try {
+    const playing = fakeDz({ current: track, playing: true });
+    await playing.agent.open();
+    assert.deepEqual(playing.said().filter((t) => /Menina/.test(t)), ['C’est Menina de Vermelho, de MC Menor JP.']);
+    assert.equal(listens.length, 1, 'aucune seconde prise');
+    // Rien ne joue : la même phrase annonce un air, la pastille le demande.
+    const silent = fakeDz({ current: track, playing: false });
+    await silent.agent.open();
+    assert.ok(silent.log.some((e) => e[0] === 'state' && /fredonne/.test(e[2] || '')), 'elle demande l’air');
+  } finally { restore(); }
 });

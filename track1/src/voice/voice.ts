@@ -338,7 +338,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         const envie = text(body?.envie, 200) || text(body?.text, 200) || null;
         const count = Number.isInteger(body?.count) && body.count >= 1 && body.count <= 12 ? body.count : 8;
         // Un thème (« Disney », « années 80 », un artiste) : la recherche Deezer d'abord. Sinon, ou si elle ne donne rien, les goûts.
-        const theme = themeOf(text(body?.envie, 200));
+        const theme = /\b(?:underground|p[ée]pites?|peu connus?|inconnus?)\b/i.test(envie || '') ? '' : themeOf(text(body?.envie, 200));
         // Dans l'ordre : ce que les auditeurs Deezer ont eux-mêmes rangé sous ce thème (index tiré du dataset) ; un quartier
         // ou un genre de la galaxie (ses titres phares, sans réseau) ; un artiste nommé (ses titres les plus écoutés) ; à
         // défaut la recherche Deezer. « rap parisien » y donnait des titres au hasard, « Daft Punk » deux titres de lui.
@@ -346,15 +346,20 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (theme) {
           const zone = options.zoneArtists?.(theme);
           const onMap = (name: string) => Boolean(options.artistOnMap?.(name));
-          suggestion = await options.themes?.suggest(theme, tastes, count).catch(() => null) ?? null;
+          // Une échéance commune : la page attend 15 s. Quand Deezer ne répond pas, chaque étape garde son délai mais
+          // l'ensemble ne dépasse pas 11 s (mesuré par la revue du 29 : « Stromae », 20 s, la page avait abandonné).
+          const startedAt = Date.now(), left = () => 11_000 - (Date.now() - startedAt);
+          const within = <T>(work: Promise<T | null> | undefined, ms: number): Promise<T | null> => (!work || ms <= 0 ? Promise.resolve(null)
+            : Promise.race([work.catch(() => null), new Promise<null>(done => setTimeout(() => done(null), ms))]));
+          suggestion = await within(options.themes?.suggest(theme, tastes, count), Math.min(8500, left()));
           // Le thème est le nom d'un artiste (ses playlists ne contiennent que lui) : ses titres les plus écoutés valent
           // mieux que ceux « propres au thème », qui écartent justement ses tubes (« Michael Jackson » sans Billie Jean).
           const byName = suggestion ? suggestion.tracks.filter(t => foldTheme(t.artist.name) === foldTheme(theme)).length : 0;
-          if (suggestion && byName >= Math.ceil(suggestion.tracks.length * 0.6)) suggestion = await byArtist(theme, tastes, count, undefined, onMap).catch(() => null) || suggestion;
+          if (suggestion && byName >= Math.ceil(suggestion.tracks.length * 0.6)) suggestion = await within(byArtist(theme, tastes, count, undefined, onMap), Math.min(4000, left())) || suggestion;
           suggestion = suggestion
             || (zone ? zonePlaylist(zone.name, zone.artists, tastes, count) : null)
-            || await byArtist(theme, tastes, count, undefined, onMap).catch(() => null)
-            || await themed(theme, tastes, count).catch(() => null);
+            || await within(byArtist(theme, tastes, count, undefined, onMap), Math.min(5000, left() - 1500))
+            || await within(themed(theme, tastes, count), Math.min(5000, left() - 500));
         }
         suggestion ||= await options.advisor.suggest({tastes, envie, count});
         log(`conseil « ${(envie || '').slice(0, 80)} » → ${suggestion.tracks.length} titres (${tastes.likes?.length || 0} titres aimés reçus)`);
