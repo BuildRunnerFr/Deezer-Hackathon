@@ -24,6 +24,7 @@ const HOVER_DELAY = 250; // ms de survol avant l'extrait
 const PREVIEW_TTL = 9 * 60_000; // l'URL signée expire vers 15 min ; le serveur la garde 10 min
 const DPR_MAX = 1.5; // au-delà, le coût du rendu double sans gain visible sur une carte d'étoiles floutées
 const SELECT_REPEAT_MS = 400; // un double-clic sur le même artiste ne lance pas deux lectures
+const phone = () => window.matchMedia?.('(max-width: 760px)').matches ?? false;
 const TAP_TIP_MS = 1500; // au doigt, l'info-bulle reste visible après le toucher
 const screenDpr = () => Math.min(DPR_MAX, window.devicePixelRatio || 1);
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -85,6 +86,7 @@ export function createMap(container, options = {}) {
   canvas.setAttribute('aria-label', 'Galaxie des artistes. Les flèches déplacent la carte, plus et moins zooment, Entrée lance l’artiste au centre, Échap revient à la vue d’ensemble.');
   Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', display: 'block', cursor: 'grab', touchAction: 'none' });
   const tip = document.createElement('div');
+  tip.className = 'map-tip'; // sur téléphone, feuille basse (map-ui.css, sous 760 px)
   Object.assign(tip.style, {
     position: 'absolute', left: '0', top: '0', pointerEvents: 'none', opacity: '0', transition: 'opacity 160ms ease',
     // comme les menus de l'appli : Inter, fond --n190, rayon 8 px
@@ -633,7 +635,10 @@ export function createMap(container, options = {}) {
     if (wasClick) {
       const idx = hitAt(pt[0], pt[1]);
       if (idx >= 0) { if (select(idx)) focusClick(idx); if (e.pointerType === 'touch') tapTip(idx); }
-      else { clickSound.stop(); if (clickFocus >= 0) focusClick(-1); } // clic sur le fond : le son du clic se tait
+      else {
+        clickSound.stop(); if (clickFocus >= 0) focusClick(-1); // clic sur le fond : le son du clic se tait
+        if (phone() && scene.hover) { scene.hover = null; tip.style.opacity = '0'; kick(); } // et la feuille se ferme
+      }
     }
     if (pointers.size === 1) {
       // On lève un doigt d'un pincement : l'autre continue de glisser, sans compter comme un clic.
@@ -645,6 +650,7 @@ export function createMap(container, options = {}) {
   function tapTip(idx) {
     clearTimeout(hoverTimer); clearTimeout(tapTimer);
     showTip(idx); kick();
+    if (phone()) return; // sur téléphone, la feuille de l'artiste reste ouverte jusqu'au toucher suivant
     tapTimer = setTimeout(() => { if (scene.hover?.idx === idx) { scene.hover = null; tip.style.opacity = '0'; kick(); } }, TAP_TIP_MS);
   }
   function onWheel(e) {
@@ -800,7 +806,7 @@ export function createMap(container, options = {}) {
     if (!isRelief(k) && model.idxs.length) {
       const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
       for (const i of model.idxs) { const n = data.nodes[i]; b.minX = Math.min(b.minX, n.x); b.maxX = Math.max(b.maxX, n.x); b.minY = Math.min(b.minY, n.y); b.maxY = Math.max(b.maxY, n.y); }
-      startFlight(fitCamera(b, W, H, 0.18));
+      startFlight(fitIn(b, 0.18));
     }
     return { kind: k, source: t.source, artists: model.idxs.length, title: persoTitle(k, model, scene.perso.explored) };
   }
