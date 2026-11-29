@@ -457,7 +457,8 @@ test('thèmes et univers : ce que la carte ne connaît pas devient une playlist 
   const onMap = (term: string) => /samba|rap|jazz|stromae|pause acoustique/i.test(term);
   // Dit en clair : sans le modèle.
   const none = gemini(() => 429);
-  const local = await createBrain({apiKey: 'k', fetcher: none.fetcher, onMap}).understand({text: 'Fais-moi une playlist Ghibli.'});
+  const isTheme = (term: string) => /^(?:ghibli|studio ghibli)$/i.test(term);
+  const local = await createBrain({apiKey: 'k', fetcher: none.fetcher, onMap, isTheme}).understand({text: 'Fais-moi une playlist Ghibli.'});
   assert.deepEqual(local.intent, {intent: 'conseil', envie: 'Ghibli'}); assert.equal(none.seen.length, 0);
   // Un terme que la carte connaît reste l'affaire du modèle.
   const known = gemini(() => call('trajet', {from: 'rap français', to: 'samba'}));
@@ -482,4 +483,44 @@ test('un univers cité dans une phrase d’humeur est la demande, s’il est un 
   assert.deepEqual(out.intent, {intent: 'conseil', envie: 'studio ghibli'}); assert.equal(none.seen.length, 0);
   // Un style de la carte après « genre » reste au modèle.
   assert.equal((await createBrain(options).understand({text: 'un truc calme genre rap pour ce soir'})).intent.intent, 'plan');
+});
+
+test('pitch : les deux phrases dites à l’agent se comprennent sans le modèle', async () => {
+  const none = gemini(() => 429);
+  const onMap = (t: string) => ['sao paulo', 'paris', 'samba', 'jazz', 'mc menor jp', 'damso'].includes(t);
+  const brain = createBrain({apiKey: 'k', fetcher: none.fetcher, onMap, zoneOfArtist: n => (/^damso$/i.test(n) ? 'Rap français' : null)});
+  // Étape 3, avec ses déformations de transcription (la deuxième a été entendue telle quelle pendant la revue du fil).
+  for (const said of ['Qui est l’artiste underground de ce trajet ?', 'ce qui l’artiste peut tourner du trajet', 'c’est qui l’artiste là ?', 'Qui est l’artiste on the ground de ce trajet ?', 'qui est le chanteur underground du voyage'])
+    assert.deepEqual((await brain.understand({text: said})).intent, {intent: 'fiche'}, said);
+  // Étape 2, et l'ancienne phrase de démo.
+  assert.deepEqual((await brain.understand({text: 'Fais-moi une playlist pour mon voyage à São Paulo.'})).intent, {intent: 'plan', from: null, via: [], to: 'São Paulo', avoid: []});
+  assert.deepEqual((await brain.understand({text: 'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.'})).intent, {intent: 'plan', from: 'Paris', via: [], to: 'São Paulo', avoid: []});
+  assert.deepEqual((await brain.understand({text: 'Fais-moi une playlist qui va jusqu’à MC Menor JP.'})).intent, {intent: 'plan', from: null, via: [], to: 'MC Menor JP', avoid: []});
+  assert.equal(none.seen.length, 0);
+});
+
+test('pitch : ce que le modèle doit trancher lui reste, et sa panne ne laisse pas un voyage sans réponse', async () => {
+  const onMap = (t: string) => ['sao paulo', 'paris', 'samba', 'jazz', 'damso'].includes(t);
+  const base = {apiKey: 'k', onMap, zoneOfArtist: (n: string) => (/^damso$/i.test(n) ? 'Rap français' : null), places: [{city: 'Londres', country: 'Royaume-Uni'}] as never};
+  const asked = async (text: string) => { const g = gemini(() => say('ok')); await createBrain({...base, fetcher: g.fetcher}).understand({text}); return g.seen.length; };
+  // Un artiste nommé, un lieu à traduire, un départ flou, une humeur, une question générale : un appel au modèle.
+  for (const text of ['Qui est l’artiste Damso ?', 'Emmène-moi à Londres.', 'Je pars de chez moi et je vais jusqu’à la samba.', 'Un voyage tout calme vers la samba.', 'Qui est l’artiste le plus connu du Royaume-Uni ?', 'Fais-moi un trajet avec l’artiste Damso.'])
+    assert.equal(await asked(text), 1, text);
+  // Modèle en panne : le voyage est lu sur place, même si la carte ne connaît pas encore la destination.
+  const down = gemini(() => 429);
+  assert.deepEqual((await createBrain({...base, fetcher: down.fetcher}).understand({text: 'Emmène-moi à Londres.'})).intent, {intent: 'plan', from: null, via: [], to: 'Londres', avoid: []});
+  // … mais une phrase sans voyage ni thème reste une erreur (l'appelant garde son analyse).
+  await assert.rejects(createBrain({...base, fetcher: gemini(() => 429).fetcher}).understand({text: 'Raconte-moi une blague.'}), /model_429/);
+});
+
+test('revue du 29 nov. : politesse, ville traduite et question sans fiche', async () => {
+  const onMap = (t: string) => /^(?:samba|rap francais|paris|jazz)$/.test(t);
+  const isTheme = (t: string) => /^(?:ghibli|disney)$/i.test(t);
+  // « s'il te plaît » n'est pas un thème : le modèle décide (ici il demande de préciser).
+  const polite = gemini(() => say('Dis-moi ce que tu veux écouter.'));
+  await createBrain({apiKey: 'k', fetcher: polite.fetcher, onMap, isTheme}).understand({text: 'Fais-moi une playlist s’il te plaît.'});
+  assert.equal(polite.seen.length, 1);
+  // Une ville que le modèle traduit en style absent de la carte reste un voyage : « J-pop » n'a pas été prononcé.
+  const tokyo = gemini(() => call('trajet', {from: 'rap français', to: 'J-pop'}));
+  assert.equal((await createBrain({apiKey: 'k', fetcher: tokyo.fetcher, onMap, isTheme}).understand({text: 'Fais-moi un voyage de Paris à Tokyo.'})).intent.intent, 'plan');
 });
