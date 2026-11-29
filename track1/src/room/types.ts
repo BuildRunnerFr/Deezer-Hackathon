@@ -12,6 +12,7 @@ export type Track = {
   album: {id: number; title: string; cover: string}; // cover : URL de pochette (taille moyenne)
   preview: string; // extrait de 30 s (URL signée, expire au bout de 15 min environ)
   duration: number; // secondes
+  stale?: true; // l'extrait gardé avait expiré : `preview` est vide, le lecteur du socle en redemande un par l'identifiant
 };
 
 /** Une personne autour de la machine. */

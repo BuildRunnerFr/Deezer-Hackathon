@@ -201,3 +201,57 @@ test('catalogue : un geste passe devant le préchauffage, même pour un appel d�
   assert.deepEqual(order.slice(0, 3), ['/artist/1/top', '/artist/9/related', '/track/42'], order.join(' '));
   assert.deepEqual(order.slice(3), ['/artist/2/top', '/artist/3/top', '/artist/4/top', '/artist/5/top']);
 });
+
+test('quota partagé de la salle (code 4, même en HTTP 200) ou Deezer trop lent : la réponse gardée part en 1,5 s au plus, l’erreur n’est jamais gardée', async () => {
+  const store = memoryStore();
+  const ok = fakeFetch(() => deezerTrack(7));
+  await createDeezerCatalog({fetch: ok.fetch, store, minIntervalMs: 0}).track(7);
+  const kept = JSON.stringify(store.get('/track/7'));
+  // Quota : refus immédiat, relance prévue 5 s plus tard ; la soirée n'attend pas la relance.
+  const quota = fakeFetch(() => ({error: {code: 4, message: 'Quota limit exceeded'}}));
+  const t0 = Date.now();
+  const refused = await createDeezerCatalog({fetch: quota.fetch, store, minIntervalMs: 0, quotaRetryMs: 5000, staleMs: 40}).track(7);
+  assert.equal(refused?.id, 7);
+  assert.ok(Date.now() - t0 < 1000, `servi en ${Date.now() - t0} ms`);
+  assert.equal(JSON.stringify(store.get('/track/7')), kept, 'le refus n’a rien écrit');
+  // Juste après un refus, la salle n'appelle plus Deezer pour ce qui est gardé : le quota partagé n'est pas usé davantage.
+  store.set('/track/9', deezerTrack(9));
+  const cool = createDeezerCatalog({fetch: quota.fetch, store, minIntervalMs: 0, quotaRetryMs: 5000, staleMs: 40});
+  await cool.track(7);
+  const calls = quota.urls.length;
+  assert.equal((await cool.track(9))?.id, 9);
+  assert.equal(quota.urls.length, calls, 'pas d’appel pendant le refroidissement');
+  // Lent : 5 s sans réponse ; la réponse gardée part à staleMs, la vraie réponse arrive ensuite et remplace la gardée.
+  let release = () => {};
+  const slow = fakeFetch(() => new Promise((r) => { release = () => r({...deezerTrack(7), title: 'Nouveau titre'}); }));
+  const late = createDeezerCatalog({fetch: slow.fetch, store, minIntervalMs: 0, staleMs: 40});
+  const t1 = Date.now();
+  assert.equal((await late.track(7))?.title, 'Titre 7');
+  assert.ok(Date.now() - t1 < 1000);
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((store.get('/track/7') as any).title, 'Nouveau titre');
+  assert.equal((await late.track(7))?.title, 'Nouveau titre', 'la vraie réponse est en cache mémoire, plus d’appel');
+  assert.equal(slow.urls.length, 1);
+  // Rien de gardé et Deezer refuse : l'erreur remonte, et rien n'est écrit.
+  await assert.rejects(createDeezerCatalog({fetch: quota.fetch, store, minIntervalMs: 0, quotaRetryMs: 0, staleMs: 40}).track(8), /code 4/);
+  assert.equal(store.get('/track/8'), undefined);
+});
+
+test('un extrait gardé dont la signature a expiré n’est pas resservi comme bon : adresse vide et stale', async () => {
+  const store = memoryStore();
+  const signed = (exp: number) => `https://cdnt-preview.dzcdn.net/api/1/1/x.mp3?hdnea=exp=${exp}~acl=/api/1/1/x.mp3*~hmac=abc`;
+  const nowS = Math.floor(Date.now() / 1000);
+  store.set('/track/1', {...deezerTrack(1), preview: signed(nowS - 60)});
+  store.set('/track/2', {...deezerTrack(2), preview: signed(nowS + 900)});
+  store.set('/artist/3/top?limit=5', {data: [{...deezerTrack(4, 3), preview: signed(nowS - 1)}]});
+  const down = createDeezerCatalog({fetch: (async () => {throw new Error('hors ligne');}) as typeof fetch, store, minIntervalMs: 0});
+  const expired = await down.track(1);
+  assert.equal(expired?.preview, '');
+  assert.equal(expired?.stale, true);
+  const valid = await down.track(2);
+  assert.equal(valid?.preview, signed(nowS + 900));
+  assert.equal(valid?.stale, undefined);
+  const [top] = await down.topTracks(3);
+  assert.deepEqual([top.preview, top.stale], ['', true]);
+});
