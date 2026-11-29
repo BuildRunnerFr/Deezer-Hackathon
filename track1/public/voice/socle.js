@@ -522,7 +522,7 @@ export function wireAgent(dz) {
       // parle) ; sans réponse du modèle aussi. Propositions, questions, fredonnement et ouverture de page restent ici.
       if (onVoyage && (!intent || ['plan', 'fiche', 'why'].includes(intent.intent))) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
       if (!intent) return await reply('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
-      // Des paroles chantées ou citées (« au gré des saisons, des photomatons… ») : recherche par les paroles, sans
+      // Des paroles chantées ou citées (« sous les néons de la gare, je compte les trains… ») : recherche par les paroles, sans
       // redemander un air. Demande de Titouan (#15) : ces phrases partaient en voyage.
       if (intent.intent === 'hum' && intent.lyrics) return await byLyrics(intent.lyrics, still, reply, heard);
       if (intent.intent === 'hum') return await hum(heard, still, reply);

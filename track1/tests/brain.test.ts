@@ -378,15 +378,15 @@ test("une question précise rendue en fiche_courante (« il vient d'où lui ») 
 });
 
 test('paroles chantées : fredonner avec les paroles, et un trajet sur des paroles redevient une recherche par les paroles', async () => {
-  const sung = "Au gré des saisons, des photomatons, je m'abandonne à ces lueurs d'autrefois";
+  const sung = "Sous les néons de la gare, je compte les trains qui ne viennent pas";
   const hum = (args: unknown, text: string) => createBrain({apiKey: 'k', fetcher: gemini(() => call('fredonner', args)).fetcher}).understand({text});
   assert.deepEqual((await hum({paroles: sung}, sung)).intent, {intent: 'hum', lyrics: sung});
-  assert.deepEqual((await hum({paroles: 'au gré des saisons'}, "c'est quoi ce son, ça fait au gré des saisons")).intent, {intent: 'hum', lyrics: 'au gré des saisons'});
+  assert.deepEqual((await hum({paroles: 'sous les néons de la gare'}, "c'est quoi ce son, ça fait sous les néons de la gare")).intent, {intent: 'hum', lyrics: 'sous les néons de la gare'});
   // Des « paroles » de moins de trois vrais mots (inventées, ou un air transcrit en syllabes) : c'est l'air qu'on cherche.
   assert.deepEqual((await hum({paroles: 'texte inventé'}, 'c\'est quoi ce son')).intent, {intent: 'hum'});
   assert.deepEqual((await hum({paroles: 'Pa pa pa pa pa'}, "Deezer, c'est quoi cette musique déjà ? Pa pa pa pa pa.")).intent, {intent: 'hum'});
   assert.deepEqual((await hum({}, "j'ai un air dans la tête")).intent, {intent: 'hum'});
-  const long = 'au gré des saisons des photomatons '.repeat(20);
+  const long = 'sous les néons de la gare je compte les trains '.repeat(20);
   assert.equal(((await hum({paroles: long}, long)).intent as any).lyrics.length, 300);
   const wrong = await createBrain({apiKey: 'k', fetcher: gemini(() => call('trajet', {from: 'Années 80', to: 'Jazz'})).fetcher, zones: ZONES}).understand({text: sung});
   assert.deepEqual(wrong.intent, {intent: 'hum', lyrics: sung});
@@ -430,4 +430,25 @@ test('un nom complété par le modèle reste un trajet ; un modèle lent est ré
   const slowThenOk = (async (url: string) => { calls++; if (calls === 1) throw Object.assign(new Error('The operation was aborted due to timeout'), {name: 'TimeoutError'}); return Response.json({candidates: [{content: {role: 'model', parts: [{functionCall: {name: 'fredonner', args: {}}}]}}]}); }) as unknown as typeof fetch;
   const out = await createBrain({apiKey: 'k', fetcher: slowThenOk, models: ['rapide', 'solide']}).understand({text: 'c est quoi cette musique'});
   assert.equal(out.model, 'rapide'); assert.equal(calls, 2);
+});
+
+test('réponses gardées : la même demande ne rappelle pas le modèle ; un quota dépassé ne brûle pas le modèle de secours', async () => {
+  const store = new Map<string, any>();
+  const cache = {get: (k: string) => store.get(k), set: (k: string, v: any) => { store.set(k, v); }};
+  const {fetcher, seen} = gemini(() => call('trajet', {from: 'rap parisien', to: 'samba'}));
+  const brain = createBrain({apiKey: 'k', fetcher, cache, now: () => new Date('2026-11-29T14:00:00')});
+  const first = await brain.understand({text: 'Je pars de Paris, je finis en samba.', tastes: {genres: ['Rap français']}});
+  const again = await brain.understand({text: 'je pars de paris je finis en samba', tastes: {genres: ['Rap français']}});
+  assert.equal(seen.length, 1); assert.deepEqual(again.intent, first.intent); assert.equal(again.model, 'gardé');
+  await brain.understand({text: 'Je pars de Paris, je finis en samba.', tastes: {genres: ['Jazz']}}); // autres goûts : autre réponse possible
+  assert.equal(seen.length, 2);
+  // « Je n'ai pas compris » n'est pas gardé.
+  const vague = gemini(() => say('Dis-moi ce que tu veux écouter.'));
+  const b2 = createBrain({apiKey: 'k', fetcher: vague.fetcher, cache});
+  await b2.understand({text: 'hein quoi comment'}); await b2.understand({text: 'hein quoi comment'});
+  assert.equal(vague.seen.length, 2);
+  // 429 sur le premier modèle : pas d'appel au second.
+  const quota = gemini(() => 429);
+  await assert.rejects(createBrain({apiKey: 'k', fetcher: quota.fetcher, models: ['a1b', 'b2c']}).understand({text: 'Je pars de Paris, je finis en samba.'}), /model_429/);
+  assert.deepEqual(quota.seen.map(s => s.model), ['a1b']);
 });

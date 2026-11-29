@@ -123,6 +123,8 @@ Un titre a la forme `{ id, title, artist: { id, name }, preview, album: { id, ti
 
 ### Morceaux complets (SDK Deezer) ou extraits
 
+**Par défaut, la réplique joue les extraits de 30 s, même connecté** (décision du 29 nov. : la lecture complète n'est pas fiable pour la démo). Ouvrir une fois `…/socle/?complet=1` active les morceaux complets pour ce navigateur, `?complet=0` les retire. Ce qui suit vaut quand l'option est active.
+
 Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et que le SDK est installé (`npm run sdk:install`), **tout titre lancé** par `dz.play`, `dz.queue({ play: true })`, la file, suivant/précédent, pause/reprise et la barre de progression est joué **en entier** par le lecteur du SDK (`js/sdk.js`, même branchement que `public/app.js`). Sinon, ou si le SDK refuse un titre, c'est l'extrait de 30 s dans `dz.audio`, comme avant. Les signatures et les événements ne changent pas : `time` donne la position et la durée du morceau complet.
 
 - Le lecteur du bas affiche « Morceau complet » ou « Extrait » (survol : la raison), et « Se connecter à Deezer » quand on n'est pas connecté. Après la connexion, le kit revient sur `http://localhost:3000/` : rouvrir `/socle/`.
