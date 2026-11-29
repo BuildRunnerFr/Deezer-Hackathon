@@ -10,7 +10,7 @@ import { createApp } from '../src/app.ts';
 import {
   interpolateZoom, flight, zoomAt, toWorld, toScreen, clampCamera, fitCamera, zoomLimits, districtZoom, wheelFactor,
   buildGrid, gridQuery, hitTest, placeCovers, pointRadius, smoothPath, pathLengths, slicePath, buildRoute,
-  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP,
+  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP, routeEase, routeProgressAt,
 } from '../public/map/core.js';
 
 // ---------- outils ----------
@@ -685,4 +685,27 @@ test('clic sans lecteur du socle pour la carte (voyage) : extrait coupable, jama
   await clic.click(1, 8);
   assert.deepEqual([f.el.paused, clic.sound, f.dz.joue], [true, null, true]);
   assert.deepEqual(f.dz.journal, ['play 99']);
+});
+
+// ---------- tracé du voyage : avance à l'horloge ----------
+
+test('tracé du voyage : avance adoucie, monotone, de 0 à 1', () => {
+  assert.equal(routeEase(0), 0);
+  assert.equal(routeEase(1), 1);
+  assert.ok(Math.abs(routeEase(0.5) - 0.5) < 1e-9);
+  let prev = 0;
+  for (let i = 1; i <= 1000; i++) { const y = routeEase(i / 1000); assert.ok(y >= prev); prev = y; }
+  // départ et arrivée plus lents que le milieu
+  assert.ok(routeEase(0.03) < 0.03 && 1 - routeEase(0.97) < 0.03);
+});
+
+test('tracé du voyage : routeProgress se lit à l\'horloge, sans aucune image rendue', () => {
+  // route.progress reste à 0 : la boucle d'images n'a jamais tourné (onglet en arrière-plan, navigateur sans écran)
+  const route = { start: 1000, dur: 11000, progress: 0 };
+  assert.equal(routeProgressAt(route, 1000), 0);
+  assert.ok(Math.abs(routeProgressAt(route, 6500) - 0.5) < 1e-9);
+  assert.equal(routeProgressAt(route, 12000), null); // fini à l'heure prévue
+  assert.equal(routeProgressAt(route, 99999), null);
+  assert.equal(routeProgressAt(null, 5000), null);
+  assert.equal(routeProgressAt({ start: 0, dur: 500, progress: 1 }, 100), null); // trait posé sans animation
 });
