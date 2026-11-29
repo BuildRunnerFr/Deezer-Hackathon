@@ -61,6 +61,13 @@ La courbe est presque plate après 2 500 arbres. rank:ndcg fait un peu mieux à 
 - Verrou carte : la consigne demandait `reserver("gpu", memoire_go=4)`. Or `memoire_go` compte la mémoire **vive** (`banc/ressources.py`) : il aurait fallu 5,5 Go libres, ce qui n'arrive jamais sur ce PC. Le script prend donc `reserver("lourd", memoire_go=1.5)` pour la mémoire vive, plus la place « gpu » avec `memoire_go=0` pour l'exclusivité de la carte. D'autres sessions (gpu3b, labo-emb) ont occupé la carte entre deux étapes : on a attendu.
 - `scripts/melange_scenarios.py` écrit toujours `C:\Users\Adem\deezer-cache\arbitre\melange_scenarios.json`, un fichier partagé. `melange_verrou.py` range une copie dans `data\_scratch\xgb\melange_<étiquette>.json`, puis remet le fichier d'avant. Une autre session (arbitre, mélange avec `arbitre-h12c`) a réécrit ce fichier à 02:40, après nos passages. C'est sa version qui est en place.
 
+## xgb12s : xgb12 plus les 4 colonnes de l'encodeur séquentiel (29 nov., 04h)
+- **Réglages** : les mêmes que xgb12 (pairwise « mean », profondeur 6, eta 0,08). Les colonnes sont celles de h12 plus `x_seq4_s_agg`, `x_seq4_s_max`, `x_seq4_s_moy_k` et `x_seq4_rang`, greffées par l'Arbitre sur les tables h12 (157 colonnes en tout). Appris d'un coup jusqu'à 3 000 arbres (763 s). Le meilleur nombre sur V pair est 2 950 arbres : pair 0,2080, impair 0,2027 (`courbe_s6.json`).
+- **Score seul sur V (note officielle)** : **0,2054** (NDCG 0,2508, Recall 0,1739), dont V impair **0,2027**. Écart avec xgb12 : +0,0015 [+0,0011 ; +0,0019]. Les deux recouvrent leurs 50 premiers à 42,2 sur 50 (`noter_seul.py arbitre-xgb12s arbitre-xgb12`, `journal_noter_xgb12s.txt`).
+- **Fichiers** : `classement_{V,V2,test}_arbitre-xgb12s.parquet` dans `C:\Users\Adem\deezer-cache\arbitre\`, et le modèle `modeles_xgb\s6.ubj`. Rejouer avec `bash lancer_xgb12s.sh`.
+- **Mémoire** : l'écriture des classements est montée à 1,9 Go (assemblage des 200 premiers), un peu au-dessus de la réservation de 1,5 Go. Ce n'est pas arrivé pendant l'apprentissage (1,5 Go).
+- **Pas fait** : le mélange avec xgb12s, et la lecture de V2.
+
 ## Suites possibles (non faites)
 1. Le poids de xgb12 bute sur le haut de la grille (2,0). Une grille qui monte à 3 ou 4 pourrait gagner encore un peu.
 2. Ajouter aussi xgb12n (rank:ndcg) au mélange ne rapporte rien. Avec 7 modèles, on a « commun » V 0,2051 et V impair 0,2023 (+0,0018 sur h12). Le poids de xgb12n vaut 1,0, celui de xgb12 reste à 2,0 (`melange_verrou.py xgb12_et_n …`, `journal_melange_xgb12_et_n.txt`). Les deux XGBoost se ressemblent trop.
