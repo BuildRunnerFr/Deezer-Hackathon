@@ -305,6 +305,11 @@ test('le profil de démo des goûts est servi en JSON, avec des artistes et des 
 
 test('les noms propres écorchés par la transcription sont remis d\'aplomb', () => {
   assert.equal(fixHeard('je rejoins mes potes à San Paolo.'), 'je rejoins mes potes à São Paulo.');
+  // L'artiste du son du pitch, entendu « MCMénor » sur le poste du pitch : la carte ne connaît que « MC Menor JP ».
+  for (const heard of ['MCMénor', 'MC Ménor', 'mc menor', 'M.C. Menor', 'MC Menor JP', 'MC Ménor J.P.', 'MC Menor Jipé']) assert.equal(fixHeard(`qui finisse par ce son de ${heard}, deux heures`), 'qui finisse par ce son de MC Menor JP, deux heures', heard);
+  for (const heard of ['McMinorve', 'MC Minorve', 'mcmenorve']) assert.equal(fixHeard(`qui finit par ce son de ${heard} qu'elle dure une heure`), "qui finit par ce son de MC Menor JP qu'elle dure une heure", heard);
+  assert.equal(fixHeard('un son de MC Menor da VG'), 'un son de MC Menor da VG', 'un autre artiste garde son nom');
+  assert.equal(fixHeard('un son de MC Menor MR'), 'un son de MC Menor MR');
   assert.equal(fixHeard('direction sao paulo ou São Paulo'), 'direction São Paulo ou São Paulo');
   // La phrase du pitch, écorchée de toutes les façons plausibles ; et ce qui ne doit pas bouger.
   for (const heard of ['Sao Polo', 'Saint-Paulo', 'Saint Paulo', 'Saopaulo', 'Santo Paulo', 'San Paolo']) assert.equal(fixHeard(`Fais-moi une playlist pour mon voyage à ${heard}.`), 'Fais-moi une playlist pour mon voyage à São Paulo.', heard);

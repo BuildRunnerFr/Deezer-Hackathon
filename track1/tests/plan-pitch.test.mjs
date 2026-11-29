@@ -66,3 +66,12 @@ test('trajet figé (plans-figes.json) resservi : ses raisons aussi', async () =>
   await route('/plan/api/plan', new URL('http://localhost/plan/api/plan?from=Paris&via=samba&to=Le+Br%C3%A9sil&minutes=40'));
   assert.equal(why(777002), 'Raison du trajet figé.');
 });
+
+test('version de démo : finir sur MC Menor JP ou Menina de Vermelho rend aussi le voyage du pitch ; vraie appli : calcul en direct', () => {
+  const FREE = 'fais-moi une playlist qui parle de la variété française en passant par la drill UK et qui finisse par ce son de MC Menor JP, je veux qu’elle dure deux heures environ';
+  const pitch = {...PITCH_ARGS, via: [...PITCH_ARGS.via]};
+  assert.deepEqual(handle({intent: parse(FREE)}, {demo: true}).calls[0].args, pitch);
+  assert.equal(handle({intent: parse(FREE)}, {demo: true}).say, SAY);
+  assert.deepEqual(handle({intent: parse('du jazz jusqu’à Menina de Vermelho')}, {demo: true}).calls[0].args, pitch);
+  assert.deepEqual(handle({intent: parse(FREE)}, {}).calls[0].args, {from: 'variété française', via: ['drill UK'], to: 'MC Menor JP', minutes: 120});
+});

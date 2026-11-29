@@ -12,7 +12,7 @@
 //   par git, fabriqué par track1/scripts/socle/construire-donnees.py). Les fichiers de track1/public/socle/ (la page)
 //   sont servis par app.ts.
 // - GET /socle/demo.json : {"demo": true|false}, le serveur autorise-t-il la version de démo (DEMO_PITCH=1, voir
-//   demo.ts). Lu au démarrage par un onglet mis en démo (?pitch), qui l'expose aux lots par dz.demo.
+//   demo.ts). Lu au démarrage par la page ouverte à /socIe/, qui l'expose aux lots par dz.demo.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {createHash} from 'node:crypto';
 import {access, mkdir, readFile, rename, writeFile} from 'node:fs/promises';

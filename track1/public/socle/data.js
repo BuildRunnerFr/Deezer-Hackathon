@@ -7,7 +7,7 @@
 // ---------- Interrupteur unique ----------
 // 'kit'      : servi par le kit sous /socle/ (CSP stricte) ; images par /socle/img?u=, API par /socle/api/.
 // 'statique' : servi tel quel (k8:8095) ; images directes depuis le CDN, JSON préparés, API en JSONP.
-export const MODE = location.pathname.startsWith('/socle/') ? 'kit' : 'statique';
+export const MODE = /^\/soc(le|Ie)\//.test(location.pathname) ? 'kit' : 'statique';
 
 const DATA_BASE = new URL('./data/', import.meta.url); // chemins relatifs : le dossier marche sous /socle/
 
