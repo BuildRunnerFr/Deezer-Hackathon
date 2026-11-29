@@ -27,6 +27,7 @@ export type RoomOptions = {
   alchemyBudgetMs?: number; // délai maximal du creuset avant de rendre l'ordre du vivier (25 s)
   frozenMixes?: JsonStore; // mélanges figés des gestes du pitch (figes.ts), data/room/mix-figes.json
   recordFrozenMixes?: boolean; // ROOM_FIGER_MIX=1 : écrit les mélanges des gestes du pitch encore absents du fichier
+  frozenLead?: number; // ROOM_FIGER_TETE=<id> : titre en tête du premier mélange figé (s'il est dans le vivier)
   root?: string; // racine de track1/ (par défaut, déduite de ce fichier)
   log?: (message: string, error?: unknown) => void;
 };
@@ -234,7 +235,7 @@ export function createRoom(options: RoomOptions): Room {
   // Voie lente du catalogue pour tout ce qui est préchauffage : les gestes de la salle passent toujours devant.
   const lowCatalog: Catalog = catalog.background?.() ?? catalog;
   const alchemy: Alchemy = createAlchemy({catalog, background: lowCatalog, mixes: pairMixes, space, team, neighbors: options.neighbors, log, budgetMs: options.alchemyBudgetMs,
-    frozen: options.frozenMixes ? createFrozenMixes(options.frozenMixes, {record: options.recordFrozenMixes}) : undefined});
+    frozen: options.frozenMixes ? createFrozenMixes(options.frozenMixes, {record: options.recordFrozenMixes, lead: options.frozenLead}) : undefined});
 
   /** Les mots de la requête, avec leur définition (déjà validés par parseMixRequest). */
   const tunedWords = (words: WordRef[]): TunedWord[] => words.flatMap((w) => {

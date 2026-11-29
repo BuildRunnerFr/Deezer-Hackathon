@@ -223,6 +223,14 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     };
     const ear = (inp: AlchemyInput) => byEar(vectored, l!, inp, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight, close);
     const chosen = applied ? ear(input) : byOrder(kept, origin, groups, size);
+    // Titre de tête d'un mélange à figer (figes.ts) : pris dans le vivier écouté, sa raison calculée comme les autres.
+    const lead = applied && frozenKey ? deps.frozen!.lead(frozenKey) : undefined;
+    const leadTrack = lead !== undefined ? vectored.find((t) => t.id === lead) : undefined;
+    if (leadTrack) {
+      const cos = memberCosines(l!, leadTrack.id, groups);
+      const first = {track: leadTrack, ...tagOf(leadTrack.id, sharesOf(cos), l!, input, groups, close)};
+      chosen.splice(0, chosen.length, first, ...chosen.filter((it) => it.track.id !== leadTrack.id && normalize(it.track.artist.name) !== normalize(leadTrack.artist.name)).slice(0, size - 1));
+    } else if (lead !== undefined) log(`titre de tête ${lead} absent du vivier écouté : mélange figé tel quel`);
     const items = l && input.base?.length ? placeAfter(chosen, input.base, l) : chosen;
     // Un mot « a fait bouger » le mélange si, sans lui, la sélection serait autre, et qu'au moins un titre entré grâce
     // à lui penche vers lui (score z au-dessus de levelOne). Sinon la phrase le dit, sans prétendre.
