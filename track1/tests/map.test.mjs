@@ -10,7 +10,7 @@ import { createApp } from '../src/app.ts';
 import {
   interpolateZoom, flight, zoomAt, toWorld, toScreen, clampCamera, fitCamera, zoomLimits, districtZoom, wheelFactor,
   buildGrid, gridQuery, hitTest, placeCovers, pointRadius, smoothPath, pathLengths, slicePath, buildRoute,
-  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP, routeEase, routeProgressAt,
+  nearestNeighbourOrder, prepareData, popularity, FrameStats, LRU, COVER_CAP, routeEase, routeProgressAt, insetBox, centerIn,
 } from '../public/map/core.js';
 
 // ---------- outils ----------
@@ -708,4 +708,18 @@ test('tracé du voyage : routeProgress se lit à l\'horloge, sans aucune image r
   assert.equal(routeProgressAt(route, 99999), null);
   assert.equal(routeProgressAt(null, 5000), null);
   assert.equal(routeProgressAt({ start: 0, dur: 500, progress: 1 }, 100), null); // trait posé sans animation
+});
+
+test('marges de la carte : la zone libre, son centre, et la caméra bornée sur elle', () => {
+  const ins = { top: 0, right: 374, bottom: 0, left: 0 };
+  assert.deepEqual(insetBox(1000, 600, ins), { dx: -187, dy: 0, w: 626, h: 600 });
+  assert.deepEqual(insetBox(1000, 600, null), { dx: 0, dy: 0, w: 1000, h: 600 });
+  // le point (100, 50) au centre de la zone libre : écran x = 313 = 1000 / 2 - 187
+  const c = centerIn(100, 50, 2, 1000, 600, ins);
+  assert.deepEqual(toScreen(c, 1000, 600, 100, 50).map(Math.round), [313, 300]);
+  // sans marges, clampCamera ne change pas ; avec des marges, il borne le centre de la zone libre
+  const b = { minX: -100, minY: -100, maxX: 100, maxY: 100 }, lim = { min: 0.1, max: 10 };
+  assert.deepEqual(clampCamera({ x: 0, y: 0, z: 1 }, b, lim, 1000, 600), clampCamera({ x: 0, y: 0, z: 1 }, b, lim, 1000, 600, null));
+  const far = clampCamera({ x: 5000, y: 0, z: 1 }, b, lim, 1000, 600, ins), v = far.x + insetBox(1000, 600, ins).dx / far.z;
+  assert.ok(Math.abs(v - (100 + 626 / 6)) < 1e-9);
 });
