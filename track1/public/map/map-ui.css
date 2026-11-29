@@ -122,6 +122,8 @@
 .map-root .map-recap.has-page .map-recap__phone { transition: border-color 300ms ease, background-color 300ms ease, box-shadow 300ms ease; }
 .map-root .map-recap.is-page .map-recap__phone { border-color: transparent; background: transparent; box-shadow: none; animation: none; }
 .map-root .map-recap.is-page .map-recap__screen { background: transparent; }
+.map-root .map-recap.has-page .map-recap__screen { transition: box-shadow 500ms ease; }
+.map-root .map-recap.is-page.is-final .map-recap__screen { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 26px 90px rgba(0, 0, 0, 0.6); }
 .map-root .map-recap.is-page .map-recap__target { text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
 .map-root .map-recap.is-intro :is(.map-recap__col, .map-recap__close) { opacity: 0; pointer-events: none; }
 .map-root .map-recap__prep {
