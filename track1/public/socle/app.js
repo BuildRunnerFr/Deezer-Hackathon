@@ -119,10 +119,12 @@ function titleFor(parts) {
   return name ? `${name} - Deezer` : 'Deezer';
 }
 
+// Le voyage, la soirée et les pages de lot (#/lot/hum) s'ouvrent depuis « Créer une playlist » ou l'agent, pas depuis
+// Explorer : aucune entrée n'y est allumée. Blind Test et « Pourquoi ce son ? » sont des tuiles d'Explorer.
 function updateNav(path, parts) {
   document.querySelectorAll('[data-nav]').forEach((a) => {
     const n = a.dataset.nav;
-    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'jeu', 'voyage', 'soiree', 'lot'].includes(parts[0])));
+    a.classList.toggle('is-active', n === path || (n === 'explorer' && ['blind-test', 'jeu'].includes(parts[0])));
   });
   document.querySelectorAll('.side-pl__item[data-pl]').forEach((a) => {
     const id = a.dataset.pl;

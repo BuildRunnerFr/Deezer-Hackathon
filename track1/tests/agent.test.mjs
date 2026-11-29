@@ -354,3 +354,15 @@ test('démo : « voyage à São Paulo » se comprend sans modèle, Paris → Sã
     }
   }
 });
+
+test('arrivée : le dernier son trouvé passe avant le titre en cours (l’extrait fini, le lecteur a enchaîné)', async () => {
+  const { handle, parse } = await import('../public/agent/agent.js');
+  const intent = parse('Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.');
+  const found = { id: 111, title: 'Son fredonné', artist: 'Artiste' };
+  const current = { id: 222, title: 'Flower In A Hurricane', artist: 'Autre' };
+  const withFound = handle({ intent }, { found, current });
+  assert.equal(withFound.calls[0].args.end, 111);
+  assert.match(withFound.say, /Son fredonné/);
+  assert.equal(handle({ intent }, { current }).calls[0].args.end, 222); // sans son trouvé : ce qui joue, comme avant
+  assert.equal(handle({ intent }, {}).calls[0].args.end, 3045191821); // rien : le son du fil rouge
+});
