@@ -35,9 +35,12 @@ test('trajet figé d’origine : Gina García et Abou Tall reçoivent une phrase
   const gina = made['13191619'].voyage!;
   assert.equal(made['13191619'].bio20s, PREPARED['13191619'].bio20s, 'la fiche habituelle ne change pas');
   assert.equal(gina.why, WHY_CURRENT, 'la raison du trajet sert de clé : la page ne prend ce texte que depuis ce voyage');
-  assert.equal(gina.spoken, "Gina García, 107 fans seulement, est une chanteuse brésilienne, mère de l'artiste Gloria Groove. Dans ton voyage, c'est la découverte de l'escale samba, à 4 titres de l'arrivée à São Paulo.");
+  assert.equal(gina.spoken, "Gina García, 107 fans seulement, est une chanteuse brésilienne, mère de l'artiste Gloria Groove. Dans ton voyage, elle chante ce titre en duo avec Péricles.");
   assert.ok(gina.bio20s.startsWith(PREPARED['13191619'].bio20s), 'le texte affiché garde la biographie vérifiée entière');
-  assert.ok(gina.bio20s.endsWith("Dans ton voyage, c'est la découverte de l'escale samba, à 4 titres de l'arrivée à São Paulo."));
+  assert.ok(gina.bio20s.endsWith('Dans ton voyage, elle chante ce titre en duo avec Péricles.'));
+  // Un autre titre d'elle à cette place : plus de duo à citer, la phrase dit sa place dans le voyage.
+  const solo = structuredClone(current); solo.tracks![26].id = 3263997801;
+  assert.equal(tailorFiches(solo)['13191619'].voyage!.spoken, "Gina García, 107 fans seulement, est une chanteuse brésilienne, mère de l'artiste Gloria Groove. Dans ton voyage, c'est la découverte de l'escale samba, à 4 titres de l'arrivée à São Paulo.");
   assert.deepEqual(made['13191619'].sources, PREPARED['13191619'].sources);
   assert.equal(made['4775444'].voyage!.spoken, "Abou Tall est un rappeur et chanteur de RnB franco-sénégalais, né à Paris. Dans ton voyage, c'est la découverte du départ : le sixième titre, entre mademoiselle lou et Angie.");
 });
@@ -84,4 +87,19 @@ test('trajet sans ces artistes, vide ou illisible : aucune fiche de démo, les f
   // French The Kid sans PNL en tête ni Jul ensuite : rien à dire de vrai sur sa place, donc pas de fiche de démo.
   const lonely: Trip = {tracks: [...filler(3), {id: 15, artistId: 77112962, artist: 'French The Kid'}, ...filler(3, 9700)]};
   assert.deepEqual(tailorFiches(lonely), {});
+});
+
+test('voyage figé du 29 nov. à 10 h 43 (variété, drill UK, funk) : Gina García au 22e rang, sans Péricles avant elle, Gloria Groove après', () => {
+  const trip: Trip = {stops: [{role: 'from', label: 'Paris'}, {role: 'via', label: 'drill UK'}, {role: 'to', label: 'São Paulo'}], tracks: [
+    {id: 1, artistId: 5835993, artist: 'Vianney', stop: 'Paris'}, ...filler(11), {id: 13, artistId: 77112962, artist: 'French The Kid', fans: 15779, why: 'French The Kid n\'a que 15 779 fans.'},
+    {id: 14, artistId: 11256100, artist: 'Dave', stop: 'drill UK'}, ...filler(6, 9100), {id: 21, artistId: 11666599, artist: 'MC Marks'},
+    {id: 3265022451, artistId: 13191619, artist: 'Gina García', fans: 107, why: WHY_ETHAN}, {id: 23, artistId: 9848068, artist: 'Gloria Groove'},
+    ...filler(7, 9300), {id: 3045191821, artistId: 286253401, artist: 'MC Menor JP', stop: 'São Paulo', arrival: true},
+  ]};
+  assert.equal(trip.tracks!.length, 31);
+  const made = tailorFiches(trip);
+  assert.deepEqual(Object.keys(made), ['13191619'], 'French The Kid : ni PNL en tête ni Jul ensuite, pas de phrase');
+  assert.equal(made['13191619'].voyage!.spoken, 'Gina García, 107 fans seulement, est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, elle chante ce titre en duo avec Péricles.');
+  assert.ok(made['13191619'].voyage!.bio20s.endsWith('Dans ton voyage, elle chante ce titre en duo avec Péricles, et le titre suivant est de Gloria Groove.'));
+  assert.doesNotMatch(made['13191619'].voyage!.spoken, /samba|vient d'entendre/);
 });
