@@ -1,4 +1,5 @@
-// La composition du voyage de la démo (#31), à partir de la phrase dite, sur une mini-galaxie inventée où le plus
+// La composition par blocs (#31) d'un voyage Paris → drill UK → samba, à partir de la phrase dite (la phrase de démo
+// elle-même est servie par le trajet de démo figé, voir figes.ts et tests/plan-demo.test.ts), sur une mini-galaxie inventée où le plus
 // court chemin passe par la pop et la variété : chaque escale a sa part, rien d'autre n'entre, Menina finit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,7 +41,7 @@ const family = {paris: ['Rap parisien', 'Rap français'], drill: ['Drill UK'], s
 const district = (artistId) => graph.nodes[graph.byArtist.get(artistId)].s;
 
 for (const minutes of [undefined, 15, 45, 60, 100]) {
-  test(`la phrase de la démo (${minutes ?? 'sans durée'}) : chaque escale a au moins 25 %, rien hors genre, Menina en dernier`, async () => {
+  test(`le voyage composé Paris → samba (${minutes ?? 'sans durée'}) : chaque escale a au moins 25 %, rien hors genre, Menina en dernier`, async () => {
     const r = await plan({...spoken(), minutes}, deps);
     const where = r.tracks.map((t) => district(t.artistId));
     for (const [name, districts] of Object.entries(family)) {

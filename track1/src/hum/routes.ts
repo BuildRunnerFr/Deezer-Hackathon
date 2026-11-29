@@ -18,6 +18,8 @@ import {decodeWav} from './wav.ts';
 import {cacheDir, cacheKey, readCache, writeCache, essaisDir, saveTrial} from './cache.ts';
 import {refine, parseHints, modelsFromEnv, guessByLyrics, verifyGuesses, FOUND_THRESHOLD, type RefineDeps, type RefineResult} from './refine.ts';
 import {searchLyrics, lyricWords, type LyricHit} from './lyrics.ts';
+import {searchDeezerText, stripRequests, type TextHit} from './lyrics-search.ts';
+import {sharedLimiter, geminiCache} from './gemini-guard.ts';
 import {identifyWithHum2song, type Hum2songMatch} from './hum2song.ts';
 import * as contracts from './contracts.ts';
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
@@ -350,18 +352,26 @@ export async function atLeastThree(top: Candidate[], matches: Hum2songMatch[], d
   return [...top, ...await complete(fresh.slice(0, SHOWN - top.length), deezer)];
 }
 
+// De ce qui a été chanté, on ne garde et on ne renvoie jamais plus qu'un court extrait (l'équivalent de 30 s).
+export const EXCERPT_MAX = 500;
+export const excerpt = (text: string) => text.slice(0, EXCERPT_MAX);
+
 // Les paroles chantées priment sur la mélodie : un « trouvé » d'ACRCloud ne les fait plus ignorer. Il faut de vraies
 // paroles (au moins LYRICS_MIN_WORDS mots hors « la la ») : trois mots saisis dans un fredonnement ne comptent pas.
 export const LYRICS_MIN_WORDS = 5;
-export const isSung = (transcript: string) => isSpeech(transcript) && lyricWords(transcript).filter(w => w.length >= 2 && !HUM_SYLLABLE.test(w)).length >= LYRICS_MIN_WORDS;
+// Les demandes dites autour du chant (« tu peux m'aider à retrouver ce son ») sont retirées avant de compter.
+export const isSung = (transcript: string) => isSpeech(transcript) && lyricWords(stripRequests(transcript)).filter(w => w.length >= 2 && !HUM_SYLLABLE.test(w)).length >= LYRICS_MIN_WORDS;
 export const LYRICS_SURE = 0.95;   // index local : un seul titre partage nettement ces paroles
 export const LYRICS_BOTH = 0.85;   // index local et Gemini d'accord
 export const LYRICS_GUESS = 0.7;   // Gemini seul, titre vérifié chez Deezer : proposé en tête, jamais affirmé
-export const LYRICS_WEAK = 0.5;    // index local pas sûr
+export const LYRICS_MAYBE = 0.72;  // meilleur titre quand seuls des indices faibles s'accordent : « peut-être », jamais affirmé
+export const LYRICS_WEAK = 0.5;    // un indice faible
+// (Un indice faible ne passe pas devant un titre de la mélodie à 0,50 ou plus : une phrase parlée en donne souvent un.)
 
 export type LyricsFound = {list: Candidate[]; why: string};
-export async function findByLyrics(lyrics: string, repoRoot: string, deps: Pick<HumDeps, 'searchLyrics' | 'guessByLyrics'>, refineDeps: RefineDeps): Promise<LyricsFound> {
-  const hits = await deps.searchLyrics(lyrics, repoRoot).catch(() => [] as LyricHit[]);
+export async function findByLyrics(lyrics: string, repoRoot: string, deps: Pick<HumDeps, 'searchLyrics' | 'guessByLyrics' | 'deezer'>, refineDeps: RefineDeps): Promise<LyricsFound> {
+  const sung = stripRequests(lyrics);
+  const hits = await deps.searchLyrics(sung, repoRoot).catch(() => [] as LyricHit[]);
   // Le dataset n'a pas d'identifiant Deezer : chaque titre est retrouvé et vérifié par la recherche Deezer.
   const verified = async (hit: LyricHit) => (await verifyGuesses([hit], refineDeps).catch(() => []))[0];
   const candidate = (t: TrackInfo, confidence: number): Candidate => ({trackId: t.trackId, title: t.title, artist: t.artist, artistId: t.artistId, cover: t.cover, confidence, source: 'paroles'});
@@ -369,16 +379,32 @@ export async function findByLyrics(lyrics: string, repoRoot: string, deps: Pick<
     const track = await verified(hits[0]);
     if (track) return {list: [candidate(track, LYRICS_SURE)], why: `Reconnu aux paroles : ${track.title}, de ${track.artist}.`};
   }
-  const [guesses, local] = await Promise.all([
-    deps.guessByLyrics(lyrics, refineDeps).catch(() => [] as TrackInfo[]),
-    Promise.all(hits.slice(0, 2).map(verified)),
+  // L'index local n'est pas sûr : Gemini (chaque proposition vérifiée chez Deezer), la recherche Deezer sur des morceaux
+  // du chant et les titres cités, en parallèle. Les indices s'additionnent.
+  const [guesses, local, texts] = await Promise.all([
+    deps.guessByLyrics(sung, refineDeps).catch(() => [] as TrackInfo[]),
+    Promise.all(hits.slice(0, 3).map(verified)),
+    searchDeezerText(sung, deps.deezer).catch(() => [] as TextHit[]),
   ]);
-  const weak = local.filter((t): t is TrackInfo => Boolean(t));
-  const list: Candidate[] = guesses.map(g => candidate(g, weak.some(w => sameWork(w, g)) ? LYRICS_BOTH : LYRICS_GUESS));
-  // Sans Gemini, les titres faibles de l'index local ne sont pas gardés : des mots courants en désignent toujours.
-  for (const w of list.length ? weak : []) if (!list.some(c => sameWork(c, w))) list.push(candidate(w, LYRICS_WEAK));
-  list.sort((a, b) => b.confidence - a.confidence);
-  return {list: list.slice(0, SHOWN), why: list[0] ? `D'après les paroles, peut-être ${list[0].title}, de ${list[0].artist}.` : ''};
+  type Clue = {track: TrackInfo; score: number; votes: number; guess: boolean; local: boolean; sung: boolean};
+  const clues: Clue[] = [];
+  const clue = (track: TrackInfo) => {
+    let c = clues.find(x => sameWork(x.track, track));
+    if (!c) clues.push(c = {track, score: 0, votes: 0, guess: false, local: false, sung: false});
+    return c;
+  };
+  guesses.forEach((g, i) => {const c = clue(g); if (!c.guess) {c.guess = true; c.score += 3 - i * 0.5;}});
+  for (const t of texts) {const c = clue(t.track); c.votes = t.votes; c.sung = t.sung; c.score += Math.min(t.votes, 4) + (t.sung ? 2 : 0);}
+  for (const w of local) if (w) {const c = clue(w); if (!c.local) {c.local = true; c.score += 2;}}
+  // Un titre de l'index local faible, seul, ne suffit pas : des mots courants en désignent toujours.
+  const kept = clues.filter(c => c.guess || c.votes >= 2 || c.sung).sort((a, b) => b.score - a.score || (b.track.rank ?? 0) - (a.track.rank ?? 0)).slice(0, SHOWN);
+  const list = kept.map((c, i) => {
+    // Deux sources indépendantes sur le même titre (Gemini et la recherche des paroles ou l'index local) : affirmé.
+    const agreed = i === 0 && c.guess && (c.votes >= 2 || c.local);
+    const value = agreed ? LYRICS_BOTH : i === 0 ? (c.guess || c.score >= 4 ? LYRICS_MAYBE : LYRICS_WEAK) : LYRICS_WEAK - i * 0.05;
+    return candidate(c.track, Math.round(value * 100) / 100);
+  });
+  return {list, why: list[0] ? `D'après les paroles, peut-être ${list[0].title}, de ${list[0].artist}.` : ''};
 }
 
 // Met les titres des paroles devant ceux de la mélodie. Sans titre par les paroles, la liste de la mélodie ne change pas.
@@ -387,6 +413,11 @@ export function lyricsFirst(top: Candidate[], found: boolean, words: LyricsFound
   const [first, ...others] = words.list;
   // ACRCloud sûr du même titre : sa fiche (passage du morceau, ISRC) est gardée et le titre est affirmé.
   const same = found && top[0] && sameWork(top[0], first) ? top[0] : undefined;
+  // Un indice faible ne déloge pas la mélodie : il est proposé juste après son premier titre.
+  if (!same && first.confidence <= LYRICS_WEAK && (top[0]?.confidence ?? 0) >= LYRICS_WEAK) {
+    const rest = [...words.list, ...top.slice(1)].filter((c, i, all) => !sameWork(c, top[0]) && all.findIndex(x => sameWork(x, c)) === i);
+    return {top: leading(top[0], rest).slice(0, found ? MAX_CANDIDATES : SHOWN), found};
+  }
   const lead = same ? {...same, confidence: Math.max(same.confidence, first.confidence)} : first;
   const rest = [...others, ...top].filter((c, i, all) => !sameWork(c, lead) && all.findIndex(x => sameWork(x, c)) === i)
     .map(({startMs: _offset, ...c}) => c);
@@ -433,7 +464,9 @@ function parseCandidates(raw: unknown): Candidate[] {
 const header = (req: IncomingMessage, name: string) => {const v = req.headers[name]; return Array.isArray(v) ? v[0] : v;};
 
 // Gemini (GEMINI_API_KEY, GEMINI_MODELS) pour la précision ; jamais la clé dans un journal ou une réponse.
-const refineDepsOf = (deps: HumDeps): RefineDeps => ({
+const refineDepsOf = (deps: HumDeps, repoRoot: string): RefineDeps => ({
+  cache: geminiCache(join(repoRoot, 'data', 'hum', 'gemini-cache.jsonl')),
+  ...(deps.fetch ? {} : {limiter: sharedLimiter}), // un transport injecté (tests) n'entame pas le quota
   deezer: deps.deezer, geminiKey: (deps.env.GEMINI_API_KEY || '').trim() || undefined, models: modelsFromEnv(deps.env.GEMINI_MODELS), fetch: deps.fetch, now: deps.now,
 });
 // Après la précision aussi : version de référence plutôt qu'une reprise, et seulement des identifiants Deezer.
@@ -479,18 +512,21 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         const ranked = await secondOpinion(await rankHum(acr, local, demo, deps.deezer), hummed, deps.deezer);
         const {engine, found} = ranked;
         const top = found ? ranked.top : await atLeastThree(ranked.top, hummed, deps.deezer);
-        const lyrics = isSpeech(transcript) ? transcript : '';
-        const words = isSung(lyrics) ? await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps)) : {list: [], why: ''};
+        const lyrics = isSpeech(transcript) ? excerpt(transcript) : '';
+        const words = isSung(lyrics) ? await findByLyrics(lyrics, repoRoot, deps, refineDepsOf(deps, repoRoot)) : {list: [], why: ''};
         let reply: Record<string, unknown>;
         // Une consigne (« plutôt un funk récent ») cite aussi des mots : seul un résultat sûr des paroles passe devant elle.
         if (words.list.length && (words.list[0].confidence >= FOUND_THRESHOLD || !isInstruction(lyrics))) {
           const first = lyricsFirst(top, found, words);
-          reply = {kind: 'hum', engine: first.top[0]?.source === 'paroles' ? 'paroles' : engine, candidates: await complete(first.top, deps.deezer), found: first.found, why: words.why, lyrics};
+          const led = first.top[0]?.source === 'paroles'; // sinon la raison tirée des paroles ne parle pas du 1er titre
+          reply = {kind: 'hum', engine: led ? 'paroles' : engine, candidates: await complete(first.top, deps.deezer), found: first.found, ...(led ? {why: words.why} : {}), lyrics};
         }
         else if (found) reply = {kind: 'hum', engine, candidates: top, found, ...(lyrics ? {lyrics} : {})}; // fredonné ou chanté : la musique l'emporte
         else if (lyrics && isInstruction(lyrics)) reply = {kind: 'speech', engine, transcript, candidates: top, found: false};
         else if (lyrics) {
-          const r = await refine('', top, refineDepsOf(deps), lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
+          // Des paroles déjà soumises à Gemini par findByLyrics sans résultat ne lui sont pas redemandées : règles seules.
+          const local = isSung(lyrics) ? {...refineDepsOf(deps, repoRoot), geminiKey: undefined} : refineDepsOf(deps, repoRoot);
+          const r = await refine('', top, local, lyrics).then(x => referenced(x, deps.deezer)).catch(() => null);
           reply = r?.candidates.length ? {kind: 'hum', engine, candidates: r.candidates, found: r.found, why: r.why, ...(r.ask ? {ask: r.ask} : {}), lyrics} : {kind: 'hum', engine, candidates: top, found: false, lyrics};
         } else reply = {kind: 'hum', engine, candidates: top, found: false};
         writeCache(dir, key, withoutPreviews(reply as Reply));
@@ -522,12 +558,12 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
       if (!text && !lyrics) throw new BadRequest('empty_transcript');
       // La précision peut contenir des paroles (« à un moment ça fait… ») : un résultat sûr de l'index local suffit.
       const sung = (await deps.searchLyrics(lyrics || text, repoRoot).catch(() => [] as LyricHit[]))[0];
-      const byWords = sung?.sure ? await findByLyrics(lyrics || text, repoRoot, {searchLyrics: async () => [sung], guessByLyrics: deps.guessByLyrics}, refineDepsOf(deps)) : null;
+      const byWords = sung?.sure ? await findByLyrics(lyrics || text, repoRoot, {searchLyrics: async () => [sung], guessByLyrics: deps.guessByLyrics, deezer: deps.deezer}, refineDepsOf(deps, repoRoot)) : null;
       let result: RefineResult;
       if (byWords?.list.length) {
         const first = lyricsFirst(candidates, false, byWords);
         result = {candidates: first.top.slice(0, SHOWN).map(c => ({...c, why: byWords.why})), found: first.found, why: byWords.why, engine: 'rules'};
-      } else result = await referenced(await refine(text, candidates, refineDepsOf(deps), lyrics), deps.deezer);
+      } else result = await referenced(await refine(text, candidates, refineDepsOf(deps, repoRoot), lyrics), deps.deezer);
       // Une précision qui ne mène à rien ne vide pas l'écran : les pistes d'avant restent proposées, sans être affirmées.
       const shown = result.candidates.length ? result.candidates
         : candidates.slice(0, SHOWN).map(c => ({...c, confidence: Math.min(c.confidence, 0.5)}));

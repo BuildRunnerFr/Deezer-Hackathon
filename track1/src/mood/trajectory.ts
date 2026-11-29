@@ -3,6 +3,8 @@
 // rangs parmi les titres étiquetés (scripts/mood/build.py) : 0,5 est le titre du milieu.
 // Gemini lit la phrase (sortie structurée) mais ne choisit jamais de titre. Sans clé, sans réseau ou après 5 s, des règles
 // à base de mots prennent le relais.
+// Quota gratuit de Gemini, partagé avec la voix et le fredonnement : chaque réponse est gardée par phrase (cache), et un
+// limiteur borne les appels ; au-delà, ou après un refus 429, les règles répondent tout de suite.
 
 import {readStyle, readLang, findStyles, styleOf, STYLES, LANGS, type Style, type Lang} from './styles.ts';
 export type {Style, Lang};
@@ -205,14 +207,54 @@ export const SCHEMA = {
   required: ['start', 'end', 'duration_min', 'shape'],
 };
 
-export type ParseDeps = {geminiKey?: string; models?: string[]; fetch?: typeof fetch; timeoutMs?: number; log?: (message: string) => void};
+export const GEMINI_PER_MINUTE = 3;
+export const GEMINI_COOLDOWN_MS = 60_000;
 
-export async function understand(text: string, deps: ParseDeps = {}): Promise<{trajectory: Trajectory; engine: 'gemini' | 'rules'}> {
+/** La phrase sans casse, accents ni ponctuation : la clé des réponses gardées. */
+export const phraseKey = (text: string) => plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+export type GeminiGate = {
+  /** Réserve un appel ; false si le quota de la minute est pris ou après un refus 429. */
+  take(): boolean;
+  /** Après un 429 : plus aucun appel pendant ce délai. */
+  block(ms?: number): void;
+  /** Les appels en cours, par phrase : la même demande n'en consomme qu'un. */
+  pending: Map<string, Promise<unknown>>;
+};
+
+export function createGeminiGate({perMinute = GEMINI_PER_MINUTE, now = Date.now} = {}): GeminiGate {
+  let calls: number[] = [], blockedUntil = 0;
+  return {
+    take() {
+      const at = now();
+      calls = calls.filter(t => at - t < 60_000);
+      if (at < blockedUntil || calls.length >= perMinute) return false;
+      calls.push(at);
+      return true;
+    },
+    block(ms = GEMINI_COOLDOWN_MS) {blockedUntil = Math.max(blockedUntil, now() + ms);},
+    pending: new Map(),
+  };
+}
+
+/** Les réponses de Gemini gardées (data/mood/trajectoires.json) : la réponse brute, revalidée à chaque lecture. */
+export type TrajectoryStore = {get(key: string): unknown; set(key: string, value: unknown): void};
+
+export type ParseDeps = {
+  geminiKey?: string; models?: string[]; fetch?: typeof fetch; timeoutMs?: number; log?: (message: string) => void;
+  cache?: TrajectoryStore; gate?: GeminiGate;
+};
+
+/** Un ou plusieurs modèles à la suite ; rend la réponse brute exploitable, ou null. */
+async function askGemini(text: string, deps: ParseDeps): Promise<unknown> {
+  // Pendant les tests, jamais d'appel réel : il faut un faux réseau.
+  if (!deps.geminiKey || (!deps.fetch && process.env.NODE_TEST_CONTEXT)) return null;
   const models = (deps.models?.length ? deps.models : DEFAULT_MODELS).filter(m => /^[a-z0-9][a-z0-9.-]{2,60}$/.test(m));
   const deadline = Date.now() + (deps.timeoutMs ?? GEMINI_TIMEOUT_MS);
-  for (const model of deps.geminiKey ? models : []) {
+  for (const model of models) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
+    if (deps.gate && !deps.gate.take()) {deps.log?.('Gemini : quota local atteint, règles'); break;}
     try {
       const response = await (deps.fetch || fetch)(`${GEMINI_URL}${model}:generateContent`, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(remaining),
@@ -222,13 +264,34 @@ export async function understand(text: string, deps: ParseDeps = {}): Promise<{t
           generationConfig: {temperature: 0.1, maxOutputTokens: 600, responseMimeType: 'application/json', responseSchema: SCHEMA},
         }),
       });
-      if (!response.ok) {deps.log?.(`Gemini ${model} : HTTP ${response.status}`); continue;}
+      if (!response.ok) {
+        deps.log?.(`Gemini ${model} : HTTP ${response.status}`);
+        if (response.status === 429) {deps.gate?.block(); break;}
+        continue;
+      }
       const data: any = await response.json();
       const answer = (data?.candidates?.[0]?.content?.parts ?? []).map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
-      const trajectory = readTrajectory(JSON.parse(/\{[\s\S]*\}/.exec(answer)?.[0] ?? 'null'));
-      if (trajectory) return {trajectory, engine: 'gemini'};
+      const raw = JSON.parse(/\{[\s\S]*\}/.exec(answer)?.[0] ?? 'null');
+      if (readTrajectory(raw)) return raw;
       deps.log?.(`Gemini ${model} : réponse inexploitable`);
     } catch (error) {deps.log?.(`Gemini ${model} : ${(error as Error).name}`);} // jamais le détail : il pourrait contenir la clé
   }
-  return {trajectory: parseWithRules(text), engine: 'rules'};
+  return null;
+}
+
+export async function understand(text: string, deps: ParseDeps = {}): Promise<{trajectory: Trajectory; engine: 'gemini' | 'rules'}> {
+  const key = phraseKey(text);
+  const kept = deps.cache ? readTrajectory(deps.cache.get(key)) : null;
+  if (kept) return {trajectory: kept, engine: 'gemini'};
+  let call = deps.gate?.pending.get(key);
+  if (!call) {
+    call = askGemini(text, deps);
+    deps.gate?.pending.set(key, call);
+    void call.finally(() => deps.gate?.pending.delete(key));
+  }
+  const raw = await call;
+  const trajectory = raw ? readTrajectory(raw) : null; // une lecture par demande : l'appelant peut la modifier
+  if (!trajectory) return {trajectory: parseWithRules(text), engine: 'rules'};
+  deps.cache?.set(key, raw);
+  return {trajectory, engine: 'gemini'};
 }

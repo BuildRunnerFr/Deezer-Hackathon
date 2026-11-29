@@ -112,13 +112,16 @@ export async function mount(root, dz) {
   // Modules facultatifs chargés AVANT de poser #map : à son premier import, /map/map.js monte d'office
   // une carte dans tout élément #map présent, et on en aurait deux l'une sur l'autre.
   const [mapModule, voiceModule, mapCore] = await Promise.all([optional('/map/map.js'), optional('/voice/voice.js'), optional('/map/core.js')]);
+  // Le champ d'écriture (lot trajet-titre, #31) sert aux essais sans micro : masqué par défaut (Nicolas avait fait
+  // retirer ce bandeau de la démo), affiché avec #/voyage?saisie.
+  const typing = /[?&]saisie(?:[=&]|$)/.test(location.hash);
   root.innerHTML = `
     <div class="voyage-page">
       <div class="voyage-page__stage">
         <section id="map" class="voyage-page__map" aria-label="Galaxie d'artistes"></section>
         <aside id="playlist" class="voyage-page__playlist" aria-label="Playlist du voyage" hidden></aside>
         <p class="voyage-page__reply" role="status" hidden></p>
-        <form class="voyage-page__ask" aria-label="Écrire son voyage">
+        <form class="voyage-page__ask" aria-label="Écrire son voyage"${typing ? '' : ' hidden'}>
           <button type="button" class="pill-btn voyage-page__scenario" data-phrase="${SCENARIO}">Paris → samba</button>
           <input class="voyage-page__input" type="text" maxlength="300" autocomplete="off" aria-label="Ta phrase de voyage" placeholder="Écris ton voyage : de Paris à la samba…">
           <button type="submit" class="pill-btn">Tracer</button>
