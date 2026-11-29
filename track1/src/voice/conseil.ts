@@ -15,8 +15,13 @@ import {buildGraph, loadGraph, type Graph, type MapData, type MapNode} from '../
 export type TasteLike = {id?: number; title: string; artist: string; genre?: string};
 export type AdvisorTastes = {artists?: string[]; genres?: string[]; likes?: TasteLike[]; playlists?: {title: string}[]};
 export type SuggestedTrack = {id: number; title: string; duration?: number; artist: {id: number; name: string}; album?: {id?: number; title?: string; cover_medium?: string}; why: string};
-/** `source` dit d'où viennent les titres quand ce ne sont pas ses goûts : 'playlists' (titres de playlists du dataset) ou 'recherche' (recherche Deezer). */
-export type Suggestion = {title: string; why: string; tracks: SuggestedTrack[]; source?: 'playlists' | 'recherche'};
+/**
+ * `source` dit d'où viennent les titres quand ce ne sont pas ses goûts : 'playlists' (titres de playlists du dataset),
+ * 'galaxie' (titres phares d'un quartier de la carte), 'artiste' (ses titres les plus écoutés) ou 'recherche' (recherche Deezer).
+ */
+export type Suggestion = {title: string; why: string; tracks: SuggestedTrack[]; source?: 'playlists' | 'galaxie' | 'artiste' | 'recherche'};
+/** Un artiste de la carte et son titre phare, pour les playlists par quartier. */
+export type ZoneArtist = {id: number; name: string; fans: number; trackId: number; track: string};
 
 const API = 'https://api.deezer.com';
 const DISCOVERY_FANS = 50_000; // en dessous, un artiste est une « découverte »
@@ -163,32 +168,114 @@ export function themeRequest(text: string | null | undefined): string {
  * artiste. La raison dit d'où viennent les titres et ce que le thème a (ou non) à voir avec ses goûts. Rend null si la
  * recherche ne donne pas au moins quatre titres (quota, thème inconnu) : l'appelant propose alors selon les goûts.
  */
+const plain = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const spaced = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ' ');
+
+/**
+ * « Une playlist rap parisien », « de la pause acoustique » : un quartier ou un genre de la galaxie. Les titres viennent
+ * de la carte elle-même : le titre phare des artistes les plus suivis du quartier, ceux qu'il écoute déjà d'abord, et
+ * deux découvertes (moins de 50 000 fans) pour finir. Aucun appel réseau. null sous quatre titres.
+ */
+export function zonePlaylist(zone: string, artists: ZoneArtist[], tastes: AdvisorTastes, count = 10): Suggestion | null {
+  const mine = new Set([...(tastes.artists || []), ...(tastes.likes || []).map(like => like.artist)].map(plain));
+  const pool = artists.filter(a => Number.isInteger(a.trackId) && a.track && a.name).sort((x, y) => y.fans - x.fans);
+  const picked: {artist: ZoneArtist; kind: 'aimé' | 'suivi' | 'découverte'}[] = [];
+  const has = (a: ZoneArtist) => picked.some(p => p.artist.id === a.id);
+  for (const a of pool) if (mine.has(plain(a.name)) && picked.length < Math.min(3, count)) picked.push({artist: a, kind: 'aimé'});
+  const discoveries = pool.filter(a => a.fans < DISCOVERY_FANS && !has(a)).slice(0, count >= 6 ? 2 : 0);
+  for (const a of pool) if (!has(a) && !discoveries.includes(a) && picked.length < count - discoveries.length) picked.push({artist: a, kind: 'suivi'});
+  for (const a of discoveries) picked.push({artist: a, kind: 'découverte'});
+  if (picked.length < 4) return null;
+  const tracks: SuggestedTrack[] = picked.map(({artist, kind}) => ({
+    id: artist.trackId, title: artist.track.slice(0, 160), artist: {id: artist.id, name: artist.name.slice(0, 120)},
+    why: kind === 'aimé' ? `tu écoutes déjà ${artist.name}` : kind === 'découverte' ? `une découverte du quartier : ${spaced(artist.fans)} fans` : `parmi les plus suivis du quartier : ${spaced(artist.fans)} fans`,
+  }));
+  const liked = picked.filter(p => p.kind === 'aimé').length, found = picked.filter(p => p.kind === 'découverte').length;
+  const extras = [liked ? `${liked} que tu écoutes déjà` : '', found ? `${found} découverte${found > 1 ? 's' : ''}` : ''].filter(Boolean).join(' et ');
+  return {
+    source: 'galaxie', title: `Playlist ${zone}`,
+    why: `Sur la galaxie, le quartier ${zone} réunit ${spaced(pool.length)} artistes : voici les titres phares des plus suivis${extras ? `, avec ${extras}` : ''}.`,
+    tracks,
+  };
+}
+
+/**
+ * « Mets-moi du Daft Punk », « une playlist Hans Zimmer » : ses titres les plus écoutés sur Deezer. Seulement si Deezer
+ * a un artiste de ce nom exact, connu (10 000 fans au moins, ou présent sur la carte : `known`) : un petit homonyme
+ * d'un film ou d'une série ne doit pas prendre sa place. Deux appels. null sinon, ou sous quatre titres.
+ */
+export async function byArtist(theme: string, tastes: AdvisorTastes, count = 10, fetcher: typeof fetch = fetch, known: (name: string) => boolean = () => false): Promise<Suggestion | null> {
+  const get = async (url: string): Promise<any> => {
+    try {
+      const response = await fetcher(url, {signal: AbortSignal.timeout(6000), headers: {Accept: 'application/json'}});
+      const body = response.ok ? await response.json() : null;
+      return body && !body.error ? body : null;
+    } catch { return null; }
+  };
+  const wanted = plain(theme);
+  const found = await get(`${API}/search/artist?limit=5&q=${encodeURIComponent(theme)}`);
+  const artist = (Array.isArray(found?.data) ? found.data : []).find((a: any) => Number.isInteger(a?.id) && plain(String(a?.name || '')) === wanted);
+  if (!artist || !((Number(artist.nb_fan) || 0) >= 10_000 || known(String(artist.name)))) return null;
+  const top = await get(`${API}/artist/${artist.id}/top?limit=${Math.min(25, count + 8)}`);
+  const likedIds = new Set((tastes.likes || []).map(like => like.id).filter(Boolean));
+  const titles = new Set<string>(), tracks: SuggestedTrack[] = [];
+  for (const row of Array.isArray(top?.data) ? top.data : []) {
+    const title = String(row?.title || ''), short = plain(String(row?.title_short || title));
+    if (!Number.isInteger(row?.id) || !title || titles.has(short)) continue;
+    titles.add(short);
+    tracks.push({
+      id: row.id, title: title.slice(0, 160), duration: Number(row.duration) || undefined,
+      artist: {id: artist.id, name: String(artist.name).slice(0, 120)},
+      album: {id: Number(row?.album?.id) || undefined, title: String(row?.album?.title || '').slice(0, 160), cover_medium: typeof row?.album?.cover_medium === 'string' ? row.album.cover_medium : undefined},
+      why: likedIds.has(row.id) ? 'un de ses titres les plus écoutés, et tu l’as déjà aimé' : 'un de ses titres les plus écoutés sur Deezer',
+    });
+    if (tracks.length >= count) break;
+  }
+  if (tracks.length < 4) return null;
+  const mine = (tastes.likes || []).filter(like => plain(like.artist) === wanted).length;
+  return {
+    source: 'artiste', title: `Playlist ${artist.name}`,
+    why: `Tu m'as demandé ${artist.name} : voici ses ${tracks.length} titres les plus écoutés sur Deezer.${mine ? ` Tu en as déjà aimé ${mine}.` : ''}`,
+    tracks,
+  };
+}
+
 export async function themed(theme: string, tastes: AdvisorTastes, count = 10, fetcher: typeof fetch = fetch): Promise<Suggestion | null> {
   let found: any = null;
   try {
     const response = await fetcher('https://api.deezer.com/search?limit=50&q=' + encodeURIComponent(theme), {signal: AbortSignal.timeout(6000), headers: {Accept: 'application/json'}});
     found = response.ok ? await response.json() : null;
   } catch { return null; }
-  const rows: any[] = Array.isArray(found?.data) ? found.data : [];
+  const all: any[] = Array.isArray(found?.data) ? found.data : [];
   const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const liked = new Map<string, number>();
   for (const like of tastes.likes || []) liked.set(fold(like.artist), (liked.get(fold(like.artist)) || 0) + 1);
-  const perArtist = new Map<string, number>(), titles = new Set<string>(), tracks: SuggestedTrack[] = [];
-  for (const row of rows.sort((x, y) => (Number(y?.rank) || 0) - (Number(x?.rank) || 0))) {
-    const name = String(row?.artist?.name || ''), title = String(row?.title || '');
-    if (!Number.isInteger(row?.id) || !name || !title) continue;
-    const key = fold(name), short = fold(String(row?.title_short || title));
-    if (titles.has(short) || (perArtist.get(key) || 0) >= 2) continue;
-    titles.add(short); perArtist.set(key, (perArtist.get(key) || 0) + 1);
-    const mine = liked.get(key);
-    tracks.push({
-      id: row.id, title: title.slice(0, 160), duration: Number(row.duration) || undefined,
-      artist: {id: Number(row.artist.id) || 0, name: name.slice(0, 120)},
-      album: {id: Number(row?.album?.id) || undefined, title: String(row?.album?.title || '').slice(0, 160), cover_medium: typeof row?.album?.cover_medium === 'string' ? row.album.cover_medium : undefined},
-      why: mine ? `dans les résultats « ${theme} » les plus écoutés sur Deezer, et tu as déjà aimé ${mine} titre${mine > 1 ? 's' : ''} de ${name}` : `parmi les titres « ${theme} » les plus écoutés sur Deezer`,
-    });
-    if (tracks.length >= count) break;
-  }
+  /** Les mieux classés d'abord, une chanson une fois, deux titres au plus par artiste. */
+  const pick = (rows: any[]): SuggestedTrack[] => {
+    const perArtist = new Map<string, number>(), titles = new Set<string>(), out: SuggestedTrack[] = [];
+    for (const row of [...rows].sort((x, y) => (Number(y?.rank) || 0) - (Number(x?.rank) || 0))) {
+      const name = String(row?.artist?.name || ''), title = String(row?.title || '');
+      if (!Number.isInteger(row?.id) || !name || !title) continue;
+      const key = fold(name), short = fold(String(row?.title_short || title));
+      if (titles.has(short) || (perArtist.get(key) || 0) >= 2) continue;
+      titles.add(short); perArtist.set(key, (perArtist.get(key) || 0) + 1);
+      const mine = liked.get(key);
+      out.push({
+        id: row.id, title: title.slice(0, 160), duration: Number(row.duration) || undefined,
+        artist: {id: Number(row.artist.id) || 0, name: name.slice(0, 120)},
+        album: {id: Number(row?.album?.id) || undefined, title: String(row?.album?.title || '').slice(0, 160), cover_medium: typeof row?.album?.cover_medium === 'string' ? row.album.cover_medium : undefined},
+        why: mine ? `dans les résultats « ${theme} » les plus écoutés sur Deezer, et tu as déjà aimé ${mine} titre${mine > 1 ? 's' : ''} de ${name}` : `parmi les titres « ${theme} » les plus écoutés sur Deezer`,
+      });
+      if (out.length >= count) break;
+    }
+    return out;
+  };
+  // La recherche Deezer est tolérante (« Pixar » rend aussi « Pilar », « Picard ») : d'abord les titres dont le titre,
+  // l'album ou l'artiste porte vraiment tous les mots du thème ; s'ils ne font pas quatre titres, tout ce qu'elle rend.
+  const words = fold(theme).split(' ').filter(Boolean);
+  const exact = all.filter(row => { const text = ` ${fold(`${row?.title || ''} ${row?.album?.title || ''} ${row?.artist?.name || ''}`)} `; return words.every(w => text.includes(` ${w} `)); });
+  let tracks = pick(exact);
+  if (tracks.length < 4) tracks = pick(all);
   if (tracks.length < 4) return null;
   const known = tracks.filter(t => liked.has(fold(t.artist.name))).length;
   const top = [...liked].sort((x, y) => y[1] - x[1])[0];
