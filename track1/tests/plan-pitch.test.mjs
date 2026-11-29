@@ -8,7 +8,7 @@ import {isPitchTrip, isDemoTrip, DEMO_ARRIVAL} from '../src/plan/figes.ts';
 import {createPlanRoutes} from '../src/plan/routes.ts';
 import {why} from '../src/plan/plan.ts';
 
-const SAY = 'Paris, la drill UK, la samba, puis São Paulo.';
+const SAY = 'Paris, la drill UK, puis São Paulo.';
 const playing = {current: {id: 111, artist: 'Koba LaD', title: 'RR 9.1'}};
 const PHRASES = [
   'Je pars de Paris et je vais à São Paulo',
