@@ -120,6 +120,16 @@ export const PREPARED: Record<string, Fiche> = {
     human: true,
     sources: ['https://www.wikidata.org/wiki/Q65029166', 'https://en.wikipedia.org/wiki/SL_(rapper)'],
   },
+  // À l'écran au pitch (choix de Nicolas, 29 nov. 11 h 10) : titre 24 du voyage figé, « BRABA ». Identité : Wikidata
+  // Q43193714 et Wikipédia FR (née le 18 juillet 1998 à Tuparendi, reprises sur YouTube, Pandora en 2019, Doce 22 en 2021).
+  '10286020': {
+    artistId: '10286020',
+    name: 'Luísa Sonza',
+    country: 'Brésil',
+    bio20s: 'Luísa Sonza est une chanteuse brésilienne née en 1998. Révélée par ses reprises sur YouTube, elle a sorti les albums Pandora en 2019 et Doce 22 en 2021.',
+    human: true,
+    sources: ['https://www.wikidata.org/wiki/Q43193714', 'https://fr.wikipedia.org/wiki/Lu%C3%ADsa_Sonza'],
+  },
   '77112962': {
     artistId: '77112962',
     name: 'French The Kid',
