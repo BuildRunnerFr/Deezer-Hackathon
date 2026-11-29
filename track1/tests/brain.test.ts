@@ -667,3 +667,17 @@ test('onglet du pitch : la phrase de scène de Nicolas rend le voyage vers São 
   // Dans l'onglet du pitch, une autre demande suit le chemin habituel.
   assert.equal((await brain.understand({text: 'fais-moi une playlist de jazz pour aller à Tokyo', pitch: true})).intent.intent, 'conseil');
 });
+
+test('onglet du pitch : « dis-m\'en plus sur cet artiste » ouvre la fiche sans modèle ; une question précise et le reste de l\'appli ne changent pas', async () => {
+  let asked = 0;
+  const brain = createBrain({apiKey: '', local: async () => { asked++; return '{"outil": "conseiller", "arguments": {"envie": "pop"}}'; }});
+  for (const said of ['ok dis-moi en plus sur cet artiste gros', 'parle-moi de cette artiste', 'vas-y c\'est qui elle', 'tu peux me présenter cette chanteuse', 'donne-moi plus de détails sur cet artiste']) {
+    const out = await brain.understand({text: said, pitch: true});
+    assert.deepEqual(out.intent, {intent: 'fiche'}, said); assert.equal(out.model, 'local', said);
+  }
+  assert.equal(asked, 0);
+  // Une question précise part au modèle, comme avant.
+  await brain.understand({text: 'dis-moi quel âge a cet artiste', pitch: true}); assert.equal(asked, 1);
+  // Hors de l'onglet du pitch, la phrase suit le chemin habituel.
+  await brain.understand({text: 'ok dis-moi en plus sur cet artiste gros'}); assert.equal(asked, 2);
+});
