@@ -144,7 +144,7 @@ const PHONE = () => globalThis.matchMedia?.('(max-width: 760px)').matches ?? fal
 export const persoLabelFont = (fonts) => `700 13px ${fonts.ui}, system-ui, sans-serif`;
 /**
  * Noms de la constellation (A) : mes 14 artistes les plus aimés, sans chevauchement, chacun avec sa boîte écran.
- * Le dessin de la carte s'en sert aussi pour ne poser aucun nom de genre dessous. c.font doit être persoLabelFont.
+ * c.font doit être persoLabelFont.
  */
 export function persoLabels(c, M, N, sc, W) {
   const out = [];
