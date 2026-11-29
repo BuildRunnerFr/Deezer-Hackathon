@@ -11,6 +11,7 @@ import { createRenderer, makeCanvas, GUEST_ROOM } from './draw.js';
 
 const GUEST_WAIT_MS = 4000; // recherche de la place des artistes absents d'un trajet, au plus
 import { createDeezer } from './deezer.js';
+import { createHoverPreview } from './survol.js';
 import { buildPerso, persoKind, exploredShare, persoTitle, isRelief, EXTRA_KINDS } from './perso.js';
 
 const CLICK_SLOP = { mouse: 5, pen: 6, touch: 10 }; // pixels au-delà desquels un appui devient un glissé
@@ -44,9 +45,9 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 
 /**
  * @param {HTMLElement} container
- * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, onPlay?: (trackId: number, info: { artistId: number }) => any, duck?: (on: boolean) => void }} [options]
+ * @param {{ dataUrl?: string, coverUrl?: (albumId: number) => string, previewUrl?: (trackId: number) => string, profileUrl?: string, deezer?: ReturnType<typeof createDeezer>, hidden?: boolean, onPlay?: (trackId: number, info: { artistId: number }) => any, dz?: any }} [options]
  * onPlay : le clic délègue la lecture (lecteur du bas du socle) au lieu de l'extrait de la carte ;
- * duck : baisser (true) ou remonter (false) la musique de l'hôte pendant l'extrait de survol.
+ * dz : l'API du socle (window.dz par défaut) : pas d'extrait de survol pendant qu'elle joue.
  * @returns {MapApi}
  */
 // Tracé du voyage : avance adoucie, 12 % d'accélération, vitesse constante au milieu, 12 % de freinage.
@@ -390,7 +391,7 @@ export function createMap(container, options = {}) {
   load();
   retryBtn.addEventListener('click', () => { if (!data) load(); });
 
-  // ---------- son : un extrait de survol et une lecture au clic, jamais deux extraits à la fois ----------
+  // ---------- son : un extrait de survol et une lecture au clic, jamais deux sons à la fois ----------
   const previews = new Map(); // trackId → { at, value: Promise }
   function getPreview(tid) {
     const hit = previews.get(tid);
@@ -421,37 +422,12 @@ export function createMap(container, options = {}) {
     };
   }
   const hoverVoice = makeVoice(), fullVoice = makeVoice();
-  let hoverToken = 0, fullToken = 0, ducked = false;
-  const duck = (on) => {
-    if (ducked === on) return; ducked = on;
-    if (options.duck) { try { options.duck(on); } catch (e) { console.warn('carte : duck a échoué', e); } return; }
-    if (!fullVoice.el.paused) fullVoice.fadeTo(on ? 0.15 : 1, 250);
-    try { window.player?.duck?.(on); } catch (e) { console.warn('carte : player.duck a échoué', e); }
-  };
-  async function playHover(idx) {
-    const my = ++hoverToken, n = data.nodes[idx];
-    if (!n.tid) return;
-    let info;
-    try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); return; }
-    if (my !== hoverToken || !info.preview) return;
-    const el = hoverVoice.el;
-    if (!el.paused) await hoverVoice.fadeTo(0, 120);
-    if (my !== hoverToken) return;
-    el.src = info.preview; el.volume = 0;
-    try { await el.play(); } catch { return; } // lecture refusée (pas encore de geste de l'utilisateur) : on se tait
-    if (my !== hoverToken) { el.pause(); return; }
-    duck(true);
-    hoverVoice.fadeTo(0.8, 400);
-  }
-  function stopHover(ms = 300) {
-    const my = ++hoverToken;
-    const el = hoverVoice.el;
-    if (!el.paused) hoverVoice.fadeTo(0, ms).then(() => { if (my === hoverToken) el.pause(); });
-    duck(false);
-  }
+  let fullToken = 0;
+  // aucun aperçu de survol tant que le lecteur du socle (dz) ou la carte elle-même joue (survol.js)
+  const hover = createHoverPreview({ voice: hoverVoice, getPreview, dz: options.dz ?? window.dz, busy: () => !fullVoice.el.paused });
   async function playFull(idx) {
     const my = ++fullToken, n = data.nodes[idx];
-    stopHover(150);
+    hover.stop();
     if (!n.tid) return;
     let info;
     try { info = await getPreview(n.tid); } catch (e) { console.warn(`carte : extrait du titre ${n.tid} indisponible`, e); if (my === fullToken) setPlaying(-1); return; }
@@ -491,14 +467,14 @@ export function createMap(container, options = {}) {
     clearTimeout(hoverTimer);
     if (idx < 0) {
       scene.hover = null; tip.style.opacity = '0'; canvas.style.cursor = drag?.moved ? 'grabbing' : 'grab';
-      stopHover();
+      hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
     } else {
       showTip(idx);
       canvas.style.cursor = 'pointer';
-      if (cur >= 0) stopHover(200);
+      if (cur >= 0) hover.stop();
       if (hoverFocus >= 0) { hoverFocus = -1; updateFocus(); }
-      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { playHover(idx); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
+      hoverTimer = setTimeout(() => { if (scene.hover?.idx === idx) { hover.play(data.nodes[idx].tid); hoverFocus = idx; updateFocus(); } }, HOVER_DELAY);
     }
     kick();
   }
@@ -567,11 +543,11 @@ export function createMap(container, options = {}) {
     setPlaying(idx, { title: n.t, artist: n.n });
     if (options.onPlay && n.tid) {
       // lecteur de l'hôte (socle) ; s'il échoue, l'extrait de 30 s de la carte
-      stopHover(150); fullVoice.el.pause();
+      hover.stop(); fullVoice.el.pause();
       const fallback = (e) => { console.warn('carte : onPlay a échoué, extrait de 30 s à la place', e); playFull(idx); };
       try { Promise.resolve(options.onPlay(n.tid, { artistId: n.id })).catch(fallback); } catch (e) { fallback(e); }
     } else if (typeof window.player?.play === 'function' && n.tid) {
-      stopHover(150); fullVoice.el.pause();
+      hover.stop(); fullVoice.el.pause();
       // lecteur du socle ; s'il échoue, on retombe sur l'extrait de 30 s
       const fallback = (e) => { console.warn('carte : player.play a échoué, extrait de 30 s à la place', e); playFull(idx); };
       try { Promise.resolve(window.player.play(n.tid)).catch(fallback); } catch (e) { fallback(e); }
@@ -1187,6 +1163,7 @@ export function createMap(container, options = {}) {
     if (ownUiLink && document.querySelectorAll('canvas[data-map]').length <= 1) uiLink.remove();
     ro.disconnect(); mq?.removeEventListener('change', onDpr);
     window.removeEventListener('track:change', onTrackChange);
+    hover.destroy();
     for (const v of [hoverVoice, fullVoice]) { v.el.pause(); v.el.removeAttribute('src'); }
     if (flightState) flightState.done(false);
     if (routeState) routeState.resolve(false);
