@@ -139,6 +139,14 @@ function rawShot(k, u, A) {
       return { x: lerp(prev.sx, cur.sx, m), z: lerp(prev.sz, cur.sz, m), dist: 1250 + 60 * Math.sin(u * 3), pitch: 0.36, yaw: g.yaw + lerp(-0.12, 0.12, u), lookUp: 78 };
     }
     case 'top5': {
+      // ?top5=faisceaux : plan large fixe sur les vraies positions, avec une légère poussée avant
+      if (A.beam) {
+        const bm = A.beam, wide = { x: bm.cx, z: bm.cz, dist: bm.dist * lerp(1.07, 1, easeOut(clamp01(bm.row ? u * 2 : u))), pitch: bm.pitch, yaw: tv.yaw, lookUp: bm.lookUp };
+        if (!bm.row) return wide;
+        // ?top5=faisceaux-rangee : après les faisceaux, la caméra descend vers la rangée et la parcourt du n°5 au n°1, en plus court
+        const len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, lt = u * len, a = A.top5[4], b = A.top5[0], m = easeInOut(clamp01((lt - 2700 * k5) / (1700 * k5)));
+        return mixShot(wide, { x: lerp(a.px, b.px, m), z: lerp(a.pz, b.pz, m), dist: 1120, pitch: 0.32, yaw: tv.yaw, lookUp: 72 }, easeInOut(clamp01((lt - ROW_GLIDE * k5 + 150) / 1050)));
+      }
       const a = A.top5[4], b = A.top5[0], len = BEATS[3].t1 - BEATS[3].t0, k5 = len / 5000, m = easeInOut(clamp01((u * len - 500 * k5) / (3700 * k5)));
       return { x: lerp(a.px, b.px, m), z: lerp(a.pz, b.pz, m), dist: 1056, pitch: 0.32, yaw: tv.yaw, lookUp: 72 };
     }
@@ -198,6 +206,75 @@ function fitShots(A) {
       f.dl += ((top + BAND.bottom) / 2 - (y0 + y1) / 2) / ppu * 0.7;
       f.off += ((x0 + x1) / 2 - W / 2) / ppu * 0.7;
     }
+  }
+  if (A.top5mode === 'faisceaux' || A.top5mode === 'faisceaux-rangee') beamLayout(A);
+}
+
+// --- ?top5=faisceaux : les cinq du top 5 à leur vraie place sur la carte, un faisceau puis la fiche, du n°5 au n°1 ---
+const BEAM_AT = (k, len) => (200 + (4 - k) * 480) * (len / 5000); // départ du faisceau du rang k (0 = n°1), en ms depuis le début du temps
+const BEAM_OUT = 900; // les fiches et les faisceaux se couchent avant que la caméra ne parte vers le temps suivant (elle passerait devant)
+const BEAM_CARD = (len) => 200 * (len / 5000);                    // la fiche se lève ce délai après son faisceau
+const ROW_GLIDE = 2150; // ?top5=faisceaux-rangee : départ des fiches vers la rangée (ms, pour un temps de 5 s)
+/**
+ * La fiche du rang p à lt ms du début du temps (qui dure len) : pied (x, z), côté, départ du faisceau (at), lever et
+ * coucher de la fiche (tIn, tOut), entrée et sortie du nom, part du faisceau encore visible (beamOut).
+ * Mode « rangée » : les faisceaux s'enchaînent plus vite, puis les fiches glissent vers leur rang et grandissent.
+ */
+function beamCard(A, p, lt, len) {
+  const k5 = len / 5000, j = 4 - p.k;
+  if (!A.beam.row) {
+    const at = BEAM_AT(p.k, len), tIn = at + BEAM_CARD(len);
+    return { x: p.bx, z: p.bz, size: p.bsize, at, tIn, tOut: len - BEAM_OUT, nameIn: tIn + 300, nameOut: len - BEAM_OUT - 60, beamOut: 1 - clamp01((lt - (len - BEAM_OUT)) / 320), row: false };
+  }
+  const at = (150 + j * 360) * k5, tG = ROW_GLIDE * k5, g = easeInOut(clamp01((lt - tG - j * 40) / 900));
+  return { x: lerp(p.bx, p.px, g), z: lerp(p.bz, p.pz, g), size: lerp(p.bsize, TOP5[p.k], g), at, tIn: at + 150 * k5, tOut: len - 380, nameIn: tG + 550 + j * 50, nameOut: len - 300, beamOut: 1 - clamp01((lt - tG) / 450), row: true };
+}
+/**
+ * Règle le plan large (distance, hauteur visée, décalage) pour que les cinq fiches tiennent entre le titre et la légende,
+ * et écarte de côté celles qui se toucheraient (deux artistes voisins sur la carte) : la fiche se décale, le faisceau
+ * reste à la vraie position. Résultat dans A.beam, et sur chaque p de A.top5 : bx, bz (pied de la fiche), bsize, bh.
+ */
+function beamLayout(A) {
+  const tv = A.tview, yaw = tv.yaw, pitch = 0.62, right = [Math.cos(yaw), -Math.sin(yaw)], fwd = [-Math.sin(yaw), -Math.cos(yaw)];
+  const pts = A.top5.map((p) => ({ p, lat: p.x * right[0] + p.z * right[1], dep: p.x * fwd[0] + p.z * fwd[1] }));
+  const B = (A.beam = { cx: tv.cx, cz: tv.cz, dist: 2000, pitch, lookUp: 0, top: 700, bottom: 1470, unit: 0, row: A.top5mode === 'faisceaux-rangee' });
+  const order = [...pts].sort((a, b) => a.lat - b.lat || a.p.k - b.p.k);
+  let cam = null, c = 0.062; // c : côté d'une fiche rapporté à la distance (0,062 : environ 175 px à l'écran à toute distance)
+  for (let it = 0; it < 80; it++) {
+    const unit = (B.unit = c * B.dist);
+    for (const q of pts) { q.size = unit * (q.p.k === 0 ? 1.32 : 1); q.dx = q.lat; }
+    // deux fiches se gênent si elles sont à peu près à la même profondeur : on les écarte le long de l'axe droit de la caméra
+    const near = (a, b) => Math.abs(a.dep - b.dep) * Math.sin(pitch) < Math.max(a.size, b.size) * Math.cos(pitch) + unit * 0.8;
+    for (let pass = 0; pass < 80; pass++) for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) {
+      const a = order[i], b = order[j]; if (!near(a, b)) continue;
+      const need = ((a.size + b.size) / 2) * 1.17, d = b.dx - a.dx;
+      if (d < need) { a.dx -= (need - d) / 2; b.dx += (need - d) / 2; }
+    }
+    for (const q of pts) { q.p.bx = q.p.x + right[0] * (q.dx - q.lat); q.p.bz = q.p.z + right[1] * (q.dx - q.lat); q.p.bsize = q.size; }
+    cam = orbitCamera({ x: B.cx, z: B.cz, dist: B.dist, pitch, yaw, lookUp: B.lookUp }, W, H);
+    const ppu = 1920 / (0.686 * B.dist);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const q of pts) {
+      for (const [dx, h] of [[-0.5, 0], [0.5, 0], [-0.5, 1.12], [0.5, 1.12]]) {
+        const v = cam.project(q.p.bx + right[0] * dx * q.size, h * q.size, q.p.bz + right[1] * dx * q.size);
+        x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]); y0 = Math.min(y0, v[1]); y1 = Math.max(y1, v[1]);
+      }
+      const v = cam.project(q.p.x, 0, q.p.z); x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]);
+    }
+    y1 += 100; x0 -= 34; x1 += 34; // la place des noms (deux lignes) et une marge de côté
+    // trop large : des fiches côte à côte gardent la même largeur à toute distance, on les rétrécit ; sinon on recule
+    const sw = (x1 - x0) / (W - 2 * 60), sh = (y1 - y0) / (B.bottom - B.top), sz = Math.max(sw, sh);
+    if (sw > 1 && c > 0.042) c *= Math.max(0.92, 1 / sw);
+    else if (sz > 1) B.dist *= 1 + Math.min(0.15, (sz - 1) * 0.6);
+    else if (sz < 0.94) B.dist *= 1 - Math.min(0.08, (0.94 - sz) * 0.4);
+    if (sw < 0.88 && c < 0.062) c = Math.min(0.062, c * 1.02);
+    B.lookUp += (((B.top + B.bottom) / 2 - (y0 + y1) / 2) / ppu) * 0.7;
+    const off = (((x0 + x1) / 2 - W / 2) / ppu) * 0.7; B.cx += right[0] * off; B.cz += right[1] * off;
+  }
+  // hauteur de chaque faisceau : il s'arrête sous le titre, et ne dépasse pas 380 px
+  for (const q of pts) {
+    const a = cam.project(q.p.x, 0, q.p.z), b = cam.project(q.p.x, 100, q.p.z), perUnit = Math.max(0.2, (a[1] - b[1]) / 100);
+    q.p.bh = Math.max(60, Math.min(380, a[1] - 560)) / perUnit;
   }
 }
 
@@ -416,7 +493,7 @@ export async function createRecap(M, data, o = {}) {
 
   /** Pochettes debout et projecteurs à t. */
   function actors(t) {
-    const cards = [], spots = [];
+    const cards = [], spots = [], beams = [];
     const b = (k) => BEATS.find((x) => x.k === k);
     const sz = (r, lo, hi) => lerp(lo, hi, r);
     { const B = b('n1'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.n1.id, x: A.n1.x, z: A.n1.z, size: N1_SIZE, ...s, halo: 0.7 * s.alpha, haloCol: B.acc }); spots.push({ x: A.n1.x, z: A.n1.z, r: 90, a: 0.9 * s.alpha, col: B.acc }); }
@@ -424,9 +501,18 @@ export async function createRecap(M, data, o = {}) {
       const gOut = (gi) => (gi < A.cats.length - 1 ? B.t0 + G_AT[gi + 1] + 150 : B.t1 - 380);
       A.gcards.forEach((g) => { const s = standing(t, B.t0 + (g.gi ? G_AT[g.gi] - 150 : S_IN), gOut(g.gi)); cards.push({ id: g.id, x: g.x, z: g.z, size: sz(g.r, 70, 160), ...s, halo: 0.55 * s.alpha, haloCol: B.acc }); });
       A.cats.forEach((g, gi) => { const s = standing(t, B.t0 + (gi ? G_AT[gi] - 150 : S_IN), gOut(gi)); spots.push({ x: g.sx, z: g.sz, r: 130, a: 0.85 * Math.min(1, s.rise), col: B.acc }); }); }
-    { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
+    if (A.beam) { // ?top5=faisceaux : le faisceau part de la vraie position, la fiche se lève juste après (un peu décalée si elle gêne sa voisine)
+      const B = b('top5'), len = B.t1 - B.t0, lt = t - B.t0, u0 = A.beam.unit;
+      A.top5.forEach((p) => {
+        const k = beamCard(A, p, lt, len), a = lt - k.at, s = standing(t, B.t0 + k.tIn, B.t0 + k.tOut);
+        cards.push({ id: p.id, x: k.x, z: k.z, size: k.size, ...s, halo: (k.row ? 0.5 : 0.26) * s.alpha, haloCol: B.acc }); // sur la carte, quatre halos voisins s'additionnent : plus doux
+        if (a <= 0 || k.beamOut <= 0) return;
+        const burst = 1 - smooth01((a - 240) / 650); // l'éclat du départ, puis une colonne fine qui reste
+        beams.push({ x: p.x, z: p.z, h: p.bh * easeOut(clamp01(a / 160)), w: u0 * lerp(0.2, 0.46, burst), a: lerp(0.5, 1, burst) * k.beamOut, col: B.acc, flash: u0 * lerp(0.35, 1.5, burst) });
+      });
+    } else { const B = b('top5'); A.top5.forEach((p) => { const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380), q = podium(p, t, B); cards.push({ id: p.id, x: q.x, z: q.z, size: TOP5[p.k], ...s, halo: 0.5 * s.alpha, haloCol: B.acc }); }); }
     { const B = b('gem'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 0.65 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: 0.7 * s.alpha, col: B.acc }); }
-    return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4) };
+    return { cards: cards.filter((c) => c.alpha > 0), spots: spots.filter((s) => s.a > 0.01).sort((p, q) => q.a - p.a).slice(0, 4), beams };
   }
 
   function overlay(c, t, cam, gp) {
@@ -474,19 +560,21 @@ export async function createRecap(M, data, o = {}) {
       }
       case 'top5': {
         drawTitle(c, B, (line) => L(T_IN, line), T.titles);
+        const bm = A.beam, len5 = B.t1 - B.t0;
         for (const p of [...A.top5].reverse()) {
-          const s = standing(t, B.t0 + S_IN + (4 - p.k) * 100, B.t1 - 380); if (s.alpha < 0.2) continue;
-          const size = TOP5[p.k], rise = Math.min(1, s.rise);
-          const q = podium(p, t, B), topP = gp(q.x, q.z, size * rise + size * 0.05), bot = gp(q.x, q.z, size * 0.05);
+          const bk = bm ? beamCard(A, p, lt, len5) : null, onMap = bm && !bm.row; // onMap : les fiches restent sur la carte
+          const s = standing(t, B.t0 + (bk ? bk.tIn : S_IN + (4 - p.k) * 100), bk ? B.t0 + bk.tOut : B.t1 - 380); if (s.alpha < 0.2) continue;
+          const size = bk ? bk.size : TOP5[p.k], rise = Math.min(1, s.rise);
+          const q = bk || podium(p, t, B), topP = gp(q.x, q.z, size * rise + size * 0.05), bot = gp(q.x, q.z, size * 0.05);
           const r = Math.max(20, Math.min(36, (bot[1] - topP[1]) * 0.13));
           c.save(); c.globalAlpha = s.alpha; c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = 12;
           c.fillStyle = acc; c.beginPath(); c.arc(topP[0], topP[1], r, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
           c.fillStyle = BG; c.font = TITLE(Math.round(r * 1.5)); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`${p.k + 1}`, topP[0], topP[1] + r * 0.06);
           c.restore();
-          const f = gp(q.x, q.z), la = L(1100 * ((B.t1 - B.t0) / 5000) + (4 - p.k) * 80);
+          const f = gp(q.x, q.z), la = bk ? anim(lt, bk.nameIn, bk.nameOut) : L(1100 * ((B.t1 - B.t0) / 5000) + (4 - p.k) * 80);
           if (la) {
             // largeur permise : la pochette plus l'écart avec ses voisines (deux noms voisins ne se touchent jamais)
-            const cardPx = Math.abs(bot[1] - topP[1]) / Math.max(0.05, rise), maxW = cardPx * (1 + 36 / size);
+            const cardPx = Math.abs(bot[1] - topP[1]) / Math.max(0.05, rise), maxW = onMap ? cardPx * 1.12 : cardPx * (1 + 36 / size);
             let fs = 34, lines;
             for (;;) {
               c.font = UI(fs); lines = [''];
@@ -500,7 +588,7 @@ export async function createRecap(M, data, o = {}) {
             const lh = fs * 1.12;
             if (edge > 0) {
               c.save(); c.shadowColor = 'rgba(0,0,0,0.85)'; c.shadowBlur = 14;
-              lines.forEach((ln, j) => text(c, ln, f[0], Math.min(BAND.bottom - (lines.length - 1 - j) * lh, f[1] + 50 + j * lh), UI(fs), '#FFFFFF', { ...la, alpha: la.alpha * edge }, 'center'));
+              lines.forEach((ln, j) => text(c, ln, f[0], Math.min((onMap ? bm.bottom : BAND.bottom) - (lines.length - 1 - j) * lh, f[1] + (onMap ? 44 : 50) + j * lh), UI(fs), '#FFFFFF', { ...la, alpha: la.alpha * edge }, 'center'));
               c.restore();
             }
           }
