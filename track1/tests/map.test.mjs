@@ -60,7 +60,8 @@ async function routesServer(t, options) {
 // ---------- routes serveur ----------
 
 test('les données de la carte et les pochettes sont servies avec le bon type', async (t) => {
-  const port = await routesServer(t, { dataDir: dataFixture(t), transport: async () => ({ status: 500, data: {} }) });
+  const dir = dataFixture(t);
+  const port = await routesServer(t, { dataDir: dir, transport: async () => ({ status: 500, data: {} }) });
   const json = await raw(port, '/map/data/map.json');
   assert.equal(json.status, 200);
   assert.match(json.headers['content-type'], /^application\/json/);
@@ -80,6 +81,12 @@ test('les données de la carte et les pochettes sont servies avec le bon type', 
   assert.match(index.headers['content-type'], /^application\/json/);
   assert.deepEqual(JSON.parse(index.body.toString()).albums, [123]);
   assert.equal((await raw(port, '/map/data/covers-atlas.png')).status, 404);
+  // vidéo du récap : absente, 404 (le bouton « Enregistrer la vidéo » ne s'affiche pas) ; présente, servie en video/mp4
+  assert.equal((await raw(port, '/map/data/recap.mp4', { method: 'HEAD' })).status, 404);
+  writeFileSync(join(dir, 'recap.mp4'), Buffer.from([0, 0, 0, 0x18]));
+  const video = await raw(port, '/map/data/recap.mp4');
+  assert.equal(video.status, 200); assert.equal(video.headers['content-type'], 'video/mp4');
+  assert.equal((await raw(port, '/map/data/recap.webm')).status, 404);
   assert.equal((await raw(port, '/map/data/map.json', { method: 'POST' })).status, 405);
   assert.equal((await raw(port, '/map/')).status, 418, 'le reste de /map/ est laissé à app.ts');
 });
@@ -548,4 +555,51 @@ test('galaxie personnelle : D (constellation en relief) et format de la boucle v
   assert.deepEqual(loopFormat((t) => t === 'video/webm'), { mime: 'video/webm', ext: 'webm' });
   assert.deepEqual(loopFormat((t) => t.startsWith('video/mp4')), { mime: 'video/mp4;codecs=avc1', ext: 'mp4' });
   assert.equal(loopFormat(() => false), null);
+});
+
+function fauxSurvol({ joue = false, extrait = () => Promise.resolve({ preview: 'extrait.mp3' }) } = {}) {
+  const el = { paused: true, src: '', volume: 1, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
+  const ecoute = new Map();
+  const dz = { joue, isPlaying() { return this.joue; }, on(e, fn) { ecoute.set(e, fn); return () => ecoute.delete(e); } };
+  return { el, dz, ecoute, deps: { voice: { el, fadeTo: (v) => { el.volume = v; } }, getPreview: extrait, dz } };
+}
+
+test('survol : aucun aperçu pendant une lecture (lecteur du socle ou extrait de la carte)', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const a = fauxSurvol({ joue: true });
+  await createHoverPreview(a.deps).play(1);
+  assert.deepEqual([a.el.paused, a.el.src], [true, '']);
+  const b = fauxSurvol();
+  await createHoverPreview({ ...b.deps, busy: () => true }).play(1);
+  assert.deepEqual([b.el.paused, b.el.src], [true, '']);
+});
+
+test('survol : l’aperçu s’arrête net quand la souris quitte l’étoile et quand une lecture démarre', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  const f = fauxSurvol(), survol = createHoverPreview(f.deps);
+  await survol.play(1);
+  assert.equal(f.el.paused, false);
+  survol.stop();
+  assert.equal(f.el.paused, true);
+  for (const evenement of ['track', 'play']) {
+    await survol.play(1);
+    assert.equal(f.el.paused, false);
+    f.ecoute.get(evenement)();
+    assert.equal(f.el.paused, true, evenement);
+  }
+  survol.destroy();
+  assert.equal(f.ecoute.size, 0);
+});
+
+test('survol : un extrait arrivé après le départ de la souris ou le début d’une lecture reste muet', async () => {
+  const { createHoverPreview } = await import('../public/map/survol.js');
+  for (const apres of [(s) => s.stop(), (s, f) => { f.dz.joue = true; }]) {
+    let livre;
+    const f = fauxSurvol({ extrait: () => new Promise((r) => { livre = r; }) }), survol = createHoverPreview(f.deps);
+    const enCours = survol.play(1);
+    apres(survol, f);
+    livre({ preview: 'extrait.mp3' });
+    await enCours;
+    assert.deepEqual([f.el.paused, f.el.src], [true, '']);
+  }
 });

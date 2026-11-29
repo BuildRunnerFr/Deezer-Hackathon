@@ -58,13 +58,14 @@ const emptyState = () => ({
   shelf: [], // {track, memberId (null = suggestion), taken}
   seeds: [], minus: [], words: [], // seeds/minus : {track, memberId} ; words : {word, label, memberId, pending?, refined?}
   result: null, // AlchemyResponse
+  collected: [], // playlist invitée : les titres de TOUS les mélanges de la soirée, dans l'ordre d'arrivée (sans doublon)
 });
 function loadState(key = STORE_KEY) {
   try {
     const saved = JSON.parse(localStorage.getItem(key) || 'null');
     if (saved && Array.isArray(saved.friends) && saved.friends.length && Array.isArray(saved.seeds)) {
       const st = {...emptyState(), ...saved};
-      for (const k of ['shelf', 'minus', 'words']) if (!Array.isArray(st[k])) st[k] = [];
+      for (const k of ['shelf', 'minus', 'words', 'collected']) if (!Array.isArray(st[k])) st[k] = [];
       st.words = st.words.filter((w) => w && !w.pending && typeof w.word === 'string'); // un mot resté « en cours » ne revient pas
       return st;
     }
@@ -147,9 +148,14 @@ export function mount(root, dz) {
   // « Inviter des amis » depuis une playlist (#/soiree?playlist=<id>) : la soirée enrichit cette playlist au lieu d'en
   // créer une. Son état est rangé à part, la soirée seule ne change pas.
   const baseId = new URLSearchParams(location.hash.split('?')[1] || '').get('playlist');
-  const basePl = baseId ? dz.playlists?.get?.(baseId) ?? null : null;
-  const baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
-  const storeKey = basePl ? `${STORE_KEY}:${basePl.id}` : STORE_KEY;
+  // Une playlist locale (local-n) se lit tout de suite ; une playlist Deezer (id numérique, accueil ou barre latérale)
+  // arrive plus tard par l'API (loadRemoteBase). Tant qu'elle n'est pas là, ou si elle ne vient pas, la soirée marche
+  // comme une soirée seule, sans en-tête ni message.
+  let basePl = baseId ? dz.playlists?.get?.(baseId) ?? null : null;
+  let baseTracks = basePl ? (basePl.tracks || []).map(fromSocle).filter(Boolean) : [];
+  // « Coups de cœur » arrive en `favorites` ; tout autre identifiant inconnu donne une soirée simple.
+  const remoteId = !basePl && (/^\d+$/.test(baseId || '') || baseId === 'favorites') ? baseId : null;
+  const storeKey = basePl || remoteId ? `${STORE_KEY}:${baseId}` : STORE_KEY;
   let state = loadState(storeKey);
   const save = () => { try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch { /* navigation privée */ } };
   const cleanups = [];
@@ -174,7 +180,9 @@ export function mount(root, dz) {
   const head = place(h('div', {class: 'al-head'}, friendsBox, input, menu), 380, 20);
   /** L'en-tête suit le titre de l'étagère, dont la taille a un plancher aux petites tailles. */
   function placeHead() {
-    const left = 90 + shelfLabel.offsetWidth + 28;
+    // Petit écran (vidéoprojecteur 1024) : le titre de l'étagère cède sa place au tour et à la recherche.
+    shelfLabel.hidden = INV > 2;
+    const left = shelfLabel.hidden ? 90 : 90 + shelfLabel.offsetWidth + 28;
     place(head, left, 28 + shelfLabel.offsetHeight / 2 - 20);
     head.style.setProperty('width', `${Math.max(360, 1050 - left)}px`);
   }
@@ -217,7 +225,13 @@ export function mount(root, dz) {
   const summary = h('p', {class: 'al-summary'});
   const reset = h('button', {type: 'button', class: 'al-reset'}, 'Nouvelle soirée');
   const saveBtn = h('button', {type: 'button', class: 'al-save', hidden: true}, 'Enregistrer la playlist');
-  const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, panelSub, panelTitle, h('div', {class: 'al-rows-wrap'}, rowsBox), h('div', {class: 'al-panel__foot'}, saveBtn, reset), summary);
+  // Playlist invitée (« Inviter des amis ») : UNE ligne d'en-tête (pochette, titre, nombre de titres) ; la liste dessous
+  // ne montre que ce que la soirée y ajoute (Nicolas, 29 nov. : « faut pas que ce soit rempli pour qu'on voie les mix
+  // qui s'ajoutent »).
+  const baseCount = h('span', {class: 'al-basehead__count'});
+  const baseHead = h('div', {class: 'al-basehead', hidden: true}, h('img', {class: 'al-basehead__img', alt: ''}),
+    h('span', {class: 'al-basehead__text'}, h('span', {class: 'al-basehead__title'}), baseCount));
+  const panel = h('aside', {class: 'al-panel', 'aria-label': 'Playlist collaborative'}, panelSub, panelTitle, baseHead, h('div', {class: 'al-rows-wrap'}, rowsBox), h('div', {class: 'al-panel__foot'}, saveBtn, reset), summary);
 
   stage.append(glow, svg, shelfLabel, shelf, slots[0], slots[1], disc, slotCover, crucibleZone, wordTags, recipe, minusBox, minusItem, wordField, wordMsg, head);
   page.append(panel);
@@ -656,6 +670,13 @@ export function mount(root, dz) {
       onclick: () => { if (w.pending) return; state.words = state.words.filter((x) => x !== w); save(); renderAll(); mix(); },
     }, `+ ${w.label.toLocaleLowerCase('fr')}`), wordPos(i)[0], wordPos(i)[1])));
     wordInput.placeholder = state.words.length ? 'un autre mot' : 'un mot : cuivres, voix, piano…';
+    updateHint();
+  }
+  /** Un mot sans deux sons ne mélange rien : les pochettes de l'étagère et les deux cases pulsent doucement pour
+   *  montrer quoi faire (retour de Titouan, 29 nov. : « taper un mot ne montre rien »). Pas de phrase d'aide. */
+  function updateHint() {
+    const wants = state.words.length > 0 || wordInput.value.trim() !== '' || document.activeElement === wordInput;
+    stage.classList.toggle('is-hint', state.seeds.length < 2 && wants);
   }
   /** Place du i-ième mot : en haut du creuset, à droite puis à gauche, en remontant par paires (pas sur l'étagère). */
   function wordPos(i) {
@@ -804,6 +825,7 @@ export function mount(root, dz) {
     const kept = replaceWord(entry, read.word);
     if (kept && read.word.refined === false) refineLater(kept, q);
   }
+  for (const type of ['input', 'focus', 'blur']) wordInput.addEventListener(type, () => updateHint());
   wordInput.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
@@ -829,8 +851,15 @@ export function mount(root, dz) {
     }
     return it.tag?.kind === 'word' ? it.tag.label.toLocaleLowerCase('fr') : 'ajouté';
   };
+  // Sur une playlist invitée, la liste cumule les mélanges (Nicolas, 29 nov. : « pour qu'on voie les mix qui
+  // s'ajoutent ») ; sinon elle montre le mélange en cours.
+  const listItems = () => (basePl ? state.collected : state.result?.items || []);
+  function collect(items) {
+    const have = new Set(state.collected.map((it) => it.track.id));
+    for (const it of items || []) if (!have.has(it.track.id)) { state.collected.push(it); have.add(it.track.id); }
+  }
   function mergedEntries() {
-    const items = state.result?.items || [];
+    const items = listItems();
     if (!basePl || !baseTracks.length) return items.map((it) => ({track: it.track, item: it}));
     const after = new Map();
     const put = (j, it) => { if (!after.has(j)) after.set(j, []); after.get(j).push(it); };
@@ -848,38 +877,66 @@ export function mount(root, dz) {
     h('div', {class: 'al-skel__lines'}, h('i'), h('i'), h('i')));
   function setList(tracks, badges) {
     const key = tracks.map((t, i) => `${t.id}:${badges[i] || ''}`).join(',');
-    if (key === listKey && rowsBox.firstChild) return;
+    if (key === listKey && rowsBox.firstChild) return false;
     listKey = key;
     rowsBox.replaceChildren(dz.ui.trackList(tracks, {badge: (t, i) => badges[i] || ''}));
+    return true;
   }
-  function renderBasePanel(items, flash = false) {
-    const entries = mergedEntries();
-    const added = entries.filter((e) => e.item).length;
-    panel.classList.add('is-base');
-    panelSub.textContent = ''; // la page playlist du socle dit déjà « Collaborative · avec … »
-    panelTitle.textContent = basePl.title; // le titre que l'utilisateur a créé, tel quel
-    const tracks = entries.map((e) => toDz(e.track));
-    if (dz.ui?.trackList) setList(tracks, entries.map((e) => (e.item ? badgeOf(e.item) : '')));
-    else rowsBox.replaceChildren(...entries.map((e, i) => h('button', {type: 'button', class: 'al-row', onclick: () => dz.queue(tracks, {play: true, startIndex: i})},
-      h('img', {class: 'al-row__img', src: img(e.track.album?.cover), alt: ''}),
-      h('span', {class: 'al-row__text'}, h('span', {class: 'al-row__title'}, e.track.title),
-        h('span', {class: 'al-row__artist'}, e.track.artist?.name || '', e.item ? h('span', {class: 'al-row__tag'}, `  ·  ${badgeOf(e.item)}`) : null)),
-      h('span', {class: 'al-row__dur'}, fmtDur(e.track.duration)))));
-    renderSave(items);
-    // Les ajouts sont souvent loin dans le voyage : la liste descend jusqu'au premier, sans bouger la page.
-    if (flash && added) requestAnimationFrame(() => {
-      const first = rowsBox.querySelector('.track__badge')?.closest('.track') || rowsBox.querySelector('.al-row__tag')?.closest('.al-row');
-      const wrap = rowsBox.parentElement;
-      if (first && wrap) wrap.scrollTo({top: Math.max(0, first.offsetTop - wrap.offsetTop - wrap.clientHeight / 3), behavior: 'smooth'});
+  // L'ami qui a apporté le son : la plus grosse part du titre (pastille ronde à son initiale et à sa couleur).
+  const friendOf = (it) => {
+    if (it.tag?.kind !== 'shares' || !it.tag.shares?.length) return null;
+    const top = [...it.tag.shares].sort((a, b) => b.pct - a.pct).find((x) => friendById(x.memberId));
+    return top ? friendById(top.memberId) : null;
+  };
+  let shownIds = new Set(); // titres déjà entrés dans la liste : seuls les nouveaux font leur entrée
+  /** Pastilles à l'initiale de l'ami, et entrée un par un des titres qui n'étaient pas encore là. */
+  function decorateRows(items) {
+    let k = 0;
+    rowsBox.querySelectorAll('.tracks .track').forEach((row, i) => {
+      const it = items[i];
+      if (!it) return;
+      const friend = friendOf(it);
+      const badge = row.querySelector('.track__badge');
+      if (badge && friend) {
+        badge.classList.add('al-initial');
+        badge.style.setProperty('--friend', friend.color);
+        badge.title = `Apporté par ${friend.name}`;
+      }
+      if (!shownIds.has(it.track.id)) { row.classList.add('al-enter'); row.style.animationDelay = `${k++ * 140}ms`; }
     });
-    // Une ligne qui tient en entier (revue UI : pas de phrase coupée par des points de suspension).
-    summary.textContent = added ? `${added} titre${added > 1 ? 's' : ''} ajouté${added > 1 ? 's' : ''} pour tout le monde` : '';
+    shownIds = new Set(items.map((it) => it.track.id));
+  }
+  function renderBasePanel(items) {
+    panel.classList.add('is-base');
+    panelSub.textContent = '';
+    panelTitle.textContent = '';
+    const now = dz.playlists?.get?.(basePl.id) || basePl;
+    const n = (now.tracks || []).length;
+    baseHead.hidden = false;
+    baseHead.querySelector('.al-basehead__title').textContent = now.title || basePl.title; // tel que créé
+    baseCount.textContent = `${n} titre${n > 1 ? 's' : ''}`;
+    const cover = now.cover || img(baseTracks[0]?.album?.cover);
+    const coverImg = baseHead.querySelector('.al-basehead__img');
+    if (cover && coverImg.getAttribute('src') !== cover) coverImg.src = cover;
+    panel.classList.toggle('is-empty', !items.length);
+    if (!items.length) { listKey = ''; shownIds = new Set(); rowsBox.replaceChildren(skeleton()); }
+    else if (dz.ui?.trackList) {
+      const badges = items.map((it) => friendOf(it)?.name.charAt(0).toUpperCase() || (it.tag?.kind === 'word' ? it.tag.label.toLocaleLowerCase('fr') : ''));
+      if (setList(items.map((it) => toDz(it.track)), badges)) decorateRows(items);
+    } else rowsBox.replaceChildren(...items.map((it, i) => h('button', {type: 'button', class: 'al-row', onclick: () => dz.queue(items.map((x) => toDz(x.track)), {play: true, startIndex: i})},
+      h('img', {class: 'al-row__img', src: img(it.track.album?.cover), alt: ''}),
+      h('span', {class: 'al-row__text'}, h('span', {class: 'al-row__title'}, it.track.title),
+        h('span', {class: 'al-row__artist'}, it.track.artist?.name || '', h('span', {class: 'al-row__tag'}, `  ·  ${badgeOf(it)}`))),
+      h('span', {class: 'al-row__dur'}, fmtDur(it.track.duration)))));
+    renderSave(items);
+    const done = saved && saved.key === mixKeyOf(items);
+    summary.textContent = items.length ? `${items.length} titre${items.length > 1 ? 's' : ''} ${done ? (items.length > 1 ? 'ajoutés' : 'ajouté') : 'à ajouter'} pour tout le monde` : '';
     summary.dataset.kind = '';
   }
 
   function renderPanel(flash = false) {
-    const items = state.result?.items || [];
-    if (basePl) return renderBasePanel(items, flash);
+    const items = listItems();
+    if (basePl) return renderBasePanel(items);
     // On arrive ici par Bibliothèque > Playlists > Créer une playlist > Playlist collaborative : le panneau le dit.
     panelSub.textContent = 'Playlist collaborative';
     renderSave(items);
@@ -919,7 +976,7 @@ export function mount(root, dz) {
     saveBtn.classList.toggle('is-done', Boolean(done));
   }
   async function savePlaylist() {
-    const items = state.result?.items || [];
+    const items = listItems();
     if (!items.length || saving) return;
     const key = mixKeyOf(items);
     if (saved?.key === key) { if (saved.id != null) dz.playlists?.open?.(saved.id); return; }
@@ -932,12 +989,22 @@ export function mount(root, dz) {
     saving = true; renderSave(items);
     try {
       const open = (id) => () => dz.playlists?.open?.(id);
-      if (basePl && dz.playlists?.update) {
+      if (basePl?.remote && dz.playlists?.create) {
+        // Une playlist Deezer ne se modifie pas : une copie locale collaborative (même titre, même pochette, titres
+        // d'origine + titres ajoutés), ouverte aussitôt. Les enregistrements suivants enrichissent cette copie.
+        const created = dz.playlists.create({title: basePl.title, tracks: enrichedTracks(), cover: basePl.cover || undefined, kind: 'soiree', collaborative: true, members});
+        if (!created?.id) throw new Error('copie impossible');
+        saved = {key, id: created.id};
+        basePl = dz.playlists.get?.(created.id) || created;
+        dz.playlists.open?.(created.id);
+      } else if (basePl && dz.playlists?.update) {
         // La MÊME playlist, enrichie : elle garde son id et son titre, devient « Collaborative » avec les membres.
-        const updated = dz.playlists.update(basePl.id, {tracks: dzTracks(), collaborative: true, members});
+        const before = ((dz.playlists.get?.(basePl.id) || basePl).tracks || []).length;
+        const next = enrichedTracks();
+        const updated = dz.playlists.update(basePl.id, {tracks: next, collaborative: true, members});
         saved = {key, id: updated ? basePl.id : null};
         if (!updated) throw new Error('playlist inconnue');
-        const added = items.length;
+        const added = next.length - before; // ce qui entre vraiment (le reste y était déjà)
         dz.fx?.banner?.('Playlist enrichie', {sub: `${basePl.title} · +${added} titre${added > 1 ? 's' : ''}`, cover, action: {label: 'Ouvrir', onClick: open(basePl.id)}});
       } else if (dz.playlists?.create) {
         // Une seule entrée et une seule animation : create range la playlist, playlistCreated la fait tomber et voler
@@ -958,7 +1025,7 @@ export function mount(root, dz) {
       summary.dataset.kind = 'error';
     }
     saving = false;
-    renderSave(state.result?.items || []);
+    if (basePl && summary.dataset.kind !== 'error') renderPanel(); else renderSave(listItems()); // « ajoutés », nouveau nombre de titres
   }
   saveBtn.addEventListener('click', savePlaylist);
 
@@ -1047,6 +1114,44 @@ export function mount(root, dz) {
   // en cours, un geste qui recompose le garde et remplace ce qui suit.
   let queueOwned = false;
   const dzTracks = () => mergedEntries().map((e) => toDz(e.track));
+  /** Playlist Deezer invitée : titre, pochette et titres par l'API du socle (getPlaylist, sinon api brut). */
+  async function loadRemoteBase(id) {
+    try {
+      const favorites = id === 'favorites';
+      let pl = dz.data?.getPlaylist ? await dz.data.getPlaylist(id).catch(() => null) : null;
+      // Coups de cœur : les titres aimés si le socle les donne, sinon l'en-tête seul (jamais l'API publique).
+      if (favorites && !pl?.title) pl = {title: 'Coups de cœur', list: []};
+      if (!pl && dz.data?.api) {
+        const [p, tr] = await Promise.all([dz.data.api(`playlist/${id}`), dz.data.api(`playlist/${id}/tracks?limit=100`)]);
+        pl = {id: p.id, title: p.title, cover: p.picture_medium || '', list: (tr.data || []).map((t) => dz.data.mapTrack ? dz.data.mapTrack(t) : t).filter(Boolean)};
+      }
+      const tracks = (pl?.list || []).filter((t) => t?.id);
+      if (destroyed || !pl?.title || (!tracks.length && !favorites)) return;
+      const cover = pl.cover || (pl.md5 && dz.data.playlistPicture ? dz.data.playlistPicture(pl, 500) : '');
+      basePl = {id: String(id), title: pl.title, cover, tracks, remote: true};
+      baseTracks = tracks.map(fromSocle).filter(Boolean);
+      renderAll();
+    } catch { /* quota, hors ligne : la soirée continue sans en-tête */ }
+  }
+  if (remoteId) void loadRemoteBase(remoteId);
+  /** La playlist invitée telle qu'elle est MAINTENANT (relue : un enregistrement précédent y est déjà), plus les titres
+   *  du mélange qui n'y sont pas encore, chacun après le titre du voyage le plus proche à l'écoute. Jamais de doublon. */
+  function enrichedTracks() {
+    const out = [...((dz.playlists?.get?.(basePl.id) || basePl).tracks || [])];
+    const have = new Set(out.map((t) => String(t.id)));
+    const lastAfter = new Map(); // ancre → dernier titre inséré après elle (garde l'ordre du mélange)
+    let anchor = null;
+    for (const e of mergedEntries()) {
+      if (!e.item) { anchor = String(e.track.id); continue; }
+      if (have.has(String(e.track.id))) continue;
+      const ref = lastAfter.get(anchor) ?? anchor;
+      const at = ref == null ? -1 : out.findIndex((t) => String(t.id) === ref);
+      out.splice(ref != null && at < 0 ? out.length : at + 1, 0, toDz(e.track));
+      have.add(String(e.track.id));
+      lastAfter.set(anchor, String(e.track.id));
+    }
+    return out;
+  }
   async function playAt(index) {
     const tracks = dzTracks();
     if (!tracks[index]) return;
@@ -1129,6 +1234,7 @@ export function mount(root, dz) {
     clearTimeout(timer);
     panel.classList.remove('is-mixing');
     state.result = result;
+    if (basePl) collect(result.items);
     save();
     renderAll(true);
     fillQueue(); // sans couper ce qui joue, et sans lancer la lecture
