@@ -66,7 +66,7 @@ test('les figures du genre passent avant les plus suivis, et un underground de l
   assert.ok(!names.includes('Rappeur US') && !names.includes('Pagode très suivi'));
   const hidden = r.tracks.filter((t) => t.underground);
   assert.deepEqual(hidden.map((t) => t.artist), ['Perle']);
-  assert.match(hidden[0].why, /Deezer le rapproche de Cartola/);
+  assert.match(hidden[0].why, /Deezer rapproche sa musique de celle de Cartola/);
   assert.deepEqual(r.stops.map((s) => s.label), ['Paris', 'drill UK', 'samba']);
   assert.match(r.tracks.at(-1).why, /^On finit sur Menina de Vermelho/);
 });
