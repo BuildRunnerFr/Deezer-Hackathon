@@ -54,6 +54,7 @@ dz.agent.on('choose', (track) => {});            // titre joué dans la fiche (l
 dz.agent.on('refine', async (track, cands) => {  // micro « Préciser » : écoute, puis rappelle dz.agent.found(nouvelle liste)
 });
 dz.agent.on('reject', (track) => {});            // « Pas ça »
+dz.agent.lastFound();                // le dernier son joué dans une fiche (même fermée, même par dz.fx.found), ou null
 dz.agent.close();
 ```
 

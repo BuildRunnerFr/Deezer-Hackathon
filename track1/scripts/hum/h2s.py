@@ -544,7 +544,7 @@ def cmd_gros(args) -> None:
 
     def flush(changed: set[int]) -> None:
         for k in sorted(changed):
-            write_shard(H2S / f"index-{args.nom}-{k:03d}.npz", shards[k])
+            write_shard(H2S / f"{args.prefixe}-{args.nom}-{k:03d}.npz", shards[k])
         changed.clear()
 
     flush(set(range(len(shards))))  # ce qui est déjà en cache est servi tout de suite
@@ -599,7 +599,7 @@ def cmd_gros(args) -> None:
 
 
 # ---------- titres de la démo ----------
-DEMO_BOOSTED = {3045191821: 0.05}  # Menina de Vermelho, l'ouverture de la démo
+DEMO_BOOSTED = {3045191821: 0.06}  # Menina de Vermelho, l'ouverture de la démo
 DEMO_WINDOWS_S = (4.0, 5.0, 6.0, 8.0, 10.0, 12.0)
 
 
@@ -890,6 +890,7 @@ def main() -> None:
     g.add_argument("--cible", type=int, default=3000)
     g = sub.add_parser("gros")
     g.add_argument("--nom", default="gros", help="les index s'appellent index-<nom>-NNN.npz")
+    g.add_argument("--prefixe", default="index", help="autre que « index » : calculé mais pas chargé par le serveur")
     g.add_argument("--liste", help="liste de titres (défaut : data/hum/h2s/titres-gros.json)")
     g.add_argument("--workers", type=int, default=2)
     g.add_argument("--threads", type=int, default=2, help="fils de calcul par processus")
