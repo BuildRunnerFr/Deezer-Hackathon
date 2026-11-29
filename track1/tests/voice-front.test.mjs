@@ -926,16 +926,24 @@ test('une phrase qui s’arrête sur « playlist » attend sa suite', async () =
   for (const text of ['Fais-moi une playlist pour mon voyage à São Paulo.', 'Fais-moi une playlist Ghibli', 'Qui est l’artiste underground de ce trajet ?', 'C’est qui ?']) assert.ok(!looksUnfinished(text), text);
 });
 
-test('ficheSpeech : une fiche écrite pour le voyage (version de démo) se dit telle quelle, sans redire la raison du trajet', async () => {
+test('ficheSpeech : la fiche écrite pour le voyage figé n’est prise que depuis ce voyage, et ne redit pas la raison', async () => {
   const { ficheSpeech } = await import('../public/voice/voice.js');
   const bio20s = 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. Elle a été choriste du groupe Raça Negra et chante sur l’album Serenata da GG, sorti en 2024.';
-  const why = 'Gina García n’a que 107 fans, et Deezer rapproche sa musique de celle de Matheus Pessanha.';
+  const why = 'Gina García n’a que 107 fans. Elle chante ce titre avec Péricles, qu’on vient d’entendre.';
+  const voyage = { why, bio20s: `${bio20s} Dans ton voyage, elle chante en duo avec Péricles, la voix de l’escale samba.`, spoken: 'Gina García, 107 fans seulement, est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, elle chante en duo avec Péricles, la voix de l’escale samba.' };
+  const plain = { name: 'Gina García', bio20s };
+  const fiche = { ...plain, voyage };
   // Fiche habituelle : les premières phrases, puis la raison du trajet, qui reste affichée sous le texte.
-  assert.deepEqual(ficheSpeech({ name: 'Gina García', bio20s }, why), { text: `Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. ${why}`, why });
-  assert.deepEqual(ficheSpeech({ name: 'Gina García', bio20s }), { text: 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove.', why: null });
-  // Fiche de démo : son propre texte, et pas de seconde raison, ni dite ni affichée.
-  const spoken = 'Gina García, 107 fans seulement, est la mère de Gloria Groove, que tu entends juste après. Dans ton voyage, elle chante en duo avec Péricles, la voix de l’escale samba.';
-  assert.deepEqual(ficheSpeech({ name: 'Gina García', bio20s, spoken, tailored: true }, why), { text: spoken, why: null });
+  assert.deepEqual(ficheSpeech(plain, why), { text: `Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. ${why}`, why, fiche: plain });
+  assert.deepEqual(ficheSpeech(plain), { text: 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove.', why: null, fiche: plain });
+  // Ouverte depuis le voyage figé (même raison) : le texte écrit pour lui, affiché et dit, sans seconde raison.
+  const inTrip = ficheSpeech(fiche, why);
+  assert.equal(inTrip.text, voyage.spoken); assert.equal(inTrip.why, null); assert.equal(inTrip.fiche.bio20s, voyage.bio20s); assert.equal(inTrip.fiche.name, 'Gina García');
+  assert.equal(ficheSpeech(fiche, `  ${why.replace(' ', '  ')} `).text, voyage.spoken, 'les espaces ne comptent pas');
+  // Depuis la galaxie (sans raison) ou depuis un autre voyage (autre raison) : « dans ton voyage » serait faux, fiche habituelle.
+  assert.deepEqual(ficheSpeech(fiche), { text: 'Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove.', why: null, fiche });
+  const other = 'Gina García n’a que 107 fans, et Deezer rapproche sa musique de celle de Nego Damoé.';
+  assert.deepEqual(ficheSpeech(fiche, other), { text: `Gina García est une chanteuse brésilienne, mère de l’artiste Gloria Groove. ${other}`, why: other, fiche });
   // Fiche sans texte : au moins le nom.
-  assert.deepEqual(ficheSpeech({ name: 'Inconnu', bio20s: '' }), { text: 'Inconnu', why: null });
+  assert.deepEqual(ficheSpeech({ name: 'Inconnu', bio20s: '' }), { text: 'Inconnu', why: null, fiche: { name: 'Inconnu', bio20s: '' } });
 });

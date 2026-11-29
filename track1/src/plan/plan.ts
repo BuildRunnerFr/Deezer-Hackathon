@@ -70,6 +70,16 @@ function explain(graph: Graph, steps: Step[], k: number): string {
   return `On reste dans le quartier ${node.s} avec ${node.n}. ${link}`.trim();
 }
 
+// Un trajet gardé (figé, ou le voyage du pitch) resservi tel quel : ses raisons écrites deviennent celles de
+// « pourquoi ce son ? », au lieu de la phrase générique de la carte.
+export function rememberReasons(result: {tracks: {id: number; why?: string}[]}): void {
+  for (const track of result.tracks) {
+    if (!track.why) continue;
+    reasons.delete(track.id); reasons.set(track.id, track.why);
+    if (reasons.size > MAX_REASONS) reasons.delete(reasons.keys().next().value!);
+  }
+}
+
 export function why(trackId: number, graph?: Graph): string {
   const known = reasons.get(trackId);
   if (known || !graph) return known || '';
