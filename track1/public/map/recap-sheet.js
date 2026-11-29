@@ -1,7 +1,8 @@
 // « Partager en story » (étape 6) : une feuille de partage par-dessus la galaxie, comme celle des récaps annuels des
 // applis de musique. Au centre, un cadre de téléphone 9:16 où le récap de 30 s (recap.js de la session carte, appelé
 // tel quel) se joue en direct avec son ; sa barre des sept temps sert de barre de story. Dessous, une rangée de
-// cibles : « Enregistrer la vidéo » (data/map/recap.mp4, hors git ; bouton absent si le fichier manque) et « Partager ».
+// cibles : « Revoir », « Enregistrer la vidéo » (data/map/recap.mp4, hors git ; bouton absent si le fichier manque),
+// « Partager en story » et « Fermer ». À la fin du récap la carte finale reste et ces quatre actions passent en clair.
 // Partager : sur téléphone, la feuille du système avec le fichier (navigator.share), qui propose les stories ; sur
 // ordinateur, aucun site ne peut ouvrir un brouillon de story (le partage vers une story passe par l'appli native),
 // donc une maquette générique d'éditeur de story s'ouvre dans le cadre. Échap ou la croix ferment ; la musique de
@@ -48,17 +49,19 @@ export function openRecapSheet(root, map, o = {}) {
       <div class="map-recap__phone">
         <canvas class="map-recap__screen" width="1080" height="1920" aria-label="Mon récap 2026, vidéo de 30 secondes"></canvas>
         <p class="map-recap__wait">Préparation du récap…</p>
-        <button type="button" class="map-recap__replay" hidden>${svg('replay')}<span>Revoir</span></button>
+        <button type="button" class="map-recap__replay" hidden>${svg('music')}<span>Activer le son</span></button>
       </div>
-      <div class="map-recap__targets" role="group" aria-label="Partager">
+      <div class="map-recap__targets" role="group" aria-label="Mon récap">
+        <button type="button" class="map-recap__target" data-cible="revoir"><span class="map-recap__ico">${svg('replay')}</span><span>Revoir</span></button>
         <a class="map-recap__target" data-cible="enregistrer" href="${VIDEO}" download="${FILE_NAME}" hidden><span class="map-recap__ico">${svg('save')}</span><span>Enregistrer la vidéo</span></a>
-        <button type="button" class="map-recap__target" data-cible="partager"><span class="map-recap__ico map-recap__ico--main">${svg('share')}</span><span>Partager</span></button>
+        <button type="button" class="map-recap__target" data-cible="partager"><span class="map-recap__ico map-recap__ico--main">${svg('share')}</span><span>Partager en story</span></button>
+        <button type="button" class="map-recap__target" data-cible="fermer"><span class="map-recap__ico">${svg('close')}</span><span>Fermer</span></button>
       </div>
       <p class="map-recap__note" aria-live="polite"></p>
     </div>`;
   root.append(sheet);
   const $ = (s) => sheet.querySelector(s);
-  const phone = $('.map-recap__phone'), screen = $('.map-recap__screen'), wait = $('.map-recap__wait'), replay = $('.map-recap__replay');
+  const phone = $('.map-recap__phone'), screen = $('.map-recap__screen'), wait = $('.map-recap__wait'), sound = $('.map-recap__replay'), replay = $('[data-cible="revoir"]');
   const save = $('[data-cible="enregistrer"]'), share = $('[data-cible="partager"]'), note = $('.map-recap__note');
   const ctx = screen.getContext('2d');
   ctx.fillStyle = '#0f0d13'; ctx.fillRect(0, 0, 1080, 1920);
@@ -80,7 +83,7 @@ export function openRecapSheet(root, map, o = {}) {
       if (gone) return;
       file = new File([b], FILE_NAME, { type: 'video/mp4' });
       blobUrl = URL.createObjectURL(b); audio.src = blobUrl; hasAudio = true;
-      if (playing) { audio.currentTime = Math.max(0, (performance.now() - t0) / 1000); audio.play().catch(() => { hasAudio = false; }); }
+      if (playing) startSound();
     });
   }).catch(() => {});
 
@@ -101,15 +104,23 @@ export function openRecapSheet(root, map, o = {}) {
     const t = Math.min(TOTAL_MS - 1, now());
     ctx.drawImage(recap.frame(t), 0, 0, 1080, 1920);
     screen.dataset.t = String(Math.round(t)); screen.dataset.son = String(hasAudio && !audio.paused); // lus par les tests de parcours
-    if (t >= TOTAL_MS - 1) { playing = false; audio.pause(); replay.hidden = false; return; }
+    if (t >= TOTAL_MS - 1) { playing = false; audio.pause(); sound.hidden = true; sheet.classList.add('is-ended'); return; } // fin : la carte finale reste
     raf = requestAnimationFrame(frame);
   };
+  /** Lance le son à l'instant de l'image. Refusé par le navigateur (aucun geste encore, cas de #/galaxie?recap) : le
+   *  récap continue à l'horloge et « Activer le son » apparaît dans le cadre. */
+  function startSound() {
+    if (!hasAudio || !playing) return;
+    try { audio.currentTime = Math.max(0, (performance.now() - t0) / 1000); } catch { /* pas encore de durée connue */ }
+    audio.play().then(() => { sound.hidden = true; }, () => { if (playing && !gone) sound.hidden = false; });
+  }
   const play = () => {
-    replay.hidden = true; playing = true; t0 = performance.now(); resyncAt = 0;
-    if (hasAudio) { audio.currentTime = 0; audio.play().catch(() => { hasAudio = false; }); }
+    sheet.classList.remove('is-ended'); sound.hidden = true; playing = true; t0 = performance.now(); resyncAt = 0;
+    startSound();
     cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
   };
-  replay.addEventListener('click', play);
+  replay.addEventListener('click', () => { if (recap) play(); });
+  sound.addEventListener('click', startSound);
 
   { const key = JSON.stringify(urlVariant()); if (key !== recapKey) { recapKey = key; recapP = null; } } // variante de l'adresse (?ouverture=, ?textes=)
   recapP ||= map.persoModel().then(({ model, data }) => createRecap(model, data));
@@ -184,6 +195,7 @@ export function openRecapSheet(root, map, o = {}) {
   };
   document.addEventListener('keydown', onKey, true);
   $('.map-recap__close').addEventListener('click', close);
+  $('[data-cible="fermer"]').addEventListener('click', close);
   sheet.addEventListener('pointerdown', (e) => { e.stopPropagation(); if (e.target === sheet) close(); });
   sheet.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
   $('.map-recap__close').focus({ preventScroll: true });

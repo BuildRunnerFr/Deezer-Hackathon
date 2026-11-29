@@ -137,6 +137,18 @@ test('creuset sans écoute : l’ordre du vivier, applied false, et la phrase ne
   assert.deepEqual(r.items.slice(0, 3).map((i) => (i.tag.kind === 'shares' ? i.tag.shares[0].memberId : '')), ['moi', 'bia', 'caio']);
 });
 
+test('creuset : la pastille du mot seulement pour un titre vraiment proche du mot (référence de l’écoute), sélection inchangée', async () => {
+  const base = await createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: space()}).run(input({words: [brass]}));
+  const cos = V[221][3]; // cosinus brut du jazz cuivré avec « cuivres »
+  const withPrior = (mean: number) => createAlchemy({catalog: fakeCatalog(), mixes: memoryStore(), space: {...space(), wordPrior: () => ({mean, sd: 1})}}).run(input({words: [brass]}));
+  const ordinary = await withPrior(cos - 1); // z = 1 sur la référence : le plus cuivré du vivier, pas vraiment cuivré
+  assert.deepEqual(ids(ordinary), ids(base), 'la sélection ne change pas');
+  assert.ok(ordinary.items.every((i) => i.tag.kind !== 'word'), 'aucune pastille « cuivres »');
+  assert.doesNotMatch(ordinary.summary, /penche vers eux/);
+  const real = await withPrior(cos - 3); // z = 3 : vraiment cuivré
+  assert.deepEqual(real.items.find((i) => i.track.id === 221)!.tag, {kind: 'word', word: 'cuivres', label: 'Cuivres', level: 2});
+});
+
 test('creuset : CLAP trop lent → l’ordre du vivier, sans attendre plus que le délai', async () => {
   const waits: number[] = [];
   const slow: AudioSpace = {tracks: async (_ts, o) => {waits.push(o?.waitMs ?? Infinity); return new Map();}, word: async () => null}; // CLAP rend le cache, vide

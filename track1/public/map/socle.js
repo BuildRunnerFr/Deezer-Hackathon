@@ -117,7 +117,9 @@ export async function mount(root, dz) {
   const revealId = Number(params.get('reveal')) || null;
   const variant = (params.get('variant') || DEFAULT_VARIANT).toUpperCase();
   const essai = params.get('essai') === '1';
-  const moi = params.get('moi') === '1' && !params.get('perso');
+  // #/galaxie?recap : « Ma galaxie », et le récap de 30 s s'ouvre tout de suite (adresse courte pour la démo)
+  const recap = params.has('recap') && !params.get('perso');
+  const moi = (params.get('moi') === '1' || recap) && !params.get('perso');
   const replay = params.get('arrivee') === '1';
   const trajet = (params.get('trajet') || 'A').toUpperCase();
   // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
@@ -135,7 +137,7 @@ export async function mount(root, dz) {
   const map = createMap(box, {
     hidden: Boolean(revealId) || essai || replay || Boolean(pendingId),
     dz,
-    onPlay: async (trackId) => dz.play(await dz.data.api(`track/${trackId}`)),
+    getTrack: (trackId) => dz.data.api(`track/${trackId}`),
   });
   window.map = map;
 
@@ -260,7 +262,8 @@ export async function mount(root, dz) {
       moiBtn.addEventListener('click', () => setMoi(!map.perso));
       const actions = box.querySelector('.map-actions');
       if (actions) actions.prepend(moiBtn); else (box.querySelector('.map-root') || box).append(moiBtn);
-      setMoi(true);
+      map.pinRecap?.(true); // « Mon récap 2026 » reste visible même sous un filtre ou sur toute la galaxie
+      setMoi(true).then(() => { if (recap && !gone) map.openRecap?.(); });
     });
   }
   const showPlaylist = async (p) => {
