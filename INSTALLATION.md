@@ -1,6 +1,6 @@
-# Installer l'application du track 1 (la vraie version)
+# Installer l'application du track 1
 
-Ce guide installe **la vraie application**, sans rien de figé : n'importe quel air fredonné, n'importe quelle playlist ou voyage, une soirée calculée en direct. C'est la version qui tourne sur `http://localhost:3001/socle/` pendant le pitch, à côté de la version de démo.
+Ce guide installe l'application du track 1 : n'importe quel air fredonné, n'importe quelle playlist ou voyage, une soirée calculée en direct.
 
 Compter **30 à 45 minutes** la première fois, surtout pour les données (étape 3).
 
@@ -64,12 +64,6 @@ cd track1 && CLAUDE_BIN="$(command -v claude)" npm start
 Ouvrir **`http://localhost:3000/socle/`** dans Chrome et autoriser le micro.
 
 Au démarrage, le journal doit afficher `Open http://localhost:3000`, puis `repli Claude : connecté` (si la CLI Claude est installée). Premier fredonnement : 10 à 20 s, le temps de charger le modèle ; les suivants prennent environ 3 s.
-
-**À côté de la version de démo** (comme au pitch) : la démo tourne sur le port 3000 avec `DEMO_PITCH=1`, et la vraie appli sur le port 3001, avec une copie de main qui ne contient aucun contenu figé :
-```sh
-CLAUDE_BIN="$(command -v claude)" sh track1/scripts/vraie-appli.sh     # → http://localhost:3001/socle/
-```
-Sur le port 3001, les titres restent en extraits de 30 s : la connexion Deezer n'est déclarée que pour le port 3000.
 
 ## 6. Essayer
 1. Bouton rond violet « Parle à Deezer » en bas à droite : « c'est quoi cette musique ? », puis fredonner.
