@@ -49,8 +49,9 @@ def colonnes() -> list[str]:
 class Lots(xgb.DataIter):
     """Les lots parquet d'une ou plusieurs tables, un par appel (rangés par playlist)."""
 
-    def __init__(self, chemins, cols, decalages):
+    def __init__(self, chemins, cols, decalages, garder=None):
         self.chemins, self.cols, self.decalages, self.i = chemins, cols, decalages, 0
+        self.garder = garder  # ensemble de playlist_idx à garder (None = toutes)
         super().__init__(cache_prefix=None)
 
     def next(self, input_data):
@@ -59,6 +60,8 @@ class Lots(xgb.DataIter):
         lot = pl.read_parquet(
             self.chemins[self.i], columns=[*self.cols, "playlist_idx", "etiquette"]
         )
+        if self.garder is not None:
+            lot = lot.filter(pl.col("playlist_idx").is_in(self.garder))
         x = lot.select([pl.col(c).cast(pl.Float32) for c in self.cols]).to_numpy()
         qid = lot["playlist_idx"].to_numpy().astype(np.int64) + self.decalages[self.i]
         input_data(data=x, label=lot["etiquette"].to_numpy().astype(np.float32), qid=qid)
@@ -70,53 +73,70 @@ class Lots(xgb.DataIter):
 
 
 def apprendre(max_arbres: int = 3000) -> None:
+    """ORDRE 55 : témoin = un quart de V pair (tiré par playlist, graine fixe), noté tous les
+    10 tours, patience 100 tours ; eta 0,1, subsample 0,7, max_bin 128 ; heure limite
+    MAC_ETHAN_XGB_FIN (« HH:MM »), meilleur tour gardé."""
+    import os
+
     cols = colonnes()
     chemins, decalages = [], []
     for k, pli in enumerate(PLIS):
         for c in table.lots(pli, TABLE_PLIS):
             chemins.append(c)
             decalages.append(k * 1_000_000)  # groupes distincts d'un pli à l'autre
+    n_v = len(candidats.entree("V"))
+    pairs = np.arange(0, n_v, 2)
+    quart = np.sort(np.random.default_rng(55).choice(pairs, size=len(pairs) // 4, replace=False))
     with journal.Chrono() as c:
-        dtrain = xgb.QuantileDMatrix(Lots(chemins, cols, decalages), nthread=FILS)
+        dtrain = xgb.QuantileDMatrix(Lots(chemins, cols, decalages), max_bin=128, nthread=FILS)
         temoin = table.lots("V", f"{TABLE_NOTES}_pair")
-        dval = xgb.QuantileDMatrix(Lots(temoin, cols, [0] * len(temoin)), ref=dtrain, nthread=FILS)
-    dire(f"matrices : apprentissage {dtrain.num_row()} lignes, V pair {dval.num_row()} lignes, "
-         f"{len(cols)} variables, {c.duree_s:.0f} s")  # fmt: skip
+        dval = xgb.QuantileDMatrix(
+            Lots(temoin, cols, [0] * len(temoin), garder=quart.tolist()), ref=dtrain,
+            max_bin=128, nthread=FILS,
+        )  # fmt: skip
+    dire(f"matrices : apprentissage {dtrain.num_row()} lignes, témoin (quart de V pair, "
+         f"{len(quart)} playlists) {dval.num_row()} lignes, {len(cols)} variables, {c.duree_s:.0f} s")  # fmt: skip
     params = {
         "objective": "rank:pairwise",
         "lambdarank_pair_method": "mean",
         "max_depth": 6,
         "tree_method": "hist",
-        "eta": 0.05,
+        "max_bin": 128,
+        "eta": 0.1,
+        "subsample": 0.7,
         "eval_metric": "ndcg@50",
         "nthread": FILS,
         "seed": 0,
     }
+    h, m = map(int, os.environ.get("MAC_ETHAN_XGB_FIN", "10:15").split(":"))
+    t = time.localtime()
+    limite = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, h, m, 0, 0, 0, -1))
     debut = time.time()
+    etat = {"meilleur": -1.0, "tour": -1}
 
-    class Garde(xgb.callback.TrainingCallback):
-        """Garde-temps (heure limite MAC_ETHAN_XGB_FIN, « HH:MM ») : l'apprentissage s'arrête
-        à cette heure si l'arrêt anticipé ne l'a pas fait avant ; le meilleur tour sur V pair
-        est gardé. Trace un point tous les 10 arbres."""
-
-        def __init__(self, fin: str):
-            h, m = map(int, fin.split(":"))
-            t = time.localtime()
-            self.limite = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, h, m, 0, 0, 0, -1))
+    class Arret(xgb.callback.TrainingCallback):
+        """Note du témoin tous les 10 tours, patience 100 tours, heure limite."""
 
         def after_iteration(self, model, epoch, evals_log):
-            if epoch % 10 == 0:
-                v = evals_log["V_pair"]["ndcg@50"][-1]
-                dire(f"arbre {epoch} : NDCG@50 V pair {v:.5f}, {time.time() - debut:.0f} s")
-            return time.time() > self.limite
+            if epoch % 10 == 9 or epoch == 0:
+                v = float(model.eval(dval, "temoin").split(":")[-1])
+                if v > etat["meilleur"]:
+                    etat["meilleur"], etat["tour"] = v, epoch
+                dire(f"arbre {epoch + 1} : NDCG@50 témoin {v:.5f} (meilleur {etat['meilleur']:.5f} "
+                     f"au tour {etat['tour'] + 1}), {time.time() - debut:.0f} s, "
+                     f"{(time.time() - debut) / (epoch + 1):.1f} s/arbre")  # fmt: skip
+                if epoch - etat["tour"] >= 100:
+                    dire("arrêt anticipé : 100 tours sans progrès")
+                    return True
+            if time.time() > limite:
+                dire("heure limite atteinte")
+                return True
+            return False
 
-    fin = __import__("os").environ.get("MAC_ETHAN_XGB_FIN", "23:59")
-    modele = xgb.train(
-        params, dtrain, num_boost_round=max_arbres, evals=[(dval, "V_pair")],
-        early_stopping_rounds=100, verbose_eval=False, callbacks=[Garde(fin)],
-    )  # fmt: skip
+    modele = xgb.train(params, dtrain, num_boost_round=max_arbres, callbacks=[Arret()])
+    modele.set_attr(best_iteration=str(etat["tour"]))
     modele.save_model(str(dossier() / f"{NOM}.json"))
-    dire(f"{NOM} : meilleur tour {modele.best_iteration} (NDCG@50 de V pair {modele.best_score:.4f}), "
+    dire(f"{NOM} : meilleur tour {etat['tour'] + 1} (NDCG@50 témoin {etat['meilleur']:.4f}), "
          f"{modele.num_boosted_rounds()} arbres faits, {time.time() - debut:.0f} s")  # fmt: skip
 
 
