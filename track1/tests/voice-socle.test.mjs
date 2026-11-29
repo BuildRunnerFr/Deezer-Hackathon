@@ -370,3 +370,42 @@ test('wireAgent : seconde prise impossible (micro coupé entre-temps) : l’erre
     assert.deepEqual(music.reasons, []);
   } finally { restore(); }
 });
+
+// Revue à froid de Nicolas (#15, point 3) : sur la page du voyage, le rideau se ferme avant la réponse de son agent,
+// qui n'est que dite. Ce qu'il dit doit s'afficher avec la phrase entendue, assez longtemps pour être lu.
+const realSay = voice.say;
+test('voice.say annonce la phrase qu’il va dire (voice:say), même si la voix tombe en panne ensuite', async () => {
+  const seen = [];
+  const listen = (event) => seen.push(event.detail.text);
+  document.addEventListener('voice:say', listen);
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('hors ligne'); };
+  try {
+    await realSay('Je n’ai pas compris.').catch(() => {});
+    assert.deepEqual(seen, ['Je n’ai pas compris.']);
+  } finally { globalThis.fetch = savedFetch; document.removeEventListener('voice:say', listen); }
+});
+
+test('wireAgent : page du voyage, phrase mal comprise : la phrase entendue et la réponse de son agent s’affichent', async () => {
+  const restore = stubVoice({
+    listen: async () => ({ text: 'ce qui l’artiste peut tourner du trajet', words: [], wav: wav(2), speechEnd: 1.5 }),
+    understand: async () => null,
+  });
+  const sent = [];
+  // Le faux agent du voyage répond comme le vrai : par voice.say, qui annonce la phrase (voice:say) avant de la dire.
+  window.agentVoyage = { send: async (text) => { sent.push(text); document.dispatchEvent(new CustomEvent('voice:say', { detail: { text: 'Je n’ai pas compris. Dis-moi d’où on part ?' } })); return {}; } };
+  location.hash = '#/voyage';
+  toastNode = null;
+  try {
+    const { agent } = fakeDz();
+    await agent.open();
+    assert.deepEqual(sent, ['ce qui l’artiste peut tourner du trajet']);
+    assert.equal(agent.isOpen, false, 'le rideau laisse la galaxie à son agent');
+    assert.ok(toastNode?.dataset.show, 'la réponse est affichée');
+    assert.match(toastNode.textContent, /ce qui l’artiste peut tourner du trajet/);
+    assert.match(toastNode.textContent, /Dis-moi d’où on part/);
+    // Une phrase dite après la fin de l'échange (une autre page, un autre lot) ne s'affiche pas sous la sienne.
+    document.dispatchEvent(new CustomEvent('voice:say', { detail: { text: 'Autre chose' } }));
+    assert.doesNotMatch(toastNode.textContent, /Autre chose/);
+  } finally { delete window.agentVoyage; location.hash = '#/'; restore(); }
+});

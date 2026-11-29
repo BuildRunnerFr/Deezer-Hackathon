@@ -14,7 +14,7 @@
 //   voice.mount(zone)                              pose la barre de voix (bouton maintenu) et la transcription dans une zone
 //
 // Événements sur `document` : `voice:state` { state: 'idle' | 'listening' | 'thinking' | 'speaking' },
-// `voice:heard` { text, words }, `voice:word` { index, text, source: 'heard' | 'said' }, `fiche:open` { fiche }, `fiche:close`.
+// `voice:heard` { text, words }, `voice:say` { text } (phrase que la voix va dire), `voice:word` { index, text, source: 'heard' | 'said' }, `fiche:open` { fiche }, `fiche:close`.
 //
 // Pannes : toute attente a un délai (VOICE_LIMITS). Une voie rapide qui échoue (son au fil de l'eau, transcription en
 // direct) retombe sur la voie d'avant ; un échec définitif lève une erreur dont `message` (et `code`) dit quoi :
@@ -461,6 +461,7 @@ let sayRun = null; // la phrase en cours : { controller, cancelled }
 async function say(text, { voice: voiceName, onWord } = {}) {
   stop();
   if (!String(text ?? '').trim()) throw voiceError('voice_empty_text');
+  emit('voice:say', { text: String(text) }); // avant le son : la phrase peut s'afficher même si la voix tombe en panne
   // stop() annule cette phrase à tout moment, y compris pendant que le serveur la prépare : la requête est interrompue.
   const run = { controller: new AbortController(), cancelled: false };
   sayRun = run;

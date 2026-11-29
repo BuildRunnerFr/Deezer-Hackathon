@@ -299,11 +299,11 @@ async function cestQui(artistId, { why } = {}) {
 }
 
 let toastTimer = 0;
-function toast(text) {
+function toast(text, ms = 4000) {
   let node = document.querySelector('.vx-toast');
   if (!node) { node = el('p', 'vx-toast'); node.setAttribute('role', 'status'); document.body.append(node); }
   node.textContent = text; node.dataset.show = 'true';
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { delete node.dataset.show; }, 4000);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { delete node.dataset.show; }, ms);
 }
 
 /** Un voyage demandé depuis une autre page : on ouvre #/voyage, puis on remet la phrase à l'agent du lot trajet dès qu'il est monté. */
@@ -476,6 +476,16 @@ export function wireAgent(dz) {
     voice.say(tracks.sure === false ? `Je ne suis pas sûre. Regarde si c’est ${first.title}, de ${first.artist?.name}.` : why || (tracks.length > 1 ? `J’ai ${tracks.length} pistes. La première : ${first.title}, de ${first.artist?.name}.` : `Je crois que c’est ${first.title}, de ${first.artist?.name}.`)).catch(() => {}).finally(letGo);
   };
   dz.agent.on('close', () => { run++; voice.stop(); holdMusic('agent', false); });
+  // Page du voyage : le rideau se ferme et c'est son agent qui répond, à voix haute seulement. Ce qu'il dit s'affiche en
+  // bas de l'écran sous la phrase entendue, le temps de le lire (sinon une phrase mal comprise finissait en silence,
+  // revue de Nicolas, #15). Pas pendant une fiche : elle affiche déjà ce qui est lu.
+  const toVoyageAgent = async (text) => {
+    dz.agent.close();
+    const mine = run;
+    const show = (event) => { if (mine === run && !document.querySelector('.vx-fiche[data-speaking]')) toast(`« ${text} » ${event.detail.text}`, Math.max(5000, (text.length + event.detail.text.length) * 80)); };
+    document.addEventListener('voice:say', show);
+    try { return await window.agentVoyage.send(text); } finally { document.removeEventListener('voice:say', show); }
+  };
   // « J'ai fini » (ou Entrée) pendant l'écoute : on coupe le micro tout de suite, sans attendre le silence, et la suite s'enchaîne.
   dz.agent.on('done', () => voice.stop());
   dz.agent.on('refine', (track, candidates) => refineByVoice(candidates?.length ? candidates : [track], dz));
@@ -523,7 +533,7 @@ export function wireAgent(dz) {
       // Sur la page du voyage, un trajet dit en clair (« je pars de… », « jusqu'à… ») ou une humeur part droit à son agent,
       // qui confie les humeurs au lot humeur et dessine sur la galaxie. Le reste passe par le modèle : « fais-moi une
       // playlist avec les Disney » n'est pas un voyage (retour d'Ethan : la page répondait en parlant de jazz).
-      if (onVoyage && (JOURNEY_HINT.test(heard.text) || speaksOfMood(heard.text)) && !ADVICE_HINT.test(heard.text)) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
+      if (onVoyage && (JOURNEY_HINT.test(heard.text) || speaksOfMood(heard.text)) && !ADVICE_HINT.test(heard.text)) return await toVoyageAgent(heard.text);
       const context = current ? { current: { title: current.title, artist: current.artist?.name, artistId: current.artist?.id } } : undefined;
       // Les deux phrases de la démo sont reconnues sur place, sans attendre le modèle (une seconde de gagnée).
       const understood = quick || await voice.understand(heard.text, { context, tastes: await fullTastes().catch(() => undefined) });
@@ -532,7 +542,7 @@ export function wireAgent(dz) {
       let intent = understood?.intent;
       // Sur la page du voyage : un trajet, la fiche et le « pourquoi » reviennent à son agent (il sait de quel voyage on
       // parle) ; sans réponse du modèle aussi. Propositions, questions, fredonnement et ouverture de page restent ici.
-      if (onVoyage && (!intent || ['plan', 'fiche', 'why'].includes(intent.intent))) { dz.agent.close(); return await window.agentVoyage.send(heard.text); }
+      if (onVoyage && (!intent || ['plan', 'fiche', 'why'].includes(intent.intent))) return await toVoyageAgent(heard.text);
       if (!intent) return await reply('Je n’ai pas pu réfléchir à ta phrase. Réessaie.');
       // Des paroles chantées ou citées (« sous les néons de la gare, je compte les trains… ») : recherche par les paroles, sans
       // redemander un air. Demande de Titouan (#15) : ces phrases partaient en voyage.
