@@ -825,3 +825,32 @@ test('transcription : « mac menor » redevient MC Menor JP', async () => {
   assert.equal(fixHeard('mais que menor jp, tu connais'), 'MC Menor JP, tu connais');
   assert.equal(fixHeard('Mac Miller, tu connais'), 'Mac Miller, tu connais');
 });
+
+test('voix « maison » inconnue de la clé Gradium du poste : la voix d’origine la remplace, et on n’y revient pas', async t => {
+  // Le pitch se joue sur un autre Mac : GRADIUM_VOICE_ID désigne une voix clonée qui n'existe que dans le compte d'Ethan.
+  const tried: string[] = [];
+  const gradium: Gradium = {
+    async tts(_text, voiceId) { tried.push(voiceId); if (voiceId === 'n6qqLsKXtw4XbktZ') throw new Error('tts_failed'); return WAV; },
+    async asr() { return {text: '', words: []}; },
+  };
+  const {json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
+  const first = await json('/api/voice/say', {text: 'Gina García est une chanteuse brésilienne.'});
+  assert.equal(first.status, 200); assert.equal(first.headers['content-type'], 'audio/wav');
+  assert.deepEqual(tried, ['n6qqLsKXtw4XbktZ', VOICES.clemence]);
+  // La phrase suivante part droit à la voix d'origine.
+  assert.equal((await json('/api/voice/say', {text: 'Deuxième phrase.'})).status, 200);
+  assert.deepEqual(tried.slice(2), [VOICES.clemence]);
+});
+
+test('voix « maison » : si la voix d’origine échoue aussi (Gradium en panne), l’erreur remonte et rien n’est retenu', async t => {
+  let down = true; const tried: string[] = [];
+  const gradium: Gradium = {
+    async tts(_text, voiceId) { tried.push(voiceId); if (down) throw new Error('tts_failed'); return WAV; },
+    async asr() { return {text: '', words: []}; },
+  };
+  const {json} = await serve(createVoice({gradium, customVoiceId: 'n6qqLsKXtw4XbktZ'}), t);
+  assert.ok((await json('/api/voice/say', {text: 'Bonjour.'})).status >= 500);
+  down = false;
+  assert.equal((await json('/api/voice/say', {text: 'Bonjour.'})).status, 200);
+  assert.equal(tried.at(-1), 'n6qqLsKXtw4XbktZ', 'la voix « maison » est réessayée, elle n’était pas en cause');
+});

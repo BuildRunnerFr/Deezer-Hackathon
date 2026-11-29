@@ -135,6 +135,7 @@ export function createVoice(options: VoiceOptions = {}): Voice {
   const custom = /^[A-Za-z0-9]{8,32}$/.test(options.customVoiceId || '') ? options.customVoiceId! : '';
   const voices: Record<string, string> = custom ? {maison: custom, ...VOICES} : VOICES;
   const defaultVoice = custom ? 'maison' : DEFAULT_VOICE;
+  let customBroken = false; // la voix « maison » a échoué là où la voix d'origine a réussi : on ne la réessaie plus
   const bonus = Number.isFinite(options.pace?.paddingBonus) ? Math.max(-2, Math.min(2, options.pace!.paddingBonus!)) : 0;
   const maxPause = Number.isFinite(options.pace?.maxPause) ? Math.max(0, Math.min(2, options.pace!.maxPause!)) : 0;
   // Le rythme fait partie de la clé de cache : une phrase gardée à l'ancien rythme n'est pas resservie.
@@ -272,13 +273,29 @@ export function createVoice(options: VoiceOptions = {}): Voice {
         if (!voiceId) throw new HttpError(400, 'invalid_voice');
         // Phrase neuve : le son part vers la page à mesure que Gradium le produit (la voix commence en moins d'une seconde
         // au lieu d'attendre la phrase entière, 5 à 7 s). Phrase déjà dite : le fichier gardé, d'un bloc.
-        if (await sayStream(text, voiceId, res)) return;
-        const {audio, cached} = await speech(text, voiceId);
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('Content-Length', String(audio.length));
-        res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss');
-        return res.end(audio);
+        const sayWith = async (id: string) => {
+          if (await sayStream(text, id, res)) return;
+          const {audio, cached} = await speech(text, id);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('Content-Length', String(audio.length));
+          res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss');
+          res.end(audio);
+        };
+        // La voix « maison » (GRADIUM_VOICE_ID) n'existe que dans un compte Gradium : sur un poste qui a la clé d'un autre
+        // compte (le pitch se joue sur un autre Mac), sa synthèse échoue et la fiche n'était plus lue. Si la voix
+        // d'origine réussit là où elle vient d'échouer, on y reste pour la suite, sans la réessayer à chaque phrase.
+        const isCustom = Boolean(custom) && voiceId === custom;
+        if (!isCustom) return void await sayWith(voiceId);
+        if (customBroken) return void await sayWith(voices[DEFAULT_VOICE]);
+        try { return void await sayWith(voiceId); }
+        catch (error) {
+          if (res.headersSent) throw error;
+          await sayWith(voices[DEFAULT_VOICE]); // si elle échoue aussi, c'est Gradium ou le réseau : l'erreur remonte, rien n'est retenu
+          customBroken = true;
+          log('voix : la voix « maison » ne répond pas avec cette clé Gradium, la voix d’origine la remplace', error);
+          return;
+        }
       }
       // Chiffres d'un artiste sans biographie, lus par le navigateur avec le compte Deezer connecté (GraphQL) : fiche « catalogue ».
       const factsMatch = /^\/api\/fiche\/(\d{1,12})\/facts$/.exec(path);
