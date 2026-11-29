@@ -114,7 +114,9 @@ function plan(M, data) {
 
 /** Plan de caméra de chaque temps, à l'avancement u (peut dépasser 1 : la caméra continue de dériver). */
 // temps 6 quand la planète revient (A.closing) : la caméra recule pour la voir entière, tourne un peu, puis s'approche derrière la carte finale
-const CL = { dist: [3650, 3350], pitch: [1.42, 1.28], yaw: [-0.16, 0.06], lookUp: [90, 90], end: 0.74, spin: 0.3, pre: 420, post: 600 };
+// trace : durée du tracé ; out : la constellation (traits, étoiles, noms, textes) s'efface entièrement out ms avant la fin du
+// temps 6, puis la carte finale arrive seule, cardIn ms avant le temps 7, en cardMs ms. Jamais deux figures à la fois.
+const CL = { dist: [3650, 3350], pitch: [1.42, 1.28], yaw: [-0.16, 0.06], lookUp: [90, 90], end: 0.74, spin: 0.3, pre: 420, post: 600, trace: 1900, out: 650, cardIn: 250, cardMs: 500 };
 function shot(k, u, A) {
   const p = rawShot(k, u, A), f = A.fit?.[k];
   if (!f) return p;
@@ -157,7 +159,7 @@ function rawShot(k, u, A) {
       if (A.closing) { const e = easeInOut(clamp01(u)); return { x: sv.cx, z: sv.cz, dist: lerp(CL.dist[0], CL.dist[1], e), pitch: lerp(CL.pitch[0], CL.pitch[1], e), yaw: tv.yaw + CL.yaw[0] + (CL.yaw[1] - CL.yaw[0]) * u, lookUp: lerp(CL.lookUp[0], CL.lookUp[1], e) }; }
       return { x: sv.cx, z: sv.cz, dist: lerp(sv.spread * 3.3, sv.spread * 3.6, u), pitch: lerp(0.95, 1.1, u), yaw: tv.yaw - 0.1 * u, lookUp: -sv.spread * 0.25 }; }
     default: {
-      if (A.closing) { const p = rawShot('trip', 1, A), e = easeOut(clamp01(u)); return { ...p, dist: p.dist * lerp(1, CL.end, e), yaw: p.yaw + CL.spin * u }; } // la planète continue de tourner derrière la carte finale
+      if (A.closing) { const p = rawShot('trip', 1, A), e = easeInOut(clamp01(u * 1.6)); return { ...p, dist: p.dist * lerp(1, CL.end, e), yaw: p.yaw + CL.spin * u }; } // la planète continue de tourner derrière la carte finale
       return { x: al.cx, z: al.cz, dist: 2600, pitch: 1.2, yaw: 0.3 * u, lookUp: 0 };
     }
   }
@@ -338,6 +340,9 @@ const TEXTS = {
 // v8 et v9 : la v7, avec un autre titre pour le temps 5 (« le moins suivi » est juste mais donne moins envie)
 TEXTS.v8 = { ...TEXTS.v7, titles: { ...TEXTS.v7.titles, gem: [['Ma pépite', 500, 136]] } }; // le mot du filtre « Pépites » de l'appli
 TEXTS.v9 = { ...TEXTS.v7, titles: { ...TEXTS.v7.titles, gem: TITLES.gem } }; // « Mon artiste le plus rare », légende sobre de la v7
+// v10, les textes du récap par défaut (Nicolas, 29 nov. 10 h 30 : « 39 sont les miens ??? ») : une seule phrase par légende,
+// sans chute (« J'en fais partie. ») ni tournure forcée (« vont au rap », « classés par coups de cœur »)
+TEXTS.v10 = { ...TEXTS.v9, open: (all, mine) => `${mine} artistes dans mes favoris, sur ${all}`, top5: 'classés par nombre de titres aimés', trip: "artistes que j'aime le plus" };
 // ouvertures « globe » (?ouverture=…) : la carte est collée sur le haut d'une sphère de rayon R (unités de carte, la
 // carte en fait 1 200 de côté), qui tourne lentement (drift : le pôle glisse sur la carte) puis s'aplatit quand la
 // caméra plonge vers mon n°1 (de flat[0] à flat[1] ms). dist, pitch, yaw, lookUp : début et fin du plan d'ouverture.
@@ -454,7 +459,7 @@ async function resolveFind(v) {
 // trois quarts, planète aux couleurs des genres, courbure marquée gardée, top 5 en faisceaux puis en rangée, et la
 // carte 2D qui devient la planète avant le temps 1. Dès qu'un paramètre de variante est donné, on repart de la v6 et
 // seuls les paramètres donnés s'appliquent (les liens de la galerie restent ce qu'ils étaient) ; ?classique rend la v6.
-const DEFAULTS = { opening: 'globe-2', look: 'couleurs', curve: 'marquee', top5: 'faisceaux-rangee', intro: 'planete' };
+const DEFAULTS = { opening: 'globe-2', look: 'couleurs', curve: 'marquee', top5: 'faisceaux-rangee', intro: 'planete', texts: 'v10' };
 const KEYS = ['opening', 'texts', 'rhythm', 'find', 'curve', 'top5', 'intro', 'look'];
 /** Variante jouée : les options données, sinon l'adresse, sinon le récap par défaut. */
 export function variant(o = {}) {
@@ -509,7 +514,7 @@ export async function createRecap(M, data, o = {}) {
   if (A.closing) {
     A.fit.trip = null; // cadré à la main : la planète entière, pas la carte à plat
     // instant où le tracé atteint chaque étoile (ms depuis le début du temps 6) : les faisceaux, les éclats et les noms partent de là
-    const E = A.edges.length, reach = (y) => { let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (easeInOut(m) < y) lo = m; else hi = m; } return hi * 2300 - 250; };
+    const E = A.edges.length, reach = (y) => { let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (easeInOut(m) < y) lo = m; else hi = m; } return hi * CL.trace - 250; };
     A.closing.order = [A.stars[0], ...A.edges.map((e) => e[1])]; A.closing.at = A.closing.order.map((_, k) => (k ? reach(k / E) : 150));
   }
   const want = new Set([A.n1.i, ...A.gcards.map((c) => c.i), ...A.top5.map((c) => c.i), A.gem.i, ...A.top.slice(0, 3)]);
@@ -546,8 +551,8 @@ export async function createRecap(M, data, o = {}) {
     { const B = b('gem'), s = standing(t, B.t0 + S_IN, B.t1 - 380); cards.push({ id: A.gem.id, x: A.gem.x, z: A.gem.z, size: GEM_SIZE, ...s, halo: 0.65 * s.alpha, haloCol: B.acc }); spots.push({ x: A.gem.x, z: A.gem.z, r: 70, a: 0.7 * s.alpha, col: B.acc }); }
     if (A.closing) { // constellation sur la planète : chaque étoile atteinte lance un faisceau fin, qui tient jusqu'à la carte finale
       const B = b('trip'), lt = t - B.t0, len = B.t1 - B.t0;
-      if (lt > 0 && lt < len + 700) {
-        const out = 1 - smooth01((lt - len + 150) / 550);
+      if (lt > 0 && lt < len) {
+        const out = 1 - smooth01((lt - (len - CL.out)) / 350);
         A.closing.order.forEach((i, k) => {
           const since = lt - A.closing.at[k], a = clamp01(since / 300); if (a <= 0) return;
           const burst = 1 - smooth01(since / 800), q = A.starPos.get(i);
@@ -559,7 +564,7 @@ export async function createRecap(M, data, o = {}) {
   }
 
   function overlay(c, t, cam, gp) {
-    const bi = beatIndex(t), B = BEATS[bi], lt = t - B.t0, tOut = B.t1 - B.t0 - 300, acc = B.acc;
+    const bi = beatIndex(t), B = BEATS[bi], lt = t - B.t0, tOut = B.t1 - B.t0 - (A.closing && B.k === 'trip' ? CL.out : 300), acc = B.acc;
     const L = (tin, line = 0) => anim(lt, tin, tOut, line);
     const boxes = [];
     const under = (p) => gp(p.x, p.z);
@@ -573,7 +578,8 @@ export async function createRecap(M, data, o = {}) {
               g.addColorStop(0, `rgba(208,154,255,${0.95 * av})`); g.addColorStop(0.25, `rgba(162,56,255,${0.6 * av})`); g.addColorStop(1, 'rgba(162,56,255,0)');
               c.fillStyle = g; c.fillRect(q[0] - 26, q[1] - 26, 52, 52); }
             c.restore(); } }
-        text(c, T.open(fr(N.length), M.idxs.length), MX, 1500, UI(44), '#FFFFFF', L(700));
+        { const s0 = T.open(fr(N.length), M.idxs.length); c.font = UI(44); const tw = c.measureText(s0).width; // la légende tient toujours dans la largeur
+          text(c, s0, MX, 1500, UI(Math.floor(44 * Math.min(1, (W - 2 * MX) / tw))), '#FFFFFF', L(700)); }
         break;
       }
       case 'n1': {
@@ -650,8 +656,9 @@ export async function createRecap(M, data, o = {}) {
         // le tracé : de mon n°1 à ma pépite, à travers tous mes artistes
         // la figure de ma carte finale (mêmes 7 étoiles, mêmes traits), tracée trait par trait
         const pj = (i) => gp(N[i].x, N[i].y);
-        const prog = easeInOut(clamp01((lt + 250) / 2300)) * A.edges.length;
-        c.save(); c.beginPath(); c.rect(0, A.closing ? 560 : 700, W, H); c.clip(); c.lineJoin = 'round'; c.lineCap = 'round';
+        const prog = easeInOut(clamp01((lt + 250) / (A.closing ? CL.trace : 2300))) * A.edges.length;
+        const fo = A.closing ? 1 - smooth01((lt - tOut) / 250) : 1; // la figure s'efface avec ses textes
+        c.save(); c.beginPath(); c.rect(0, A.closing ? 560 : 700, W, H); c.clip(); c.lineJoin = 'round'; c.lineCap = 'round'; c.globalAlpha = fo;
         const reached = new Set([A.stars[0]]);
         for (const [lw, col, blur] of [[14, 'rgba(162,56,255,0.35)', 24], [5, LIGHT, 10], [2, '#FFFFFF', 0]]) {
           c.lineWidth = lw; c.strokeStyle = col; c.shadowColor = PURPLE; c.shadowBlur = blur; c.beginPath();
@@ -664,17 +671,17 @@ export async function createRecap(M, data, o = {}) {
         }
         c.shadowBlur = 18; c.shadowColor = LIGHT; c.fillStyle = '#FFFFFF';
         const sa = L(T_IN)?.alpha ?? 0;
-        for (const i of A.stars) { const p = pj(i); c.globalAlpha = reached.has(i) ? 1 : 0.75 * sa; c.beginPath(); c.arc(p[0], p[1], 9, 0, Math.PI * 2); c.fill(); }
+        for (const i of A.stars) { const p = pj(i); c.globalAlpha = (reached.has(i) ? 1 : 0.75 * sa) * fo; c.beginPath(); c.arc(p[0], p[1], 9, 0, Math.PI * 2); c.fill(); }
         c.globalAlpha = 1;
         c.restore();
         if (A.closing) { // la planète : un éclat à chaque étoile atteinte, et le nom de chaque artiste (place choisie une fois, à l'apparition)
-          const { order, at: reachAt } = A.closing, base = L(300), lab = A.closing.lab; if (lt < 250) lab.clear();
+          const { order, at: reachAt } = A.closing, base = lt < tOut ? L(300) : { alpha: fo, dy: 0 }, lab = A.closing.lab; if (lt < 250) lab.clear();
           const P = order.map(pj); for (const p of P) boxes.push([p[0] - 16, p[1] - 16, p[0] + 16, p[1] + 16]);
           c.save(); c.beginPath(); c.rect(0, 560, W, H - 560); c.clip(); c.lineCap = 'round'; c.strokeStyle = '#FFFFFF'; c.shadowColor = LIGHT; c.shadowBlur = 14;
           order.forEach((i, k) => {
             const since = lt - reachAt[k]; if (since <= 0) return;
             const pulse = 1 - smooth01(since / 800), r = lerp(30, 84, pulse), p = P[k];
-            c.globalAlpha = (base?.alpha ?? 0) * lerp(0.75, 1, pulse); c.lineWidth = lerp(2, 3.5, pulse);
+            c.globalAlpha = fo * lerp(0.75, 1, pulse); c.lineWidth = lerp(2, 3.5, pulse);
             c.beginPath(); c.moveTo(p[0] - r, p[1]); c.lineTo(p[0] + r, p[1]); c.moveTo(p[0], p[1] - r * 1.25); c.lineTo(p[0], p[1] + r * 1.25); c.stroke();
           });
           c.restore(); c.globalAlpha = 1;
@@ -759,11 +766,13 @@ export async function createRecap(M, data, o = {}) {
       c.fillStyle = g; c.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
     }
     const F = BEATS[BEATS.length - 1];
-    if (t >= F.t0 - 450) {
+    const fIn = A.closing ? CL.cardIn : 450, fMs = A.closing ? CL.cardMs : 600;
+    if (t >= F.t0 - fIn) {
       // carte finale (recap-final.js), en fondu depuis la galaxie
+      // (avec la planète, la carte arrive 0,35 s plus loin dans son animation : pochettes déjà levées)
       const fc = fin.getContext('2d'); fc.setTransform(1, 0, 0, 1, 0, 0);
-      try { drawFinal(fc, FR, fh, Math.max(0, (t - F.t0 + 450) / 1000)); c.globalAlpha = easeInOut(clamp01((t - F.t0 + 450) / 600)); c.drawImage(fin, 0, 0); c.globalAlpha = 1; } catch (e) { console.error('carte finale :', e); }
-      if (t >= F.t0 + 150) { chrome(c, t); return out; }
+      try { drawFinal(fc, FR, fh, Math.max(0, (t - F.t0 + fIn) / 1000) + (A.closing ? 0.35 : 0)); c.globalAlpha = easeInOut(clamp01((t - F.t0 + fIn) / fMs)); c.drawImage(fin, 0, 0); c.globalAlpha = 1; } catch (e) { console.error('carte finale :', e); }
+      if (A.closing || t >= F.t0 + 150) { chrome(c, t); return out; } // avec la planète, la constellation est déjà effacée : rien ne se dessine sur la carte
     }
     overlay(c, t, cam, gp);
     chrome(c, t, bare && im >= 0 ? clamp01((t + introMs) / 1200) : 1); // pleine page : le logo et la barre entrent pendant l'intro
