@@ -358,6 +358,8 @@ export const PITCH_ARGS = Object.freeze({ from: 'Paris', via: DETOURS, to: 'São
 function pitchTrip(to, context, endTrack) {
   const found = context.found?.id != null && /^\d+$/.test(String(context.found.id)) ? Number(context.found.id) : ARRIVAL.id;
   if (found !== ARRIVAL.id) return false;
+  // Version de démo (dz.demo, onglet du pitch) : finir sur MC Menor JP ou sur Menina de Vermelho, c'est aussi ce voyage.
+  if ((context.demo ?? win()?.dz?.demo) === true && (endTrack?.id === ARRIVAL.id || (to && /\b(?:mc menor jp|menina de vermelho)\b/.test(fold(to))))) return true;
   return !endTrack && Boolean(to) && PITCH_TO.has(fold(to)); // un titre d'arrivée nommé : calcul en direct
 }
 
