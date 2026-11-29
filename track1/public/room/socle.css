@@ -188,8 +188,12 @@
 /* L'initiale de l'ami qui a apporté le son, à sa couleur. */
 .al-panel .tracks--compact .track__badge.al-initial { width: 20px; height: 20px; padding: 0; display: inline-grid; place-items: center; border-radius: 50%; background: var(--friend, var(--accent, #ad47ff)); color: #0f0d13; font-size: 11px; font-weight: 700; }
 /* Chaque titre du mélange entre un par un. */
-.al-panel .tracks .track.al-enter { animation: al-track-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-@keyframes al-track-in { from { opacity: 0; transform: translateY(-10px) scale(0.98); background: rgba(173, 71, 255, 0.22); } 60% { opacity: 1; background: rgba(173, 71, 255, 0.14); } to { opacity: 1; transform: none; background: transparent; } }
+.al-panel .tracks .track.al-enter { animation: al-track-in 700ms cubic-bezier(0.16, 1, 0.3, 1) both, al-track-glow 1800ms ease-out both; border-radius: 8px; }
+/* Visible du fond de la salle : le titre glisse depuis la droite et reste surligné en violet près de 2 s. */
+@keyframes al-track-in { from { opacity: 0; transform: translateX(48px); } to { opacity: 1; transform: none; } }
+@keyframes al-track-glow { 0%, 35% { background: rgba(173, 71, 255, 0.34); } to { background: transparent; } }
+.al-basehead__plus { color: var(--accent, #ad47ff); font-weight: 700; }
+.al-save.is-idle, .al-panel__title.is-idle { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .al-panel .tracks .track.al-enter { animation: none; } }
 
 /* Panneau étroit (écran ou vidéoprojecteur de 1024 px) : les boutons passent à la ligne, la durée s'efface pour le titre. */
@@ -218,11 +222,9 @@
 .al-shelf-slot:not(.is-empty):hover .al-shelf-img { transform: translateY(-6px); box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55); }
 /* Case vide du creuset : la place d'une pochette (silhouette de disque), sans texte. */
 .al-slot::after { content: ''; position: absolute; inset: 30%; border-radius: 50%; border: calc(2px * var(--inv, 1)) solid var(--n140, #4e4c51); box-shadow: inset 0 0 0 calc(10px * var(--inv, 1)) transparent, inset 0 0 0 calc(11px * var(--inv, 1)) var(--n140, #4e4c51); opacity: 0.7; }
-/* Le bouton de l'agent du socle, en bas à droite : en petit écran, le panneau lui laisse 88 px (revue à froid, point 19). */
-@media (max-width: 1100px) {
-  .al-panel { right: 88px; }
-  .al-panel__foot, .al-summary { padding-right: 0; }
-}
+/* Le bouton de l'agent du socle, en bas à droite : le panneau lui laisse 88 px (revue à froid, point 19). */
+.al-panel { right: 88px; } /* à toutes les tailles : le bouton de l'agent ne touche plus le coin du panneau */
+.al-panel__foot, .al-summary { padding-right: 0; }
 /* L'initiale du pote se lit au vidéoprojecteur (la règle commune des boutons remettait 15 px). */
 .al-head .al-friend { font: 800 max(14px, calc(13px * var(--inv, 1))) var(--f-ui); }
 .al-head .al-friend--add { font-size: max(17px, calc(16px * var(--inv, 1))); }

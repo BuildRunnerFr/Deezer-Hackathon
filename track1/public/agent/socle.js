@@ -3,7 +3,7 @@
 // trajet tracé, l'aperçu de playlist du socle entre à droite et la file d'attente devient le voyage.
 // Filet de sécurité de la démo : #/voyage?q=<phrase> trace ce voyage à l'ouverture.
 // Contrat du socle : mount(root, dz) remplit #lot-root et renvoie le démontage (track1/public/socle/README.md).
-import { ask, state, staysOnVoyage } from './agent.js';
+import { ask, state, staysOnVoyage, parse } from './agent.js';
 import { animate as voyageAnimate, cancel as cancelVoyage, routePrefix } from './voyage.js';
 import { askMood, toPlan, energyCurve } from './mood.js';
 
@@ -78,6 +78,9 @@ const voyageHash = (phrase) => {
 const asFound = (t) => (t?.id != null ? { id: t.id, title: t.title, artist: t.artist?.name ?? t.artist, artistId: t.artist?.id ?? t.artistId } : null);
 window.addEventListener('dz:agent-found', (e) => { lastFound = asFound(e.detail?.track) ?? lastFound; });
 
+// Une phrase de voyage selon la grammaire (« C'est qui ? », « pourquoi ce son ? » n'en sont pas).
+const isVoyagePhrase = (text) => parse(text)?.intent === 'plan';
+
 const voyageTitle = (plan) => {
   if (plan?.title) return plan.title; // un voyage d'humeur porte son arc (« triste → motivé »)
   const stops = plan?.stops ?? [];
@@ -140,7 +143,7 @@ export async function mount(root, dz) {
         <p class="voyage-page__reply" role="status" hidden></p>
         <form class="voyage-page__ask" aria-label="Écrire son voyage"${typing ? '' : ' hidden'}>
           <button type="button" class="pill-btn voyage-page__scenario" data-phrase="${SCENARIO}">Paris → samba</button>
-          <input class="voyage-page__input" type="text" maxlength="300" autocomplete="off" aria-label="Ta phrase de voyage" placeholder="Écris ton voyage : de Paris à la samba…">
+          <input class="voyage-page__input" type="text" maxlength="300" autocomplete="off" aria-label="Ta phrase de voyage" placeholder="De Paris à la samba…">
           <button type="submit" class="pill-btn">Tracer</button>
         </form>
       </div>
@@ -161,11 +164,14 @@ export async function mount(root, dz) {
   const voice = voiceModule?.voice ?? window.voice;
   // Une phrase écrite : la réponse de l'agent (« jusqu'où ? », « d'où on part ? ») s'affiche au-dessus du champ.
   let written = false;
-  const answer = (text) => {
+  let answerTimer = 0;
+  const answer = (text, holdMs = 0) => {
     const line = $('.voyage-page__reply');
     if (!line) return;
+    clearTimeout(answerTimer);
     line.textContent = text;
     line.hidden = !text;
+    if (text && holdMs) answerTimer = setTimeout(() => { if (line.textContent === text) answer(''); }, holdMs);
   };
   const speak = (text) => {
     if (written) answer(text);
@@ -252,8 +258,22 @@ export async function mount(root, dz) {
     rows.forEach((row, i) => { row.hidden = i > shown; });
     column.replaceChildren(preview);
     column.hidden = false;
+    syncInsets();
     return true;
   }
+  // Les marges de la carte (map.setInsets, lot carte) : la zone que l'aperçu couvre, à droite en 1100 px et plus, en
+  // bas en dessous. La caméra qui suit le trait, les cadrages et les bornes du zoom visent alors la zone libre.
+  const syncInsets = () => {
+    if (typeof map?.setInsets !== 'function') return;
+    const m = $('#map').getBoundingClientRect(), c = column.getBoundingClientRect();
+    if (column.hidden || !c.width || !m.width) return map.setInsets(null);
+    const below = c.width > m.width * 0.6;
+    map.setInsets(below ? { top: 0, right: 0, bottom: Math.max(0, m.bottom - c.top + 12), left: 0 } : { top: 0, right: Math.max(0, m.right - c.left + 12), bottom: 0, left: 0 });
+  };
+  const insetsWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(syncInsets) : null;
+  insetsWatch?.observe(column);
+  insetsWatch?.observe($('#map'));
+
   const listView = {
     start(plan) {
       const mine = ++viewSeq;
@@ -435,12 +455,21 @@ export async function mount(root, dz) {
     if (!clean) return null;
     syncCurrent();
     lastPhrase = clean;
+    // Une nouvelle phrase de voyage : l'aperçu repart de l'état de départ tout de suite (pas de « done » périmé de
+    // l'ancien trajet pendant que le nouveau se calcule).
+    if (isVoyagePhrase(clean)) delete column.dataset.voyage;
     root.dataset.agentBusy = 'true';
     const ui = { error: (msg) => { speak(msg); } };
     const normal = () => ask(clean, { map, player, voice: speaker, animate, ui, onThinking: () => dz.agent?.say?.('Je réfléchis…') });
     // Une phrase qui parle d'humeur (détecteur du lot voix) part d'abord au lot humeur ; sans réponse, voyage normal.
     const mood = typeof voiceModule?.speaksOfMood === 'function' && voiceModule.speaksOfMood(clean) && !staysOnVoyage(clean);
     const pending = mood ? moodVoyage(clean).then((done) => done || normal()) : normal();
+    // Une réponse sans action (phrase mal entendue, « jusqu'où ? ») : la voix a déjà fermé son rideau, la phrase
+    // s'écrit donc sur la page, le temps de la lire (revue à froid, point 5).
+    pending.then((result) => {
+      const say = typeof result === 'object' ? String(result?.say ?? '').trim() : '';
+      if (say && !result.calls?.length && lastPhrase === clean) answer(say, Math.max(5000, say.length * 70));
+    }, () => {});
     pending.catch((err) => console.warn('[voyage]', err)).finally(() => { root.dataset.agentBusy = 'false'; });
     return pending;
   }
@@ -485,16 +514,21 @@ export async function mount(root, dz) {
   const params = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const start = params.get('q') || params.get('dire');
   // Revenir sur la page (ou changer ?q=, qui la remonte) retrouve le dernier voyage : trajet posé, aperçu ouvert.
+  // La phrase de l'adresse : la même que le voyage déjà tracé (retour arrière, rechargement de l'adresse réécrite),
+  // le trajet restauré suffit. Une nouvelle phrase de voyage l'emporte toujours : rien n'est restauré, l'aperçu part
+  // de zéro, l'adresse prend la nouvelle phrase. Une autre phrase (« C'est qui ? ») se pose sur le trajet restauré,
+  // et l'adresse garde la phrase du dernier voyage.
+  const fresh = Boolean(start) && start !== drawnPhrase && isVoyagePhrase(start);
   const previous = state.lastPlan?.plan;
-  if (previous?.tracks?.length) {
+  if (previous?.tracks?.length && !fresh) {
     const ids = routePrefix(previous.tracks, previous.tracks.length - 1);
     Promise.resolve(map?.showRoute?.(ids, { ghost: false, animate: false, fit: true })).catch(() => {});
     listView.done(previous);
   }
-  // La même phrase que le voyage déjà tracé (retour arrière, adresse réécrite) : le trajet est déjà posé, rien à
-  // retracer. Une autre phrase part à l'agent ; l'adresse garde alors la phrase du dernier voyage (« C'est qui ? »
-  // ne la remplace pas), et animate y écrit la nouvelle si c'est un voyage.
-  if (start && !(start === drawnPhrase && previous?.tracks?.length)) {
+  if (fresh) {
+    send(start);
+    history.replaceState(history.state, '', voyageHash(start));
+  } else if (start && start !== drawnPhrase) {
     send(start);
     history.replaceState(history.state, '', voyageHash(drawnPhrase));
   }
@@ -504,6 +538,7 @@ export async function mount(root, dz) {
     clearTimeout(queueTimer);
     for (const off of offs) if (typeof off === "function") off();
     window.removeEventListener('map:select', onSelect);
+    insetsWatch?.disconnect();
     map?.destroy?.();
     delete window.agentVoyage;
   };

@@ -10,7 +10,9 @@
 .map-socle__box { position: absolute; inset: 0; }
 /* filtres de « Ma galaxie » (filtres.js) : onglets soulignés sur un voile noir en haut de la carte (variante B choisie
    par Nicolas, notes/revue-ui-canevas/Main.dc.html) ; les boutons de la carte (.map-actions) restent par-dessus à droite */
-.map-socle__box .map-filtres { position: absolute; inset: 0 0 auto 0; z-index: 1; pointer-events: none; transition: opacity 250ms ease; }
+.map-socle__box .map-filtres { position: absolute; inset: 0 0 auto 0; z-index: 1; pointer-events: none; transition: opacity 200ms ease; }
+@starting-style { .map-socle__box .map-filtres { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .map-socle__box .map-filtres { transition: none; } }
 .map-socle__box .map-filtres__voile { position: absolute; inset: 0 0 auto 0; height: 84px; background: linear-gradient(#000 35%, rgba(0, 0, 0, 0)); }
 .map-socle__box .map-filtres__onglets {
   position: relative; margin: 0 24px; display: flex; gap: 28px; height: 48px; border-bottom: 1px solid var(--n160, #38373b);
