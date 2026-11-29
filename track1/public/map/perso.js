@@ -147,8 +147,10 @@ export function drawPerso(c, P, view, now, h) {
   if (P.mod) return P.mod.draw(c, P, view, now, { ...h, drawLegend: (k, t) => drawLegend(c, P, view, h, k, t) });
   const sc = h.sc;
   if (P.kind === 'A') {
+    // la constellation entre en fondu de 180 ms (pas d'apparition d'un coup en arrivant sur « Ma galaxie »)
+    const fa = P.t0 ? Math.max(0, Math.min(1, (now - P.t0) / 180)) : 1;
     // arêtes : trait fin blanc sur un liseré violet
-    c.lineCap = 'round';
+    c.lineCap = 'round'; c.globalAlpha = fa;
     for (const [lw, col] of [[6, h.hexA(h.colors.purple, 0.22)], [1.4, 'rgba(255,255,255,0.7)']]) {
       c.strokeStyle = col; c.lineWidth = lw; c.beginPath();
       for (const [a, b] of M.tree) { const [ax, ay] = sc(a), [bx, by] = sc(b); c.moveTo(ax, ay); c.lineTo(bx, by); }
@@ -158,8 +160,8 @@ export function drawPerso(c, P, view, now, h) {
     for (const i of M.idxs) {
       const [x, y] = sc(i); if (x < -40 || y < -40 || x > W + 40 || y > H + 40) continue;
       const k = M.w.get(i) / M.wmax, r = 3 + 5 * k;
-      c.globalAlpha = 0.55 * tw; c.drawImage(h.glow, x - r * 5, y - r * 5, r * 10, r * 10);
-      c.globalAlpha = 1; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+      c.globalAlpha = 0.55 * tw * fa; c.drawImage(h.glow, x - r * 5, y - r * 5, r * 10, r * 10);
+      c.globalAlpha = fa; c.fillStyle = '#FFFFFF'; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
     }
     c.font = `700 13px ${UI}`; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#FFFFFF';
     c.shadowColor = 'rgba(0,0,0,0.9)'; c.shadowBlur = 6;
