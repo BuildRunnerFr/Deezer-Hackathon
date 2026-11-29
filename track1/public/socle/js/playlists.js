@@ -88,7 +88,7 @@ export function linkForFx(opts) {
 // ---------------------------------------------------------------- « Créer une playlist » : les deux choix
 let menuEl = null, menuBtn = null;
 const CHOICES = [
-  { href: '#/voyage', icon: 'playlistAdd', title: 'Nouvelle playlist', line: 'Un trajet d’un genre à un autre' },
+  { href: '#/voyage', icon: 'playlistAdd', title: 'Nouveau voyage', line: 'D’un style à un autre' },
   { href: '#/soiree', icon: 'credits', title: 'Playlist collaborative', line: 'À plusieurs, en direct' },
 ];
 export function openCreateMenu(button) {

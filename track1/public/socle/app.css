@@ -174,6 +174,9 @@ h1, h2, h3, p { margin: 0; }
 
 .view { padding: 0 38px 48px var(--page-x); min-height: calc(100% - var(--topbar-h)); }
 .view:focus { outline: none; }
+/* Le bouton de l'agent (agent.css : 64 px, à 24 px du bord droit) ne recouvre pas la fin des lignes (cases, Pop.) : la page
+   lui laisse sa colonne. La galaxie et le voyage, en pleine page, gardent toute la largeur. */
+body:has(> .ag-button) .view:not([data-route="galaxie"]):not([data-route="voyage"]) { padding-right: 100px; }
 
 /* ============ Éléments communs ============ */
 .section { margin-top: 35px; }
@@ -300,6 +303,12 @@ h1, h2, h3, p { margin: 0; }
 .mix-btn:hover { background: var(--accent-hover); }
 .mix-btn svg { width: 24px; height: 24px; }
 .actions__search { margin-left: auto; }
+/* La rangée d'actions tient sur une ligne : les boutons gardent leur taille (lecture ronde, libellés sur une ligne) et
+   c'est la recherche qui cède, jusqu'à sa seule loupe. */
+.actions > * { flex: none; }
+.actions > .actions__search { flex: 0 1 375px; min-width: 48px; width: 375px; }
+.actions .pill-btn { white-space: nowrap; }
+@media (max-width: 1100px) { .actions { gap: 8px; } }
 .actions--fav .filter-box--sm { align-self: flex-end; }
 
 .filter-box { position: relative; width: 375px; height: 48px; border-radius: 16px; background: var(--n180); display: flex; align-items: center; }
@@ -377,6 +386,22 @@ h1, h2, h3, p { margin: 0; }
 .track__dur { text-align: center; }
 .track__pop { color: var(--n20); display: flex; padding-left: 18px; }
 .tracks__head > span:nth-child(6) { padding-left: 16px; }
+/* Écrans moyens (1280, 1024 de large) : la colonne Titre garde sa place. On retire d'abord « Ajouté » et on resserre
+   Artiste et Album, puis, sous 1100 px, Album et Pop. : il reste Titre, Artiste, durée et case (quatre colonnes). */
+@media (max-width: 1400px) {
+  .tracks__head, .track, .tracks--noadded .tracks__head, .tracks--noadded .track { grid-template-columns: minmax(0, 1fr) 180px 180px 72px 96px 40px; }
+  .tracks:not(.tracks--noadded) .tracks__head > span:nth-child(4), .track__added { display: none; }
+  .tracks--noadded .track__pop, .tracks--noadded .tracks__head > span:nth-child(5) { padding-left: 18px; }
+  .tracks--noadded .tracks__head > span:nth-child(6) { padding-left: 0; }
+  .track__btns, .tracks--noadded .track__btns { padding-right: 16px; }
+}
+@media (max-width: 1100px) {
+  .tracks__head, .track, .tracks--noadded .tracks__head, .tracks--noadded .track { grid-template-columns: minmax(0, 1fr) minmax(0, 200px) 64px 40px; }
+  .tracks__head > span:nth-child(3), .track__album, .track__pop,
+  .tracks:not(.tracks--noadded) .tracks__head > span:nth-child(6), .tracks--noadded .tracks__head > span:nth-child(5) { display: none; }
+  .track__btns, .tracks--noadded .track__btns { gap: 4px; padding-right: 8px; }
+  .track__main { gap: 12px; }
+}
 .track__check { display: flex; justify-content: center; }
 .checkbox { width: 20px; height: 20px; border-radius: 4px; border: 1.5px solid var(--n110); display: inline-block; }
 .track.is-current .track__title { color: var(--accent-text); }
