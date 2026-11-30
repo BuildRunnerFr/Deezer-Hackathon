@@ -6,11 +6,9 @@
 
 Hackathon Deezer × Unaite · 28-29 novembre 2026 · équipe Double track
 
-<a href="https://buildrunnerfr.github.io/assets/video/parle-a-deezer.mp4">
-  <img src="docs/images/video-affiche.jpg" alt="Lire la vidéo de présentation : un voyage de Paris à São Paulo tracé sur la galaxie" width="760">
-</a>
+https://github.com/user-attachments/assets/e6750b73-f5d1-44bd-ac33-b4b7dbedf1d1
 
-[▶ Lire la vidéo de présentation (32 s)](https://buildrunnerfr.github.io/assets/video/parle-a-deezer.mp4) · [Installer et lancer](INSTALLATION.md) · [Le track 2](track2/README.md)
+[Installer et lancer](INSTALLATION.md) · [Le track 2](track2/README.md)
 
 </div>
 
