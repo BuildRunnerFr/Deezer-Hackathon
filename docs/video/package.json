@@ -1,0 +1,15 @@
+{
+  "name": "video-parle-a-deezer",
+  "private": true,
+  "description": "Vidéo de présentation du projet (Remotion). Les images filmées dans l'appli ne sont pas dans git : voir README.md.",
+  "scripts": {
+    "studio": "remotion studio src/index.jsx",
+    "rendu": "remotion render src/index.jsx Presentation out/parle-a-deezer-1080.mp4 --crf 20"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  }
+}
