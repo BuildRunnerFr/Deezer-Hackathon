@@ -1,6 +1,7 @@
 # La vidéo de présentation
 
 - `parle-a-deezer.mp4` : la vidéo, 32 secondes, 1280 × 720, sans son.
+- La version en haute définition est sur <https://buildrunnerfr.github.io/assets/video/parle-a-deezer.mp4> : c'est elle qu'ouvre l'affiche de la page d'accueil (`docs/images/video-affiche.jpg`, composition `Affiche` du montage).
 - `src/` : le montage, écrit avec [Remotion](https://www.remotion.dev) (une vidéo décrite en React).
 - `public/cap/` : des captures réelles de l'appli. `public/fonts/` : Space Grotesk et Poppins, licence OFL.
 
