@@ -244,6 +244,23 @@ const Fin = () => {
   );
 };
 
+/** L'affiche de la vidéo pour la page d'accueil du dépôt : une image du voyage, un bouton de lecture. */
+export const Affiche = () => (
+  <AbsoluteFill style={{ background: FOND }}>
+    <Img src={staticFile('seq/voyage/0560.jpg')} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 30%' }} />
+    <AbsoluteFill style={{ background: 'linear-gradient(180deg, #0b0a1000 30%, #0b0a10d9 100%), radial-gradient(900px 520px at 50% 50%, #0b0a1099, #0b0a1000)' }} />
+    <AbsoluteFill style={{ alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ width: 190, height: 190, borderRadius: '50%', background: `radial-gradient(circle at 35% 30%, #c77dff, ${VIOLET} 55%, #7a1fd1)`, boxShadow: `0 0 0 14px #ffffff26, 0 0 120px ${VIOLET}aa, 0 30px 80px #000c`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <svg width="78" height="78" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" fill="#fff" /></svg>
+      </div>
+    </AbsoluteFill>
+    <div style={{ position: 'absolute', left: 70, right: 70, bottom: 58, display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+      <div style={{ fontFamily: TITRE, fontWeight: 700, fontSize: 76, color: TEXTE, letterSpacing: -2 }}>Parle à Deezer</div>
+      <div style={{ fontFamily: CORPS, fontWeight: 500, fontSize: 34, color: TEXTE, background: '#15121fee', border: '1px solid #ffffff33', borderRadius: 999, padding: '12px 28px' }}>▶ La vidéo · 32 s</div>
+    </div>
+  </AbsoluteFill>
+);
+
 export const Presentation = () => (
   <AbsoluteFill style={{ background: FOND }}>
     <Ciel />
