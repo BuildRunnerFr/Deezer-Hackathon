@@ -30,12 +30,6 @@ export type Fiche = {
   prepared?: true;
   /** Fiche préparée seulement : genres fixés à la main, qui remplacent ceux lus sur les albums Deezer quand ils trompent. */
   genres?: string[];
-  /**
-   * La fiche telle qu'elle se lit DANS le voyage figé (demo.ts) : texte affiché et texte dit, écrits pour ce voyage.
-   * `why` est la raison que ce voyage donne pour cet artiste : la page ne prend ce texte que si elle ouvre la fiche avec
-   * cette raison-là, donc depuis ce voyage. Ailleurs (galaxie, autre voyage), la fiche habituelle est lue.
-   */
-  voyage?: {why: string; bio20s: string; spoken: string};
 };
 
 export type FicheOptions = {

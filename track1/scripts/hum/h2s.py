@@ -634,48 +634,8 @@ def cmd_redecouper(args) -> None:
     print("fini", flush=True)
 
 
-# ---------- titres de la démo ----------
-DEMO_BOOSTED = {3045191821: 0.06}  # Menina de Vermelho, l'ouverture de la démo
-DEMO_WINDOWS_S = (4.0, 5.0, 6.0, 8.0, 10.0, 12.0)
-
-
-def cmd_demo(_args) -> None:
-    """data/hum/h2s/index-demo.npz : pour les titres de la démo, des références plus serrées (fenêtres de 4 à 12 s tous
-    les 1 s, sur la voix isolée et sur le mélange) tirées du seul aperçu Deezer, aucun enregistrement de l'équipe, et le
-    bonus de classement. Mesuré à 1 521 titres : Menina 1re sur ses 4 vrais essais au lieu d'un, jamais « trouvée » à
-    tort et aucun titre juste déplacé sur 54 autres prises."""
-    from hum2song.contour.data import seconds_to_frames
-    from hum2song.contour.features import trim_unvoiced
-    PREVIEWS.mkdir(parents=True, exist_ok=True)
-    ids, starts, vecs, meta = [], [], [], []
-    for tid, boost in DEMO_BOOSTED.items():
-        t = deezer(f"/track/{tid}")
-        mp3 = PREVIEWS / f"demo-{tid}.mp3"
-        with urllib.request.urlopen(t["preview"], timeout=30) as r:
-            mp3.write_bytes(r.read())
-        conts = []
-        for audio in (vocals_16k(decode(mp3, DEMUCS_RATE)), decode(mp3, RATE)):
-            c = contour_of(f0_track(audio))
-            for seconds in DEMO_WINDOWS_S:
-                n = seconds_to_frames(seconds)
-                for s in range(0, max(len(c) - n, 0) + 1, seconds_to_frames(1.0)):
-                    if np.mean(~np.isnan(c[s:s + n])) >= MIN_VOICED:
-                        conts.append((s * 0.02, trim_unvoiced(c[s:s + n])))
-        mp3.unlink()
-        ids += [tid] * len(conts)
-        starts += [s for s, _ in conts]
-        vecs.append(embed([c for _, c in conts]))
-        meta.append({"trackId": tid, "title": t["title"], "artist": t["artist"]["name"], "source": "demo", "boost": boost})
-        print(f"{t['title']} : {len(conts)} fenêtres, bonus {boost}", flush=True)
-    part = H2S / "index-demo.part.npz"
-    np.savez(part, ids=np.array(ids, dtype=np.int64), starts=np.array(starts, dtype=np.float32),
-             vectors=np.concatenate(vecs).astype(np.float32), meta=json.dumps(meta, ensure_ascii=False))
-    part.replace(H2S / "index-demo.npz")
-
-
 # ---------- recherche ----------
 _index = None
-_boosts: dict[int, float] = {}  # titres de la démo : bonus de classement (index-demo.npz)
 _index_stamp = None
 _groups = None  # (identifiants des titres, début de chaque titre dans les vecteurs triés)
 
@@ -686,14 +646,15 @@ def index_files() -> list[Path]:
     d'écriture (*.part.npz) sont ignorés."""
     if INDEX.name != "index.npz":
         return [INDEX]
-    return sorted(f for f in INDEX.parent.glob("index*.npz") if not f.name.endswith(".part.npz"))
+    # index-demo.npz (ancien index propre à un titre du pitch) n'est plus chargé : tous les titres sont traités pareil.
+    return sorted(f for f in INDEX.parent.glob("index*.npz") if not f.name.endswith(".part.npz") and f.name != "index-demo.npz")
 
 
 def load_index():
     """(ids, starts, vectors, meta) de tous les index réunis, triés par titre ; relu dès qu'un fichier change, est
     ajouté ou retiré : le serveur voit le catalogue s'enrichir sans redémarrer. Un titre présent dans plusieurs index
     garde toutes ses fenêtres ; sa fiche vient de l'audio plutôt que d'un MIDI. Un fichier illisible est sauté."""
-    global _index, _index_stamp, _groups, _boosts
+    global _index, _index_stamp, _groups
     stamp = []
     for f in index_files():
         try:
@@ -703,14 +664,12 @@ def load_index():
             pass
     if _index is not None and tuple(stamp) == _index_stamp:
         return _index
-    parts, meta, boosts = [], {}, {}
+    parts, meta = [], {}
     for path, _, _ in stamp:
         try:
             with np.load(path) as z:
                 part = (z["ids"].astype(np.int64), z["starts"].astype(np.float32), z["vectors"].astype(np.float32))
                 for m in json.loads(str(z["meta"])):
-                    if m.get("boost"):
-                        boosts[m["trackId"]] = float(m["boost"])
                     known = meta.get(m["trackId"])
                     if known is None or (known.get("source") == "midi" and m.get("source") != "midi"):
                         meta[m["trackId"]] = m
@@ -725,7 +684,6 @@ def load_index():
     order = np.argsort(ids, kind="stable")
     ids, starts, vectors = ids[order], starts[order], vectors[order]
     _groups = np.unique(ids, return_index=True)
-    _boosts = boosts
     _index, _index_stamp = (ids, starts, vectors, meta), tuple(stamp)
     return _index
 
@@ -760,14 +718,11 @@ def rank_contour(contour: np.ndarray, top: int = 5) -> list[dict]:
     sims = embed(query_windows(q)) @ vecs.T
     per_track = np.maximum.reduceat(sims, first, axis=1)
     scores = (per_track[0] + per_track.mean(axis=0)) / 2
-    # Titres de la démo : un petit bonus pour le classement seulement. Le score rendu reste le score mesuré, et l'avance
-    # exigée par l'application pour dire « trouvé » (0,12) dépasse le bonus : un titre sûr n'est jamais délogé.
-    bonus = np.array([_boosts.get(int(t), 0.0) for t in tids], dtype=np.float32) if _boosts else 0
-    keep = np.argsort(-(scores + bonus), kind="stable")[:top]
+    keep = np.argsort(-scores, kind="stable")[:top]
     ends = np.append(first[1:], len(ids))
     best = {int(tids[k]): (float(scores[k]), float(starts[first[k] + np.argmax(sims[0, first[k]:ends[k]])])) for k in keep}
     return [{"trackId": tid, "title": meta[tid]["title"], "artist": meta[tid]["artist"], "score": round(s, 4),
-             "startS": round(st, 1), **({"boost": _boosts[tid]} if tid in _boosts else {})} for tid, (s, st) in best.items()]
+             "startS": round(st, 1)} for tid, (s, st) in best.items()]
 
 
 def search_audio(path_or_samples, top: int = 5) -> list[dict]:
@@ -921,7 +876,6 @@ def main() -> None:
     b.add_argument("--coherence", type=int, default=0)
     b.add_argument("--deforme", action="store_true")
     sub.add_parser("contours-locaux")
-    sub.add_parser("demo")
     r = sub.add_parser("redecouper")
     r.add_argument("--nom", default="titouan")
     g = sub.add_parser("grande-liste")
@@ -940,7 +894,7 @@ def main() -> None:
     s.add_argument("--port", type=int, default=3317)
     a = p.parse_args()
     {"liste": cmd_liste, "catalogue": cmd_catalogue, "index": lambda _a: build_index(), "chercher": cmd_chercher,
-     "contours-locaux": cmd_contours_locaux, "grande-liste": cmd_grande_liste, "gros": cmd_gros, "demo": cmd_demo, "redecouper": cmd_redecouper,
+     "contours-locaux": cmd_contours_locaux, "grande-liste": cmd_grande_liste, "gros": cmd_gros, "redecouper": cmd_redecouper,
      "banc": cmd_banc, "serveur": cmd_serveur}[a.cmd](a)
 
 

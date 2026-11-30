@@ -2,10 +2,10 @@
 // priorité : ce qui joue, le parcours de démo, les artistes de la galaxie. « sure » : on l'applique ; sinon l'agent
 // demande « Tu veux dire … ? ». Le plus connu ne départage que deux correspondances de même note.
 import type {Graph} from './graph.ts';
-import {ARRIVAL_TRACK, type TrackInfo} from './tracks.ts';
+import type {TrackInfo} from './tracks.ts';
 import {normalize} from './zones.ts';
 
-export type NameSource = 'playing' | 'demo' | 'galaxy';
+export type NameSource = 'playing' | 'galaxy';
 export type NameMatch = {name: string; source: NameSource; sure: boolean; score: number; artistId?: number; track?: TrackInfo};
 
 // Les façons dont « MC » est transcrit en français.
@@ -38,9 +38,9 @@ export function similarity(said: string, name: string): number {
 }
 
 const LIMITS: Record<NameSource, {sure: number; doubt: number}> = {
-  playing: {sure: 0.9, doubt: 0.65}, demo: {sure: 0.9, doubt: 0.65}, galaxy: {sure: 0.93, doubt: 0.78},
+  playing: {sure: 0.9, doubt: 0.65}, galaxy: {sure: 0.93, doubt: 0.78},
 };
-const RANK: Record<NameSource, number> = {playing: 2, demo: 1, galaxy: 0};
+const RANK: Record<NameSource, number> = {playing: 1, galaxy: 0};
 
 export function matchName(said: string, graph: Graph, playing?: {artist?: string; title?: string}): NameMatch | null {
   const found: (NameMatch & {fans: number})[] = [];
@@ -51,8 +51,6 @@ export function matchName(said: string, graph: Graph, playing?: {artist?: string
   // Pour ce qui joue, la page a déjà le titre complet : seul le nom (artiste ou titre) est rendu.
   if (playing?.artist) add(playing.artist, 'playing', {name: playing.artist});
   if (playing?.title) add(playing.title, 'playing', {name: playing.title});
-  add(ARRIVAL_TRACK.artist, 'demo', {name: ARRIVAL_TRACK.artist, track: ARRIVAL_TRACK});
-  add(ARRIVAL_TRACK.title, 'demo', {name: ARRIVAL_TRACK.title, track: ARRIVAL_TRACK});
   for (const n of graph.nodes) if (n.tid) add(n.n, 'galaxy', {name: n.n, artistId: n.id, fans: n.f});
   const best = found.sort((a, b) => Number(b.sure) - Number(a.sure) || b.score - a.score || RANK[b.source] - RANK[a.source] || b.fans - a.fans)[0];
   if (!best) return null;

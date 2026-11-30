@@ -21,7 +21,6 @@ import {searchLyrics, lyricWords, type LyricHit} from './lyrics.ts';
 import {searchDeezerText, stripRequests, type TextHit} from './lyrics-search.ts';
 import {sharedLimiter, geminiCache} from './gemini-guard.ts';
 import {identifyWithHum2song, type Hum2songMatch} from './hum2song.ts';
-import {isDemoRequest} from '../socle/demo.ts';
 import * as contracts from './contracts.ts';
 import type {Candidate, Deezer, TrackInfo} from './contracts.ts';
 
@@ -283,7 +282,7 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
   const extras: Candidate[] = [];
   let list = [...base];
   kept.forEach((m, i) => {
-    const {score, boost: _boost, ...track} = m;
+    const {score, ...track} = m;
     const at = list.findIndex(c => sameWork(c, m));
     if (at >= 0 && i < H2S_AGREE_TOP) {
       const own = list[at];
@@ -301,10 +300,7 @@ export function blendHum2song(base: Candidate[], baseFound: boolean, matches: Hu
   const byConfidence = [...all].sort((a, b) => b.confidence - a.confidence);
   const both = byConfidence.find(c => agreed.includes(c.trackId));
   const solo = alone ? all.find(c => sameWork(c, kept[0])) : undefined;
-  // Titre de la démo en tête chez hum2song (bonus de classement) : il passe premier quand rien d'autre n'est désigné,
-  // sans être affirmé pour autant (« trouvé » exige toujours le score et l'avance mesurés).
-  const demo = kept[0].boost ? all.find(c => sameWork(c, kept[0])) : undefined;
-  const chosen = both && (!solo || both.confidence >= solo.confidence) ? both : solo ?? demo;
+  const chosen = both && (!solo || both.confidence >= solo.confidence) ? both : solo;
   // Le moteur local ne dit « trouvé » que si hum2song n'a pas son propre titre sûr.
   if (!chosen) {
     if (!base.length) return {list: byConfidence, found: false, decidedBy: 'hum2song'};
@@ -346,7 +342,7 @@ export const MAYBE_CONFIDENCE = 0.2;
 export async function atLeastThree(top: Candidate[], matches: Hum2songMatch[], deezer: Deezer): Promise<Candidate[]> {
   if (top.length >= SHOWN) return top;
   const cap = Math.min(MAYBE_CONFIDENCE, ...top.map(c => c.confidence));
-  const spare: Candidate[] = matches.map(({score: _score, boost: _boost, ...m}) => ({...m, confidence: cap, source: 'hum2song' as const}));
+  const spare: Candidate[] = matches.map(({score: _score, ...m}) => ({...m, confidence: cap, source: 'hum2song' as const}));
   const fresh: Candidate[] = [];
   for (const c of spare) if (![...top, ...fresh].some(x => sameWork(x, c))) fresh.push(c);
   return [...top, ...await complete(fresh.slice(0, SHOWN - top.length), deezer)];
@@ -493,22 +489,6 @@ async function referenced(result: RefineResult, deezer: Deezer): Promise<RefineR
   return {...result, candidates: candidates.filter(c => Number.isInteger(c.trackId) && c.trackId > 0)};
 }
 
-// Version de démo du pitch : DEMO_PITCH=1 et requête de l'onglet du pitch, règle commune isDemoRequest (lot socle).
-// Le titre rendu par la version de démo du pitch : Menina de Vermelho, celui qu'ACRCloud trouve en vrai.
-export const DEMO_MIN_SECONDS = 2;
-export const DEMO_TRACK: Candidate = {
-  trackId: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 286253401, confidence: 0.93, source: 'acr',
-  cover: 'https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/250x250-000000-80-0-0.jpg',
-};
-// Les deux autres pistes de la fiche en version de démo quand hum2song ne répond pas : deux funks voisins, lisibles et complets
-// (titre, artiste, pochette), pour que la fiche ait toujours ses trois titres sans appel de plus.
-export const DEMO_SPARES: (Hum2songMatch & {artistId: number; cover: string})[] = [
-  {trackId: 606690802, title: 'Vamos pra Gaiola', artist: 'MC Kevin o Chris', artistId: 50258612, score: 0,
-    cover: 'https://cdn-images.dzcdn.net/images/cover/ba0a9ced55d952ffd317d11bc0950c6c/250x250-000000-80-0-0.jpg'},
-  {trackId: 131980072, title: 'Cheguei', artist: 'LUDMILLA', artistId: 73396, score: 0,
-    cover: 'https://cdn-images.dzcdn.net/images/cover/13d7651eff65c4b6f1ff0c2529602e96/250x250-000000-80-0-0.jpg'},
-];
-
 export function createHumServe(overrides: Partial<HumDeps> = {}) {
   const deps: HumDeps = {...defaults, ...overrides};
   return async function serve({path, req, res, root}: {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string}): Promise<boolean> {
@@ -532,16 +512,6 @@ export function createHumServe(overrides: Partial<HumDeps> = {}) {
         if (!audio?.length) throw new BadRequest('missing_audio');
         let pcm;
         try {pcm = decodeWav(audio);} catch {throw new BadRequest('invalid_wav');}
-        // Version de démo du pitch (DEMO_PITCH=1, convention du 29 nov. sur #10) : un air réellement capté d'au moins
-        // DEMO_MIN_SECONDS rend toujours le titre de la démo, présenté comme trouvé ; les deux autres candidats viennent
-        // de hum2song (3 s au plus). Une prise plus courte suit le chemin normal. Hors démo, rien ne change.
-        if (isDemoRequest(deps.env, req) && pcm.samples.length / pcm.sampleRate >= DEMO_MIN_SECONDS) {
-          const hummed = await deps.identifyWithHum2song(audio, deps.env).catch(() => [] as Hum2songMatch[]);
-          // hum2song absent (poste du pitch) ou muet : DEMO_SPARES garde les deux autres pistes de la fiche.
-          const top = await atLeastThree([DEMO_TRACK], [...hummed.filter(m => m.trackId !== DEMO_TRACK.trackId), ...DEMO_SPARES], deps.deezer);
-          const out = await withPreviews({kind: 'hum', engine: 'acr', candidates: top, found: true} as Reply, deps.deezer);
-          return keep(audio, out), send(200, out), true;
-        }
         const key = cacheKey('hum', audio, demoTranscript || '', ...(given === null ? [] : ['transcription', given]));
         const cached = demo ? readCache(dir, key) : null;
         if (cached) {const out = await withPreviews(cached as Reply, deps.deezer); return keep(audio, out), send(200, out), true;}

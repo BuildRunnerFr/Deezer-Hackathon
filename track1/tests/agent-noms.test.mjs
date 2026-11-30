@@ -28,14 +28,13 @@ const say = async (text, context = {}, extra = {}) => {
   return handle({ text, intent: r.intent, say: r.say }, context);
 };
 
-test('« mac menor », « mc menor », « mais que menor » donnent MC Menor JP, pas Mac Miller', async () => {
+test('« mac menor », « mc menor », « mais que menor » donnent l’artiste qui joue (MC Menor JP), pas Mac Miller', async () => {
   for (const heard of ['mac menor', 'mc menor', 'MC Menor', 'mais que menor', 'mac menor jp']) {
-    assert.deepEqual([matchName(heard, graph)?.name, matchName(heard, graph)?.sure], ['MC Menor JP', true], heard);
+    const m = matchName(heard, graph, { artist: AUTRE.artist, title: AUTRE.title });
+    assert.deepEqual([m?.name, m?.sure], ['MC Menor JP', true], heard);
     // Le titre qui joue est de MC Menor JP : le voyage finit dessus.
     const r = await say(`de rap français à ${heard}`, { current: AUTRE });
     assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'rap français', via: [], to: 'Baile', end: 555 } }], heard);
-    // Rien ne joue : le parcours de démo suffit.
-    assert.equal((await say(`de rap français à ${heard}`)).calls[0].args.end, 3045191821, heard);
   }
 });
 
@@ -44,8 +43,9 @@ test('« Mac Miller » dit en toutes lettres reste Mac Miller', async () => {
   assert.deepEqual(r.calls[0].args, { from: 'rap français', via: [], to: 'Mac Miller' });
 });
 
-test('le titre de la démo mal transcrit est reconnu', () => {
-  assert.equal(matchName('ménina de vermello', graph)?.track?.id, 3045191821);
+test('le titre qui joue, mal transcrit, est reconnu ; rien n’est reconnu sans titre qui joue ni artiste de la carte', () => {
+  assert.equal(matchName('ménina de vermello', graph, { artist: MENOR.artist, title: MENOR.title })?.name, 'Menina de Vermelho');
+  assert.equal(matchName('ménina de vermello', graph), null);
   assert.equal(matchName('une chose sans rapport', graph), null);
   assert.ok(similarity('mac miller', 'MC Menor JP') < 0.65);
 });
@@ -53,12 +53,12 @@ test('le titre de la démo mal transcrit est reconnu', () => {
 test('correspondance douteuse : « Tu veux dire … ? », puis oui ou non', async () => {
   Object.assign(state, { pending: null, current: null, loaded: null, lastPlan: null });
   const quiet = { ...env, ui: { error() {} }, animate: async () => {} };
-  const asked = await ask('de rap français à mc minor', quiet);
-  assert.equal(asked.say, 'Tu veux dire MC Menor JP ?');
+  const asked = await ask('de rap français à tiakolo', quiet);
+  assert.equal(asked.say, 'Tu veux dire Tiakola ?');
   assert.deepEqual(asked.calls, []);
   const pending = state.pending;
   const yes = await ask('oui c’est ça', quiet);
-  assert.deepEqual(yes.calls[0].args, { from: 'rap français', via: [], to: 'Menina de Vermelho', end: 3045191821 });
+  assert.deepEqual(yes.calls[0].args, { from: 'rap français', via: [], to: 'Tiakola' });
   state.pending = pending;
   const no = await ask('non', quiet);
   assert.match(no.say, /^Jusqu’où \?/);
@@ -124,9 +124,10 @@ test('le planificateur ne fait pas traduire un départ inconnu par Claude, sauf 
   assert.equal(parse('de rap français à MC Menor').to, 'MC Menor');
 });
 
-test('le départ « Paris » ne vaut que pour l’arrivée de la démo', () => {
-  assert.deepEqual([parse('Fais-moi une playlist pour mon voyage à São Paulo').from, parse('Fais-moi une playlist pour mon voyage à São Paulo').to], ['Paris', 'São Paulo']);
-  const other = parse('Fais-moi une playlist pour mon voyage à Londres');
-  assert.deepEqual([other.from, other.to], [null, 'Londres']);
-  assert.match(handle({ text: '', intent: other }).say, /^D’où on part \?/);
+test('une arrivée sans départ : aucun départ par défaut, l’agent le demande', () => {
+  for (const [phrase, to] of [['Fais-moi une playlist pour mon voyage à São Paulo', 'São Paulo'], ['Fais-moi une playlist pour mon voyage à Londres', 'Londres']]) {
+    const p = parse(phrase);
+    assert.deepEqual([p.from, p.to], [null, to]);
+    assert.match(handle({ text: '', intent: p }).say, /^D’où on part \?/);
+  }
 });

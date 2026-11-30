@@ -129,47 +129,6 @@ const JOURNEY_HINT = /\b(?:pars de|partir de|je finis|finir en|finis en|en passa
 const VOYAGE_WORDS = /\b(?:voyage|trajet|pars de|partir de|jusqu|vers|emm[èe]ne|rejoin)|\bde\s+[\p{L}'’-]+(?:\s+[\p{L}'’-]+)?\s+[àa]\s+\p{L}/iu;
 const ARTIST_WORD = /\b(?:artiste|chanteu(?:r|se)|rappeu(?:r|se))s?\b/i;
 const ARTIST_QUESTION = (text) => ARTIST_WORD.test(text) && /\b(?:qui|underground|trajet|voyage)\b/i.test(text) || /\bqui\b.*\bunderground\b|\bunderground\b.*\bqui\b/i.test(text);
-// --- Onglet du pitch : le voyage figé pour toute demande de CE voyage, dite avec ses propres mots ---
-// Entendu sur le poste du pitch (29 nov.), en répétition : « ok c'est excellent, là je vais prendre mon vol, je veux une
-// playlist qui passe de la variété française à la drill UK et qui finit par ce son de McMinorve, une à deux heures », puis
-// « fais-moi une playlist qui va de Paris à São Paulo en passant de la variété française au UK et puis à la funk
-// brésilienne ». La première a rendu « Je n'ai pas compris » (le nom de l'artiste, mal transcrit), la seconde un trajet
-// calculé en direct au lieu du voyage préparé. Dans l'onglet du pitch (dz.demo), on reconnaît donc la demande à ce qu'elle
-// contient, pas à sa tournure :
-//   - une playlist, un trajet ou un voyage, avec un mouvement (« qui va de », « en passant », « qui finit par »…) ;
-//   - une arrivée du pitch : São Paulo, le Brésil, le funk, Menina de Vermelho, MC Menor JP (et ses transcriptions), ou
-//     « ce son » (dans cet onglet, le son trouvé est toujours celui du pitch) ;
-//   - au moins un lieu ou un style de ce voyage (Paris, rap français, variété française, drill UK, samba, funk…), ou le mot
-//     « voyage » ou « trajet » ;
-//   - et aucun style, aucune ville ni aucune humeur étrangers à ce voyage (jazz, Tokyo, triste…) : ceux-là suivent le
-//     chemin habituel.
-// Elle part alors comme la phrase du script et rend le voyage figé, sans attendre de modèle. Hors de l'onglet du pitch,
-// rien ne change.
-export const PITCH_PHRASE = 'Fais-moi une playlist pour mon voyage à São Paulo.';
-const PITCH_ASK = /\b(?:playlist|trajet|voyage|emmene|route|chemin)\b/;
-const PITCH_MOVE = /\b(?:voyage|trajet|escale|commence|enchaines?|va|part|parte|parle|partant|partir|pars|passant|passe|passer|pose|jusqu|jusque|finit|finisse|finir|fini|finis|termine|vers|aller|emmene|rejoins|rejoindre|arrive|arriver)\b|\bde [a-z ]+ (?:a|au|en) /;
-const PITCH_END = /\b(?:sao paulo|bresil|bresilien(?:ne)?|funk|menina|ma?c ?m[ei]n[oe]r[a-z]*|ce son|ce titre|ce morceau|cette chanson|cette musique)\b/;
-const PITCH_FAMILY = /\b(?:paris|parisien|rap francais|rap fr|variete|drill|uk|londres|samba|funk|bresil|bresilien(?:ne)?|sao paulo)\b/;
-const PITCH_FOREIGN = new RegExp(`\\b(?:${[
-  // les autres quartiers de la carte
-  'afro', 'alternati[fv]e?', 'annees', 'axe', 'forro', 'blues', 'bossa', 'chanson francaise', 'classique', 'country', 'dance', 'house', 'disco',
-  'dubstep', 'edm', 'electro[a-z]*', 'folk', 'grime', 'hard rock', 'hip hop', 'indie', 'jazz', 'k ?pop', 'latino', 'mpb', 'metal', 'minimal',
-  'motown', 'films?', 'nouvelle scene', 'opera', 'acoustique', 'pop', 'r ?n ?b', 'rap us', 'rap americain', 'reggae[a-z]*', 'rock', 'salsa',
-  'sertanejo', 'ska', 'soul', 'tango', 'techno', 'afrobeats?', 'zouk', 'rai',
-  // d'autres destinations
-  'tokyo', 'new york', 'los angeles', 'miami', 'berlin', 'madrid', 'rome', 'lisbonne', 'dakar', 'lagos', 'kinshasa', 'abidjan', 'marseille', 'lyon',
-  'rio', 'buenos aires', 'mexico', 'seoul', 'japon', 'espagne', 'italie', 'afrique', 'amerique', 'etats unis', 'usa',
-  // les humeurs : le lot humeur
-  'triste[a-z]*', 'joyeu[a-z]*', 'calme', 'zen', 'dormir', 'sommeil', 'concentr[a-z]*', 'moral', 'deprim[a-z]*', 'badant?', 'nostalgi[a-z]*',
-  'amoureu[a-z]*', 'colere', 'sport', 'motiv[a-z]*', 'reveill?[a-z]*', 'detend[a-z]*', 'relax[a-z]*',
-].join('|')})\\b`);
-const foldPitch = (text) => String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-export function pitchJourney(text) {
-  const f = foldPitch(text);
-  if (!PITCH_ASK.test(f) || !PITCH_MOVE.test(`${f} `) || !PITCH_END.test(f) || PITCH_FOREIGN.test(f)) return false;
-  return PITCH_FAMILY.test(f) || /\b(?:voyage|trajet)\b/.test(f);
-}
-
 const ADVICE_HINT = /\b(?:propose|conseill|d[ée]couvr|mon style|recommand|sugg[èe]r)/i;
 /**
  * Les goûts avec les titres aimés et les playlists. Tant que personne n'est connecté à Deezer, ce sont ceux du profil
@@ -357,9 +316,7 @@ async function cestQui(artistId, { why } = {}) {
       return null;
     }
     // Même enchaînement que voice.openFiche, avec le contrôle ci-dessus entre la recherche et la parole.
-    // Onglet du pitch : la fiche écrite pour le voyage se lit aussi hors de la page du voyage (page de la playlist,
-    // menu d'un titre). Nicolas, 29 nov. à 11 h 52 : demandée de là, la fiche de Luísa Sonza sortait sans sa raison.
-    const speech = ficheSpeech(found, why || (dz.demo === true ? found?.voyage?.why : undefined)); // ouverte depuis le voyage figé, la fiche écrite pour lui dit déjà sa raison
+    const speech = ficheSpeech(found, why);
     emit('fiche:open', { fiche: speech.fiche, why: speech.why });
     // La fiche reste affichée si la voix ne part pas, et on le dit : un silence sans explication ne se diagnostique pas.
     try { await voice.say(speech.text); }
@@ -705,12 +662,6 @@ export function wireAgent(dz) {
       // Sur la page du voyage, une phrase sans humeur va droit à son agent : c'est rapide, et c'est le parcours de la démo.
       // Une phrase d'humeur (« j'ai le moral à zéro ») passe d'abord par le modèle : la carte ne connaît que des styles.
       const onVoyage = location.hash.startsWith('#/voyage') && Boolean(window.agentVoyage?.send);
-      // Onglet du pitch : une demande du voyage du pitch dite avec ses propres mots part comme la phrase du script (pitchJourney).
-      if (dz.demo === true && pitchJourney(heard.text)) {
-        if (onVoyage) return await toVoyageAgent(PITCH_PHRASE, heard.text);
-        dz.agent.close();
-        return await toVoyage(PITCH_PHRASE, dz);
-      }
       const current = dz.current?.();
       // Les demandes sans ambiguïté (« c'est qui ? », « donne-moi plus d'infos sur celui qui chante ») sont reconnues sur
       // place, sans modèle. Sur la page du voyage, on remet alors à son agent la question toute simple : c'est lui qui

@@ -254,15 +254,13 @@
   .ag-curtain { left: 10px; right: 10px; width: auto; bottom: max(calc(var(--player-h) + 10px), calc(var(--ag-kb, 0px) + 10px)) !important; }
   /* Sans micro (js/agent.js, showTyping) : la carte porte un champ de saisie et le fredonnement de démonstration */
   .ag-curtain.is-typing .ag-wave, .ag-curtain.is-typing .ag-wavebox, .ag-curtain.is-typing .ag-say, .ag-curtain.is-typing .ag-done { display: none; }
-  .ag-curtain:not(.is-typing) .ag-type, .ag-curtain:not(.is-typing) .ag-type__hum { display: none; }
+  .ag-curtain:not(.is-typing) .ag-type { display: none; }
   .ag-type { display: flex; align-items: center; gap: 8px; margin: 0; }
   .ag-type__input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 0; outline: 0; border-radius: 14px; background: var(--n180); font-size: 16px; font-weight: 450; color: var(--white); }
   .ag-type__input::placeholder { color: var(--n70); }
   .ag-type__input:focus { box-shadow: inset 0 0 0 2px var(--accent); }
   .ag-type__send { flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--white); display: grid; place-items: center; }
   .ag-type__send svg { width: 22px; height: 22px; }
-  .ag-type__hum { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 12px; border-radius: 12px; border: 1px solid var(--n140); font-size: 14px; font-weight: 550; color: var(--white); }
-  .ag-type__hum svg { width: 20px; height: 20px; color: var(--accent-text); }
   .ag-x { width: 44px; height: 44px; margin: -6px -6px -6px auto; }
   .ag-done { height: 44px; padding: 0 20px; font-size: 15px; }
 

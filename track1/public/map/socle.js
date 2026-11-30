@@ -2,9 +2,8 @@
 //   #/galaxie                  la galaxie s'affiche directement
 //   #/galaxie?reveal=<id>      étape 1 : carte noire, l'étoile du son se pose, puis la galaxie apparaît (&variant=A|B|C)
 //   #/galaxie?essai=1          page d'essai : six boutons (apparitions et caméras du trajet) et « Recommencer »
-//   #/galaxie?arrivee=1        rejoue l'arrivée du son trouvé (l'astéroïde, arrivee.js) sans refaire le parcours (&trajet=A|B|C,
-//                              &zoom=12 zoom final, &plongee=1600 durée de la plongée en ms, &nom=droite|dessous|auto ; par défaut 12, 1600, auto :
-//                              le nom se pose du côté où il ne cache pas de pochette voisine)
+//   #/galaxie?trajet=A|B|C     trajectoire de l'arrivée du son trouvé (arrivee.js) ; &zoom=12 zoom final, &plongee=1600 durée de la
+//                              plongée en ms, &nom=droite|dessous|auto (par défaut 12, 1600, auto)
 // Arrivée de l'agent (socle, js/agent.js) : il joue le son trouvé, envoie dz:agent-found, ouvre #/galaxie puis appelle
 // map.flyTo(artistId). Si l'agent vient de trouver un son à l'ouverture (ou si dz:agent-found arrive page ouverte), la carte
 // attend noire et ce flyTo devient la naissance de l'étoile (map.reveal) ; sans flyTo dans les 3 s, elle naît quand même.
@@ -15,7 +14,7 @@
 // ses artistes similaires présent sur la carte, sinon parmi les artistes de son genre. La carte ne reste jamais noire :
 // sans étoile (erreur, artiste introuvable), elle s'affiche telle quelle, et au plus tard WATCHDOG_MS après s'être cachée.
 import { createMap } from './map.js';
-import { arrive, fakeHandoff } from './arrivee.js';
+import { arrive } from './arrivee.js';
 
 /** Apparition par défaut tant que Nicolas n'a pas choisi sur la page d'essai : A, l'onde qui part de l'étoile. */
 export const DEFAULT_VARIANT = 'A';
@@ -131,12 +130,11 @@ export async function mount(root, dz) {
   // #/galaxie?recap : « Ma galaxie », et le récap de 30 s s'ouvre tout de suite (adresse courte pour la démo)
   const recap = params.has('recap') && !params.get('perso');
   const moi = (params.get('moi') === '1' || recap) && !params.get('perso');
-  const replay = params.get('arrivee') === '1';
   const trajet = (params.get('trajet') || 'A').toUpperCase();
   // réglages de l'arrivée à comparer : zoom final (× la vue d'ensemble), durée de la plongée (ms), nom à droite ou dessous
   const tuning = { zoom: Number(params.get('zoom')) || 0, plongee: Number(params.get('plongee')) || 0, nom: params.get('nom') || '' };
   // arrivée de l'agent sans paramètre : il vient de trouver un son
-  let pendingId = !revealId && !essai && !replay && !moi && !params.get('perso') ? arrivingArtist(dz) : null;
+  let pendingId = !revealId && !essai && !moi && !params.get('perso') ? arrivingArtist(dz) : null;
   const arrivingTrack = !pendingId ? null : lastFound?.id === pendingId ? lastFound.track : dz?.current?.() || null;
   lastFound = null;
 
@@ -152,7 +150,7 @@ export async function mount(root, dz) {
 
   const map = createMap(box, {
     keepLoading: moi, // « Ma galaxie » : le message de chargement reste jusqu'au fondu (release)
-    hidden: Boolean(revealId) || essai || replay || Boolean(pendingId),
+    hidden: Boolean(revealId) || essai || Boolean(pendingId),
     dz,
     getTrack: (trackId) => dz.data.api(`track/${trackId}`),
   });
@@ -245,7 +243,6 @@ export async function mount(root, dz) {
     const cur = dz?.current?.();
     if (cur && dz.isPlaying?.()) map.nowPlaying(cur.id, { title: cur.title, artist: cur.artist?.name });
     if (revealId) birth(revealId);
-    else if (replay) { const d = fakeHandoff(box); d.ready.then(() => { if (!gone) window.dispatchEvent(new CustomEvent('dz:agent-found', { detail: d })); }); }
     else if (pendingId) armFallback();
     window.dispatchEvent(new CustomEvent('map:ready', { detail: { ok } }));
   });
@@ -263,7 +260,7 @@ export async function mount(root, dz) {
   let filtresOff = null, filtres = null;
   // « Ma galaxie » : un filtre montre toute la galaxie ; « Tout » ramène la constellation si le filtre l'avait retirée
   let moiBeforeFilter = false;
-  if (!params.get('perso') && !essai && !replay) {
+  if (!params.get('perso') && !essai) {
     const onPick = (key) => {
       if (!moi) return;
       if (key !== 'tous' && map.perso) { moiBeforeFilter = true; return setMoi(false); }

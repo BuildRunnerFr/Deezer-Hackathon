@@ -110,8 +110,7 @@ Secours de la démo : la réplique s'ouvre dans le navigateur d'un téléphone. 
 - Le menu « … » et « Créer une playlist » s'ouvrent en feuille basse, la fiche du son trouvé en feuille pleine largeur.
 - **Sans micro** (`http://<machine>:3200` n'est pas un contexte sécurisé, `navigator.mediaDevices` n'existe pas) : le
   bouton de l'agent ouvre la carte en mode saisie. La phrase écrite part au voyage (`window.agentVoyage.send`, ou
-  `#/voyage?q=` depuis une autre page), « Fredonner un air (démo) » ouvre `#/lot/hum?demo`. Les lots ne reçoivent pas
-  `open`. Ce mode n'existe que sous 760 px.
+  `#/voyage?q=` depuis une autre page). Les lots ne reçoivent pas `open`. Ce mode n'existe que sous 760 px.
 - Un lot règle sa propre page dans ses fichiers, sous le même `@media (max-width: 760px)`.
 
 ## `window.dz` : l'API de l'appli
@@ -155,7 +154,6 @@ Quand l'utilisateur est connecté à Deezer (OAuth du kit, compte Premium) et qu
 
 Événements de fenêtre : `dz:ready` (appli démarrée), `dz:route` (`detail.route`, `detail.path`).
 
-Version de démo du pitch, **par adresse** : lancer le serveur avec `DEMO_PITCH=1`, puis ouvrir `/socIe/` (un i majuscule à la place du l). `/socle/` reste la vraie appli, toujours. C'est la même page : `app.ts` sert `/socIe/` depuis `public/socle/`, charge ses fichiers depuis `/socle/` et marque ses requêtes `x-pitch: 1`. L'adresse dit le mode, rien n'est gardé dans l'onglet ; les raccourcis `/socle/?pitch` et `/socIe/?pitch=0` mènent de l'une à l'autre. `dz.demo` vaut `true` seulement à `/socIe/` et si le serveur a la variable. Il est connu avant le montage des pages de lots et des `setup(dz)` ; un module qui démarre plus tôt attend `await dz.demoReady` (résolue avec le booléen final, `false` en cas d'échec). Rien ne s'affiche : c'est à chaque lot de figer ses étapes. En démo, les `fetch` de l'onglet vers le serveur portent l'en-tête `X-Pitch: 1` ; une requête hors `fetch` (audio, `EventSource`, WebSocket) ajoute `pitch=1` à son adresse si `dz.demo` est vrai. Côté serveur : `isDemoRequest(process.env, req)` de `track1/src/socle/demo.ts` (variable ET en-tête ou paramètre ; marche avec l'`IncomingMessage` de Node comme avec une `Request`).
 
 Exemples :
 

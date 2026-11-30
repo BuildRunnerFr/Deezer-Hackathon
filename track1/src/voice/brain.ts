@@ -282,35 +282,6 @@ const HUM_CUE = /\bc est quoi (?:deja )?(?:cette musique|ce son|cette chanson|ce
 // Un son qu'on cherche à retrouver : « je me souviens plus de ce son », « c'est quoi déjà ce son ». Pas une question sur l'artiste.
 const HUM_RECALL = /\b(?:me (?:souviens|rappelle) (?:plus|pas|un peu)|arrive pas a me (?:souvenir|rappeler)|(?:c est|c etait) quoi (?:deja )?(?:ce|le|cette|cet|la) (?:son|musique|chanson|morceau|air|titre))\b/;
 const HUM_NOT = /\b(?:c est qui|c etait qui|qui est|qui c est|qui chante|artiste|chanteur|chanteuse|rappeur|rappeuse|groupe|playlist|trajet|voyage)\b/;
-// La demande du voyage du pitch, reconnue à ce qu'elle contient (même règle que la page, public/voice/socle.js) : une
-// playlist, un trajet ou un voyage ; un mouvement ; une arrivée du pitch ; un lieu ou un style de ce voyage ; et aucun
-// style, aucune ville ni aucune humeur étrangers à ce voyage. Le texte est déjà plié (minuscules, sans accents).
-const PITCH_ASK = /\b(?:playlist|trajet|voyage|emmene|route|chemin)\b/;
-const PITCH_MOVE = /\b(?:voyage|trajet|escale|va|part|parte|parle|partant|partir|pars|passant|passe|passer|pose|jusqu|jusque|finit|finisse|finir|fini|finis|termine|vers|aller|emmene|rejoins|rejoindre|arrive|arriver|commence|enchaines?)\b|\bde [a-z ]+ (?:a|au|en) /;
-const PITCH_END = /\b(?:sao paulo|bresil|bresilien(?:ne)?|funk|menina|ma?c ?m[ei]n[oe]r[a-z]*|ce son|ce titre|ce morceau|cette chanson|cette musique)\b/;
-const PITCH_FAMILY = /\b(?:paris|parisien|rap francais|rap fr|variete|drill|uk|londres|samba|funk|bresil|bresilien(?:ne)?|sao paulo)\b/;
-const PITCH_FOREIGN = new RegExp(`\\b(?:${[
-  'afro', 'alternati[fv]e?', 'annees', 'axe', 'forro', 'blues', 'bossa', 'chanson francaise', 'classique', 'country', 'dance', 'house', 'disco',
-  'dubstep', 'edm', 'electro[a-z]*', 'folk', 'grime', 'hard rock', 'hip hop', 'indie', 'jazz', 'k ?pop', 'latino', 'mpb', 'metal', 'minimal',
-  'motown', 'films?', 'nouvelle scene', 'opera', 'acoustique', 'pop', 'r ?n ?b', 'rap us', 'rap americain', 'reggae[a-z]*', 'rock', 'salsa',
-  'sertanejo', 'ska', 'soul', 'tango', 'techno', 'afrobeats?', 'zouk', 'rai',
-  'tokyo', 'new york', 'los angeles', 'miami', 'berlin', 'madrid', 'rome', 'lisbonne', 'dakar', 'lagos', 'kinshasa', 'abidjan', 'marseille', 'lyon',
-  'rio', 'buenos aires', 'mexico', 'seoul', 'japon', 'espagne', 'italie', 'afrique', 'amerique', 'etats unis', 'usa',
-  'triste[a-z]*', 'joyeu[a-z]*', 'calme', 'zen', 'dormir', 'sommeil', 'concentr[a-z]*', 'moral', 'deprim[a-z]*', 'badant?', 'nostalgi[a-z]*',
-  'amoureu[a-z]*', 'colere', 'sport', 'motiv[a-z]*', 'reveill?[a-z]*', 'detend[a-z]*', 'relax[a-z]*',
-].join('|')})\\b`);
-// La demande de fiche du pitch, dite librement : l'artiste est désigné sans être nommé (« cet artiste », « c'est qui »),
-// on demande à le présenter, et aucune question précise n'est posée (âge, album, date : celles-là vont au modèle).
-const PITCH_WHO_REF = /\b(?:(?:cet|cette|ce|l) (?:artiste|chanteur|chanteuse|rappeur|rappeuse)|c est qui|qui c est|qui est ce)\b/;
-const PITCH_WHO_ASK = /\b(?:qui|plus|parl[a-z]*|present[a-z]*|racont[a-z]*|dis|details?|infos?|decris|description|connais)\b/;
-const PITCH_WHO_PRECISE = /\b(?:combien|quand|ou|quel|quelle|quels|quelles|age|albums?|titres?|sons?|concerts?|pays|ville|nee?|origine|playlist|ressemble|comme)\b/;
-export function pitchWho(folded: string): boolean {
-  return folded.split(' ').length <= 16 && PITCH_WHO_REF.test(folded) && PITCH_WHO_ASK.test(folded) && !PITCH_WHO_PRECISE.test(folded);
-}
-export function pitchJourney(folded: string): boolean {
-  if (!PITCH_ASK.test(folded) || !PITCH_MOVE.test(`${folded} `) || !PITCH_END.test(folded) || PITCH_FOREIGN.test(folded)) return false;
-  return PITCH_FAMILY.test(folded) || /\b(?:voyage|trajet)\b/.test(folded);
-}
 const HUM_SYLLABLES = /^(?:(?:la+|na+|da+|pa+|ta+|dou+|tu+|dam|doum?|hum+|h*m+h*|ouh+|oh+|ah+)(?: |$)){3,}$/;
 const WHO_FILLER = new Set(('qui est c ce cet cette ces l le la les un une de du des d artiste chanteur chanteuse rappeur rappeuse underground trajet voyage playlist '
   + 'inconnu inconnue peu pas connu connue independant independante petit petite actuellement maintenant en cours chante passe joue on entend qu ca quoi '
@@ -522,15 +493,7 @@ Réponds par UN SEUL objet JSON, sans texte autour ni balises de code :
    * sans rappeler le modèle : l'offre gratuite donne 15 appels par minute et 500 par jour à toute l'équipe. Une réponse
    * « je n'ai pas compris » n'est pas gardée.
    */
-  async function understand(input: {text: string; tastes?: Tastes; context?: Context; pitch?: boolean}): Promise<Understanding> {
-    // Onglet du pitch (version de démo) : la demande du voyage du pitch, dite librement, rend toujours le voyage vers São
-    // Paulo, avant le modèle et avant toute réponse gardée (demande de la session de Nicolas, 29 nov. à 11 h 10 : sa phrase
-    // de scène était rendue en « conseil »). Le voyage figé suit côté trajet.
-    if (input.pitch && pitchJourney(fold(clean(input.text, LIMITS.textLength)))) return {intent: {intent: 'plan', from: null, via: [], to: 'São Paulo', avoid: []}, say: '', model: 'local'};
-    // Même onglet : « dis-m'en plus sur cet artiste », dit librement, ouvre la fiche préparée tout de suite, comme
-    // « C'est qui ? » (Nicolas, 29 nov. à 11 h 27 : sa phrase partait au modèle, 8 s, et rendait une réponse rédigée au
-    // lieu de la fiche du voyage).
-    if (input.pitch && pitchWho(fold(clean(input.text, LIMITS.textLength)))) return {intent: {intent: 'fiche'}, say: '', model: 'local'};
+  async function understand(input: {text: string; tastes?: Tastes; context?: Context}): Promise<Understanding> {
     // La longueur de la consigne entre dans la clé : une consigne retouchée ne ressert pas les réponses de l'ancienne.
     const key = options.cache ? JSON.stringify([
       system.length,

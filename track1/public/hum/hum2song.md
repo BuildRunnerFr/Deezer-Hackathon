@@ -56,8 +56,7 @@ chaque palier. À 1 596 titres, la synthèse est à 24/39 en tête (27 à 398, 2
 
 Au-delà, les titres se calculent à part (`gros --prefixe palier`, fichiers `palier-titouan-NNN.npz`, non chargés). Pour
 les servir : copier ces fichiers sous le nom `index-titouan-NNN.npz` (le serveur les prend seul) ; pour revenir en
-arrière, les retirer. Au même palier : `H2S_MARGIN` passe à 0,13 (0 faux « trouvé » de hum2song seul sur 60 prises) et
-le bonus de Menina à 0,06 (6 prises sur 6, marge la plus faible 0,054).
+arrière, les retirer. Au même palier : `H2S_MARGIN` passe à 0,13 (0 faux « trouvé » de hum2song seul sur 60 prises).
 
 ### Qualité à taille fixe (29 nov., 2 966 titres) : mesuré, gardé, écarté
 **Gardé** (un seul réglage) : une fenêtre d'index toutes les 1 s au lieu de 2. Choisi sur la synthèse et des requêtes
@@ -104,11 +103,9 @@ Côté serveur, la requête est comparée en entier et par morceaux de 5 et 7 s 
 Seuil 0,55 avec 0,12 d'avance (0,13 depuis le palier de 2 966 titres, voir plus bas). Sur 10 vrais essais et 39 fredonnements de synthèse, les deux faux « trouvé » restants
 viennent d'ACRCloud. Une avance de 0,11 à 0,13 donne les mêmes résultats.
 
-## Titres de la démo
-`h2s.py demo` fabrique `index-demo.npz` : pour « Menina de Vermelho », des références plus serrées tirées du seul aperçu
-Deezer (aucun enregistrement de l'équipe) et un bonus de classement de 0,06. Le bonus ne sert qu'à classer : « trouvé »
-reste décidé sur le score mesuré, et un titre sûr (0,12 d'avance) n'est jamais délogé. C'est une règle de démo, à dire
-comme telle : elle ne mesure pas la qualité générale du moteur.
+## Aucun titre favorisé
+Tous les titres de l'index sont classés sur leur seul score mesuré. L'ancien index propre à un titre du pitch
+(`index-demo.npz`) et son bonus de classement ont été retirés ; un fichier de ce nom resté sur un poste n'est plus chargé.
 
 ## Paroles chantées
 Quand la transcription contient de vraies paroles (5 mots au moins), elles priment sur la mélodie, même sur un « trouvé »
@@ -138,7 +135,7 @@ bancs : Gemini toujours simulé.
 ## Sans réseau
 ACRCloud injoignable : hum2song, qui tourne sur la machine, passe avant l'ancien moteur de mélodies (`melody.ts`) ;
 celui-ci ne sert que si hum2song ne répond pas, et n'annonce plus jamais « trouvé ». Sur la page, un serveur
-injoignable affiche « Réessayer » (l'air est gardé) ; la réponse enregistrée est réservée au mode `?demo`.
+injoignable affiche « Réessayer » (l'air est gardé) : aucune réponse enregistrée ne remplace un vrai essai.
 
 ## Temps de réponse de `/api/hum` (29 nov., vraies prises, sans Gemini)
 Avant : 5,9 à 9,3 s, dont 4,8 à 7,3 s de transcription Gradium. Au bouton agent : **1,5 à 2,2 s**. La voix a déjà

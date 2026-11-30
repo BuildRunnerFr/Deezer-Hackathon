@@ -11,21 +11,18 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {loadGraph, type Graph} from './graph.ts';
 import {createVerifier, type Verifier} from './humans.ts';
-import {plan, why, rememberReasons, PlanError} from './plan.ts';
+import {plan, why, PlanError} from './plan.ts';
 import {resolve} from './zones.ts';
 import {isPlace, matchName} from './names.ts';
 import {createOwnTrack, createRelated, createTrackDetails, createTrackSearch, type OwnTrack, type Related, type TrackDetails, type TrackLookup, type TrackSearch} from './tracks.ts';
 import {createUnderstand, createZoneMapper, claudeMissing, claudeBin, warmClaude, probeClaude, type Understand, type ZoneMapper} from './understand.ts';
-import {createFrozenPlans, frozenKey, isDemoTrip, isPitchTrip, createDemoTrip} from './figes.ts';
 import {installGeminiSecours} from './gemini-secours.ts';
 
 export type RouteReply = {status: number; data: unknown};
 
 // mapZone : une zone inconnue est traduite par Claude en local puis le calcul reprend (trois fois au plus).
-export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; search?: TrackSearch; related?: Related; tracks?: TrackLookup; details?: TrackDetails; frozen?: ReturnType<typeof createFrozenPlans>; demo?: ReturnType<typeof createDemoTrip>} = {}) {
+export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifier; mapZone?: ZoneMapper | null; own?: OwnTrack | null; search?: TrackSearch; related?: Related; tracks?: TrackLookup; details?: TrackDetails} = {}) {
   const graph = options.graph || (() => loadGraph());
-  const frozen = options.frozen || createFrozenPlans(); // le voyage du pitch, identique sur toutes les machines (figes.ts)
-  const demo = options.demo || createDemoTrip(); // la phrase de démo : la version validée par Nicolas (figes.ts)
   let verify = options.verify;
   let mapZone = options.mapZone;
   const own = options.own === undefined ? createOwnTrack() : options.own ?? undefined;
@@ -65,25 +62,9 @@ export function createPlanRoutes(options: {graph?: () => Graph; verify?: Verifie
     verify ||= createVerifier();
     if (mapZone === undefined) mapZone = process.env.AGENT_CLAUDE === '0' ? null : createZoneMapper({graph});
     const input = {from: q.get('from') || '', via: list('via'), to: q.get('to') || '', minutes: Number(q.get('minutes')) || undefined, avoid: list('avoid'), start: Number(q.get('start')) || undefined, end: Number(q.get('end')) || undefined};
-    // La phrase de démo : le trajet figé, sinon le plus court chemin sans composition, gardé au premier calcul complet.
-    // Toute phrase vers São Paulo (isPitchTrip) rend aussi ce trajet gardé, sans réseau ni modèle.
-    if (isDemoTrip(input) || isPitchTrip(input)) {
-      const kept = demo.get(g);
-      if (kept) { rememberReasons(kept); return {status: 200, data: kept}; }
-    }
-    if (isDemoTrip(input)) {
-      const result = await plan(input, {graph: g, verify, own, related, tracks: options.tracks, compose: false});
-      demo.put(result);
-      return {status: 200, data: result};
-    }
-    // Un voyage parti d'un titre n'est jamais figé : la clé ne dit pas le titre de départ.
-    const key = input.start ? null : frozenKey(input);
-    const kept = key ? frozen.get(key, g) : null;
-    if (kept) { rememberReasons(kept); return {status: 200, data: kept}; }
     for (let attempt = 0; ; attempt++) {
       try {
         const result = await plan(input, {graph: g, verify, own, related, tracks: options.tracks, compose: true});
-        if (key) frozen.put(key, result);
         return {status: 200, data: result};
       } catch (error) {
         if (!(error instanceof PlanError)) throw error;
