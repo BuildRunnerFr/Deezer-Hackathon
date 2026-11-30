@@ -10,7 +10,6 @@ import { levelsFromMedia, levelsFake } from '/brand/kit/beat.js';
 import { encodeWav } from './audio.js';
 import { fullPlayerStatus, pauseFull, duckFull } from './sdk.js';
 
-export const DEMO_TRACK = '3045191821';
 export { fullPlayerStatus, pauseFull };
 const here = (f) => new URL(f, import.meta.url).href;
 
@@ -28,7 +27,7 @@ export function createSpeaker() {
 }
 
 // La politique de sécurité du serveur (media-src) refuse les sons de même origine, mais pas les blob: :
-// un fichier local (demo-voix.wav, demo-extrait.mp3) passe donc par fetch → blob. null s'il n'existe pas.
+// un fichier local passe donc par fetch → blob. null s'il n'existe pas.
 async function localAsBlob(src) {
   try {
     const r = await fetch(src, { cache: 'no-store' });
@@ -60,7 +59,7 @@ async function voiceFromRoute(text) {
 }
 
 /**
- * La voix de l'agent lit `text`. `say` injecté > window.voice.say > /api/voice/say > `fallbackFile` (ex. demo-voix.wav).
+ * La voix de l'agent lit `text`. `say` injecté > window.voice.say > /api/voice/say > `fallbackFile` (un fichier son local, s'il est donné).
  * Ne lève jamais : sans voix, la bulle déjà affichée suffit. Renvoie la source utilisée ou 'none'.
  */
 export async function speakText(text, speaker, opts = {}) {
@@ -134,7 +133,7 @@ export async function socleTrack(c, dz) {
 
 /** Sources d'extrait à essayer dans l'ordre (les URL d'extrait Deezer sont signées et expirent vite). */
 export function previewSources(c, fresh) {
-  return [fresh, c.preview, c.trackId === DEMO_TRACK ? here('./demo-extrait.mp3') : null].filter((x, i, l) => x && l.indexOf(x) === i);
+  return [fresh, c.preview].filter((x, i, l) => x && l.indexOf(x) === i);
 }
 
 /** Lance le titre. Ne lève jamais. */

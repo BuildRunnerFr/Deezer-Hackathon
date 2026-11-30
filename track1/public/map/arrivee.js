@@ -5,7 +5,7 @@
 // pochette du son. La promesse rendue se résout au bout de la plongée avec les options de map.reveal ({ at, lead }) :
 // la carte fait alors naître l'étoile au cadrage serré, et les pochettes voisines apparaissent autour.
 //
-// Trajectoires (paramètre &trajet= de #/galaxie?arrivee=1) :
+// Trajectoires (paramètre &trajet= de #/galaxie) :
 //   A « la fronde »  : départ en arrière, grand arc par le bas de l'écran, remontée et freinage sur l'étoile
 //   B « l'orbite »   : traversée en diagonale, l'astéroïde dépasse l'étoile puis s'enroule en spirale et s'y pose
 //   C « la plongée » : il file loin, revient du fond en grossissant et se plante sur l'étoile
@@ -34,7 +34,7 @@ const TIMING = { squeeze: 420, flight: { A: 1650, B: 2200, C: 1700 }, hold: 380,
 export async function arrive(map, box, detail, opts = {}) {
   const clone = detail.handoff;
   const kind = ['A', 'B', 'C'].includes(opts.trajet) ? opts.trajet : 'A';
-  // réglages de rejeu (#/galaxie?arrivee=1&zoom=8&plongee=1600&nom=droite) : zoom final, durée de la plongée, place du nom
+  // réglages (#/galaxie?zoom=8&plongee=1600&nom=droite) : zoom final, durée de la plongée, place du nom
   const at = opts.zoom > 0 ? { ...SPOT, zoom: opts.zoom } : SPOT;
   const dive = opts.plongee > 0 ? opts.plongee : TIMING.zoom;
   // nom de l'étoile : du côté où il ne cache pas de pochette voisine, sauf si on l'impose (&nom=droite ou dessous)
@@ -390,17 +390,4 @@ function glowSprite() {
   g.addColorStop(0.35, 'rgba(162,56,255,0.45)'); g.addColorStop(1, 'rgba(162,56,255,0)');
   c.fillStyle = g; c.fillRect(0, 0, 128, 128);
   return (glowCache = cv);
-}
-
-/** Rejoue l'arrivée sans le parcours (#/galaxie?arrivee=1) : un faux clone de pochette posé là où la fiche la laisse. */
-export function fakeHandoff(box) {
-  const r = box.getBoundingClientRect();
-  const el = new Image();
-  // &v=2 : même clé de cache que dz.data.img du socle ; certains navigateurs gardaient l'ancienne image rouge.
-  el.src = '/socle/img?u=' + encodeURIComponent('https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/1000x1000-000000-80-0-0.jpg') + '&v=2';
-  el.className = 'trg-disc';
-  const size = 230; // là où la fiche laisse sa pochette (relevé sur le vrai parcours, 1512 × 949)
-  Object.assign(el.style, { position: 'fixed', zIndex: '80', objectFit: 'cover', pointerEvents: 'none', left: `${r.left + r.width / 2 - size / 2 + 155}px`, top: `${r.top + r.height / 2 - size / 2 - 46}px`, width: `${size}px`, height: `${size}px`, borderRadius: '8px' });
-  document.body.append(el);
-  return { track: { id: 3045191821, title: 'Menina de Vermelho', artist: { id: 286253401, name: 'MC Menor JP' } }, handoff: el, ready: el.decode().catch(() => {}) };
 }

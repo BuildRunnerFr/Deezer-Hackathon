@@ -23,7 +23,6 @@ import type {Team} from './team.ts';
 import type {TunedWord} from './pairs.ts';
 import {REMOVED_WEIGHT, buildListening, dot, type Listening} from './tuning.ts';
 import {askedSentence, normalize, quoted} from './words.ts';
-import {frozenMixKey, type FrozenMixes} from './figes.ts';
 
 export const ALCHEMY = {
   size: 6,
@@ -91,7 +90,6 @@ export type AlchemyDeps = {
   wordWeight?: number; // essais de réglage
   fairWeight?: number;
   now?: () => number;
-  frozen?: FrozenMixes; // mélanges figés des gestes exacts du pitch (figes.ts, data/room/mix-figes.json)
 };
 
 /** D'où vient un candidat du vivier : le trackMix de tous, les similaires d'un ingrédient, ou les voisins du dataset. */
@@ -190,11 +188,6 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     if (!input.seeds.length) {
       return {items: [], recipe, summary: 'Glissez un son dans le creuset : le mélange se composera pour plaire à tout le monde.', source: 'deezer-order', tuning};
     }
-    // Un geste exact du pitch déjà joué avec écoute : le même mélange, tel quel (figes.ts).
-    const frozenKey = deps.frozen ? frozenMixKey({seeds: input.seeds, minus: input.minus, words: input.words, size, base: input.base}) : null;
-    const who = {seeds: input.seeds, words: input.words, members: input.members};
-    const frozen = frozenKey ? deps.frozen!.get(frozenKey, who) : null;
-    if (frozen) return frozen;
     for (const s of [...input.seeds, ...input.minus]) warm(s.track); // le prochain geste profitera de ce vivier
     // Le vivier lui-même a son délai (Deezer lent ou refusé sur un artiste jamais vu) : au-delà, une réponse vide, et la
     // page garde la liste d'avant. Le calcul continue en fond et remplit les caches pour le geste suivant.
@@ -204,11 +197,6 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
       return {items: [], recipe, summary: '', source: 'deezer-order', tuning};
     }
     const {pool, origin, ingredients, minus, minusNear, fromMix} = built;
-    // Titre de tête d'un mélange à figer (figes.ts). Hors du vivier (Deezer a pu changer depuis les titres phares d'un
-    // artiste), il est lu à part et écouté avec les autres : sa raison viendra de ses vrais vecteurs. Sans fiche ou sans
-    // vecteur, rien n'est inventé. Seulement en écriture (ROOM_FIGER_MIX=1) : le serveur du pitch n'y passe jamais.
-    const leadWanted = frozenKey ? deps.frozen!.lead(frozenKey) : undefined;
-    const leadExtra = leadWanted !== undefined && !pool.some((t) => t.id === leadWanted) ? await catalog.track(leadWanted).catch(() => null) : null;
     const groups = groupsOf(input);
 
     // L'écoute : les vecteurs du vivier, dans le temps qui reste.
@@ -216,7 +204,7 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     const wordPriors = new Map<string, {mean: number; sd: number}>();
     if (space) {
       const left = budgetMs - (now() - start) - Math.min(300, budgetMs / 10); // de quoi classer ensuite
-      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat(), ...(input.base ?? []), ...(leadExtra ? [leadExtra] : [])], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
+      const vectors = left > 0 ? await space.tracks([...ingredients, ...minus, ...pool, ...minusNear.flat(), ...(input.base ?? [])], {waitMs: left}).catch(() => new Map<number, number[]>()) : new Map<number, number[]>();
       const wordVectors = new Map<string, number[]>();
       for (const d of wordIds) {
         const v = await within(space.word(d).catch(() => null), Math.max(200, budgetMs - (now() - start)));
@@ -247,14 +235,6 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     };
     const ear = (inp: AlchemyInput) => byEar(vectored, l!, inp, groups, size, deps.wordWeight ?? ALCHEMY.wordWeight, deps.fairWeight ?? ALCHEMY.fairWeight, close);
     const chosen = applied ? ear(input) : byOrder(kept, origin, groups, size);
-    // Titre de tête d'un mélange à figer (figes.ts) : pris dans le vivier écouté, sa raison calculée comme les autres.
-    const lead = applied ? leadWanted : undefined;
-    const leadTrack = lead === undefined ? undefined : vectored.find((t) => t.id === lead) ?? (leadExtra && l?.vector(leadExtra.id) ? leadExtra : undefined);
-    if (leadTrack) {
-      const cos = memberCosines(l!, leadTrack.id, groups);
-      const first = {track: leadTrack, ...tagOf(leadTrack.id, sharesOf(cos), l!, input, groups, close)};
-      chosen.splice(0, chosen.length, first, ...chosen.filter((it) => it.track.id !== leadTrack.id && normalize(it.track.artist.name) !== normalize(leadTrack.artist.name)).slice(0, size - 1));
-    } else if (lead !== undefined) log(`titre de tête ${lead} introuvable ou sans écoute : mélange figé tel quel`);
     const items = l && input.base?.length ? placeAfter(chosen, input.base, l) : chosen;
     // Un mot « a fait bouger » le mélange si, sans lui, la sélection serait autre, et qu'au moins un titre entré grâce
     // à lui penche vers lui (score z au-dessus de levelOne). Sinon la phrase le dit, sans prétendre.
@@ -268,7 +248,6 @@ export function createAlchemy(deps: AlchemyDeps): Alchemy {
     // Le geste suivant est souvent « retirer un de ces titres » : on préchauffe leurs voisinages en arrière-plan.
     for (const it of items) warm(it.track);
     const response: AlchemyResponse = {items, recipe, summary: summaryOf(items.length, input, groups, applied, fromMix, moved), source: applied ? 'clap' : 'deezer-order', tuning};
-    if (frozenKey) deps.frozen!.put(frozenKey, response, who);
     return response;
   }
 

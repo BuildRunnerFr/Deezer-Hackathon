@@ -9,18 +9,17 @@
 //              La bulle affiche toujours le texte, et on attend la fin de la phrase avant d'ouvrir le micro ;
 //   onFound(c) appelé à chaque titre lancé ;
 //   panel      élément où poser les cartes (par défaut un panneau à droite dans mount) ;
-//   demo       false | true | 'miss' : réponse enregistrée (demo-response.json) ; 'miss' force d'abord un échec ;
 //   reserveRight  largeur laissée libre à droite par le fil (le panneau) ;
 //   dz         l'API de la réplique Deezer (window.dz) : lecteur du bas, images relayées, page galaxie ;
 //   filHost    élément sous lequel dessiner le fil (défaut : #map, sinon toute la page).
 // Dès que `found` : la voix annonce le titre, puis le son part sans clic. « Pas ça » coupe et repasse aux autres candidats.
-// Résout au premier titre lancé avec { trackId, title, artist, artistId?, cover?, preview?, confidence, source, kind, transcript?, demo }.
+// Résout au premier titre lancé avec { trackId, title, artist, artistId?, cover?, preview?, confidence, source, kind, transcript? }.
 // À chaque titre lancé : dz.play(track) dans la réplique, sinon window.player?.play(trackId), sinon l'extrait ;, window.map?.flyTo(artistId), CustomEvent 'fredonner:found'.
 import { mountBeat, levelsFake, levelsFromStream } from '/brand/kit/beat.js';
 import { startRecorder } from './recorder.js';
 import { createFil } from './fil.js';
 import { normalizeResponse, contourBars, verdict, foundPhrase, formatPosition, takeProgress, ASK_CHOICE } from './audio.js';
-import { createSpeaker, speakText, playCandidate, DEMO_TRACK, fullPlayerStatus, pauseFull, socleTrack } from './lecture.js';
+import { createSpeaker, speakText, playCandidate, fullPlayerStatus, pauseFull, socleTrack } from './lecture.js';
 
 const ASK_HUM = 'Fredonne-moi ce que tu as en tête.';
 const ASK_HELP = 'Je n\'ai pas trouvé. Tu te souviens de l\'artiste, d\'un mot des paroles, ou d\'un passage que tu peux chanter avec les mots ?';
@@ -30,13 +29,13 @@ const ASK_PRECISE = 'Vas-y : dis-moi un style, une époque, une voix.';
 const HEART = '/brand/logo-coeur-violet.png';
 const here = (f) => new URL(f, import.meta.url).href;
 
-export function startHum({ mount = document.body, say, onFound, panel, endpoint = '/api/hum', demo = false, reserveRight,
-  dz = null, filHost, demoUrl = here('./demo-response.json') } = {}) {
+export function startHum({ mount = document.body, say, onFound, panel, endpoint = '/api/hum', reserveRight,
+  dz = null, filHost } = {}) {
   const speaker = createSpeaker(); // synchrone, dans le geste de l'utilisateur
   if (dz?.data?.img) imageProxy = (u) => dz.data.img(u); // la réplique Deezer relaie les images (/socle/img)
   const ui = mountUi(mount, panel, dz);
   const fil = createFil({ host: filHost, reserveRight: reserveRight ?? (panel ? 0 : 460) });
-  let usedDemo = false, refined = false, silentRetry = 0, playing = null, firstResolve, currentRec = null, playToken = 0, askText = ASK_HELP;
+  let refined = false, silentRetry = 0, playing = null, firstResolve, currentRec = null, playToken = 0, askText = ASK_HELP;
   const first = new Promise((r) => { firstResolve = r; });
 
   const speak = async (text, opts = {}) => {
@@ -61,18 +60,14 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     const tick = (t) => ui.time(t, minMs);
     let rec;
     try {
-      if (demo || !navigator.mediaDevices?.getUserMedia) throw new Error('pas de micro');
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('pas de micro');
       rec = await startRecorder({ minMs, onFrame: (f) => { fil.push(f); tick(f.t); } });
-    } catch (e) {
-      if (!demo) { // micro refusé ou absent : on le dit, sans jouer un air enregistré qui passerait pour un vrai essai
-        console.warn('micro', e);
-        ui.hint(null);
-        ui.say('Je n\'ai pas accès au micro. Autorise-le, puis réessaie.');
-        await ui.retry();
-        return capture(hint, { listen, retry });
-      }
-      usedDemo = true; // mode démo : on rejoue un air enregistré pour garder la scène
-      rec = simulateHum((f) => { fil.push(f); tick(f.t); });
+    } catch (e) { // micro refusé ou absent : on le dit, rien n'est joué à sa place
+      console.warn('micro', e);
+      ui.hint(null);
+      ui.say('Je n\'ai pas accès au micro. Autorise-le, puis réessaie.');
+      await ui.retry();
+      return capture(hint, { listen, retry });
     }
     currentRec = rec;
     ui.onStop(() => rec.stop());
@@ -83,18 +78,11 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     try { offPlay?.(); } catch {}
     ui.speaking(null);
     ui.hint(null);
-    if (retry && !out.voiced && !out.simulated && silentRetry++ < 1) { // rien entendu : on redemande une fois, sans rien envoyer
+    if (retry && !out.voiced && silentRetry++ < 1) { // rien entendu : on redemande une fois, sans rien envoyer
       await speak('Je n\'ai rien entendu. Encore une fois ?');
       return capture(hint, { listen });
     }
     return out;
-  }
-
-  async function recorded(candidates) { // mode démo (?demo) seulement : la réponse enregistrée
-    usedDemo = true;
-    const res = normalizeResponse(await fetch(demoUrl).then((r) => r.json()));
-    if (demo === 'miss' && !candidates) res.found = false;
-    return res;
   }
 
   async function send(url, take, candidates) {
@@ -115,7 +103,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     for (;;) {
       fil.search(); ui.thinking(true);
       try {
-        return demo ? await recorded(candidates) : await send(url, take, candidates);
+        return await send(url, take, candidates);
       } catch (e) {
         console.warn('fredonnement', e);
         ui.thinking(false);
@@ -138,7 +126,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     if (token !== playToken) { ctl.stop(); return; } // « Pas ça » ou « Préciser » pendant le chargement : on ne relance pas
     playing = { c, ctl };
     ui.nowPlaying(c, { ctl });
-    const detail = { ...c, kind: res.kind, transcript: res.transcript, demo: usedDemo, playback: ctl.source };
+    const detail = { ...c, kind: res.kind, transcript: res.transcript, playback: ctl.source };
     try { if (c.artistId) window.map?.flyTo?.(c.artistId); } catch (e) { console.error(e); }
     window.dispatchEvent(new CustomEvent('fredonner:found', { detail }));
     try { onFound?.(detail); } catch (e) { console.error(e); }
@@ -178,7 +166,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
     if (action) return { action };
     const answer = await capture('Je t\'écoute (ou clique sur un titre)', { listen: true, retry: false });
     if (action) return { action };
-    if (answer.voiced || answer.simulated) return { answer };
+    if (answer.voiced) return { answer };
     return { action: await clicked }; // silence : les cartes restent, on attend le clic
   }
 
@@ -230,7 +218,7 @@ export function startHum({ mount = document.body, say, onFound, panel, endpoint 
         fil.fade();
         ui.cards(pool, { label: refined ? 'Avec ta précision' : 'Trouvé', bars, mode: 'auto' });
         syncAgent(pool);
-        await speak(foundPhrase(top), { fallbackFile: top.trackId === DEMO_TRACK ? here('./demo-voix.wav') : undefined });
+        await speak(foundPhrase(top));
         await launch(top, res);
       } else {
         ui.cards(pool, { label: 'Peut-être…', bars, mode: 'choose' });
@@ -470,22 +458,4 @@ function loadCover(img, url) {
   fetch(url, { mode: 'cors' }).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))))
     .then((b) => { const u = URL.createObjectURL(b); covers.set(url, u); img.src = u; })
     .catch(() => { img.src = url; });
-}
-
-// Air de secours (pas de micro) : une petite phrase de funk, jouée en temps réel pour que le fil se dessine.
-function simulateHum(onFrame) {
-  const notes = [62, 62, 65, 67, 0, 67, 65, 62, 60, 0, 62, 65, 69, 67, 65, 0, 62, 60, 62];
-  const noteMs = 240, frameMs = 46, total = notes.length * noteMs;
-  const frames = []; let t = 0, stopped = false, resolve;
-  const done = new Promise((r) => { resolve = r; });
-  const timer = setInterval(() => {
-    t += frameMs;
-    const n = notes[Math.min(notes.length - 1, Math.floor(t / noteMs))], within = (t % noteMs) / noteMs;
-    const voiced = n > 0 && within < 0.85;
-    const f = { t, level: voiced ? 0.05 + 0.04 * Math.sin(within * Math.PI) : 0.004, pitch: voiced ? 440 * 2 ** ((n - 69 + 0.15 * Math.sin(t / 90)) / 12) : 0, voiced: true };
-    frames.push(f); onFrame(f);
-    if (t >= total) stop();
-  }, frameMs);
-  function stop() { if (stopped) return; stopped = true; clearInterval(timer); resolve({ blob: null, frames, voiced: true, durationMs: t, simulated: true }); }
-  return { stop, done };
 }

@@ -41,7 +41,7 @@ export function systemPrompt(graph: Graph): string {
 // (sinon le crochet de fin de tour de la machine posterait chaque réponse sur Discord).
 // CLAUDE_BIN (ou AGENT_CLAUDE_BIN) donne le chemin du binaire quand `claude` n'est pas dans le PATH du serveur.
 // Binaire introuvable : une seule ligne au démarrage, puis chaque appel échoue tout de suite, sans bruit, et l'appli
-// passe à son repli (grammaire locale, trajet figé du pitch : le voyage de la démo ne dépend pas de Claude).
+// passe à son repli (la grammaire locale).
 const absent = new Map<string, boolean>();
 export function claudeMissing(bin: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!absent.has(bin)) {

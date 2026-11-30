@@ -15,11 +15,10 @@ try { list = JSON.parse(readFileSync(listFile, 'utf8')); }
 catch { console.error(`Liste absente : ${listFile} (elle vient de l'archive de données).`); process.exit(1); }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-// Titres joués par le fil : ceux de la liste, plus le voyage de démo du lot trajet s'il est là (data/trajet*).
+// Titres joués par le fil : ceux de la liste, plus les titres complets gardés par le lot trajet (data/trajet/).
 const ids = new Set((list.api || []).map((p) => /^track\/(\d+)$/.exec(p)?.[1]).filter(Boolean));
 const read = (rel) => { try { return JSON.parse(readFileSync(fileURLToPath(new URL(`../../../data/${rel}`, import.meta.url)), 'utf8')); } catch { return null; } };
 for (const k of Object.keys(read('trajet/titres-complets.json') || {})) if (/^\d+$/.test(k)) ids.add(k);
-for (const t of read('trajet-demo.json')?.tracks || []) if (/^\d+$/.test(String(t.id))) ids.add(String(t.id));
 const paths = [];
 for (const p of list.api || []) paths.push(`/socle/api/${p}`);
 // Le MP3 de chaque extrait, gardé dans data/map/previews/ (magasin commun avec le lot carte) : le son sans l'API.

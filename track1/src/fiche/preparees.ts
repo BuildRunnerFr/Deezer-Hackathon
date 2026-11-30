@@ -120,7 +120,7 @@ export const PREPARED: Record<string, Fiche> = {
     human: true,
     sources: ['https://www.wikidata.org/wiki/Q65029166', 'https://en.wikipedia.org/wiki/SL_(rapper)'],
   },
-  // À l'écran au pitch (choix de Nicolas, 29 nov. 11 h 10) : titre 24 du voyage figé, « BRABA ». Identité : Wikidata
+  // Relue le 29 nov. Identité : Wikidata
   // Q43193714 et Wikipédia FR (née le 18 juillet 1998 à Tuparendi, reprises sur YouTube, Pandora en 2019, Doce 22 en 2021).
   '10286020': {
     artistId: '10286020',
@@ -261,7 +261,7 @@ export const PREPARED: Record<string, Fiche> = {
     sources: ['https://www.wikidata.org/wiki/Q714', 'https://fr.wikipedia.org/wiki/Stevie_Wonder'],
   },
 
-  // Artistes du voyage du pitch (data/trajet-demo.json), préparés le 29 nov. : leur fiche en ligne était pauvre
+  // Artistes relus le 29 nov. : leur fiche en ligne était pauvre
   // (« classée en musique brésilienne sur Deezer »), fausse (phrase coupée) ou absente (Wikimédia saturé, erreur 429).
   // Identité : P2722 de Wikidata égal à l'identifiant Deezer (requête SPARQL du 29 nov.), sauf mention contraire.
 

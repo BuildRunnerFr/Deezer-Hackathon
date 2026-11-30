@@ -11,14 +11,11 @@
 // - GET /socle/data/<nom>.json : les JSON préparés de la réplique, lus dans data/socle/ à la racine du dépôt (ignoré
 //   par git, fabriqué par track1/scripts/socle/construire-donnees.py). Les fichiers de track1/public/socle/ (la page)
 //   sont servis par app.ts.
-// - GET /socle/demo.json : {"demo": true|false}, le serveur autorise-t-il la version de démo (DEMO_PITCH=1, voir
-//   demo.ts). Lu au démarrage par la page ouverte à /socIe/, qui l'expose aux lots par dz.demo.
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {createHash} from 'node:crypto';
 import {access, mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {isDemo} from './demo.ts';
 
 export type SocleRequest = {path: string; url?: URL; req: IncomingMessage; res: ServerResponse; root: string};
 export type Upstream = {status: number; type: string; body: Buffer};
@@ -65,11 +62,9 @@ export function imageUrl(value: string | null): string {
 
 /**
  * Pochettes remplacées dans la réplique, par empreinte md5 de l'image (clé : celle de Deezer, valeur : celle qu'on sert).
- * Choix de démo de Nicolas (28 nov.) : « Menina de Vermelho » de MC Menor JP s'affiche avec la pochette jaune du remix
- * de Don Vela (album 666339251). Le titre, l'artiste et le son restent ceux de l'original. Vider la table pour revenir
- * aux pochettes de Deezer.
+ * Table vide : les pochettes sont celles de Deezer.
  */
-export const COVER_SWAPS: Record<string, string> = {fa4bd5cc4b37e4781e08083f3c3d4fde: 'e5c2a22fa41a8c7bf4a7aa96d50d2e50'};
+export const COVER_SWAPS: Record<string, string> = {};
 export function swapCover(url: string): string {
   return url.replace(/\/images\/cover\/([0-9a-f]{32})\//, (m, md5: string) => (COVER_SWAPS[md5] ? `/images/cover/${COVER_SWAPS[md5]}/` : m));
 }
@@ -218,11 +213,6 @@ export function createSocleRoutes(options: {transport?: Transport; now?: () => n
   }
 
   return async function serve({path, url, req, res, root}: SocleRequest): Promise<boolean> {
-    if (path === '/socle/demo.json') {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {res.statusCode = 405; res.end(); return true;}
-      res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
-      res.end(req.method === 'HEAD' ? '' : JSON.stringify({demo: isDemo(options.env ?? process.env)})); return true;
-    }
     const data = /^\/socle\/data\/([a-z]+)\.json$/.exec(path);
     if (data) {
       if (!DATA_FILES.has(data[1])) return false;
