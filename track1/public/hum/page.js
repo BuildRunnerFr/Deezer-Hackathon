@@ -1,12 +1,10 @@
-// Page autonome /hum/ : l'étape 1 sans les autres lots. ?demo=1 rejoue la réponse enregistrée,
-// ?demo=miss passe d'abord par « je ne trouve pas », ?auto=1 démarre sans clic (répétitions, captures).
+// Page autonome /hum/ : le fredonnement sans les autres lots. ?auto=1 démarre sans clic.
 // La voix du lot voix (/voice/voice.js, qui pose window.voice) est chargée si elle existe ; sinon hum.js passe par /api/voice/say.
 import { startHum } from './hum.js';
 
 try { const m = await import('/voice/voice.js'); window.voice ??= m.voice; } catch { /* lot voix absent : repli dans lecture.js */ }
 
 const q = new URLSearchParams(location.search);
-const demo = q.get('demo') === 'miss' ? 'miss' : q.has('demo');
 
 // un ciel d'étoiles discret et les noms de deux continents, pour situer la galaxie
 const ciel = document.getElementById('ciel');
@@ -26,7 +24,7 @@ const invite = document.getElementById('invite');
 // startHum est appelé dans le clic, sans await avant : ce geste débloque la voix et la lecture automatique
 async function go() {
   invite.hidden = true;
-  const choice = await startHum({ mount: document.getElementById('scene'), demo });
+  const choice = await startHum({ mount: document.getElementById('scene') });
   console.log('fredonner:found', choice);
 }
 document.getElementById('go').addEventListener('click', go);

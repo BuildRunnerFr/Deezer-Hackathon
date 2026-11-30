@@ -187,8 +187,8 @@ function open() {
 // ---------------------------------------------------------------- sans micro (téléphone)
 // Sur un téléphone, la vitrine arrive en http : navigator.mediaDevices n'existe pas, aucun lot ne peut écouter. L'appui
 // ouvre alors la même carte en mode « saisie », sans message d'erreur : un champ pour écrire sa demande (elle part au
-// voyage par la porte que prend déjà la voix, window.agentVoyage.send, ou #/voyage?q= depuis une autre page) et le
-// fredonnement de démonstration du lot fredonnement (#/lot/hum?demo). Les lots ne reçoivent pas 'open'.
+// voyage par la porte que prend déjà la voix, window.agentVoyage.send, ou #/voyage?q= depuis une autre page).
+// Les lots ne reçoivent pas 'open'.
 // Sur ordinateur (plus de 760 px de large), rien ne change, micro ou pas. Styles : mobile.css.
 const noMic = () => !navigator.mediaDevices?.getUserMedia && !!window.matchMedia?.('(max-width: 760px)').matches;
 function showTyping() {
@@ -199,9 +199,6 @@ function showTyping() {
     const send = el('button', 'ag-type__send'); send.type = 'submit'; send.setAttribute('aria-label', 'Envoyer');
     send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M12.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     form.append(input, send);
-    const hum = el('button', 'ag-type__hum'); hum.type = 'button';
-    hum.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="16.5" cy="16" r="2.5" fill="currentColor"/></svg>';
-    hum.append('Fredonner un air (démo)');
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const text = input.value.trim();
@@ -210,9 +207,8 @@ function showTyping() {
       if (/^#\/voyage/.test(location.hash) && window.agentVoyage?.send) window.agentVoyage.send(text);
       else dzRef.navigate(`#/voyage?q=${encodeURIComponent(text)}`);
     });
-    hum.addEventListener('click', () => { close(); dzRef.navigate('#/lot/hum?demo'); });
-    ui.panel.querySelector('.ag-stage').append(form, hum);
-    ui.typing = { form, input, hum };
+    ui.panel.querySelector('.ag-stage').append(form);
+    ui.typing = { form, input };
     // Le clavier du téléphone ne redimensionne pas la page : la carte remonte juste au-dessus de lui (--ag-kb).
     const vv = window.visualViewport;
     const lift = () => {

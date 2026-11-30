@@ -585,29 +585,3 @@ test('précision vague sans candidat justifiable : liste vide, found:false, ques
   assert.ok(!searches.some(q => /lancoli|amour/.test(q)), String(searches)); // pas de recherche du texte brut
 });
 
-test('version de démo du pitch (DEMO_PITCH=1 et onglet du pitch) : un air capté de 2 s ou plus rend toujours Menina, trouvée', async t => {
-  const {root} = fakeRoot(t);
-  const long = encodeWav(Float32Array.from({length: 8000 * 3}, (_, i) => Math.sin(i / 10) * 0.5), 8000); // 3 s
-  const court = wav(); // 1 s
-  const env = {DEMO_PITCH: '1', HUM_SAVE: '0'};
-  const autres = async () => [{trackId: 7, title: 'Vieux Tube', artist: 'Quelqu’un', score: 0.5}, {trackId: MENINA, title: 'Menina de Vermelho', artist: 'MC Menor JP', score: 0.4}];
-  const demo = createHumServe(deps({env, identifyWithAcr: async () => [], identifyWithHum2song: autres}));
-  const a = await multipart({audio: long});
-  const pitch = {'content-type': a.type, 'x-pitch': '1'};
-  const r = await call(demo, root, '/api/hum', a.body, pitch);
-  assert.equal(r.json.found, true); assert.equal(r.json.kind, 'hum');
-  // Même serveur, autre onglet (sans x-pitch) : la vraie appli, rien de figé.
-  assert.equal((await call(demo, root, '/api/hum', a.body, {'content-type': a.type})).json.found, false);
-  assert.deepEqual(r.json.candidates.map((c: Candidate) => c.trackId), [MENINA, 7, 606690802]); // Menina d'abord, sans doublon, complétée à trois
-  // Sans hum2song (poste du pitch) : la fiche garde ses trois titres, les deux autres sont ceux de la démo, complets.
-  const seul = createHumServe(deps({env, identifyWithAcr: async () => [], identifyWithHum2song: async () => []}));
-  const s3 = (await call(seul, root, '/api/hum', a.body, pitch)).json;
-  assert.deepEqual(s3.candidates.map((c: Candidate) => c.trackId), [MENINA, 606690802, 131980072]);
-  assert.ok(s3.candidates.every((c: Candidate) => c.title && c.artist && c.cover), JSON.stringify(s3.candidates));
-  // Prise trop courte : chemin normal (rien de trouvé ici).
-  const b = await multipart({audio: court});
-  assert.equal((await call(demo, root, '/api/hum', b.body, {'content-type': b.type, 'x-pitch': '1'})).json.found, false);
-  // Hors démo : chemin normal, même avec une prise longue.
-  const live = createHumServe(deps({env: {HUM_SAVE: '0'}}));
-  assert.equal((await call(live, root, '/api/hum', a.body, pitch)).json.found, false);
-});

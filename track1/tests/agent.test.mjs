@@ -12,14 +12,14 @@ const planOf = (text) => {
   return { from: p.from, via: p.via, to: p.to, minutes: p.minutes, avoid: p.avoid };
 };
 
-test('la phrase exacte du pitch donne départ Paris, escale drill UK, arrivée samba', () => {
+test('la phrase d’exemple donne départ Paris, escale drill UK, arrivée samba', () => {
   const p = parse(PITCH);
   assert.equal(p.intent, 'plan');
   assert.equal(p.from, 'Paris');
   assert.deepEqual(p.via, ['drill UK']);
   assert.equal(p.to, 'samba');
   const r = handle({ text: PITCH });
-  assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'Paris', via: ['drill UK'], to: 'samba', end: 3045191821 } }]);
+  assert.deepEqual(r.calls, [{ tool: 'plan', args: { from: 'Paris', via: ['drill UK'], to: 'samba' } }]);
   assert.equal(r.say, 'Paris, la drill UK, puis la samba.');
 });
 
@@ -127,7 +127,7 @@ test('run dit la phrase, appelle le planificateur puis lance l’animation', asy
   const out = await run(result, env);
   assert.deepEqual(env.log.map((l) => l[0]), ['say', 'fetch', 'animate']);
   assert.equal(env.log[0][1], result.say);
-  assert.equal(env.log[1][1], '/plan/api/plan?from=Paris&via=drill+UK&to=samba&end=3045191821');
+  assert.equal(env.log[1][1], '/plan/api/plan?from=Paris&via=drill+UK&to=samba');
   assert.equal(out[0].ok, true);
   assert.equal(env.state.lastPlan.plan, lastPlan.plan);
   assert.equal(env.state.lastPlan.at, 5000);
@@ -176,22 +176,6 @@ test('le trajet animé ajoute un artiste à la fois, sans doublon consécutif', 
   assert.deepEqual(routePrefix(tracks, 0), [1]);
   assert.deepEqual(routePrefix(tracks, 1), [1]);
   assert.deepEqual(routePrefix(tracks, 3), [1, 2, 3]);
-});
-
-test('fil rouge : Paris → São Paulo passe par la drill UK (trajet figé du pitch), et finit sur le son retrouvé', () => {
-  const FIL = 'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.';
-  const r = handle({ text: FIL });
-  assert.deepEqual(r.calls[0].args, { from: 'Paris', via: ['drill UK'], to: 'São Paulo', end: 3045191821 });
-  assert.equal(r.say, 'Paris, la drill UK, puis São Paulo.');
-  // Le son qui joue (retrouvé par le fredonnement) devient l'arrivée.
-  const played = handle({ text: FIL }, { current: { id: '1109731', title: 'Un autre son', artist: 'X' } });
-  // Le titre qui joue ne change plus rien (29 nov., trajet du pitch figé) ; seul un autre son retrouvé par le fredonnement.
-  assert.equal(played.calls[0].args.end, 3045191821);
-  const found = handle({ text: FIL }, { found: { id: '1109731', title: 'Un autre son', artist: 'X' } });
-  assert.equal(found.calls[0].args.end, 1109731);
-  assert.equal(found.say, 'Paris, la drill UK, la samba, puis São Paulo.', 'la voix énumère le trajet, sans nommer l\'arrivée');
-  // Hors Brésil, pas d'arrivée imposée.
-  assert.equal(handle({ text: 'je pars de Paris, je vais à Londres' }).calls[0].args.end, undefined);
 });
 
 test('le modèle de langage du lot voix remplace parse, la grammaire reste en secours', async () => {
@@ -340,36 +324,6 @@ test('humeur : la courbe d\'énergie n\'existe que si les titres portent leurs n
   assert.equal(energyCurve([{ id: 1 }, { id: 2 }]), null);
 });
 
-test('démo : « voyage à São Paulo » se comprend sans modèle, Paris → São Paulo, avec ou sans Claude local', async () => {
-  const { understand, handle } = await import('../public/agent/agent.js');
-  let calls = 0;
-  const fetch = async (url) => { calls++; return { ok: true, json: async () => (String(url).includes('/known') ? { known: [true, true] } : { intent: { intent: 'plan', from: 'hits', to: 'São Paulo' } }) }; };
-  const voice = { understand: async () => { calls += 100; return { intent: { intent: 'plan', from: 'nuit', to: 'samba' } }; } };
-  for (const phrase of ['Fais-moi une playlist pour mon voyage à São Paulo', 'fais moi une playlist pour mon voyage a sao paulo stp', 'Je pars à São Paulo, fais-moi une playlist']) {
-    for (const claude of [true, false]) {
-      calls = 0;
-      const { intent, source } = await understand(phrase, {}, { fetch, voice, claude, demo: false });
-      assert.equal(source, 'local');
-      assert.equal(calls, 0); // le voyage du pitch : ni modèle ni garde de la carte
-      assert.equal(intent.from, 'Paris');
-      const args = handle({ intent }).calls[0].args;
-      assert.deepEqual([args.from, args.via, args.to.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()], ['Paris', ['drill UK'], 'sao paulo']);
-    }
-  }
-});
-
-test('arrivée : le dernier son trouvé passe avant le titre en cours (l’extrait fini, le lecteur a enchaîné)', async () => {
-  const { handle, parse } = await import('../public/agent/agent.js');
-  const intent = parse('Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.');
-  const found = { id: 111, title: 'Son fredonné', artist: 'Artiste' };
-  const current = { id: 222, title: 'Flower In A Hurricane', artist: 'Autre' };
-  const withFound = handle({ intent }, { found, current });
-  assert.equal(withFound.calls[0].args.end, 111);
-  assert.equal(handle({ intent }, { current }).calls[0].args.end, 3045191821); // sans son trouvé : le trajet du pitch (29 nov.)
-  assert.equal(handle({ intent }, {}).calls[0].args.end, 3045191821); // rien : le son du fil rouge
-});
-
-// Quota Gemini épuisé (29 nov., 7 h 35) : la voix met 8 s puis rend sa table d'humeur. Claude local part en même temps.
 test('voix et Claude local en parallèle : une voix en panne ou sa table ne passent jamais devant Claude', async () => {
   const PHRASE = 'de la techno berlinoise vers quelque chose de plus calme';
   const CLAUDE = { intent: 'plan', from: 'techno', via: [], to: 'pause acoustique', avoid: [] };
@@ -424,8 +378,6 @@ test('les phrases du script sont comprises par la grammaire seule, sans aucun mo
   const SCRIPT = {
     'Deezer, c’est quoi cette musique déjà ?': 'hum', // étape 1
     'Deezer, c\'est quoi cette musique déjà ?': 'hum',
-    'Fais-moi une playlist pour mon voyage à São Paulo.': 'plan', // étape 2
-    'Fais-moi une playlist pour mon voyage à São Paulo': 'plan',
     'C\'est qui l\'artiste underground de ce trajet ?': 'fiche', // étape 3
     'C\'est qui ?': 'fiche',
     'Pourquoi ce son ?': 'why',
@@ -436,4 +388,16 @@ test('les phrases du script sont comprises par la grammaire seule, sans aucun mo
   }
   assert.deepEqual(models, []);
   assert.deepEqual(handle({ text: 'Deezer, c’est quoi cette musique déjà ?' }).calls, [{ tool: 'hum', args: {} }]);
+});
+
+test('Paris → São Paulo se calcule comme tout autre voyage : ni détour ni arrivée ajoutés, et sans départ l’agent le demande', () => {
+  const said = handle({ text: 'Je pars de Paris et je rejoins mes potes à São Paulo. Fais-moi une playlist pour le voyage.' });
+  assert.deepEqual(said.calls, [{ tool: 'plan', args: { from: 'Paris', via: [], to: 'São Paulo' } }]);
+  assert.equal(said.say, 'Paris, puis São Paulo.');
+  // Un son retrouvé par le fredonnement ou un titre qui joue n'imposent plus l'arrivée : seule la phrase la dit.
+  const withFound = handle({ text: 'Je pars de Paris, je vais à São Paulo' }, { found: { id: '1109731', title: 'Un autre son', artist: 'X' } });
+  assert.equal(withFound.calls[0].args.end, undefined);
+  const alone = handle({ text: 'Fais-moi une playlist pour mon voyage à São Paulo' });
+  assert.deepEqual(alone.calls, []);
+  assert.match(alone.say, /^D’où on part \?/);
 });

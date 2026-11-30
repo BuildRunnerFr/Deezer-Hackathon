@@ -87,14 +87,6 @@ test('startMs gardé seulement s\'il est positif ; formatPosition', () => {
   assert.equal(A.formatPosition(72400), '1:12'); assert.equal(A.formatPosition(5000), '0:05');
 });
 
-test('demo-response.json : Menina de Vermelho en tête, trois candidats Deezer', () => {
-  const demo = JSON.parse(readFileSync(new URL('../public/hum/demo-response.json', import.meta.url), 'utf8'));
-  const r = A.normalizeResponse(demo);
-  assert.equal(r.found, true); assert.equal(r.candidates.length, 3);
-  assert.deepEqual([r.candidates[0].trackId, r.candidates[0].artistId, r.candidates[0].confidence], ['3045191821', '286253401', 0.93]);
-  assert.ok(r.candidates.every((c: any) => c.cover?.startsWith('https://cdn-images.dzcdn.net/')));
-});
-
 test('lecteur complet : saut au passage fredonné sur un faux Player du SDK', async () => {
   const S: any = await import(new URL('../public/hum/sdk.js', import.meta.url).href);
   class Id {type: any; id: string; constructor(type: any, id: string) {this.type = type; this.id = id;}}

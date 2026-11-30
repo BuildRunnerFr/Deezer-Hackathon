@@ -1,15 +1,14 @@
-// La composition par blocs (#31) d'un voyage Paris → drill UK → samba, à partir de la phrase dite (la phrase de démo
-// elle-même est servie par le trajet de démo figé, voir figes.ts et tests/plan-demo.test.ts), sur une mini-galaxie inventée où le plus
-// court chemin passe par la pop et la variété : chaque escale a sa part, rien d'autre n'entre, Menina finit.
+// La composition par blocs (#31) d'un voyage Paris → drill UK → samba, à partir de la phrase dite, sur une mini-galaxie
+// inventée où le plus court chemin passe par la pop et la variété : chaque escale a sa part, rien d'autre n'entre, et
+// le titre d'arrivée demandé (ici un titre de test) finit le voyage.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildGraph} from '../src/plan/graph.ts';
 import {plan} from '../src/plan/plan.ts';
 import {shares, MIN_SHARE} from '../src/plan/compose.ts';
-import {ARRIVAL_TRACK} from '../src/plan/tracks.ts';
-import {frozenKey} from '../src/plan/figes.ts';
 import {parse, handle} from '../public/agent/agent.js';
 
+const ARRIVAL_TRACK = {id: 7_000_001, title: 'Titre d’arrivée', artist: 'Artiste d’arrivée', artistId: 7_000, fans: 9605};
 const PHRASE = 'je pars de Paris, je finis en samba, en passant par la drill UK';
 const DISTRICTS = ['Rap parisien', 'Rap français', 'Variété française', 'Pop', 'Drill UK', 'Samba', 'Bossa Nova', 'Funk brésilien'];
 const nodes = [];
@@ -36,12 +35,12 @@ const graph = buildGraph({
 });
 const deps = {graph, compose: true, tracks: async (id) => (id === ARRIVAL_TRACK.id ? ARRIVAL_TRACK : null), verify: async (ids) => new Map(ids.filter((id) => id === gem.id).map((id) => [id, {human: true, source: 'Wikidata'}]))};
 
-const spoken = () => handle({text: PHRASE, intent: parse(PHRASE)}).calls[0].args;
+const spoken = () => ({...handle({text: PHRASE, intent: parse(PHRASE)}).calls[0].args, end: ARRIVAL_TRACK.id});
 const family = {paris: ['Rap parisien', 'Rap français'], drill: ['Drill UK'], samba: ['Samba', 'Bossa Nova']};
 const district = (artistId) => graph.nodes[graph.byArtist.get(artistId)].s;
 
 for (const minutes of [undefined, 15, 45, 60, 100]) {
-  test(`le voyage composé Paris → samba (${minutes ?? 'sans durée'}) : chaque escale a au moins 25 %, rien hors genre, Menina en dernier`, async () => {
+  test(`le voyage composé Paris → samba (${minutes ?? 'sans durée'}) : chaque escale a au moins 25 %, rien hors genre, le titre d’arrivée en dernier`, async () => {
     const r = await plan({...spoken(), minutes}, deps);
     const where = r.tracks.map((t) => district(t.artistId));
     for (const [name, districts] of Object.entries(family)) {
@@ -68,7 +67,7 @@ test('les figures du genre passent avant les plus suivis, et un underground de l
   assert.deepEqual(hidden.map((t) => t.artist), ['Perle']);
   assert.match(hidden[0].why, /Deezer rapproche sa musique de celle de Cartola/);
   assert.deepEqual(r.stops.map((s) => s.label), ['Paris', 'drill UK', 'samba']);
-  assert.match(r.tracks.at(-1).why, /^On finit sur Menina de Vermelho/);
+  assert.match(r.tracks.at(-1).why, /^On finit sur Titre d’arrivée/);
 });
 
 test('sans la composition, l’ancien chemin passait par la variété : le filtre vient bien d’elle', async () => {
@@ -76,11 +75,10 @@ test('sans la composition, l’ancien chemin passait par la variété : le filtr
   assert.ok(r.tracks.some((t) => district(t.artistId) === 'Variété française'));
 });
 
-test('les parts, et un trajet figé avant la composition qui n’est plus resservi', () => {
+test('les parts : chaque escale garde au moins sa part minimale', () => {
   for (const [target, blocks] of [[9, 3], [14, 3], [30, 3], [9, 2]]) {
     const sizes = shares(target, blocks, 1, 30);
     const total = sizes.reduce((a, b) => a + b, 1);
     assert.ok(sizes.every((n) => n / total >= MIN_SHARE), `${target}/${blocks} → ${sizes}`);
   }
-  assert.match(frozenKey({from: 'Paris', via: ['drill UK', 'samba'], to: 'São Paulo', avoid: []}), /"v2"/);
 });

@@ -41,9 +41,8 @@ async function recognise(heard, dz, mine, current) {
     const reply = normalizeResponse(await response.json());
     const { candidates } = reply;
     const rate = new DataView(await heard.wav.slice(0, 44).arrayBuffer()).getUint32(24, true);
-    // Sous 7 s d'air, jamais « Je crois que c'est … » : la fiche dit « Peut-être » et la voix demande. Dans l'onglet du
-    // pitch (dz.demo), le serveur a déjà exigé 2 s d'air réellement capté : sa réponse « trouvé » est suivie telle quelle.
-    const found = dz.demo ? Boolean(reply.found) : announceFound(reply.found, candidates[0], airSeconds(heard.wav.size, rate, heard.speechEnd));
+    // Sous 7 s d'air, jamais « Je crois que c'est … » : la fiche dit « Peut-être » et la voix demande.
+    const found = announceFound(reply.found, candidates[0], airSeconds(heard.wav.size, rate, heard.speechEnd));
     // `_hum` garde le candidat d'origine : le micro « Préciser » de la fiche (lot voix) le renvoie à /api/hum/refine.
     const tracks = await Promise.all(candidates.map(async (c) => ({ ...(await socleTrack(c, dz)), confidence: c.confidence, _hum: c })));
     if (mine !== current()) return;
@@ -73,7 +72,6 @@ export async function mount(root, dz) {
   try { if (!window.voice) { const m = await import('/voice/voice.js'); window.voice ??= m.voice; } } catch { /* lot voix absent : repli dans lecture.js */ }
 
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  const demo = q.get('demo') === 'miss' ? 'miss' : q.has('demo');
   const scene = document.createElement('section');
   scene.className = 'hum-socle';
   scene.setAttribute('aria-label', 'Retrouver un son fredonné');
@@ -93,7 +91,7 @@ export async function mount(root, dz) {
   let run = null;
   const start = () => { // appelé dans le clic : ce geste débloque la voix et la lecture
     invite.hidden = true; head.hidden = true;
-    run = startHum({ mount: scene, dz, filHost: scene, demo });
+    run = startHum({ mount: scene, dz, filHost: scene });
     run.then((c) => console.log('fredonner:found', c)).catch((e) => console.error(e));
   };
   go.addEventListener('click', start);

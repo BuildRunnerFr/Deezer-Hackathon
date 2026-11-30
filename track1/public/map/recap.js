@@ -442,13 +442,10 @@ export function urlVariant() {
 
 // Variante ?trouvaille : la carte finale rappelle le dernier son trouvé de la session (fredonné ou demandé à l'agent).
 // « session » (ou ?trouvaille sans valeur) lit le son que la carte garde en sessionStorage (map/socle.js, « carte:etoile ») ;
-// « demo » montre le son fredonné de la démo sans passer par le parcours (le même que ?arrivee=1, arrivee.js).
-const DEMO_FIND = { title: 'Menina de Vermelho', artist: { name: 'MC Menor JP' }, coverUrl: 'https://cdn-images.dzcdn.net/images/cover/fa4bd5cc4b37e4781e08083f3c3d4fde/500x500-000000-80-0-0.jpg' };
 async function resolveFind(v) {
   if (!v) return null;
   let t = null;
-  if (v === 'demo') t = DEMO_FIND;
-  else { try { t = JSON.parse(sessionStorage.getItem('carte:etoile') || 'null'); } catch { /* pas de stockage : pas de ligne */ } }
+  try { t = JSON.parse(sessionStorage.getItem('carte:etoile') || 'null'); } catch { /* pas de stockage : pas de ligne */ }
   if (!t?.title) return null;
   const md5 = t.album?.md5 || t.album?.md5_image, raw = t.coverUrl || t.cover || (md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : '');
   const src = !raw ? '' : /^https?:/.test(raw) ? `/socle/img?u=${encodeURIComponent(raw)}` : raw; // même origine : le canevas reste exportable

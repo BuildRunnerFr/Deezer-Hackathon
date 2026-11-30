@@ -1027,16 +1027,10 @@ export function shortBio(text, max = 130) {
 }
 
 /**
- * Ce que la voix dit d'une fiche, la fiche à afficher et la raison à afficher dessous.
- * Le voyage figé du pitch a sa fiche écrite pour lui (`fiche.voyage`) : elle n'est prise que si la fiche est ouverte avec
- * la raison de ce voyage-là, donc depuis lui. Son texte dit déjà pourquoi l'artiste est là : la raison n'est ni dite ni
- * affichée une seconde fois. Partout ailleurs : les premières phrases, puis la raison. Une fiche sans texte lisible dit
- * au moins le nom : la voix ne reste pas muette.
+ * Ce que la voix dit d'une fiche, et la raison affichée dessous : les premières phrases entières de la biographie, puis
+ * la raison du trajet quand il y en a une. Une fiche sans texte lisible dit au moins le nom : la voix ne reste pas muette.
  */
 export function ficheSpeech(found, why) {
-  const voyage = found?.voyage;
-  const same = (a, b) => String(a || '').replace(/\s+/g, ' ').trim() === String(b || '').replace(/\s+/g, ' ').trim();
-  if (why && voyage?.spoken && voyage.bio20s && same(voyage.why, why)) return { text: voyage.spoken, why: null, fiche: { ...found, bio20s: voyage.bio20s } };
   return { text: [shortBio(found?.bio20s) || found?.name, why].filter(Boolean).join(' '), why: why || null, fiche: found };
 }
 

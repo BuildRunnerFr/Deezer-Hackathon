@@ -74,22 +74,6 @@ test('des suggestions de hum2song pas sûres ne passent pas devant un ACRCloud m
   assert.ok(r.list.slice(1).every(c => c.confidence <= 0.55));
 });
 
-test('titre de la démo (bonus de classement) : premier quand rien n’est sûr, jamais affirmé sur le bonus', () => {
-  const demo = {...h2s(9, 0.5), boost: 0.05};
-  const r = blendHum2song([acr(1, 0.74), acr(2, 0.3)], false, [demo, h2s(8, 0.53)]);
-  assert.equal(r.list[0].trackId, 9); assert.equal(r.found, false); assert.ok(r.list[0].confidence < 0.75); assert.ok(sorted(r.list));
-  assert.ok(r.list.some(c => c.trackId === 1)); assert.ok(!('boost' in r.list[0]));
-  // ACRCloud sûr d'un autre titre : il reste premier.
-  assert.equal(blendHum2song([acr(1, 0.96)], true, [demo, h2s(8, 0.4)]).list[0].trackId, 1);
-  // Sûr par son score mesuré : annoncé.
-  assert.equal(blendHum2song([], false, [{...h2s(9, 0.7), boost: 0.05}, h2s(8, 0.5)]).found, true);
-});
-
-test('client : l’ordre tient compte du bonus de la démo', async () => {
-  const out = await identifyWithHum2song(wav, {}, async () => Response.json({candidates: [{trackId: 2, score: 0.53}, {trackId: 9, score: 0.5, boost: 0.05}]}));
-  assert.deepEqual(out.map(m => [m.trackId, m.score, m.boost]), [[9, 0.5, 0.05], [2, 0.53, undefined]]);
-});
-
 test('secours local « trouvé » : un titre sûr de hum2song passe devant', () => {
   const local: Candidate[] = [{trackId: 3, title: 'T', artist: 'A', confidence: 0.82, source: 'local'}];
   assert.equal(blendHum2song(local, true, [h2s(9, 0.7), h2s(8, 0.4)]).list[0].trackId, 9);

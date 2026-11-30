@@ -1265,7 +1265,7 @@ export function mount(root, dz) {
       state.shelf = suggestions;
       naming = false;
       preselect();
-      save(); renderFriends(); renderAll(); loadSuggestions(); void demoShelf();
+      save(); renderFriends(); renderAll(); loadSuggestions();
       return;
     }
     reset.textContent = 'Tout effacer ?';
@@ -1302,8 +1302,8 @@ export function mount(root, dz) {
 
   /** Ouverte depuis une playlist, la soirée part déjà du son de la séance (demande de Nicolas, 29 nov.) : le titre trouvé
    *  en fredonnant s'il est dans la playlist (la carte le garde sous « carte:etoile »), sinon le titre d'arrivée d'un
-   *  voyage. Il compte comme le premier geste : Moi le pose et le tour passe, comme si on l'avait touché. Le mélange
-   *  figé du pitch (src/room/figes.ts) se déclenche donc sur les mêmes gestes. Rien d'affiché en plus. */
+   *  voyage. Il compte comme le premier geste : Moi le pose et le tour passe, comme si on l'avait touché.
+   *  Rien d'affiché en plus. */
   function preselect() {
     if (!basePl || state.seeds.length || state.minus.length || !baseTracks.length) return false;
     let star = null;
@@ -1322,30 +1322,9 @@ export function mount(root, dz) {
     return true;
   }
 
-  /** Version de démo du pitch (dz.demo, adresse /socIe/) : Get Lucky attend dans les premières tuiles de l'étagère, pour
-   *  être glissé dans le creuset (décision de Nicolas, 29 nov., 10 h 34). Fiche écrite ici, pochette comprise : elle ne
-   *  dépend ni du quota Deezer ni du cache du poste du pitch ; l'extrait est demandé frais par le lecteur. /socle/ : rien. */
-  const DEMO_LUCKY = {id: 67238735, title: 'Get Lucky (feat. Pharrell Williams and Nile Rodgers)', artist: {id: 27, name: 'Daft Punk'},
-    album: {id: 6575789, title: 'Random Access Memories', cover: 'https://cdn-images.dzcdn.net/images/cover/311bba0fc112d15f72c8b5a65f0456c1/250x250-000000-80-0-0.jpg'},
-    preview: '', duration: 367};
-  function placeDemoLucky() {
-    if (destroyed || inPot(DEMO_LUCKY.id)) return;
-    const i = state.shelf.findIndex((x) => x.track.id === DEMO_LUCKY.id);
-    const slot = i >= 0 ? state.shelf.splice(i, 1)[0] : {track: DEMO_LUCKY, memberId: null, taken: false};
-    slot.taken = false;
-    const first = state.shelf[0];
-    state.shelf.splice(first && (first.taken || inPot(first.track.id)) ? 1 : 0, 0, slot); // juste après le son déjà posé
-    state.shelf.length = Math.min(state.shelf.length, SHELF_SLOTS);
-    warm(DEMO_LUCKY.id);
-    save();
-    renderShelf();
-  }
-  const demoShelf = () => Promise.resolve(dz.demoReady).then((d) => { if (d === true && dz.demo === true) placeDemoLucky(); }, () => {});
-
   preselect();
   renderFriends();
   renderAll();
-  void demoShelf();
   ready = true;
   fit();
   if (!remoteId) loadSuggestions();

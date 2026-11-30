@@ -8,13 +8,10 @@ import {dataDir} from './graph.ts';
 export type TrackInfo = {id: number; title: string; artist: string; artistId: number; fans?: number};
 export type TrackLookup = (id: number) => Promise<TrackInfo | null>;
 
-// « Menina de Vermelho », MC Menor JP : le son fredonné à l'étape 1 et l'arrivée à São Paulo (kickoff/pitch-fil-rouge.md).
-export const ARRIVAL_TRACK: TrackInfo = {id: 3045191821, title: 'Menina de Vermelho', artist: 'MC Menor JP', artistId: 286253401, fans: 9605};
-
 export function createTrackLookup(options: {cachePath?: string; fetchImpl?: typeof fetch} = {}): TrackLookup {
   const cachePath = options.cachePath || join(dataDir(), 'titres.json');
   const fetchImpl = options.fetchImpl || fetch;
-  let cache: Record<string, TrackInfo> = {[ARRIVAL_TRACK.id]: ARRIVAL_TRACK};
+  let cache: Record<string, TrackInfo> = {};
   try { cache = {...cache, ...JSON.parse(readFileSync(cachePath, 'utf8'))}; } catch { /* pas encore de cache */ }
   return async (id) => {
     if (cache[id]) return cache[id];

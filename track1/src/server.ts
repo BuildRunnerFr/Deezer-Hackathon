@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {createApp} from './app.ts';
-// PORT (3000 par défaut) : la vraie appli peut tourner sur un second port à côté de la démo du pitch (scripts/vraie-appli.sh).
+// PORT (3000 par défaut) : le port d'écoute du serveur.
 // La connexion Deezer (OAuth) n'est déclarée que pour localhost:3000 : sur un autre port, les titres restent en extraits.
 const port = Number(process.env.PORT) || 3000;
 const server = createServer(createApp({clientId: process.env.DEEZER_CLIENT_ID || '', appId: process.env.DEEZER_APP_ID || '', ...(port === 3000 ? {} : {hosts: [`localhost:${port}`]})}));
