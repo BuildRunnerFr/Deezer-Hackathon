@@ -1,7 +1,8 @@
 # La vidéo de présentation
 
 - `parle-a-deezer.mp4` : la vidéo, 32 secondes, 1280 × 720, sans son.
-- `../images/video-affiche.jpg` : l'affiche de la vidéo (composition `Affiche` du montage).
+- La vidéo affichée en haut de la page d'accueil du dépôt est la version 1080p, déposée dans l'éditeur de GitHub (adresse `github.com/user-attachments/…` du `README.md`).
+- `../images/video-affiche.jpg` : une image tirée de la vidéo (composition `Affiche` du montage).
 - `src/` : le montage, écrit avec [Remotion](https://www.remotion.dev) (une vidéo décrite en React).
 - `public/cap/` : des captures réelles de l'appli. `public/fonts/` : Space Grotesk et Poppins, licence OFL.
 
