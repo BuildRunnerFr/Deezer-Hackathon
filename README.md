@@ -1,136 +1,130 @@
+<div align="center">
+
 # Parle à Deezer
 
-Projet de l'équipe Double track pour le hackathon Deezer × Unaite (28-29 novembre 2026), track 1 : Titouan Destors (ESSEC), Nicolas Grimaldi (HEC Paris · ENSAE), Ethan Blombou (IMT Atlantique), Adem Banni (ESSEC).
+**Un agent dans l'appli Deezer : on lui parle, on lui fredonne un air, et il agit sur la page où l'on est.**
 
-Un agent vit dans l'appli Deezer, derrière un bouton en bas à droite. On lui parle ou on lui fredonne un air, et il agit sur la page où l'on est : il retrouve un titre, compose une playlist, présente un artiste, mélange les goûts d'un groupe. Les titres sont placés sur une carte, la galaxie, où deux morceaux qui se ressemblent à l'écoute sont voisins.
+Hackathon Deezer × Unaite · 28-29 novembre 2026 · équipe Double track
 
-Ce fichier explique comment installer et lancer l'application.
+<a href="docs/video/parle-a-deezer.mp4">
+  <img src="https://buildrunnerfr.github.io/assets/video/parle-a-deezer-apercu.gif" alt="Aperçu animé : un son naît sur la galaxie, puis un voyage de Paris à São Paulo se trace" width="760">
+</a>
 
-## 1. Ce qu'il faut
+[▶ La vidéo de présentation (32 s)](docs/video/parle-a-deezer.mp4) · [Installer et lancer](INSTALLATION.md) · [Le track 2](track2/README.md)
 
-| Outil | Version | Pour quoi |
-|---|---|---|
-| [Node.js](https://nodejs.org) | 22.18 ou plus (testé avec 24) | le serveur, qui exécute le TypeScript directement |
-| git | récent | cloner le dépôt |
-| [uv](https://docs.astral.sh/uv/) | récent | les scripts Python des données et du fredonnement (uv installe lui-même son Python) |
-| Chrome | récent | ouvrir l'application |
+</div>
 
-## 2. Cloner le dépôt
+## En deux mots
+
+Derrière un bouton rond, en bas à droite de l'appli, vit un agent vocal. Il comprend ce qu'on lui dit, répond à voix haute et pilote l'appli : il retrouve un titre fredonné, compose une playlist, présente un artiste, mélange les goûts d'un groupe.
+
+Tout se passe sur une carte, **la galaxie** : chaque pochette est un artiste, et deux artistes qui se ressemblent à l'écoute sont voisins. Un son trouvé y naît comme une étoile ; une playlist y devient un chemin.
+
+## Ce qu'on peut faire
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/agent.jpg" alt="La carte d'écoute de l'agent, ouverte en bas à droite de l'accueil">
+      <b>Fredonner un air</b><br>
+      « C'est quoi cette musique déjà ? » On fredonne quelques secondes, l'agent propose le titre reconnu et d'autres pistes.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/voyage.jpg" alt="Un voyage de Paris à São Paulo tracé sur la galaxie, avec sa playlist">
+      <b>Demander un voyage</b><br>
+      « Je pars de Paris, je rejoins mes potes à São Paulo. » L'agent trace un chemin sur la galaxie, de proche en proche, et en fait une playlist.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/fiche.jpg" alt="La fiche d'un artiste, avec ses sources">
+      <b>Demander « C'est qui ? »</b><br>
+      La fiche de l'artiste qui joue, lue à voix haute, avec ses sources (Wikidata, Wikipédia, MusicBrainz) et la raison de sa présence dans le voyage.
+    </td>
+    <td valign="top">
+      <img src="docs/images/soiree.jpg" alt="La soirée : trois sons posés, un mix calculé pour tout le groupe">
+      <b>Écouter à plusieurs</b><br>
+      Chacun pose un son ou ajoute un mot (« piano », « cuivres ») : le mix se recompose pour plaire à tout le monde, et dit à qui chaque titre doit le plus.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/images/galaxie.jpg" alt="Ma galaxie : la carte des artistes, rangés par genres">
+      <b>Explorer sa galaxie</b><br>
+      La carte de ses écoutes, ses pépites peu connues, et « Mon récap 2026 », une story de 30 secondes.
+    </td>
+    <td valign="top">
+      <b>Et aussi</b><br><br>
+      • Une playlist qui suit une humeur : « pas trop dans le mood, mais dans une heure à fond pour le sport ».<br><br>
+      • Un jeu entre amis, « Pourquoi ce son ? ».<br><br>
+      • Les titres en entier avec un compte Deezer Premium, des extraits de 30 secondes sinon.
+    </td>
+  </tr>
+</table>
+
+## Comment ça marche
+
+```mermaid
+flowchart LR
+  micro(["Micro"]) --> ecoute["Transcription<br>Gradium"]
+  ecoute --> cerveau{"Comprendre<br>la demande"}
+  cerveau -->|"un air"| hum["Fredonnement<br>ACRCloud, hum2song, paroles"]
+  cerveau -->|"un voyage"| plan["Planificateur<br>chemin sur la galaxie"]
+  cerveau -->|"qui chante ?"| fiche["Fiche artiste<br>Deezer, Wikidata, Wikipédia"]
+  cerveau -->|"à plusieurs"| mix["Mix du groupe<br>ressemblance à l'écoute"]
+  hum --> appli["Réplique de l'appli Deezer<br>galaxie, lecteur, playlists"]
+  plan --> appli
+  fiche --> appli
+  mix --> appli
+  appli --> voix(["Voix Gradium"])
+```
+
+- **Comprendre.** Les phrases courantes sont reconnues par une grammaire locale, sans modèle. Le reste passe par Gemini, avec un modèle de secours si Gemini ne répond pas.
+- **Retrouver un air.** Trois moteurs se complètent : ACRCloud, le modèle ouvert hum2song (comparé à un index de titres) et les paroles quand on les chante. L'agent ne dit « trouvé » que si le score est net ; sinon il propose « peut-être ».
+- **Tracer un voyage.** La galaxie est un graphe d'artistes reliés par ressemblance. Le planificateur y cherche un chemin entre le départ et l'arrivée, garde une place à chaque escale demandée, et glisse des artistes peu connus dont il vérifie qu'ils existent vraiment.
+- **Parler.** La voix et la transcription viennent de Gradium. La musique passe par le lecteur officiel de Deezer.
+
+Rien n'est préparé d'avance : chaque réponse est calculée au moment de la demande.
+
+## Ce qu'il y a dans le dépôt
+
+| Dossier | Contenu |
+|---|---|
+| [`track1/`](track1/) | L'application. Un serveur Node en TypeScript (`src/`) et les pages (`public/`). |
+| `track1/src/voice` · `fiche` | La voix, la compréhension des demandes, les fiches d'artistes. |
+| `track1/src/hum` | Le fredonnement. |
+| `track1/src/plan` · `map` | Le planificateur de voyage et la galaxie. |
+| `track1/src/room` · `mood` · `game` | La soirée à plusieurs, les playlists d'humeur, le jeu. |
+| `track1/src/socle` | La réplique de l'appli Deezer où tout se branche. |
+| [`track2/`](track2/) | Le second sujet du hackathon : compléter des playlists (voir plus bas). |
+| [`docs/`](docs/) | La vidéo, les captures, le mode d'emploi de l'équipe. |
+| `kickoff/` · `reports/` · `demo/` | Le cadrage, les rapports de recherche et le script de démo. |
+| `tools/` · `.claude/` | Le cadre de travail des agents de code : tickets, garde-fous, vérification. |
+
+## Lancer l'appli
+
+Il faut Node.js 22.18 ou plus, [uv](https://docs.astral.sh/uv/) et Chrome.
 
 ```sh
 git clone https://github.com/BuildRunnerFr/Deezer-Hackathon.git
 cd Deezer-Hackathon
+node tools/preparer.mjs      # crée track1/.env (à remplir) et installe les dépendances
+cd track1 && npm start       # puis ouvrir http://localhost:3000/socle/
 ```
 
-## 3. Renseigner les clés
+L'appli a besoin de clés (Deezer, Gradium, Gemini, ACRCloud) et de données à reconstruire sur sa machine : compter 30 à 45 minutes la première fois. Tout est décrit pas à pas dans [`INSTALLATION.md`](INSTALLATION.md).
 
-```sh
-cp track1/.env.example track1/.env
-chmod 600 track1/.env
-```
+## Le track 2
 
-Ouvrir `track1/.env` dans un éditeur et remplir les valeurs. Ce fichier reste sur la machine : il n'entre jamais dans git.
+L'équipe a aussi traité le second sujet, « Data catalogue » : proposer les 50 morceaux qui suivent le début d'une playlist. Score de **0,210** au classement public, contre 0,036 pour la référence des organisateurs. La méthode et les résultats sont dans [`track2/README.md`](track2/README.md), et le dépôt remis au jury est [`adembnn/Deezer-T2`](https://github.com/adembnn/Deezer-T2).
 
-| Nom | Rôle | Sans lui |
-|---|---|---|
-| `DEEZER_CLIENT_ID` | connexion à un compte Deezer | pas de connexion |
-| `DEEZER_APP_ID` | lecteur Deezer | extraits de 30 secondes seulement |
-| `GRADIUM_API_KEY` | voix de l'agent et transcription de ce qu'on dit | l'agent ne parle pas et n'entend pas |
-| `GEMINI_API_KEY` | compréhension des demandes, précision du fredonnement | analyse locale, plus limitée |
-| `ACRCLOUD_HOST`, `ACRCLOUD_ACCESS_KEY`, `ACRCLOUD_ACCESS_SECRET` | reconnaissance d'un air fredonné | moteur local, moins fiable |
+## L'équipe
 
-Les deux premières valeurs se téléchargent sur la page « Mes accès équipe » du hackathon.
+Titouan Destors (ESSEC) · Nicolas Grimaldi (HEC Paris · ENSAE) · Ethan Blombou (IMT Atlantique) · Adem Banni (ESSEC)
 
-## 4. Installer les dépendances
+## Crédits et limites
 
-```sh
-cd track1
-npm ci
-cd ..
-```
-
-Pour écouter les titres en entier, il faut en plus le lecteur Deezer, installé depuis le registre privé du hackathon avec le jeton JFrog remis par le staff. Le jeton se saisit dans le terminal et n'est écrit dans aucun fichier :
-
-```sh
-cd track1
-read -rs JFROG_TOKEN; export JFROG_TOKEN
-npm run sdk:install
-unset JFROG_TOKEN
-cd ..
-```
-
-`npm ci` efface ce lecteur : après un nouveau `npm ci`, relancer `npm run sdk:install`.
-
-## 5. Préparer les données
-
-Les données ne sont pas dans git : le dataset du hackathon et tout ce qui en est tiré sont réservés au hackathon. Elles se reconstruisent dans le dossier `data/`, à la racine du dépôt, que git ignore. Compter 30 à 45 minutes la première fois.
-
-1. Placer dans `data/` les fichiers du dataset fournis par Deezer (playlists, titres, embeddings).
-2. Construire l'accueil et la bibliothèque (API publique, sans clé) :
-   ```sh
-   python3 -I track1/scripts/socle/construire-donnees.py
-   ```
-3. Construire la galaxie (environ 15 minutes d'appels à l'API la première fois, puis tout vient du cache) :
-   ```sh
-   cd track1 && npm run map:build && cd ..
-   ```
-4. Calculer les notes d'humeur et d'énergie des titres :
-   ```sh
-   uv run track1/scripts/mood/build.py --data "$PWD/data"
-   ```
-5. Construire l'index des paroles :
-   ```sh
-   uv run --project track2 python -I track1/scripts/hum/paroles_index.py
-   ```
-
-Le fredonnement complet s'appuie en plus sur le modèle ouvert hum2song et sur un index de titres. Son installation, plus longue, est décrite pas à pas dans [`INSTALLATION.md`](INSTALLATION.md), étape 4. Sans lui, l'application démarre et le fredonnement passe par ACRCloud.
-
-## 6. Lancer l'application
-
-```sh
-cd track1
-npm start
-```
-
-Si hum2song est installé, le lancer d'abord dans un second terminal : `cd track1 && npm run hum2song`.
-
-Ouvrir dans Chrome, à cette adresse exactement :
-
-```
-http://localhost:3000/socle/
-```
-
-Le serveur refuse tout autre hôte (`127.0.0.1`, une adresse du réseau, un autre port), et la connexion Deezer ne revient que sur `http://localhost:3000/callback`. Chrome demande l'accès au micro à la première utilisation de l'agent : l'accepter.
-
-## 7. Ce qu'on peut essayer
-
-- **Fredonner** : bouton de l'agent en bas à droite, puis fredonner quelques secondes. L'agent propose le titre reconnu et d'autres pistes.
-- **Demander une playlist** : « Fais-moi une playlist pour aller de Paris à São Paulo ». L'agent trace un chemin sur la galaxie et en fait une playlist.
-- **Demander qui chante** : lancer un titre, puis « C'est qui ? ». L'agent présente l'artiste, avec ses sources.
-- **Écouter à plusieurs** : sur la page d'une playlist, « Inviter des amis ». Chacun glisse un titre ou ajoute un mot, et le mix se recompose.
-- **Ma galaxie** : dans le menu de gauche, la carte de ses écoutes, puis « Mon récap 2026 » pour la story de l'année.
-
-## 8. Vérifier l'installation
-
-```sh
-cd track1
-npm run typecheck
-npm test
-```
-
-## En cas de problème
-
-| Ce qu'on voit | Ce qu'il faut faire |
-|---|---|
-| Le port 3000 est pris | Trouver le processus avec `lsof -nP -iTCP:3000 -sTCP:LISTEN` et l'arrêter. |
-| La page refuse de s'ouvrir | Vérifier l'adresse : `http://localhost:3000/socle/`, et rien d'autre. |
-| La galaxie reste vide | Le dossier `data/` manque : reprendre l'étape 5. |
-| `npm E401` pendant `sdk:install` | Vérifier le jeton JFrog, sa date d'expiration et ses droits `web-sdk`. |
-| Seulement des extraits de 30 secondes | Le lecteur n'est pas installé ou le compte n'est pas connecté : refaire `npm run sdk:install`, puis « Se connecter à Deezer ». |
-| L'agent n'entend rien | Autoriser le micro pour `localhost:3000` dans Chrome et vérifier `GRADIUM_API_KEY`. |
-
-## Le reste du dépôt
-
-Le détail du serveur et du lecteur est dans [`track1/README.md`](track1/README.md), et le guide d'installation complet, avec hum2song, dans [`INSTALLATION.md`](INSTALLATION.md). Le dossier [`track2/`](track2/) contient le travail de l'équipe sur le track 2, qui a aussi son propre dépôt pour le jury : [`adembnn/Deezer-T2`](https://github.com/adembnn/Deezer-T2).
-
-Le dossier `track1/` part du kit de démarrage officiel du hackathon (`PaulCailly/unaite-deezer-sample-typescript`, licence MIT, voir [`track1/LICENSE`](track1/LICENSE)). Le SDK et les services Deezer restent soumis à leurs propres conditions.
+- Prototype de hackathon, construit en un week-end. Il n'est pas affilié à Deezer ; la marque et l'interface Deezer appartiennent à Deezer.
+- `track1/` part du kit de démarrage officiel du hackathon (`PaulCailly/unaite-deezer-sample-typescript`, licence MIT, voir [`track1/LICENSE`](track1/LICENSE)). Le SDK et les services Deezer restent soumis à leurs propres conditions.
+- Le jeu de données du hackathon n'est pas dans ce dépôt : il est réservé au hackathon.
+- hum2song est un modèle ouvert de [luigir5](https://huggingface.co/luigir5/hum2song), licence CC BY 4.0.

@@ -17,7 +17,27 @@ git clone https://github.com/BuildRunnerFr/Deezer-Hackathon.git
 cd Deezer-Hackathon
 node tools/preparer.mjs          # crochets git, fichiers .env vides, dépendances
 ```
-Remplir `track1/.env` (modèle : `track1/.env.example`). Variables utiles : `DEEZER_CLIENT_ID`, `DEEZER_APP_ID`, `GRADIUM_API_KEY`, `GEMINI_API_KEY`, `ACRCLOUD_HOST`, `ACRCLOUD_ACCESS_KEY`, `ACRCLOUD_ACCESS_SECRET`. **Ne jamais commiter ce fichier.**
+Remplir `track1/.env` (modèle : `track1/.env.example`) dans un éditeur. **Ne jamais commiter ce fichier.**
+
+| Nom | Rôle | Sans lui |
+|---|---|---|
+| `DEEZER_CLIENT_ID` | connexion à un compte Deezer | pas de connexion |
+| `DEEZER_APP_ID` | lecteur Deezer | extraits de 30 secondes seulement |
+| `GRADIUM_API_KEY` | voix de l'agent et transcription de ce qu'on dit | l'agent ne parle pas et n'entend pas |
+| `GEMINI_API_KEY` | compréhension des demandes, précision du fredonnement | analyse locale, plus limitée |
+| `ACRCLOUD_HOST`, `ACRCLOUD_ACCESS_KEY`, `ACRCLOUD_ACCESS_SECRET` | reconnaissance d'un air fredonné | hum2song et paroles seulement |
+
+Les deux premières valeurs se téléchargent sur la page « Mes accès équipe » du hackathon.
+
+**Écouter les titres en entier (facultatif).** Il faut le lecteur Deezer, installé depuis le registre privé du hackathon avec le jeton JFrog remis par le staff. Le jeton se saisit dans le terminal et n'est écrit dans aucun fichier :
+```sh
+cd track1
+read -rs JFROG_TOKEN; export JFROG_TOKEN
+npm run sdk:install
+unset JFROG_TOKEN
+cd ..
+```
+`npm ci` efface ce lecteur : après un nouveau `npm ci`, relancer `npm run sdk:install`.
 
 ## 3. Les données (dans `data/`, à la racine du dépôt)
 1. **Le dataset du hackathon** : placer les fichiers fournis par Deezer (playlists, titres, embeddings) dans `data/`.
@@ -67,7 +87,7 @@ Au démarrage, le journal doit afficher `Open http://localhost:3000`, puis `repl
 
 ## 6. Essayer
 1. Bouton rond violet « Parle à Deezer » en bas à droite : « c'est quoi cette musique ? », puis fredonner.
-2. « Fais-moi une playlist pour mon voyage à São Paulo » : le trajet se trace sur la galaxie.
+2. « Je pars de Paris et je rejoins mes potes à São Paulo, fais-moi une playlist pour le voyage » : le trajet se trace sur la galaxie.
 3. « C'est qui l'artiste peu connu ? » : la voix lit sa fiche.
 4. « Inviter des amis » sur la playlist : chacun ajoute un son, la playlist se recompose.
 5. Humeur : `http://localhost:3000/socle/#/lot/mood`, par exemple « pas trop dans le mood, mais dans une heure à fond pour le sport ».
@@ -76,4 +96,9 @@ Au démarrage, le journal doit afficher `Open http://localhost:3000`, puis `repl
 - **Pas de son trouvé** : vérifier que hum2song tourne (`npm run hum2song`, port 3317) et que le micro est autorisé.
 - **« repli Claude : NON CONNECTÉ »** : lancer `claude`, puis `/login`, et relancer le serveur.
 - **Port 3000 occupé** : `PORT=3002 npm start`, mais la connexion Deezer ne marche alors pas.
+- **La page refuse de s'ouvrir** : l'adresse est `http://localhost:3000/socle/`, et rien d'autre. Le serveur refuse tout autre hôte (`127.0.0.1`, une adresse du réseau).
+- **La galaxie reste vide** : le dossier `data/` manque, reprendre l'étape 3.
+- **`npm E401` pendant `sdk:install`** : vérifier le jeton JFrog, sa date d'expiration et ses droits `web-sdk`.
+- **Seulement des extraits de 30 secondes** : le lecteur n'est pas installé ou le compte n'est pas connecté. Refaire `npm run sdk:install`, puis « Se connecter à Deezer ».
+- **L'agent n'entend rien** : autoriser le micro pour `localhost:3000` dans Chrome et vérifier `GRADIUM_API_KEY`.
 - **Tout vérifier** : `node tools/verif.mjs` (typecheck, tests, ruff, pytest).
