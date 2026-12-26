@@ -11,7 +11,7 @@ Une démo de 4 minutes qui tourne en direct sans accroc, comprise par un jury qu
 - `demo/SCRIPT.md` rempli (étapes, temps, voix, tâche responsable), gelé samedi 22 h.
 - `demo/parcours.json` : le parcours joué dans un navigateur à chaque fusion (`node tools/capture.mjs --demo`).
 - Un mode démo hors ligne : graine fixe, réponses du LLM et de la reconnaissance en cache, titres déjà chargés.
-- `demo/secours.mp4` : la démo enregistrée dimanche matin.
+- `demo/secours.mp4` (non gardée dans le dépôt) : la démo enregistrée dimanche matin.
 - Trois répétitions chronométrées.
 
 ## Ce que l'équipe a déjà

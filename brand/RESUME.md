@@ -42,7 +42,8 @@ et `#C7C5CB` (traits des schémas) servent dans l'interface du guide.
 
 ## Polices
 
-Le site sert les fichiers. Toutes les graisses sont dans `polices/deezer/`.
+Le site sert les fichiers. Les graisses que charge le kit sont dans
+`polices/deezer/`.
 
 - **Deezer Sans** est la police maison, variable. Le site la livre en trois
   largeurs statiques : **Deezer Condensed**, **Deezer Narrow**, **Deezer
@@ -50,8 +51,7 @@ Le site sert les fichiers. Toutes les graisses sont dans `polices/deezer/`.
 - Titres et marketing : Deezer Condensed Extrabold (800), serrée, c'est celle
   des titres du guide (« Overview », « Music is the beating heart of life. »).
 - **NaN Metrify A Narrow** (Light, Medium, Bold, ExtraBold) : textes longs et
-  petits boutons. Fichiers `polices/NaNMetrifyANarrow-Med.ttf` et
-  `polices/font-file-50xx.woff`.
+  petits boutons. Fichier du kit : `polices/NaNMetrifyANarrow-Med.ttf`.
 - « Deezer Sans Alternative » est réservée aux sous-marques internes (Deezer
   Next). Non utilisée ici.
 
@@ -60,12 +60,11 @@ Pour les démos : Deezer Condensed 800 pour les grands titres, Deezer Normal
 
 ## Logo
 
-Fichiers prêts à l'emploi à la racine de `marque/` (originaux dans `logos/`) :
+Fichiers prêts à l'emploi à la racine de `brand/` :
 
-- `logo-coeur-violet.png`, `logo-coeur-blanc.png`, `logo-coeur-noir.png`
+- `logo-coeur-violet.png`, `logo-coeur-blanc.png`
 - `logo-horizontal-violet-blanc.png` (cœur violet, mot blanc, pour fond noir)
-- `logo-horizontal-violet-noir.png`, `logo-horizontal-blanc.png`,
-  `logo-horizontal-noir.png`, `logo-vertical-violet-blanc.png`
+- `logo-horizontal-blanc.png`, `logo-vertical-violet-blanc.png`
 
 Règles qui comptent :
 
@@ -97,12 +96,8 @@ Règles qui comptent :
 ## Ce qui est dans le dossier
 
 ```
-captures/   une capture pleine hauteur par page du guide + texte brut,
-            colours-tertiary-*.png (une capture par teinte tertiaire)
-logos/      les vignettes de la bibliothèque de logos, en 1600 px
-polices/    tout ce que le site sert, deezer/ = Deezer Sans en 3 largeurs
-svg/        schémas de la page Logo (assemblages, zone de protection)
-images/     illustrations, photos et GIF des pages du guide
-css/        feuilles de style du guide
-index-fichiers.json   d'où vient chaque fichier
+kit/        les fichiers que chargent les pages (voir kit/README.md)
+polices/    les polices du kit : deezer/ = Deezer Sans en 3 largeurs,
+            plus NaN Metrify A Narrow
+logo-*.png  les logos, en violet et en blanc
 ```

@@ -33,4 +33,4 @@ Le jeu (« Pourquoi ce son ? ») est hors pitch. Il reste accessible dans l'appl
 - Wifi invité instable : titres déjà chargés, voix déjà générée pour les phrases courantes. Géré par l'équipe, hors des lots.
 - Par défaut, la démo joue des extraits de 30 secondes (le lecteur affiche « Extrait »). Le morceau complet demande « Se connecter à Deezer », le compte Premium et le SDK ; s'ils manquent, on reste sur les extraits et on le dit.
 - Entre deux répétitions : sur la page de chaque playlist créée (voyage, Soirée), la corbeille « Supprimer la playlist » permet de repartir de zéro.
-- Vidéo de secours : `demo/secours.mp4`, enregistrée dimanche matin sur une machine sans agents.
+- Vidéo de secours : `demo/secours.mp4` (non gardée dans le dépôt), enregistrée dimanche matin sur une machine sans agents.

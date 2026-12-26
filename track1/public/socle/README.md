@@ -10,7 +10,7 @@ Une fois, à la racine du dépôt, pour fabriquer les données de l'accueil et d
 python3 -I track1/scripts/socle/construire-donnees.py
 ```
 
-Références visuelles : les 13 captures du vrai Deezer connecté dans `brand/deezer-web/` (accueil, Flow, coups de cœur, bibliothèque, playlist, artiste, recherche, lecteur en grand et file d'attente, menu « … », Explorer, Blind Test).
+Références visuelles : l'appli web de Deezer, connectée (accueil, Flow, coups de cœur, bibliothèque, playlist, artiste, recherche, lecteur en grand et file d'attente, menu « … », Explorer, Blind Test).
 
 ## Où vivent nos fonctions
 

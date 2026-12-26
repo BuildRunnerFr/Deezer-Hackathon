@@ -56,7 +56,7 @@ Le lecteur du SDK Deezer ne donne pas accès à ses échantillons audio. Pendant
 - Légendes, durées, petits boutons : NaN Metrify (`.dz-caption`, `.dz-eyebrow`).
 
 ### Logo
-- Fichiers prêts dans `brand/` : `logo-coeur-violet.png`, `logo-horizontal-violet-blanc.png` (fond sombre), et leurs versions blanches et noires.
+- Fichiers prêts dans `brand/` : `logo-coeur-violet.png`, `logo-horizontal-violet-blanc.png` (fond sombre), et leurs versions blanches.
 - Sur une photo, une carte ou une couleur secondaire, prendre le logo blanc ou noir, jamais le cœur coloré.
 - Le cœur ne se redessine pas et ne se déforme pas.
 

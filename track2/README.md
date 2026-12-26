@@ -2,7 +2,7 @@
 
 Hackathon Deezer × Unaite, 28-29 nov. 2026, track « Data catalogue ». Équipe : Adem, Titouan, Ethan, Nicolas.
 
-**0,210 au classement public** (NDCG@50 0,254, Recall@50 0,179), premiers à égalité, contre 0,036 pour la référence des organisateurs. Dépôt retenu : `0644-final2-h12ct-moy789-xgb.csv`, envoyé le 29 nov. à 7 h 40 (0,2087 sur V2, notre second examen blanc).
+**0,210 au classement public** (NDCG@50 0,254, Recall@50 0,179), contre 0,036 pour la référence des organisateurs. Au dernier relevé, le 29 nov. à 11 h 05, l'équipe était 3e à égalité (0,212 pour la première). Dépôt retenu : `1104-final3-h12ct-moys10-xgb.csv`, envoyé à la même heure.
 
 ## L'idée en 5 lignes
 
@@ -111,7 +111,11 @@ Options : `--n-validation 7000` (par défaut), `--graine 42`. Seules les playlis
 
 ## Rejouer les dépôts
 
-**Le dépôt retenu (7 h 40, 0,210)** est la moyenne pondérée des classements du test de ses trois juges, gardés dans le cache local. `scripts/depot_moyenne.py` centre-réduit les notes dans chaque playlist, fait la moyenne, complète les listes courtes, écrit `<hhmm>-<nom>.csv`, le valide et le compare au dépôt précédent :
+**Le dépôt retenu (11 h 05, 0,210)** se refait comme celui de 7 h 40, décrit juste après, avec `moys10` (la moyenne du Mac mini) à la place de `moy789`. Ce rejeu n'a pas été vérifié :
+
+    uv run --no-sync python -X utf8 scripts/depot_moyenne.py final3-h12ct-moys10-xgb arbitre-h12ct-final=1 moys10=0.5 arbitre-xgb12t=0.25
+
+**Le dépôt de 7 h 40 (0,210)** est la moyenne pondérée des classements du test de ses trois juges, gardés dans le cache local. `scripts/depot_moyenne.py` centre-réduit les notes dans chaque playlist, fait la moyenne, complète les listes courtes, écrit `<hhmm>-<nom>.csv`, le valide et le compare au dépôt précédent :
 
     uv run --no-sync python -X utf8 scripts/depot_moyenne.py final2-h12ct-moy789-xgb arbitre-h12ct-final=1 moy789=0.5 arbitre-xgb12t=0.25
 

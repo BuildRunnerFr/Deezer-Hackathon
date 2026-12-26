@@ -3,6 +3,7 @@
 // Exporte : trouverTicket(nom, dir) → { numero, titre, dossiers, verification[], bloquePar[], coches, total } | null (absent) | undefined (GitHub injoignable)
 //           PARTAGE : fichiers que tout lot peut toucher (dépendances, config, tests) · LIBRE : fichiers du harnais, hors code
 //           estLibre(chemin), estPartage(chemin), regexLot(nom)
+//           deLEquipe(ticket ou commentaire) : écrit par un des quatre comptes de l'équipe. Les autres tickets sont ignorés.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,6 +14,9 @@ export const PARTAGE = /^((track1|track2)\/)?(package\.json|package-lock\.json|p
 export const estLibre = (chemin) => LIBRE.test(chemin);
 export const estPartage = (chemin) => PARTAGE.test(chemin);
 export const regexLot = (nom) => new RegExp(`lot/${nom.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+
+const EQUIPE = new Set(['BuildRunnerFr', 'NgrimaldiN', 'LaRacine23', 'adembnn']); // comptes GitHub
+export const deLEquipe = (x) => EQUIPE.has(x.author?.login);
 
 const CACHE_MS = 30 * 60_000;
 const placeholder = (s) => /<[^>]*>/.test(s);
@@ -35,10 +39,10 @@ export function trouverTicket(nom, dir, { frais = false } = {}) {
     try { const c = JSON.parse(readFileSync(cache, 'utf8')); if (Date.now() - c.t < CACHE_MS && c.numero) return c; } catch {}
   }
   let liste;
-  try { liste = JSON.parse(execFileSync('gh', ['issue', 'list', '--state', 'open', '--limit', '100', '--json', 'number,body,title'], { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout: 8000 })); }
+  try { liste = JSON.parse(execFileSync('gh', ['issue', 'list', '--state', 'open', '--limit', '100', '--json', 'number,body,title,author'], { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout: 8000 })); }
   catch { return undefined; }
   const re = regexLot(nom);
-  const t = liste.find((x) => re.test(x.body || ''));
+  const t = liste.find((x) => deLEquipe(x) && re.test(x.body || ''));
   if (!t) return null; // jamais mis en cache : le ticket peut naître dans la minute
   const ticket = { t: Date.now(), ...lireTicket(t.body || '', t.number, t.title) };
   try { mkdirSync(cacheDir, { recursive: true }); writeFileSync(cache, JSON.stringify(ticket)); } catch {}

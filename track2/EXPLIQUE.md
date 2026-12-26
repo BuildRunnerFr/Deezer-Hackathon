@@ -1,5 +1,7 @@
 # Track 2 expliqué : deviner la suite d'une playlist
 
+> Texte écrit le 29 novembre au matin, avant le dernier dépôt. Le dépôt finalement retenu est `1104-final3-h12ct-moys10-xgb.csv` (0,210, à 11 h 05). Au dernier relevé, l'équipe était 3e à égalité. Voir `docs/decisions.md`.
+
 Document de travail pour comprendre et présenter le track 2 au jury (4 minutes de présentation, 2 de questions). État au 29 nov. 2026, 7 h, après la nuit. Chaque chiffre renvoie au fichier qui le donne, entre parenthèses. Les chemins `reports/...` partent de la racine du dépôt. « À confirmer » signale un chiffre que je n'ai pas retrouvé mesuré.
 
 ---
