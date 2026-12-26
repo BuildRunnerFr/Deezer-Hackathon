@@ -127,3 +127,4 @@ Titouan Destors (ESSEC) · Nicolas Grimaldi (HEC Paris · ENSAE) · Ethan Blombo
 - `track1/` part du kit de démarrage officiel du hackathon (`PaulCailly/unaite-deezer-sample-typescript`, licence MIT, voir [`track1/LICENSE`](track1/LICENSE)). Le SDK et les services Deezer restent soumis à leurs propres conditions.
 - Le jeu de données du hackathon n'est pas dans ce dépôt : il est réservé au hackathon.
 - hum2song est un modèle ouvert de [luigir5](https://huggingface.co/luigir5/hum2song), licence CC BY 4.0.
+- 16 des 17 skills de `.claude/skills/` viennent de [mattpocock/skills](https://github.com/mattpocock/skills) 1.3.1, licence MIT (voir [`LICENSE-mattpocock.txt`](.claude/skills/LICENSE-mattpocock.txt)). `creatif-anti-slop` n'en vient pas.
