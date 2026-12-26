@@ -47,7 +47,7 @@ Personnage : moi, le présentateur. Il y a un mois, je partais rejoindre mes pot
 - **Tomber dans l'overvisuel** : une seule chose à regarder par écran.
 - **Oublier l'instant musique** : un son joue à chaque étape.
 - **Le partage sur les réseaux** : tout ce qui se partage tient en story.
-- **Le kit de marque Deezer** : couleurs, polices et formes de `brand/kit/` uniquement (et `brand/refero/RESUME.md`).
+- **Le kit de marque Deezer** : couleurs, polices et formes de `brand/kit/` uniquement.
 
 ## Les fonctions, rappel
 Fredonnement (hum) · galaxie et chemins · collaboratif (musique + musique) · jeu · partage Instagram fluide (story) · fonctions autour de Gradium · un modèle de langage derrière l'agent.
