@@ -1,6 +1,6 @@
 // Hook « SessionStart » : situe l'agent, sans compte à rebours. Un seul appel GitHub.
 // Branche et lot, état git, frontière (tickets prêts dont les bloquants sont fermés), tickets en cours et à qui,
-// tickets bloqués, nouveaux commentaires depuis la dernière session de cette machine.
+// tickets bloqués, nouveaux commentaires depuis la dernière session de cette machine. Tickets et commentaires de l'équipe seulement.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +8,8 @@ import { join } from 'node:path';
 const dir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const git = (args, timeout = 8000) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout }).trim();
 const lignes = [];
+const equipe = new Set(['BuildRunnerFr', 'NgrimaldiN', 'LaRacine23', 'adembnn']); // comptes GitHub
+const deLEquipe = (x) => equipe.has(x.author?.login);
 
 let branche = '?', modifs = 0;
 try { branche = git(['branch', '--show-current']); modifs = git(['status', '--porcelain']).split('\n').filter(Boolean).length; } catch {}
@@ -23,7 +25,7 @@ try { depuis = readFileSync(marque, 'utf8').trim(); } catch {}
 try { writeFileSync(marque, new Date().toISOString()); } catch {}
 
 try {
-  const tous = JSON.parse(execFileSync('gh', ['issue', 'list', '--state', 'open', '--limit', '100', '--json', 'number,title,labels,assignees,body,comments'], { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout: 40000 }));
+  const tous = JSON.parse(execFileSync('gh', ['issue', 'list', '--state', 'open', '--limit', '100', '--json', 'number,title,author,labels,assignees,body,comments'], { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout: 40000 })).filter(deLEquipe);
   const ouverts = new Set(tous.map((t) => t.number));
   const etiq = (t) => t.labels.map((l) => l.name);
   const bloquePar = (t) => [...((t.body || '').split(/##\s*Bloqu[ée] par/i)[1] || '').matchAll(/#(\d+)/g)].map((m) => Number(m[1])).filter((n) => ouverts.has(n));
@@ -38,7 +40,7 @@ try {
   if (bloques.length) lignes.push(`Bloqués, attendent un humain : ${bloques.map((t) => `#${t.number} ${t.title}`).join(' · ')}.`);
   if (depuis) {
     const recents = [];
-    for (const t of tous) for (const c of (t.comments || []).filter((c) => c.createdAt > depuis).slice(-2)) recents.push(`#${t.number} ${c.author?.login || '?'} : ${String(c.body).replace(/\s+/g, ' ').slice(0, 140)}`);
+    for (const t of tous) for (const c of (t.comments || []).filter((c) => deLEquipe(c) && c.createdAt > depuis).slice(-2)) recents.push(`#${t.number} ${c.author?.login || '?'} : ${String(c.body).replace(/\s+/g, ' ').slice(0, 140)}`);
     if (recents.length) lignes.push(`Nouveaux commentaires depuis ta dernière session :\n  - ${recents.join('\n  - ')}`);
   }
 } catch (e) {
