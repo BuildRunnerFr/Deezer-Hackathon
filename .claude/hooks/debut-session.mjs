@@ -4,12 +4,11 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { deLEquipe } from '../../tools/lot.mjs';
 
 const dir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 const git = (args, timeout = 8000) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout }).trim();
 const lignes = [];
-const equipe = new Set(['BuildRunnerFr', 'NgrimaldiN', 'LaRacine23', 'adembnn']); // comptes GitHub
-const deLEquipe = (x) => equipe.has(x.author?.login);
 
 let branche = '?', modifs = 0;
 try { branche = git(['branch', '--show-current']); modifs = git(['status', '--porcelain']).split('\n').filter(Boolean).length; } catch {}
