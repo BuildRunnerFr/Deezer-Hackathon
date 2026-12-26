@@ -55,7 +55,7 @@ Tout se passe sur une carte, **la galaxie** : chaque pochette est un artiste, et
       <b>Et aussi</b><br><br>
       • Une playlist qui suit une humeur : « pas trop dans le mood, mais dans une heure à fond pour le sport ».<br><br>
       • Un jeu entre amis, « Pourquoi ce son ? ».<br><br>
-      • Les titres en entier avec un compte Deezer Premium, des extraits de 30 secondes sinon.
+      • Des extraits de 30 secondes. Les titres en entier sont une option : compte Deezer Premium, lecteur Deezer installé et adresse <code>/socle/?complet=1</code>.
     </td>
   </tr>
 </table>
@@ -82,7 +82,7 @@ flowchart LR
 - **Tracer un voyage.** La galaxie est un graphe d'artistes reliés par ressemblance. Le planificateur y cherche un chemin entre le départ et l'arrivée, garde une place à chaque escale demandée, et glisse des artistes peu connus dont il vérifie qu'ils existent vraiment.
 - **Parler.** La voix et la transcription viennent de Gradium. La musique passe par le lecteur officiel de Deezer.
 
-Rien n'est préparé d'avance : chaque réponse est calculée au moment de la demande.
+Les réponses sont calculées au moment de la demande. Quelques contenus sont écrits d'avance : 101 fiches d'artistes relues à la main, des goûts d'exemple quand personne n'est connecté, et les adversaires simulés du jeu.
 
 ## Ce qu'il y a dans le dépôt
 
@@ -96,6 +96,7 @@ Rien n'est préparé d'avance : chaque réponse est calculée au moment de la de
 | `track1/src/socle` | La réplique de l'appli Deezer où tout se branche. |
 | [`track2/`](track2/) | Le second sujet du hackathon : compléter des playlists (voir plus bas). |
 | [`docs/`](docs/) | La vidéo, les captures, le mode d'emploi de l'équipe. |
+| [`brand/`](brand/) | Le kit d'interface : couleurs, logos et composants repris par les pages. |
 | `kickoff/` · `reports/` · `demo/` | Le cadrage, les rapports de recherche et le script de démo. |
 | `tools/` · `.claude/` | Le cadre de travail des agents de code : tickets, garde-fous, vérification. |
 
@@ -110,7 +111,7 @@ node tools/preparer.mjs      # crée track1/.env (à remplir) et installe les d�
 cd track1 && npm start       # puis ouvrir http://localhost:3000/socle/
 ```
 
-L'appli a besoin de clés (Deezer, Gradium, Gemini, ACRCloud) et de données à reconstruire sur sa machine : compter 30 à 45 minutes la première fois. Tout est décrit pas à pas dans [`INSTALLATION.md`](INSTALLATION.md).
+L'appli a besoin de clés (Deezer, Gradium, Gemini, ACRCloud) et de données à reconstruire sur sa machine : compter 30 à 45 minutes la première fois. Tout est décrit pas à pas dans [`INSTALLATION.md`](INSTALLATION.md). Les identifiants et le lecteur Deezer, ainsi que le jeu de données, étaient réservés aux participants du hackathon (28 et 29 novembre 2026). Sans eux, la galaxie peut se reconstruire avec l'API publique de Deezer, mais pas les playlists d'humeur ni la recherche par paroles.
 
 ## Le track 2
 

@@ -27,7 +27,7 @@ Remplir `track1/.env` (modèle : `track1/.env.example`) dans un éditeur. **Ne j
 | `GEMINI_API_KEY` | compréhension des demandes, précision du fredonnement | analyse locale, plus limitée |
 | `ACRCLOUD_HOST`, `ACRCLOUD_ACCESS_KEY`, `ACRCLOUD_ACCESS_SECRET` | reconnaissance d'un air fredonné | hum2song et paroles seulement |
 
-Les deux premières valeurs se téléchargent sur la page « Mes accès équipe » du hackathon.
+Les deux premières valeurs se téléchargeaient sur la page « Mes accès équipe », réservée aux participants du hackathon.
 
 **Écouter les titres en entier (facultatif).** Il faut le lecteur Deezer, installé depuis le registre privé du hackathon avec le jeton JFrog remis par le staff. Le jeton se saisit dans le terminal et n'est écrit dans aucun fichier :
 ```sh
@@ -38,6 +38,8 @@ unset JFROG_TOKEN
 cd ..
 ```
 `npm ci` efface ce lecteur : après un nouveau `npm ci`, relancer `npm run sdk:install`.
+
+Ouvrir ensuite `http://localhost:3000/socle/?complet=1`. Sans `?complet=1`, l'appli joue des extraits de 30 secondes, même avec un compte connecté. Le navigateur garde ce choix ; `?complet=0` l'annule.
 
 ## 3. Les données (dans `data/`, à la racine du dépôt)
 1. **Le dataset du hackathon** : placer les fichiers fournis par Deezer (playlists, titres, embeddings) dans `data/`.
@@ -99,6 +101,6 @@ Au démarrage, le journal doit afficher `Open http://localhost:3000`, puis `repl
 - **La page refuse de s'ouvrir** : l'adresse est `http://localhost:3000/socle/`, et rien d'autre. Le serveur refuse tout autre hôte (`127.0.0.1`, une adresse du réseau).
 - **La galaxie reste vide** : le dossier `data/` manque, reprendre l'étape 3.
 - **`npm E401` pendant `sdk:install`** : vérifier le jeton JFrog, sa date d'expiration et ses droits `web-sdk`.
-- **Seulement des extraits de 30 secondes** : le lecteur n'est pas installé ou le compte n'est pas connecté. Refaire `npm run sdk:install`, puis « Se connecter à Deezer ».
+- **Seulement des extraits de 30 secondes** : c'est le réglage de départ. Pour les titres en entier, installer le lecteur (`npm run sdk:install`), se connecter à Deezer et ouvrir `http://localhost:3000/socle/?complet=1`.
 - **L'agent n'entend rien** : autoriser le micro pour `localhost:3000` dans Chrome et vérifier `GRADIUM_API_KEY`.
 - **Tout vérifier** : `node tools/verif.mjs` (typecheck, tests, ruff, pytest).
